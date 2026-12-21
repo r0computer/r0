@@ -239,8 +239,15 @@ export function createApp(d: AppDeps) {
       const now = Date.now();
       const stale = !jwksCache || now - jwksCache.at > 600_000 || (kid && !jwksCache.kids.has(kid) && now - jwksCache.at > 5_000);
       if (stale) {
-        const up = await fetchImpl(NRAS_JWKS).catch(() => undefined);
+        // U-nraskey: the key set is asked for with r0's NVIDIA key too (when one is set); a refusal with no usable
+        // cached key is passed on as NVIDIA's refusal, so clients say "not checked yet" rather than a bad signature.
+        const key = d.nrasApiKey?.();
+        const up = await fetchImpl(NRAS_JWKS, key ? { headers: { authorization: `Bearer ${key}` } } : undefined).catch(() => undefined);
         const body = up?.ok ? new Uint8Array(await up.arrayBuffer()) : undefined;
+        if (up && (up.status === 401 || up.status === 403) && (!jwksCache || (kid && !jwksCache.kids.has(kid)))) {
+          log({ event: 'nras_refused', route: 'jwks', status: up.status, reason: key ? 'key rejected' : 'no key' });
+          return json(503, { error: key ? NRAS_KEY_REJECTED : NRAS_KEY_REQUIRED, code: key ? 'nras-key-rejected' : 'nras-key-required' });
+        }
         let kids: Set<string> | undefined;
         try { kids = new Set((JSON.parse(new TextDecoder().decode(body)).keys ?? []).map((k: any) => k?.kid)); } catch { kids = undefined; }
         if (body && kids) jwksCache = { at: now, body, kids };

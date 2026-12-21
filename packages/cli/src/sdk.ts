@@ -12,7 +12,7 @@ import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../
 import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts';
 import { pccsFetcher, relayedFetcher, perPlatform } from '../../attest/src/dcap.ts';
 import { relayedAmdFetcher, directAmdFetcher } from '../../attest/src/dstackSnp.ts';
-import { verifyNrasResponse, nrasAnswer, freshNrasKeys, nrasNotChecked, NRAS_REFUSED } from '../../attest/src/nvidia.ts';
+import { verifyNrasResponse, nrasAnswer, nrasKeysAnswer, freshNrasKeys, nrasNotChecked, NRAS_REFUSED } from '../../attest/src/nvidia.ts';
 import { verifyReceipt, isReceipt } from '../../attest/src/receiptCheck.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import type { Check, VerificationResult } from '../../attest/src/types.ts';
@@ -145,8 +145,10 @@ export async function verifyEnclave(p: Options & { model?: string; provider?: st
       if (p.direct || !o) {
         const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload }), f(NRAS_JWKS)]);
         const response = await r.json().catch(() => undefined);
-        const answer = nrasAnswer(r.status, response, () => new Error(`${NRAS_REFUSED}: it now asks for an API key, which --direct does not send, so the GPUs are not checked yet`));
-        return { response: answer, jwks: await freshNrasKeys(answer, await k.json(), () => f(NRAS_JWKS).then((x) => x.json())) };
+        const direct = () => new Error(`${NRAS_REFUSED}: it now asks for an API key, which --direct does not send, so the GPUs are not checked yet`);
+        const answer = nrasAnswer(r.status, response, direct);
+        const keys = (x: Response) => x.json().catch(() => undefined).then((b) => nrasKeysAnswer(x.status, b, direct));
+        return { response: answer, jwks: await freshNrasKeys(answer, await keys(k), () => f(NRAS_JWKS).then(keys)) };
       }
       const r = await relayedNras(o, payload);
       return { response: nrasAnswer(r.status, r.body), jwks: r.jwks };

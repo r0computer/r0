@@ -4,7 +4,7 @@
 import type { EngineBlock } from '../../attest/src/enginePolicy.ts';
 import { verifyNearReport } from '../../attest/src/near.ts';
 import { pccsFetcher } from '../../attest/src/dcap.ts';
-import { verifyNrasResponse, freshNrasKeys, nrasRefusalFor } from '../../attest/src/nvidia.ts';
+import { verifyNrasResponse, freshNrasKeys, nrasRefusalFor, nrasKeysAnswer } from '../../attest/src/nvidia.ts';
 import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts';
 import type { VerificationResult } from '../../attest/src/types.ts';
 import { kdsFetcher, type KdsFetcher } from './amdKds.ts';
@@ -52,10 +52,12 @@ export function directNras(f: typeof fetch, nrasApiKey?: () => string | undefine
   return async (payload: string, n: string) => {
     const key = nrasApiKey?.();
     const headers: Record<string, string> = { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) };
-    const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers, body: payload }), f(NRAS_JWKS)]);
+    const auth = key ? { headers: { authorization: `Bearer ${key}` } } : undefined;
+    const keys = (x: Response) => { const e = nrasRefusalFor(x.status, !!key); if (e) throw e; return x.json().then((b) => nrasKeysAnswer(x.status, b)); };
+    const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers, body: payload }), f(NRAS_JWKS, auth)]);
     const refused = nrasRefusalFor(r.status, !!key);
     if (refused) throw refused;
     const resp = await r.json();
-    return verifyNrasResponse(resp, await freshNrasKeys(resp, await k.json(), () => f(NRAS_JWKS).then((x) => x.json())), n);
+    return verifyNrasResponse(resp, await freshNrasKeys(resp, await keys(k), () => f(NRAS_JWKS, auth).then(keys)), n);
   };
 }

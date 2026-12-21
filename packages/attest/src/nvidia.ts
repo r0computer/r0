@@ -117,6 +117,16 @@ export function nrasRefusalFor(status: number, sentKey: boolean): Error | undefi
   return status === 401 || status === 403 ? new Error(sentKey ? NRAS_KEY_REJECTED : NRAS_KEY_REQUIRED) : undefined;
 }
 
+/** U-nraskey: NVIDIA's signing key set comes from the same service, so a refusal there is the same "refused r0"
+ *  (the GPUs are not checked yet), never a token that fails its signature check. Anything else that is not a key
+ *  set is "could not check". Returns the key set. */
+export function nrasKeysAnswer(status: number, body: unknown, refusal: (e: Error) => Error = (e) => e): unknown {
+  const e = nrasRefusal(status, body);
+  if (e) throw refusal(e);
+  if (status !== 200 || !body || typeof body !== 'object' || !Array.isArray((body as { keys?: unknown }).keys)) throw new Error(`NVIDIA's key set unavailable (${status})`);
+  return body;
+}
+
 /** U-nraskey: a GPU check that only warned because NVIDIA refused r0 is "not checked", never "partly verified":
  *  turns such a result into a failed one that says why (nothing is sent), and returns that reason. A result with any
  *  real failure is left as it is (it already says "not verified"). Never applies to a GPU check that passed or failed. */
@@ -144,7 +154,7 @@ export function nrasAnswer(status: number, body: unknown, refusal: (e: Error) =>
 /** For verifiers that fetch NVIDIA's key set straight from NVIDIA (gateway, CLI --direct): fetched in parallel with
  *  the evidence post, the set can predate the key that signed the answer, so fetch it once more if a key is missing. */
 export async function freshNrasKeys(resp: unknown, jwks: unknown, refetch: () => Promise<unknown>): Promise<any> {
-  return missingNrasKids(resp, jwks).length ? refetch().catch(() => jwks) : jwks;
+  return missingNrasKids(resp, jwks).length ? refetch().catch((e) => { if (String(e?.message).startsWith(NRAS_REFUSED)) throw e; return jwks; }) : jwks;
 }
 
 /** GPU verifier that posts evidence through an r0 gateway endpoint. */
@@ -156,13 +166,14 @@ export function nrasViaGateway(gatewayBase: string, fetchImpl: typeof fetch = fe
     ]);
     const body = await r.json().catch(() => undefined);
     const response = nrasAnswer(r.status, body);
-    if (!k.ok) throw new Error('NRAS key set unavailable ' + k.status);
-    let jwks = await k.json();
+    let jwks = nrasKeysAnswer(k.status, await k.json().catch(() => undefined));
     const miss = missingNrasKids(response, jwks);
     if (miss.length) {
       const k2 = await fetchImpl(gatewayBase + '/attest/nras-jwks?kid=' + encodeURIComponent(miss[0]));
-      if (k2.ok) jwks = await k2.json();
+      const b2 = await k2.json().catch(() => undefined);
+      if (nrasRefusal(k2.status, b2)) nrasKeysAnswer(k2.status, b2);
+      if (k2.ok) jwks = b2;
     }
-    return verifyNrasResponse(response, jwks, nonce);
+    return verifyNrasResponse(response, jwks as { keys: Jwk[] }, nonce);
   };
 }

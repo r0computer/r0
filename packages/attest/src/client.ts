@@ -237,13 +237,15 @@ export async function relayedNras(o: OhttpClientOpts, payload: string): Promise<
   const text = dec.decode(await collectBody(r));
   let body: unknown;
   try { body = JSON.parse(text); } catch { if (r.status === 200) throw new Error('GPU attestation service sent an unreadable answer'); }
-  let jwks: unknown = k.data;
+  // U-nraskey: a refused key set is "NVIDIA refused r0" (only when the evidence answer itself is usable).
+  const { missingNrasKids, nrasKeysAnswer, nrasRefusal } = await import('./nvidia.ts');
+  let jwks: unknown = r.status === 200 ? nrasKeysAnswer(k.status, k.data) : k.data;
   // U-nras: NVIDIA mints a new signing key every 20-30 minutes; if the answer names one the gateway's cached set lacks,
   // ask again for that key id (the gateway then refreshes from NVIDIA). Trust still comes from the pinned NVIDIA CA.
-  const { missingNrasKids } = await import('./nvidia.ts');
   const miss = r.status === 200 ? missingNrasKids(body, jwks) : [];
   if (miss.length) {
     const k2 = await ohttpJson(o, 'GET', '/attest/nras-jwks?kid=' + encodeURIComponent(miss[0]));
+    if (nrasRefusal(k2.status, k2.data)) nrasKeysAnswer(k2.status, k2.data);
     if (k2.status === 200) jwks = k2.data;
   }
   return { status: r.status, body, jwks };
