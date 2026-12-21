@@ -1,6 +1,6 @@
 import { paced } from '../lib/paced.ts';
 import { Brand } from './Brand.tsx';
-import { isPhone, useSwipeClose } from './dismiss.ts';
+import { isPhone, useBackClose, useSwipeClose } from './dismiss.ts';
 import { errorDoc } from '../../../attest/src/checkDocs.ts';
 import { padLast30, formatBytes } from '../lib/padUsage.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -138,6 +138,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   // U-dismiss: on phones the sheet also closes on a swipe down (from its head, or anywhere once its content is at the top)
   const [phone] = useState(isPhone);
   useSwipeClose(ref, phone, onClose);
+  const [touch] = useState(() => !phone && matchMedia('(pointer: coarse)').matches); // tablets have a Back button too
+  useBackClose(touch, onClose);
   return (
     <div class="sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div class="sheet" role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
@@ -152,6 +154,17 @@ function download(name: string, blob: Blob) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+const PAGES = ['#/verify', '#/how', '#/integrity', '#/status', '#/intro'];
+const onInfoPage = () => PAGES.some((p) => location.hash.startsWith(p));
+function infoPage(hash: string, cfg?: Config) {
+  if (hash.startsWith('#/verify')) return <VerifyPage />;
+  if (hash.startsWith('#/how')) return <HowPage />;
+  if (hash.startsWith('#/integrity')) return <IntegrityPage cfg={cfg} />;
+  if (hash.startsWith('#/status')) return <StatusPage />;
+  if (hash.startsWith('#/intro')) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => { location.hash = '#/'; }} />;
+  return undefined;
 }
 
 export function App() {
@@ -184,11 +197,6 @@ export function App() {
     for (const e of evs) (e === 'visibilitychange' || e === 'resume' ? document : window).addEventListener(e, check);
     return () => { for (const e of evs) (e === 'visibilitychange' || e === 'resume' ? document : window).removeEventListener(e, check); };
   }, [phase]);
-  if (hash.startsWith('#/verify')) return <VerifyPage />;
-  if (hash.startsWith('#/how')) return <HowPage />;
-  if (hash.startsWith('#/integrity')) return <IntegrityPage cfg={cfg} />;
-  if (hash.startsWith('#/status')) return <StatusPage />;
-  if (hash.startsWith('#/intro')) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => { location.hash = '#/'; }} />;
   // U4: while the lock (or first-run) screen is up, check the model a new chat starts with, so the first message
   // does not wait for the check after unlock. Reads nothing from the vault; the result is only kept in memory (and in
   // the existing last-check labels), exactly as the check after unlock would.
@@ -197,6 +205,16 @@ export function App() {
     const first = openModelsOnly(cfg.models)[0]?.id;
     if (first) void verifyModel(cfg, first).catch(() => {});
   }, [cfg, phase]);
+  // U-pagekeep: an info page covers the chat, it does not close it: an answer goes on being written and an incognito
+  // chat is still there afterwards. A page opened directly (a link) starts nothing behind it.
+  const page = infoPage(hash, cfg);
+  const entered = useRef(false);
+  if (!page) entered.current = true;
+  return <>
+    {entered.current && <div class="screen" key="screen" hidden={!!page}>{screen()}</div>}
+    {page && <div class="screen" key="page">{page}</div>}
+  </>;
+  function screen() {
   if (phase === 'wiped') return <Wiped w={wipe} />;
   if (phase === 'loading' && !(intro && introRoute(hash))) return <div class="center"><Brand size={28} /></div>;
   if (phase === 'loading' || (phase === 'setup' && intro)) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => setIntro(false)} />;
@@ -204,6 +222,7 @@ export function App() {
   if (phase === 'locked') return <Unlock onDone={() => setPhase('ready')} onReset={() => setPhase('setup')} />;
   if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p>{err || 'Connecting…'}</p></div>;
   return <Main cfg={cfg} onLock={() => { void disposeClip(); chats.dropSearchCache(); vault.lock(); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
+  }
 }
 
 /** U3: first run. A passkey is recommended where the browser offers one (it can also be chosen later in Account); the
@@ -280,6 +299,12 @@ function DocInstructions({ text }: { text: string }) {
 
 /** Item 131: the visible text again after "Put back" (kept in visibleText when the document was read). */
 const stripHiddenAgain = (d: { visibleText?: string; text: string }) => d.visibleText ?? d.text;
+
+const OPEN_CHAT = 'r0-open-chat';
+const openChat = (): string => { try { const id = sessionStorage.getItem(OPEN_CHAT) ?? ''; return /^[0-9a-f]{16}$/.test(id) ? id : ''; } catch { return ''; } };
+function rememberChat(c: chats.Chat) {
+  try { if (c.incognito || !c.messages.length) sessionStorage.removeItem(OPEN_CHAT); else sessionStorage.setItem(OPEN_CHAT, c.id); } catch { /* storage blocked */ }
+}
 
 function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLock: () => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
@@ -426,6 +451,20 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   streamingRef.current = streaming;
   const chatRef = useRef(chat);
   chatRef.current = chat;
+  // U-reopen: after a reload (or when the phone closed the tab in the background) the same chat is open again. Only its
+  // random id is kept, for this tab only (sessionStorage; the panic wipe clears it); never for an incognito chat.
+  const reopening = useRef(!!openChat());
+  useEffect(() => {
+    if (!reopening.current) return;
+    const first = chat.id;
+    void chats.load(openChat()).catch(() => undefined).then((c) => {
+      reopening.current = false;
+      const gone = !c || (!!c.expiresAt && Date.parse(c.expiresAt) <= Date.now()); // a disappearing chat whose time is over is not shown again
+      if (!gone && chatRef.current.id === first && !chatRef.current.messages.length && !chatRef.current.incognito && !streamingRef.current) setChat(c!);
+      else rememberChat(chatRef.current);
+    });
+  }, []);
+  useLayoutEffect(() => { if (!reopening.current) rememberChat(chat); }, [chat.id, chat.incognito, chat.messages.length > 0]);
   const syncNow = async () => {
     if (streamingRef.current) { kickSync(); return; } // never swap data under an answer being written
     const r = await sync.run(cfg).catch((e) => { if (e.message === sync.WAITS) kickSync(); return undefined; }); // another tab is answering
@@ -753,6 +792,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
 
   useLayoutEffect(() => { // re-bound synchronously after every render so it never acts on stale state (e.g. a just-closed sheet)
     const k = (e: KeyboardEvent) => {
+      if (onInfoPage()) return; // the chat is behind the page: its shortcuts wait
       if (e.key === 'Escape' && drawer) { setDrawer(false); return; }
       if (sheet || document.querySelector('.picker .sheet')) return; // the open sheet handles its own keys (Esc closes it, and must not also stop an answer)
       const a = globalAction(e);

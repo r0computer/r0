@@ -84,8 +84,7 @@ async function chatActions() {
 async function reload() {
   const h = await start({ width: 1100, height: 700 }); const { p } = h;
   await h.ask('EEE formatting');
-  await p.reload();
-  await p.locator('.hrow .hist').filter({ hasText: 'EEE' }).click();
+  await p.reload(); // U-reopen: the same chat is open again
   await p.getByText('This message has no saved answer.').waitFor();
   await p.screenshot({ path: `${out}/02-ask-again.png`, caret: 'initial' });
   await p.getByRole('button', { name: 'Ask again' }).click();
@@ -95,8 +94,9 @@ async function reload() {
   const box = async (want) => { await p.locator('.badge').waitFor(); await p.waitForTimeout(700); assert.equal(await h.box.inputValue(), want); };
   await h.box.fill('a long thought\nnot sent yet'); await p.waitForTimeout(900);
   await p.reload(); await box('a long thought\nnot sent yet');
-  await p.locator('.send').click(); await h.idle(); await p.getByRole('button', { name: 'Copy answer' }).waitFor();
+  await p.locator('.send').click(); await h.idle(); await p.getByRole('button', { name: 'Copy answer' }).nth(1).waitFor();
   await p.reload(); await box('');
+  await h.fresh();
   await h.box.fill('then incognito'); await p.waitForTimeout(900);
   await p.locator('.incog-toggle').click(); await p.waitForTimeout(300);
   await p.reload(); await box('');

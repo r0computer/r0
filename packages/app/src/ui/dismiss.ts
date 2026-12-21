@@ -4,6 +4,7 @@
 // background, a scrim), which is why the model picker could not be closed by tapping outside it on an iPhone.
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
+import { backLayers } from './back.ts';
 
 export const PHONE = '(max-width: 760px), (max-width: 960px) and (max-height: 480px) and (pointer: coarse)'; // the second: held sideways
 export const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
@@ -21,6 +22,12 @@ export function useOutsidePress(active: boolean, inside: (t: Element) => boolean
   }, [active]);
 }
 
+/** U-back: while `active`, the Back button calls onClose instead of leaving the page. */
+export function useBackClose(active: boolean, onClose: () => void) {
+  const cb = useRef(onClose); cb.current = onClose;
+  useLayoutEffect(() => (active ? backLayers().add(() => cb.current()) : undefined), [active]);
+}
+
 /** How far a drag must go (px) or how fast (px/ms) to count as a swipe that closes. */
 export const SWIPE_DIST = 70, SWIPE_SPEED = 0.5;
 
@@ -34,6 +41,7 @@ export function swipeCloses(d: number, ms: number, dist = SWIPE_DIST, speed = SW
  *  counts once that list is at its top, so scrolling a long list never closes it. */
 export function useSwipeClose(ref: RefObject<HTMLElement | null>, active: boolean, onClose: () => void, dir: 'down' | 'left' = 'down') {
   const cb = useRef(onClose); cb.current = onClose;
+  useBackClose(active, onClose); // everything that swipes away also closes with Back
   useLayoutEffect(() => {
     const el = ref.current;
     if (!active || !el) return;

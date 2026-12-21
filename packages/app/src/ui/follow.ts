@@ -17,9 +17,12 @@ export function useFollow(content: unknown, key: string) {
   const lastTop = useRef(0);
   const [away, setAway] = useState(false);
   const pos = (e: HTMLElement): Pos => ({ top: e.scrollTop, height: e.scrollHeight, view: e.clientHeight });
+  const hidden = useRef(false);
   const settle = () => {
     const e = ref.current;
     if (!e) return;
+    if (!e.clientHeight) { hidden.current = true; return; } // behind an info page (U-pagekeep)
+    if (hidden.current) { hidden.current = false; if (!on.current) e.scrollTop = lastTop.current; } // back where the reader was
     if (on.current) { e.scrollTop = e.scrollHeight; lastTop.current = e.scrollTop; }
     setAway(!atEnd(pos(e)));
   };
@@ -34,6 +37,7 @@ export function useFollow(content: unknown, key: string) {
   }, []);
   const onScroll = () => {
     const e = ref.current!;
+    if (!e.clientHeight || hidden.current) return;
     on.current = followAfterScroll(on.current, lastTop.current, pos(e));
     lastTop.current = e.scrollTop;
     setAway(!atEnd(pos(e)));

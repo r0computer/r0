@@ -43,7 +43,7 @@ await p.locator('textarea').fill('Short test for the starter card');
 await p.locator('.send').click();
 await p.locator('.meta button.link').first().waitFor({ timeout: 40000 });
 await p.waitForTimeout(800);
-await p.getByRole('button', { name: /New chat/ }).first().click().catch(async () => { await p.locator('.burger, [aria-label="Menu"]').first().click(); await p.getByRole('button', { name: /New chat/ }).first().click(); });
+await p.getByRole('button', { name: 'Menu', exact: true }).click(); await p.getByRole('button', { name: 'New chat', exact: true }).click();
 await p.getByRole('button', { name: 'Explain how you know which model answered me' }).click();
 await card.getByRole('button', { name: 'Show my last receipt' }).click({ timeout: 10000 });
 await p.getByRole('dialog').getByText(/receipt/i).first().waitFor({ timeout: 5000 });

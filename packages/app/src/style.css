@@ -5,6 +5,8 @@
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
 body { font: 400 var(--fs-md)/var(--lh) var(--font-sans); /* not on html: rem must stay the browser's text size */ -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 #app { height: 100dvh; }
+.screen { display: contents; }
+.screen[hidden] { display: none; }
 h1, h2, h3 { color: var(--fg-strong); font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
 h3 { font-size: var(--fs-md); margin: var(--sp-5) 0 var(--sp-2); }
 a { color: var(--fg-strong); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }

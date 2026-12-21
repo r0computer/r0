@@ -26,7 +26,7 @@ async function audit(p, where) {
       if (!name(el).trim()) out.push(`no accessible name: <${el.tagName.toLowerCase()} class="${el.className}">`);
     }
     if (!document.documentElement.lang) out.push('html has no lang');
-    const h1 = [...document.querySelectorAll('h1')];
+    const h1 = [...document.querySelectorAll('h1')].filter((x) => !x.closest('[hidden]')); // the chat waits, hidden, behind an info page
     if (h1.length !== 1) out.push(`expected one h1, found ${h1.length}`);
     for (const d of document.querySelectorAll('[role=dialog]')) {
       if (d.getAttribute('aria-modal') !== 'true') out.push('dialog without aria-modal');
