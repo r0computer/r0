@@ -5,6 +5,8 @@
 // keys only in memory and new for every connection, and the wallet learns r0's origin, never which screen is open.
 // Protocol: the window says PopupLoaded; both sides exchange P-256 keys; every request and answer after that is
 // AES-256-GCM under the shared key. The user confirms each request in that window: nothing is signed without it.
+import { drop, keep } from './unfinished.ts';
+
 export const WALLET_ORIGIN = 'https://keys.coinbase.com';
 const CONNECT_URL = `${WALLET_ORIGIN}/connect`;
 const SDK = { name: '@base-org/account', version: '2.6.0' }; // the protocol version the wallet expects to hear
@@ -12,6 +14,7 @@ const CHAIN_ID = 84532; // Base Sepolia, the only network r0 pays on
 /** The only requests r0 ever sends to this wallet. No transaction request is among them. */
 const ALLOWED = ['wallet_connect', 'eth_signTypedData_v4'];
 export const CLOSED = 'The Coinbase Wallet window was closed. Nothing was signed.';
+export const LOCKED = 'r0 was locked, so the Coinbase Wallet request was cancelled. Nothing was paid.';
 export const BLOCKED = 'Your browser blocked the Coinbase Wallet window. Allow pop-ups for this site and try again. Nothing was signed.';
 
 type Win = Pick<Window, 'postMessage' | 'close'> & { readonly closed: boolean };
@@ -66,8 +69,11 @@ export async function walletSession(requests: { method: string; params: unknown[
   env.host.addEventListener('message', onMessage as EventListener);
   const poll = setInterval(() => { if (win.closed) stop(new Error(CLOSED)); }, 500);
   const slow = setTimeout(() => stop(new Error('Coinbase Wallet did not answer. Check your connection and try again. Nothing was signed.')), env.loadMs ?? 60_000);
+  const open = `wallet-window-${crypto.randomUUID()}`;
+  keep(open, true, () => stop(new Error(LOCKED))); // a lock or a wipe closes the window (dropAll)
   try {
     const loaded = await next((m) => m.event === 'PopupLoaded');
+    clearTimeout(slow); // from here on the user is signing in, reading and deciding: no time limit
     post({ requestId: loaded.id, data: { version: SDK.version, sdkName: SDK.name, metadata: { appName: 'r0', appLogoUrl: '', appChainIds: [CHAIN_ID] }, preference: { telemetry: false }, location: `${env.origin}/` } });
     const own = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']) as CryptoKeyPair;
     const sender = hex(new Uint8Array(await crypto.subtle.exportKey('spki', own.publicKey)));
@@ -80,7 +86,6 @@ export async function walletSession(requests: { method: string; params: unknown[
       return a;
     };
     const hello = await call({ handshake: { method: 'handshake', params: [] } });
-    clearTimeout(slow); // from here on the user is reading and deciding: no time limit
     const peer = await crypto.subtle.importKey('spki', unhex(hello.sender), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
     const key = await crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, own.privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
     const out: unknown[] = [];
@@ -96,7 +101,7 @@ export async function walletSession(requests: { method: string; params: unknown[
     }
     return out;
   } finally {
-    clearInterval(poll); clearTimeout(slow);
+    clearInterval(poll); clearTimeout(slow); drop(open);
     env.host.removeEventListener('message', onMessage as EventListener);
     if (!win.closed) win.close();
   }
@@ -127,8 +132,11 @@ function askThenOpen<T>(run: () => Promise<T>): Promise<T> {
     const go = el('button', 'btn', 'Open Coinbase Wallet'), cancel = el('button', 'btn ghost', 'Cancel');
     const row = el('div', 'account-actions', ''); row.append(go, cancel);
     d.append(h, el('p', 'small', 'A window of keys.coinbase.com opens and shows the payment. Nothing is paid until you approve it there.'), row);
-    const end = () => { d.close(); d.remove(); };
-    go.onclick = () => { const p = run(); end(); p.then(ok, no); }; // run() first: it opens the window inside this click
+    let chosen = false;
+    const gone = () => { d.close(); d.remove(); if (!chosen) no(new Error(LOCKED)); };
+    keep('wallet-ask', true, gone); // a lock or a wipe removes it too: never left over the lock screen
+    const end = () => { chosen = true; drop('wallet-ask'); };
+    go.onclick = () => { const p = run(); p.then(ok, no); end(); }; // run() first: it opens the window inside this click
     cancel.onclick = () => { end(); no(new Error('Cancelled. Nothing was signed.')); };
     d.oncancel = (e) => { e.preventDefault(); cancel.click(); };
     document.body.append(d); d.showModal(); go.focus();

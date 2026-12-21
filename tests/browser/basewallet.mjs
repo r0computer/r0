@@ -97,7 +97,12 @@ async function windowWallet() {
     assert.equal(before - (await usdc(acct.address)), 100_000n); assert.equal(signed.length, round);
   }
   assert.ok(log.filter((x) => x.action).every((x) => x.chainId === 84532 && ['wallet_connect', 'eth_signTypedData_v4'].includes(x.action.method)));
-  r.window = 'connect, decline, cancel, 2 payments settled on the fork'; await ctx.close();
+  // r0 is wiped from another tab while the question is open: it goes away with the rest and nothing is signed
+  await p.locator('.packs button').first().click(); await p.locator('dialog.wallet-ask').waitFor({ timeout: 60000 });
+  await p.evaluate(() => { const c = new BroadcastChannel('r0-panic'); c.postMessage({ t: 'panic', from: 'test' }); c.close(); });
+  await p.getByText('Erased.').waitFor({ timeout: 10000 });
+  assert.equal(await p.locator('dialog.wallet-ask').count(), 0, 'the payment question stayed over the erased screen'); assert.equal(signed.length, 2);
+  r.window = 'connect, decline, cancel, 2 payments settled on the fork, question removed by a wipe'; await ctx.close();
 }
 
 async function inApp() {
