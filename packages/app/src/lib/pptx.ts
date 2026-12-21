@@ -17,6 +17,20 @@ const truth = (v: string | undefined) => v === '1' || v === 'true';
 const off = (v: string | undefined) => v === '0' || v === 'false';
 const isWhite = (hex: string | undefined) => { const m = /^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex ?? ''); return !!m && m.slice(1).every((h) => parseInt(h, 16) >= 0xf8); };
 
+/** A colour that is white by itself, however it is written. */
+function whiteColour(name: string, attrs: string): boolean {
+  const v = attr(attrs, 'val') ?? '';
+  switch (name) {
+    case 'srgbClr': return isWhite(v);
+    case 'schemeClr': return /^(bg1|lt1)$/.test(v);
+    case 'prstClr': return v === 'white';
+    case 'sysClr': return isWhite(attr(attrs, 'lastClr'));
+    case 'scrgbClr': return ['r', 'g', 'b'].every((c) => { const x = attr(attrs, c) ?? ''; return parseFloat(x) >= (x.endsWith('%') ? 94 : 94_000); });
+    case 'hslClr': { const x = attr(attrs, 'lum') ?? ''; return parseFloat(x) >= (x.endsWith('%') ? 97 : 97_000); }
+  }
+  return false;
+}
+
 interface Rel { type: string; path: string }
 /** Relationship file: id -> part inside the package. Links to the outside are left out. */
 function rels(xml: string | undefined, base: string): Map<string, Rel> {
@@ -60,7 +74,9 @@ export function backdrop(xml: string, light: boolean): { bg?: 'white' | 'other';
 export function slideText(xml: string, o: { size?: { w: number; h: number }; paper?: boolean; notes?: boolean; allHidden?: boolean } = {}) {
   const kinds = new Set<HiddenKind>(), hidden: string[] = [], v: string[] = [], a: string[] = [];
   let title = '', skip = 0, inText = false, inRun = 0, inProps = 0, inPos = 0, box = 0, kind: HiddenKind | undefined, pv = '', pa = '', last: HiddenKind | undefined;
-  let ph = '', bullet = false;
+  let ph = '', bullet = false, level = 0;
+  // the fill of one run: every colour in it (a gradient has several), whether it has none, and whether an outline shows it
+  let fill: { white: boolean; clear: boolean }[] = [], none = false, outline = false;
   // one entry for each shape, picture frame or group around the text
   const shapes: { hide?: HiddenKind; x?: number; y?: number }[] = [];
   let row: { v: string; a: string }[] | undefined, cell: { v: string[]; a: string[] } | undefined;
@@ -73,8 +89,8 @@ export function slideText(xml: string, o: { size?: { w: number; h: number }; pap
     if (!why) pv += s;
   };
   const endPara = () => {
-    const isTitle = /^(title|ctrTitle)$/.test(ph), pre = bullet && !isTitle && !cell ? '- ' : '';
-    const nv = pv.trim(), na = pa.trim(); pv = pa = ''; last = undefined; bullet = false;
+    const isTitle = /^(title|ctrTitle)$/.test(ph), pre = isTitle || cell ? '' : '  '.repeat(level) + (bullet ? '- ' : '');
+    const nv = pv.trim(), na = pa.trim(); pv = pa = ''; last = undefined; bullet = false; level = 0;
     if (!na) return;
     if (cell) { if (nv) cell.v.push(nv); cell.a.push(na); return; }
     if (isTitle && !o.notes) { if (nv) title = title ? `${title} ${nv}` : nv; }
@@ -105,17 +121,30 @@ export function slideText(xml: string, o: { size?: { w: number; h: number }; pap
         if (enter) cell = { v: [], a: [] };
         else if (!t.open && cell) { row?.push({ v: cell.v.join(' '), a: cell.a.join(' ') }); cell = undefined; }
         return;
-      case 'p': if (enter) { pv = pa = ''; bullet = false; last = undefined; } else if (!t.open) endPara(); return;
+      case 'p': if (enter) { pv = pa = ''; bullet = false; level = 0; last = undefined; } else if (!t.open) endPara(); return;
+      case 'pPr': if (t.open) level = Math.min(8, Math.max(0, Math.trunc(Number(attr(attrs, 'lvl') ?? 0)) || 0)); return;
       case 'buChar': case 'buAutoNum': if (t.open) bullet = true; return;
       case 'r': case 'fld':
         if (enter) { inRun = 1; kind = undefined; box = name === 'fld' && /^(slidenum|datetime)/.test(attr(attrs, 'type') ?? '') ? 1 : 0; } else if (!t.open) { inRun = 0; box = 0; kind = undefined; }
         return;
-      case 'rPr': if (t.open && inRun) { const n = Number(attr(attrs, 'sz') ?? 1800); if (n < 300) kind = 'tiny'; } inProps = enter && inRun ? 1 : 0; return; // hundredths of a point
-      case 'ln': case 'effectLst': case 'highlight': if (inProps) inProps = enter ? 2 : 1; return; // the outline's colour is not the text's
-      case 'srgbClr': if (inProps === 1 && t.open && o.paper && isWhite(attr(attrs, 'val'))) kind ??= 'white'; return;
-      case 'schemeClr': if (inProps === 1 && t.open && o.paper && /^(bg1|lt1)$/.test(attr(attrs, 'val') ?? '')) kind ??= 'white'; return;
-      case 'lumMod': case 'lumOff': case 'shade': if (inProps === 1 && t.open && kind === 'white') kind = undefined; return; // a darker shade of white is a grey
-      case 'alpha': if (inProps === 1 && t.open && Number(attr(attrs, 'val')) < 1000) kind = 'invisible'; return; // under 1 %
+      case 'rPr':
+        if (t.open && inRun) { const n = Number(attr(attrs, 'sz') ?? 1800); if (n < 300) kind = 'tiny'; fill = []; none = outline = false; } // hundredths of a point
+        // white or see-through only when the whole fill is: one white stop in a gradient hides nothing
+        else if (!t.open && inProps) {
+          if ((none && !outline) || (fill.length && fill.every((c) => c.clear))) kind = 'invisible';
+          else if (fill.length && fill.every((c) => c.white || c.clear)) kind ??= 'white';
+        }
+        inProps = enter && inRun ? 1 : 0; return;
+      // colours of the outline, the underline, shadows and the marker are not the text's (LibreOffice writes a white uFill beside black text)
+      case 'ln': case 'uLn': case 'uFill': case 'effectLst': case 'effectDag': case 'highlight': case 'extLst':
+        if (inProps) inProps = enter ? (name === 'ln' ? 3 : 2) : 1; return;
+      case 'solidFill': case 'gradFill': case 'pattFill': if (inProps === 3 && t.open) outline = true; return;
+      case 'noFill': if (inProps === 1 && t.open) none = true; return;
+      case 'blipFill': if (inProps === 1 && t.open) fill.push({ white: false, clear: false }); return;
+      case 'srgbClr': case 'schemeClr': case 'prstClr': case 'sysClr': case 'scrgbClr': case 'hslClr':
+        if (inProps === 1 && t.open) fill.push({ white: !!o.paper && whiteColour(name, attrs), clear: false }); return;
+      case 'lumMod': case 'lumOff': case 'shade': if (inProps === 1 && t.open && fill.length) fill.at(-1)!.white = false; return; // a darker shade of white is a grey
+      case 'alpha': if (inProps === 1 && t.open && fill.length && parseFloat(attr(attrs, 'val') ?? '') < (/%/.test(attr(attrs, 'val') ?? '') ? 1 : 1000)) fill.at(-1)!.clear = true; return; // under 1 %
       case 'br': if (t.open) { pv += ' '; pa += ' '; } return;
       case 't': inText = enter; return;
     }

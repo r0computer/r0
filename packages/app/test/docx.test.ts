@@ -70,7 +70,7 @@ describe('Word documents (U-docx)', () => {
     await bad(zip([['word/document.xml', '<w:body/>']], { flags: 1 })).toThrow(/password-protected/);
     const whole = doc(p(r('x'.repeat(3000)))); const cut = whole.slice(); cut.fill(0xff, 60, 90);
     await bad(cut).toThrow(/damaged|not a Word/);
-    await bad(whole.subarray(0, whole.length - 30)).toThrow(/not a Word document/);
+    await bad(whole.subarray(0, whole.length - 30)).toThrow(/Word document is incomplete/);
     await bad(zip([['word/document.xml', '<w:body>a'], ['word/document.xml', '<w:body>b']])).toThrow(/twice/);
     await bad(zip([['word/document.xml', new Uint8Array(MAX_PART + 10)]])).toThrow(/unpacks to more than 40 MB/);
   });

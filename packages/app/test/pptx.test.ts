@@ -93,6 +93,30 @@ describe('PowerPoint presentations (U-pptx)', () => {
     const y = await readPptx(deck([{ xml: tree(sp(p(r('Outlined', `<a:ln w="1">${white}</a:ln>`)))) }]));
     expect(y.visible).toBe('Slide 1\nOutlined');
   });
+  it('the fill of a run is judged as a whole, as real programs write it (U-pptxreal)', async () => {
+    const x = (v: string, more = '') => `<a:srgbClr val="${v}">${more}</a:srgbClr>`, grad = (...c: string[]) => `<a:gradFill><a:gsLst>${c.map((y, i) => `<a:gs pos="${i}">${y}</a:gs>`).join('')}</a:gsLst></a:gradFill>`;
+    const see = async (pr: string) => { const y = await readPptx(deck([{ xml: tree(sp(p(r('word', pr)))) }])); return y.visible ? (y.kinds.length ? 'both' : 'shown') : y.kinds.join(); };
+    // LibreOffice writes a white underline fill beside black text: three visible lines of a real file were dropped
+    expect(await see(`<a:solidFill>${x('000000')}</a:solidFill><a:uFill>${white}</a:uFill>`)).toBe('shown');
+    expect(await see(`<a:solidFill>${x('000000')}</a:solidFill><a:uLn>${white}</a:uLn>`)).toBe('shown');
+    expect(await see(grad(x('FFFFFF'), x('204080')))).toBe('shown');
+    expect(await see(grad(x('204080'), x('204080', '<a:alpha val="0"/>')))).toBe('shown');
+    expect(await see('<a:ln><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln><a:noFill/>')).toBe('shown'); // outline letters
+    expect(await see(`<a:ln><a:noFill/></a:ln><a:solidFill>${x('000000')}</a:solidFill>`)).toBe('shown');
+    // and what really cannot be seen
+    expect(await see(`<a:solidFill>${x('FFFFFF')}</a:solidFill><a:uFill><a:solidFill>${x('000000')}</a:solidFill></a:uFill>`)).toBe('white');
+    expect(await see(grad(x('FFFFFF'), x('FFFFFF')))).toBe('white');
+    for (const c of ['<a:prstClr val="white"/>', '<a:sysClr val="window" lastClr="FFFFFF"/>', '<a:scrgbClr r="100000" g="100000" b="100000"/>', '<a:hslClr hue="0" sat="0" lum="100000"/>']) expect(await see(`<a:solidFill>${c}</a:solidFill>`)).toBe('white');
+    expect(await see('<a:noFill/>')).toBe('invisible');
+    expect(await see('<a:ln><a:noFill/></a:ln><a:noFill/>')).toBe('invisible');
+    expect(await see(grad(x('204080', '<a:alpha val="0"/>'), x('204080', '<a:alpha val="0%"/>')))).toBe('invisible');
+  });
+  it('keeps the levels of a list, and says when a file was cut off', async () => {
+    const at = (l: number) => `<a:pPr lvl="${l}"/>`;
+    const b = deck([{ xml: tree(sp(p(r('Plan'), at(0)) + p(r('first'), at(1)) + p(r('detail'), '<a:pPr lvl="2"><a:buChar char="x"/></a:pPr>') + p(r('next')))) }]);
+    expect((await readPptx(b)).visible).toBe('Slide 1\nPlan\n  first\n    - detail\nnext');
+    await expect(readPptx(b.slice(0, b.length - 400))).rejects.toThrow('This presentation is incomplete: the end of the file is missing.');
+  });
   it('refuses with a plain sentence what it cannot read', async () => {
     await expect(readPptx(zip([['a.txt', 'x']]))).rejects.toThrow('This is not a PowerPoint presentation (.pptx).');
     await expect(readPptx(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, ...new Array(40).fill(0)]))).rejects.toThrow(/password-protected, or it is in the old .ppt/);

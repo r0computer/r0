@@ -18,7 +18,8 @@ export function zipEntries(b: Uint8Array, w: What = WORD): Map<string, Entry> {
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
   let end = -1;
   for (let i = b.length - 22; i >= 0 && i >= b.length - 22 - 65535; i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
-  if (end < 0) throw new Error(notOne(w));
+  // A zip's directory is at its end, so a file that was cut off has none.
+  if (end < 0) throw new Error(v.byteLength > 4 && v.getUint32(0, true) === 0x04034b50 ? `This ${w.name} is incomplete: the end of the file is missing. Download or copy it again.` : notOne(w));
   const count = v.getUint16(end + 10, true);
   let p = v.getUint32(end + 16, true);
   const out = new Map<string, Entry>();
