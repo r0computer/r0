@@ -36,8 +36,8 @@ someone else's, or your devices comparing heads through sync, catches that. The 
 comes from the same server as the file and proves even less.
 
 Rebuilding: every build bundles both downloads twice and stops if the bytes differ, and every deploy from a
-committed tree rebuilds both downloads from that commit in a clean checkout and compares them with the log. You cannot repeat that yourself yet:
-the source code is not public (soon).
+committed tree rebuilds both downloads from that commit in a clean checkout and compares them with the log.
+You can repeat that from the public source: see README.md, "Rebuild the downloads".
 
 ## Check a receipt
 

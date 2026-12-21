@@ -61,6 +61,21 @@ root hash over that list. The build is reproducible: the same source gives the s
 Each commit in this repository that follows a deploy is named `Sync: ...` and gives the build root of that deploy, so
 a live build can be traced to its source.
 
+## Rebuild the downloads
+
+The command line, the client for web pages, the npm client and the relay are single files, reproducible as well:
+
+```sh
+node scripts/bundle-node.mjs packages/cli/src/r0.ts r0.mjs --all
+node scripts/bundle-node.mjs packages/cli/src/browser.ts r0-browser.mjs --browser
+node scripts/bundle-node.mjs packages/cli/src/client.ts node.mjs --all     # @r0computer/sdk, Node.js
+node scripts/bundle-node.mjs packages/relay/src/relay.ts r0-relay.mjs
+sha256sum r0.mjs r0-browser.mjs node.mjs r0-relay.mjs
+```
+
+Each SHA-256 is in r0's public key log (`node r0.mjs verify-download <file>`). The commit named in the log is r0's own
+numbering, not a commit of this repository.
+
 ## Contracts (Base Sepolia, chain id 84532)
 
 | Contract | Address |

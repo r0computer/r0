@@ -84,7 +84,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
         <h2>{ok ? 'This app matches its build manifest' : 'Something does not match'}</h2>
         {res.manifest && <dl class="kv small">
           <dt>Root hash</dt><dd class="mono wrap">{res.manifest.root}</dd>
-          <dt>Source commit</dt><dd class="mono wrap">{res.manifest.commit || 'not recorded'}</dd>
+          <dt>Source commit</dt><dd><span class="mono wrap">{res.manifest.commit || 'not recorded'}</span> <span class="small muted">(r0's own numbering; in the <a href="https://github.com/r0computer/r0/commits/main" target="_blank" rel="noopener noreferrer">public repository</a>, the commit for this build names its root hash)</span></dd>
           <dt>Files in build</dt><dd>{Object.keys(res.manifest.files).length}</dd>
         </dl>}
         <Checks checks={res.checks} />
@@ -143,7 +143,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
       <h2>Limits, honestly</h2>
       <ul>
         <li>The manifest comes from the same server as the app. A server that wanted to cheat could serve a matching fake manifest to you. Comparing the root hash with the published list, from another device or later, makes that visible; it is not proof on its own.</li>
-        <li>Rebuilding from source yourself: soon. The source code is not public yet.</li>
+        <li>You can rebuild this app yourself: the source is at <a href="https://github.com/r0computer/r0" target="_blank" rel="noopener noreferrer">github.com/r0computer/r0</a>, and the same source gives the same root hash (<a href="https://docs.r0.computer/verify-app.html#rebuild-it-yourself" target="_blank" rel="noopener noreferrer">steps</a>). That shows this build matches its public source; it does not show that the source has no mistakes.</li>
         <li>The service worker and the PDF reader's worker are covered by the manifest check, not by integrity attributes (browsers have none for them).</li>
       </ul>
     </div>
