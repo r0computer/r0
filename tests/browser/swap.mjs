@@ -94,7 +94,7 @@ try {
   const sentBefore = await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length);
   assert.equal(sentBefore, 0, 'something was sent before the user signed');
 
-  await signBtn.click();
+  await signBtn.evaluate((b) => { b.click(); b.click(); }); // a double click is one swap
   await sheet.locator('.swap-steps li.st-done').nth(1).waitFor({ timeout: 30000 });
   const calls = await p.evaluate(() => window.__wallet.calls);
   const sends = calls.filter((c) => c.method === 'eth_sendTransaction').map((c) => c.params[0]);

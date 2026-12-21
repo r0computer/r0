@@ -9,7 +9,8 @@ const pad = (a: string) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const ROUTER = '0x' + 'aa'.repeat(20), PHISH = '0x' + 'bb'.repeat(20), ODD = '0x' + 'dd'.repeat(20);
 const DAI = TOKENS.base[3].address.toLowerCase();
 const USDC = TOKENS.base[0].address.toLowerCase();
-const MAX = '0x' + 'f'.repeat(64);
+const MAX = '0x' + 'f'.repeat(64), ZERO = '0x' + '0'.repeat(64);
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3', CBBTC = TOKENS.base[4].address.toLowerCase();
 
 /** A small fake Base: 1.5 ETH, 250 USDC, an unlimited USDC approval to a router contract, a USDC approval to a plain
  *  address, a revoked DAI approval, and a log of an unlisted token (ignored). Ethereum does not answer. */
@@ -23,6 +24,7 @@ function fakeChain(): { read: Reader; calls: { chain: string; calls: Call[] }[] 
       switch (c.method) {
         case 'eth_blockNumber': return { result: '0x' + (30_000_000).toString(16) };
         case 'eth_getBalance': return { result: '0x' + (15n * 10n ** 17n).toString(16) };
+        case 'eth_getBlockByNumber': return { result: { number: p[0], timestamp: '0x' + (Math.floor(Date.now() / 1000) - 11.6 * 86400 | 0).toString(16) } };
         case 'eth_getTransactionCount': return { result: '0x2a' };
         case 'eth_getCode': return { result: [ROUTER].includes(String(p[0]).toLowerCase()) ? '0x6080' : '0x' };
         case 'eth_getLogs': {
@@ -42,6 +44,8 @@ function fakeChain(): { read: Reader; calls: { chain: string; calls: Call[] }[] 
           if (data.startsWith('0xdd62ed3e')) {
             const spender = '0x' + data.slice(-40);
             if (to.toLowerCase() === DAI) return { result: '0x0' }; // revoked
+            if (spender === PERMIT2) return { result: to.toLowerCase() === CBBTC ? MAX : ZERO }; // approved long before the searched blocks
+            if (spender !== ROUTER && spender !== PHISH) return { result: ZERO };
             return { result: spender === ROUTER ? MAX : '0x' + (5_000_000).toString(16) };
           }
           return { error: 'unexpected' };
@@ -76,11 +80,12 @@ describe('wallet insight (W1)', () => {
     expect(base.ok).toBe(true);
     expect(base.nonce).toBe(42n);
     expect(base.tokens).toEqual([{ symbol: 'USDC', amount: 250_000_000n, decimals: 6 }]);
-    expect(base.approvals).toHaveLength(3);
-    expect(base.approvalsSearched).toBe(8);
+    expect(base.approvals).toHaveLength(4);
+    expect(base.approvalsSearched).toBe(100);
+    expect(base.unread).toEqual([]);
     expect(x.chains.find((c) => c.chain === 'ethereum')!.ok).toBe(false);
     // Only read methods were ever asked for
-    expect(new Set(calls.flatMap((c) => c.calls.map((y) => y.method)))).toEqual(new Set(['eth_blockNumber', 'eth_getBalance', 'eth_getTransactionCount', 'eth_getCode', 'eth_call', 'eth_getLogs']));
+    expect(new Set(calls.flatMap((c) => c.calls.map((y) => y.method)))).toEqual(new Set(['eth_blockNumber', 'eth_getBalance', 'eth_getTransactionCount', 'eth_getCode', 'eth_call', 'eth_getLogs', 'eth_getBlockByNumber']));
     const t = insightText(x);
     expect(t).toContain('ETH balance: 1.5 ETH');
     expect(t).toContain('Token balances: 250 USDC');
@@ -89,12 +94,52 @@ describe('wallet insight (W1)', () => {
     expect(t).toMatch(/-> spender 0xbbbb[^\n]*\(plain address\): still active, 5 USDC/);
     expect(t).toMatch(/DAI \(0x50c5[^\n]*no longer active/);
     expect(t).not.toContain('0xdddd');
-    expect(t).toContain('in the last 400,000 blocks (about 9 days)');
+    expect(t).toMatch(/in the last 5,000,000 blocks \(about 12 days, since 20\d\d-/); // the period is the oldest block's own time
+    expect(t).toMatch(/cbBTC \([^\n]*-> spender 0x000000000022d4[^\n]*\(Permit2, contract\): still active, unlimited/);
+    expect(x.risks.some((r) => r.includes('unlimited cbBTC approval to Permit2'))).toBe(true);
     expect(t).toContain('## Ethereum (mainnet)\nNot read: the relay answered 502.');
     expect(x.risks.some((r) => r.includes('0xbbbb') && r.includes('plain address'))).toBe(true);
     expect(x.risks.some((r) => r.includes('unlimited USDC'))).toBe(true);
     expect(x.risks.filter((r) => r.includes('DAI'))).toEqual([]); // revoked: not flagged
-    expect(insightSummary(x)).toBe('Base · 2 active approvals found · 2 flags');
+    expect(insightSummary(x)).toBe('Base (Ethereum not read) · 3 active approvals found · 4 flags');
+  });
+
+  it('a failed read is never shown as zero, revoked or a plain address', async () => {
+    const { read } = fakeChain();
+    // The node refuses every allowance, every code read of a spender, the USDC balance, the nonce and one log window.
+    const flaky: Reader = async (chain, cs) => { const out = await read(chain, cs); let logs = 0; return out.map((o, i) => {
+      const c = cs[i], p = c.params as any[];
+      if (c.method === 'eth_getTransactionCount' || (c.method === 'eth_getCode' && p[0] !== OWNER)) return { error: 'header not found' };
+      if (c.method === 'eth_call' && (p[0].data.startsWith('0xdd62ed3e') || (p[0].data.startsWith('0x70a08231') && p[0].to.toLowerCase() === USDC))) return { error: 'rate limited' };
+      if (c.method === 'eth_getLogs' && logs++ === 1) return { error: 'rate limited' };
+      if (c.method === 'eth_getBlockByNumber') return { error: 'no such block' };
+      return o;
+    }); };
+    const x = await gatherInsight(flaky, OWNER, ['base']);
+    const t = insightText(x);
+    expect(t).not.toMatch(/no longer active|plain address|nothing flagged/);
+    expect(t).toMatch(/-> spender 0xaaaa[^\n]*COULD NOT BE READ, may still be active/);
+    expect(t).toContain('Token balances that could not be read: USDC');
+    expect(t).not.toMatch(/none of USDC/);
+    expect(t).toContain('Transactions sent (nonce): could not be read');
+    expect(t).toContain('in the last 5,000,000 blocks (the search was incomplete'); // no time claimed without the block's time
+    expect(x.risks.some((r) => r.includes('could not be read. Treat it as active'))).toBe(true);
+    expect(x.risks.some((r) => r.includes('this report is incomplete') && r.includes('18 of 18 allowances') && r.includes('approval history'))).toBe(true);
+  });
+
+  it('a spender that is a key account with delegated code is not called a contract', async () => {
+    const { read } = fakeChain();
+    const r2: Reader = async (chain, cs) => (await read(chain, cs)).map((o, i) => (cs[i].method === 'eth_getCode' && (cs[i].params as any[])[0] === PHISH ? { result: '0xef0100' + 'ee'.repeat(20) } : o));
+    const x = await gatherInsight(r2, OWNER, ['base']);
+    expect(x.risks.some((r) => r.includes('0xbbbb') && r.includes('whoever holds its key'))).toBe(true);
+  });
+
+  it('says how many approvals are not listed', async () => {
+    const { read } = fakeChain();
+    const many = Array.from({ length: 25 }, (_, i) => ({ address: USDC, blockNumber: '0x' + (100 + i).toString(16), topics: [APPROVAL_TOPIC, pad(OWNER), pad('0x' + (i + 1).toString(16).padStart(40, '7'))] }));
+    const r2: Reader = async (chain, cs) => (await read(chain, cs)).map((o, i) => (cs[i].method === 'eth_getLogs' && Array.isArray((o as any).result) && (o as any).result.length ? { result: many } : o));
+    const x = await gatherInsight(r2, OWNER, ['base']);
+    expect(x.risks.some((r) => r.includes('5 more approvals were found'))).toBe(true);
   });
 
   it('the report holds no instructions for the model and no secret-looking value besides addresses', async () => {

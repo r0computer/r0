@@ -30,6 +30,9 @@ export type ParseResult = { intent: Intent } | { error: string } | undefined;
 
 const SYM = (s: string): Sym | 'unknown' => { const u = s.toUpperCase(); return u === 'ETH' ? 'ETH' : u === 'USDC' ? 'USDC' : 'unknown'; };
 
+/** "1,000": a comma before exactly three digits can be a thousands mark or a decimal comma. */
+export const thousands = (s: string) => /^[1-9]\d{0,2},\d{3}$/.test(s.trim());
+
 /** Reads a swap from the user's own words. Undefined when the text is not a swap request. Amounts must be written as
  *  numbers by the user: "all", "half", "max" or an amount the model suggested are never used. */
 export function parseIntent(text: string): ParseResult {
@@ -49,6 +52,8 @@ export function parseIntent(text: string): ParseResult {
     if (pay === 'unknown' || receive === 'unknown') return { error: `Only ETH and USDC on ${NETWORK} can be swapped here. Other tokens are refused, so an unknown or look-alike token can never be bought by mistake.` };
     if (pay === receive) return { error: 'Pick two different tokens.' };
     const dec = TOKENS[pay].decimals;
+    // "1,000" is a thousand to some and one to others: never guess an amount.
+    if (thousands(amount)) return { error: `"${amount}" can mean ${amount.replace(',', '')} or ${amount.replace(',', '.')}. Write it without the comma.` };
     const clean = amount.replace(',', '.');
     if ((clean.split('.')[1] ?? '').length > dec) return { error: `${pay} has ${dec} decimals; use fewer digits after the point.` };
     const amountIn = parseUnits(clean, dec);

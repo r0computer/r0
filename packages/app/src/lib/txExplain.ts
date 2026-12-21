@@ -62,6 +62,9 @@ const KNOWN: Record<string, string> = {
   '0x0000000000000068f116a894984e2db1123eb395': 'Seaport 1.6 (NFT marketplace contract)',
   '0x94cc0aac535ccdb3c01d6787d6413c739ae12bc4': 'Uniswap v3 SwapRouter02 (Base Sepolia)',
   '0x2626664c2603336e57b271c5c0b26f421741e481': 'Uniswap v3 SwapRouter02 (Base)',
+  '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45': 'Uniswap v3 SwapRouter02 (Ethereum)',
+  '0x7a250d5630b4cf539739df2c5dacb4c659f2488d': 'Uniswap v2 router (Ethereum)',
+  '0x111111125421ca6dc452d289314280a0f8842a65': '1inch router v6',
   '0x036cbd53842c5426634e7929541ec2318f3dcf7e': 'USDC (Base Sepolia test token)',
 };
 
@@ -74,6 +77,8 @@ export interface Explained {
   steps: Step[]; flags: Flag[];
   /** Addresses worth a look-up: [address, role]. */ addresses: [string, string][];
   /** Quoted text from the request, cut short; never instructions. */ quoted: [string, string][];
+  /** approve() on contracts that are not in the token list: an amount for a token, an item number for an NFT
+   *  collection. lookUp() asks the contract which of the two it is. */ unsure?: { token: string; spender: string; amount: bigint; arg: [string, string] }[];
 }
 
 /** Text that came from the request: one line, no control characters, at most `n` characters, in quotes. */
@@ -105,6 +110,19 @@ const when = (secs: bigint) => {
   if (secs >= 2n ** 40n) return 'never (no expiry)';
   try { return new Date(Number(secs) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'; } catch { return String(secs); }
 };
+
+/** An amount from the request. One that is not a number is said so: reading it as 0 would make it look harmless. */
+function amountOf(e: Explained, x: unknown, what = 'amount'): bigint {
+  const v = toBig(x);
+  if (v !== undefined && v >= 0n) return v;
+  e.flags.push({ level: 'danger', text: `The ${what} in this request is missing or not a number (${quote(x, 40)}), so this device cannot say how much it covers. Reject it.` });
+  return 0n;
+}
+/** The first `n` of a list. What is left out is always flagged: a harmful item can hide behind harmless ones. */
+function firstOf<T>(e: Explained, list: T[], n: number, what: string): T[] {
+  if (list.length > n) e.flags.push({ level: 'warn', text: `This request has ${list.length} ${what}; only the first ${n} are decoded here. The others could do anything: do not sign unless you can read them all.` });
+  return list.slice(0, n);
+}
 
 /** Checks what the user pasted before anything else, so a secret never goes further than this function. */
 export function refuseSecrets(text: string): string | undefined {
@@ -145,7 +163,10 @@ function fromJson(j: any, fb: Chain): Explained {
     }
     if (m.startsWith('eth_signTypedData')) {
       const td = p.find((x: unknown) => typeof x === 'object' || (typeof x === 'string' && x.trim().startsWith('{')));
-      return fromTyped(typeof td === 'string' ? JSON.parse(td) : td, fb);
+      if (typeof td !== 'string') return fromTyped(td, fb);
+      let inner: unknown;
+      try { inner = JSON.parse(td); } catch { throw new Error('The typed data inside this request does not parse. Paste it exactly as the site or wallet showed it.'); }
+      return fromTyped(inner, fb);
     }
     if (m === 'personal_sign') return fromMessage(isAddr(p[0]) ? String(p[1]) : String(p[0]), fb);
     if (m === 'eth_sign') return fromHex(String(p[1] ?? '') as Hex, fb, true);
@@ -153,21 +174,26 @@ function fromJson(j: any, fb: Chain): Explained {
   }
   if (j && typeof j === 'object' && j.types && j.message && j.primaryType) return fromTyped(j, fb);
   if (j && typeof j === 'object' && !Array.isArray(j) && (j.to !== undefined || j.data !== undefined || j.input !== undefined)) return fromTx(j, fb);
-  if (Array.isArray(j) && j.length && typeof j[0] === 'object') return fromTx(j[0], fb);
+  if (Array.isArray(j) && j.length && typeof j[0] === 'object') {
+    const txs = j.filter((x: unknown) => x && typeof x === 'object');
+    return txs.length > 1 ? fromCalls({ calls: txs, chainId: j[0].chainId }, fb, `A list of ${txs.length} transactions.`) : fromTx(j[0], fb);
+  }
   throw new Error('This JSON is not a transaction or a signature request r0 knows.');
 }
 
-function fromCalls(x: any, fb: Chain): Explained {
+function fromCalls(x: any, fb: Chain, intro?: string): Explained {
   const chain = chainOfId(toBig(x?.chainId)) ?? fb;
-  const calls: any[] = Array.isArray(x?.calls) ? x.calls.slice(0, 10) : [];
-  if (!calls.length) throw new Error('This batch has no calls.');
+  const all: any[] = Array.isArray(x?.calls) ? x.calls : [];
+  if (!all.length) throw new Error('This batch has no calls.');
   const e = blank('transaction', chain);
-  e.facts.push(`A batch of ${x.calls.length} calls sent together (EIP-5792)${x.calls.length > 10 ? '; only the first 10 are decoded' : ''}.`);
-  for (const c of calls) { const one = fromTx({ ...c, chainId: x?.chainId }, fb); merge(e, one); }
+  e.facts.push(intro ?? `A batch of ${all.length} calls sent together (EIP-5792).`);
+  for (const c of firstOf(e, all, 10, 'calls')) merge(e, fromTx({ ...c, chainId: c?.chainId ?? x?.chainId }, fb));
   return e;
 }
 function merge(into: Explained, x: Explained) {
   into.facts.push(...x.facts); into.steps.push(...x.steps); into.flags.push(...x.flags); into.addresses.push(...x.addresses); into.quoted.push(...x.quoted);
+  into.chainNote ??= x.chainNote;
+  if (x.unsure) (into.unsure ??= []).push(...x.unsure);
 }
 
 function fromTx(tx: any, fb: Chain, signed = false): Explained {
@@ -176,7 +202,8 @@ function fromTx(tx: any, fb: Chain, signed = false): Explained {
   const chain = chainOfId(id) ?? fb;
   const e = blank('transaction', chain);
   if (id !== undefined && !chainOfId(id)) e.chainNote = `chain id ${id} is not one r0 reads; looked up on ${chainName(fb)} instead, so contract checks may be wrong`;
-  const to = tx.to, data: string = tx.data ?? tx.input ?? '0x', value = toBig(tx.value) ?? 0n;
+  if (tx.data !== undefined && tx.input !== undefined && lc(tx.data) !== lc(tx.input)) throw new Error('This transaction has two different data fields ("data" and "input"), so what is signed depends on the wallet. Do not sign it.');
+  const to = tx.to, data: string = tx.data ?? tx.input ?? '0x', value = tx.value === undefined || tx.value === null || tx.value === '' ? 0n : amountOf(e, tx.value, 'ETH value');
   e.facts.push(signed ? 'A signed transaction, ready to be broadcast.' : 'A transaction request: the wallet will ask you to sign and send it.');
   if (isAddr(tx.from)) e.facts.push(`From: ${tx.from}`);
   if (to === null || to === undefined || to === '') { e.facts.push('No recipient: this creates a new contract.'); e.flags.push({ level: 'warn', text: 'This deploys a new contract. Most sites never ask you to do that.' }); }
@@ -184,7 +211,7 @@ function fromTx(tx: any, fb: Chain, signed = false): Explained {
   else throw new Error('The "to" field is not an address.');
   if (value > 0n) e.facts.push(`Sends ${formatUnits(value, 18)} ETH (native coin) with it.`);
   if (Array.isArray(tx.authorizationList) && tx.authorizationList.length) {
-    for (const a of tx.authorizationList.slice(0, 4)) {
+    for (const a of firstOf(e, tx.authorizationList as any[], 4, 'account delegations')) {
       const d = a?.address ?? a?.contractAddress;
       e.facts.push(`EIP-7702 authorization: your account would run the code of ${isAddr(d) ? d : 'an unknown contract'}.`);
       e.flags.push({ level: 'danger', text: `This makes your account delegate to ${isAddr(d) ? short(d) : 'a contract'} (EIP-7702): that code can then move everything in the account. Only accept this from a wallet you chose yourself, never from a site.` });
@@ -243,12 +270,18 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
       if (a.length === 4) { // Permit2
         step('Permit2 approve', [['token', tokenLabel(ch, a[0])], ['spender', a[1]], ['amount', amountText(ch, a[0], a[2])], ['expires', when(a[3])]]);
         e.addresses.push([a[1], 'spender']);
-        if (a[2] >= 2n ** 159n) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance for ${short(a[1])}: it can move all of this token until it expires.` });
+        if (a[2] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance for ${short(a[1])}: it can move all of this token until it expires.` });
         break;
       }
-      step('approve (let another address spend your tokens)', [['token', tok ? tokenLabel(ch, tok) : 'the contract this is sent to'], ['spender', a[0]], ['amount', amountText(ch, tok, a[1])]]);
+      const arg: [string, string] = ['amount', amountText(ch, tok, a[1])];
+      step('approve (let another address spend your tokens)', [['token', tok ? tokenLabel(ch, tok) : 'the contract this is sent to'], ['spender', a[0]], arg]);
       e.addresses.push([a[0], 'spender']);
-      if (a[1] === 0n) e.flags.push({ level: 'info', text: 'Amount 0: this removes an approval (a revoke). That is safe.' });
+      const listed = !!tok && !!tokenInfo(ch, tok);
+      if (tok && !listed) (e.unsure ??= []).push({ token: tok, spender: a[0], amount: a[1], arg });
+      if (a[1] === 0n) {
+        if (listed) e.flags.push({ level: 'info', text: 'Amount 0: this removes an approval (a revoke). That is safe.' });
+        else if (!tok) e.flags.push({ level: 'warn', text: 'Amount 0 removes an approval if this is sent to a token. If it is sent to an NFT collection, 0 is an item number and that item could be taken.' });
+      }
       else if (a[1] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited approval: ${short(a[0])} could take all of this token, now and later. Prefer an exact amount.` });
       break;
     case 'increaseAllowance':
@@ -288,8 +321,8 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
     case 'multicall': {
       const inner: Hex[] = a.length === 2 ? a[1] : a[0];
       step('multicall (several calls in one)', [['calls', String(inner.length)]]);
-      if (depth >= 1) break;
-      for (const x of inner.slice(0, 12)) decodeCall(e, x, target, depth + 1);
+      if (depth >= 2) { e.flags.push({ level: 'warn', text: 'Calls are packed inside calls several times over; the innermost ones are not decoded here. Do not sign unless you can read them.' }); break; }
+      for (const x of firstOf(e, inner, 12, 'packed calls')) decodeCall(e, x, target, depth + 1);
       break;
     }
     case 'exactInputSingle': {
@@ -304,7 +337,7 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
     case 'refundETH': step('refundETH (send back unused ETH)', []); break;
     case 'execute':
       step('execute (router with a list of commands)', [['commands', String((a[0].length - 2) / 2)], ...(a.length > 2 ? [['deadline', when(a[2])] as [string, string]] : [])]);
-      e.flags.push({ level: 'info', text: 'A router call with packed commands: this device does not decode each command. Check the amounts in your wallet\'s preview.' });
+      e.flags.push({ level: 'warn', text: 'The commands packed in this router call are not decoded here: they can move tokens you approved. Check the amounts and the receiver in your wallet\'s preview, and that the contract is the router you expect.' });
       break;
   }
 }
@@ -325,7 +358,7 @@ function fromTyped(td: any, fb: Chain): Explained {
   const sp = (x: unknown) => { if (isAddr(x)) e.addresses.push([x, 'spender']); return String(x); };
 
   if (pt === 'Permit' && 'spender' in m && 'value' in m) { // ERC-2612
-    const v = toBig(m.value) ?? 0n;
+    const v = amountOf(e, m.value);
     e.steps.push({ fn: 'Permit (token approval by signature)', args: [['token', contract ? tokenLabel(chain, contract) : 'unknown'], ['owner', String(m.owner)], ['spender', sp(m.spender)], ['amount', amountText(chain, contract, v)], ['deadline', when(toBig(m.deadline) ?? 0n)]] });
     e.flags.push({ level: 'warn', text: `A token permit: ${short(String(m.spender))} can move ${v >= UNLIMITED ? 'all' : 'this amount'} of your tokens without any further question. Signature approvals are the most common way wallets get drained by phishing sites.` });
     if (v >= UNLIMITED) e.flags.push({ level: 'warn', text: 'The permit amount is unlimited.' });
@@ -336,38 +369,78 @@ function fromTyped(td: any, fb: Chain): Explained {
     longLived(m.expiry, 'expiry');
   } else if (pt === 'PermitSingle' || pt === 'PermitBatch') { // Permit2 allowance
     const det: any[] = Array.isArray(m.details) ? m.details : [m.details];
-    for (const x of det.slice(0, 10)) {
-      const amt = toBig(x?.amount) ?? 0n;
-      e.steps.push({ fn: 'Permit2 allowance by signature', args: [['token', isAddr(x?.token) ? tokenLabel(chain, x.token) : 'unknown'], ['spender', sp(m.spender)], ['amount', amt >= 2n ** 159n ? 'unlimited' : amountText(chain, x?.token, amt)], ['expires', when(toBig(x?.expiration) ?? 0n)]] });
-      if (amt >= 2n ** 159n) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance on ${isAddr(x?.token) ? tokenLabel(chain, x.token) : 'a token'}.` });
+    for (const x of firstOf(e, det, 10, 'tokens')) {
+      const amt = amountOf(e, x?.amount);
+      e.steps.push({ fn: 'Permit2 allowance by signature', args: [['token', isAddr(x?.token) ? tokenLabel(chain, x.token) : 'unknown'], ['spender', sp(m.spender)], ['amount', amountText(chain, x?.token, amt)], ['expires', when(toBig(x?.expiration) ?? 0n)]] });
+      if (amt >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance on ${isAddr(x?.token) ? tokenLabel(chain, x.token) : 'a token'}.` });
       longLived(x?.expiration, 'allowance expiry');
     }
     e.flags.push({ level: 'warn', text: `A Permit2 signature: ${short(String(m.spender))} can then move these tokens without asking again.${det.length > 1 ? ` It covers ${det.length} tokens at once, a pattern drainers use to empty a wallet in one signature.` : ''}` });
     longLived(m.sigDeadline, 'signature deadline');
   } else if (pt === 'PermitTransferFrom' || pt === 'PermitBatchTransferFrom' || pt === 'PermitWitnessTransferFrom' || pt === 'PermitBatchWitnessTransferFrom') {
     const per: any[] = Array.isArray(m.permitted) ? m.permitted : [m.permitted];
-    for (const x of per.slice(0, 10)) e.steps.push({ fn: 'Permit2 one-time transfer by signature', args: [['token', isAddr(x?.token) ? tokenLabel(chain, x.token) : 'unknown'], ['amount', amountText(chain, x?.token, toBig(x?.amount) ?? 0n)], ['spender', sp(m.spender)], ['deadline', when(toBig(m.deadline) ?? 0n)]] });
+    for (const x of firstOf(e, per, 10, 'tokens')) e.steps.push({ fn: 'Permit2 one-time transfer by signature', args: [['token', isAddr(x?.token) ? tokenLabel(chain, x.token) : 'unknown'], ['amount', amountText(chain, x?.token, amountOf(e, x?.amount))], ['spender', sp(m.spender)], ['deadline', when(toBig(m.deadline) ?? 0n)]] });
     e.flags.push({ level: 'warn', text: `This signature lets ${short(String(m.spender))} take the tokens listed, once.${per.length > 1 ? ` It covers ${per.length} tokens.` : ''}` });
     longLived(m.deadline, 'deadline');
+  } else if ((pt === 'TransferWithAuthorization' || pt === 'ReceiveWithAuthorization') && 'to' in m && 'value' in m) { // ERC-3009 (USDC)
+    const v = amountOf(e, m.value);
+    e.steps.push({ fn: `${pt} (a token payment by signature)`, args: [['token', contract ? tokenLabel(chain, contract) : 'unknown'], ['from', String(m.from)], ['to', String(m.to)], ['amount', amountText(chain, contract, v)], ['valid until', when(toBig(m.validBefore) ?? 0n)]] });
+    if (isAddr(m.to)) e.addresses.push([m.to, 'recipient']);
+    e.flags.push({ level: 'warn', text: `This signature is a payment: whoever holds it can send ${amountText(chain, contract, v)} from your account to ${short(String(m.to))}, without any further question. Online payments (x402) use it, and so do phishing sites. Check the amount and the receiver.` });
+    longLived(m.validBefore, 'end time');
+  } else if (pt === 'SafeTx' && 'to' in m && 'operation' in m) { // Safe multisig
+    const data = typeof m.data === 'string' && /^0x([0-9a-fA-F]{2})*$/.test(m.data) ? m.data : undefined;
+    const v = amountOf(e, m.value ?? 0, 'ETH value'), op = toBig(m.operation);
+    e.steps.push({ fn: 'Safe multisig transaction', args: [['Safe', contract ?? 'unknown'], ['to', String(m.to)], ['sends', `${formatUnits(v, 18)} ETH`], ['kind', op === 0n ? 'call' : op === 1n ? 'DELEGATECALL (runs the other contract\'s code as the Safe itself)' : `unknown (${quote(m.operation, 20)})`]] });
+    if (isAddr(m.to)) e.addresses.push([m.to, 'target']);
+    if (op !== 0n) e.flags.push({ level: 'danger', text: `This lets the code of ${short(String(m.to))} run as the Safe itself (delegatecall): it can replace the Safe's owners and take everything in it. Large multisig thefts used exactly this. Only sign if you know that contract and expected this.` });
+    e.flags.push({ level: 'warn', text: 'Your signature counts as one owner\'s approval of this Safe transaction. Compare every field with what your co-signers see.' });
+    if (toBig(m.gasPrice)) e.flags.push({ level: 'warn', text: 'The Safe also pays a fee to whoever sends this transaction (gasPrice is not 0). Check the fee fields.' });
+    if (data === undefined && m.data !== undefined && m.data !== null) e.flags.push({ level: 'danger', text: 'The data field of this Safe transaction is not readable hex. Reject it.' });
+    if (data && data.length > 2) decodeCall(e, data as Hex, isAddr(m.to) ? m.to : undefined, 0);
   } else if (pt === 'OrderComponents' && Array.isArray(m.offer) && Array.isArray(m.consideration)) { // Seaport listing
-    const offerer = lc(m.offerer);
-    const toMe = m.consideration.filter((c: any) => lc(c?.recipient) === offerer);
-    const paid = toMe.reduce((s: bigint, c: any) => s + (toBig(c?.startAmount) ?? 0n), 0n);
-    e.steps.push({ fn: 'Marketplace order (Seaport)', args: [['offerer', String(m.offerer)], ['you give', `${m.offer.length} item(s)`], ['you receive', toMe.length ? `${toMe.length} payment(s), ${formatUnits(paid, 18)} in the payment token's units (18 decimals assumed)` : 'nothing'], ['others receive', `${m.consideration.length - toMe.length} item(s)`], ['ends', when(toBig(m.endTime) ?? 0n)]] });
-    for (const c of m.consideration) if (isAddr(c?.recipient) && lc(c.recipient) !== offerer) e.addresses.push([c.recipient, 'receives part of the order']);
-    if (m.offer.length && (!toMe.length || paid === 0n)) e.flags.push({ level: 'danger', text: 'You give items and receive nothing (or zero) back. This is the classic "list your NFTs for free" drainer signature. Reject it.' });
-    else if (m.offer.length > 1) e.flags.push({ level: 'warn', text: `This order lists ${m.offer.length} items at once. Check every item and the price.` });
-    longLived(m.endTime, 'end time');
+    seaportOrder(e, m, longLived);
+  } else if (pt === 'BulkOrder' && Array.isArray(m.tree)) { // Seaport: many orders, one signature
+    const orders = (m.tree as any[]).flat(24).filter((o: any) => o && typeof o === 'object' && Array.isArray(o.offer) && Array.isArray(o.consideration) && (o.offer.length || o.consideration.length));
+    e.flags.push({ level: 'warn', text: `One signature for ${orders.length} marketplace orders at once. Check every one of them.` });
+    for (const o of firstOf(e, orders, 6, 'orders')) seaportOrder(e, o, longLived);
   } else {
     // Unknown type: show the fields, and catch the usual names.
-    const flat = Object.entries(m).slice(0, 16).map(([k, v]) => [quote(k, 30).slice(1, -1), typeof v === 'object' ? quote(JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? String(x) : x)), 80) : quote(v, 80)] as [string, string]);
+    const flat = firstOf(e, Object.entries(m), 16, 'fields').map(([k, v]) => [quote(k, 30).slice(1, -1), typeof v === 'object' ? quote(JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? String(x) : x)), 80) : quote(v, 80)] as [string, string]);
     e.steps.push({ fn: `typed message ${quote(pt, 40)} (not in r0's list)`, args: flat });
     for (const k of ['spender', 'operator', 'to', 'recipient', 'delegate']) if (isAddr(m[k])) e.addresses.push([m[k], k]);
     for (const [k, v] of Object.entries(m)) { const b = typeof v === 'string' || typeof v === 'number' ? toBig(v) : undefined; if (b !== undefined && b >= UNLIMITED && /amount|value|allowance/i.test(k)) e.flags.push({ level: 'warn', text: `The field ${quote(k, 30)} is an unlimited amount.` }); }
-    e.flags.push({ level: 'info', text: 'This message type is not in r0\'s list, so the device shows its fields as they are.' });
+    e.flags.push({ level: 'warn', text: 'This kind of signature is not in r0\'s list, so this device cannot say what it allows. It shows the fields as they are. Only sign if you trust the site and know why it asks.' });
   }
   return e;
 }
+
+/** One Seaport order. A price can change over time (startAmount to endAmount), so the lower one counts. Payment in a
+ *  token r0 does not know is not taken for value: anyone can make a worthless token. */
+function seaportOrder(e: Explained, m: any, longLived: (x: unknown, what: string) => void) {
+  const chain = e.chain, offerer = lc(m.offerer);
+  const item = (c: any): { text: string; money: boolean; zero: boolean; falls: boolean } => {
+    const type = Number(toBig(c?.itemType) ?? -1n), start = toBig(c?.startAmount) ?? 0n, end = c?.endAmount === undefined ? start : toBig(c.endAmount) ?? 0n;
+    const low = start < end ? start : end;
+    if (type === 0) return { text: `${formatUnits(low, 18)} ETH`, money: true, zero: low === 0n, falls: end < start };
+    if (type === 1) return { text: `${amountText(chain, c?.token, low)}${isAddr(c?.token) && !tokenInfo(chain, c.token) ? ` of ${tokenLabel(chain, c.token)}` : ''}`, money: isAddr(c?.token) && !!tokenInfo(chain, c.token), zero: low === 0n, falls: end < start };
+    return { text: type >= 2 && type <= 5 ? `NFT${type >= 4 ? ' (any item that fits)' : ` ${quote(c?.identifierOrCriteria, 24)}`} of ${isAddr(c?.token) ? c.token : 'an unknown collection'}` : 'an unknown kind of item', money: false, zero: low === 0n, falls: false };
+  };
+  const list = (xs: any[]) => xs.slice(0, 5).map((c) => item(c).text).join('; ') + (xs.length > 5 ? `; and ${xs.length - 5} more` : '');
+  const mine = m.consideration.filter((c: any) => lc(c?.recipient) === offerer), others = m.consideration.filter((c: any) => lc(c?.recipient) !== offerer);
+  const got = mine.map(item);
+  e.steps.push({ fn: 'Marketplace order (Seaport)', args: [['offerer', String(m.offerer)], ['you give', m.offer.length ? list(m.offer) : 'nothing'], ['you receive at least', mine.length ? list(mine) : 'nothing'], ['others receive', others.length ? list(others) : 'nothing'], ['ends', when(toBig(m.endTime) ?? 0n)]] });
+  for (const c of others) if (isAddr(c?.recipient)) e.addresses.push([c.recipient, 'receives part of the order']);
+  if (m.offer.length && (!mine.length || got.every((x: any) => x.zero))) e.flags.push({ level: 'danger', text: 'You give items and receive nothing (or zero) back. This is the classic "list your NFTs for free" drainer signature. Reject it.' });
+  else {
+    if (m.offer.length && !got.some((x: any) => x.money && !x.zero)) e.flags.push({ level: 'warn', text: 'What you receive is not ETH or a token r0 knows. It may be worth nothing: anyone can make a token or an NFT.' });
+    if (got.some((x: any) => x.falls)) e.flags.push({ level: 'warn', text: 'The price falls over time. The amount shown is the lowest one.' });
+    if (m.offer.length > 1) e.flags.push({ level: 'warn', text: `This order lists ${m.offer.length} items at once. Check every item and the price.` });
+  }
+  longLived(m.endTime, 'end time');
+}
+
+const hostOf = (s: string) => { try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : 'https://' + s).host.toLowerCase(); } catch { return undefined; } };
 
 function fromMessage(text: string, fb: Chain): Explained {
   let msg = text;
@@ -385,12 +458,13 @@ function fromMessage(text: string, fb: Chain): Explained {
     e.facts.push('A sign-in message (Sign-In with Ethereum). Signing it logs you in; it does not move funds by itself.');
     e.quoted.push(['site named in the message', quote(siwe[1], 80)], ['account', siwe[2]]);
     const uri = /\nURI: (.+)/.exec(msg)?.[1]; if (uri) e.quoted.push(['URI', quote(uri, 100)]);
+    if (uri && /^https?:/i.test(uri) && hostOf(siwe[1]) !== hostOf(uri)) e.flags.push({ level: 'warn', text: 'The message names one site at the top and another in its URI line. An honest sign-in names the same site twice.' });
     const cid = /\nChain ID: (\d+)/.exec(msg)?.[1]; if (cid) e.quoted.push(['chain id', cid]);
     e.flags.push({ level: 'info', text: 'Check that the site named in the message is exactly the site in your address bar. A different name means another site is trying to log in as you.' });
   } else {
     e.facts.push(`A request to sign a text message (${msg.length} characters). Signing text does not move funds by itself.`);
   }
-  e.quoted.push(['message (start)', quote(msg, 400)]);
+  e.quoted.push([msg.length > 400 ? `message (first 400 of ${msg.length} characters)` : 'message', quote(msg, 400)]);
   return e;
 }
 
@@ -401,7 +475,9 @@ export interface Facts { code: Record<string, 'contract' | 'plain' | 'delegated'
 export async function lookUp(e: Explained, read?: Reader, source?: SourceChecker): Promise<Facts> {
   const f: Facts = { code: {}, source: {} };
   const chain = e.chain;
-  const addrs = [...new Set(e.addresses.map(([a]) => lc(a)))].slice(0, 12);
+  // Those who can take something come first, so a long list of other addresses cannot push them out.
+  const weight = (r: string) => (/^(spender|operator|delegate)$/.test(r) ? 0 : r === 'target' || r === 'contract' ? 1 : 2);
+  const addrs = [...new Set([...e.addresses].sort((a, b) => weight(a[1]) - weight(b[1])).map(([a]) => lc(a)))].slice(0, 24);
   if (!chain || !addrs.length) return f;
   if (read) {
     try {
@@ -418,12 +494,24 @@ export async function lookUp(e: Explained, read?: Reader, source?: SourceChecker
   if (source && contracts.length) {
     try { for (const r of await source(chain, contracts)) f.source[lc(r.address)] = r.match; } catch { for (const a of contracts) f.source[a] = 'unknown'; }
   }
+  if (read && e.unsure?.length) {
+    const ask = e.unsure.slice(0, 20);
+    const r = await read(chain, ask.map((u) => ({ method: 'eth_call', params: [{ to: u.token, data: '0x313ce567' }, 'latest'] }))).catch(() => []); // decimals()
+    e.unsure.forEach((u, i) => {
+      const v = r[i]?.result, d = typeof v === 'string' && /^0x[0-9a-f]{64}$/i.test(v) ? BigInt(v) : undefined;
+      if (d !== undefined && d <= 36n) {
+        u.arg[1] = amountText(chain, u.token, u.amount, Number(d));
+        if (u.amount === 0n) e.flags.push({ level: 'info', text: 'Amount 0: this removes an approval (a revoke).' });
+      } else e.flags.push({ level: 'warn', text: `${short(u.token)} did not answer like an ordinary token. If it is an NFT collection, this gives ${short(u.spender)} the right to take item ${u.amount >= UNLIMITED ? 'with a very large number' : u.amount}${u.amount === 0n ? '; only for an ordinary token does 0 remove an approval' : ''}.` });
+    });
+  }
   // Flags that need the facts.
   for (const [a, role] of e.addresses) {
     const k = f.code[lc(a)], s = f.source[lc(a)];
-    if ((role === 'spender' || role === 'operator') && k === 'plain') e.flags.push({ level: 'danger', text: `The ${role} ${short(a)} is a plain address, not a contract. Approvals and permits to plain addresses are the usual sign of a drainer. Reject it.` });
+    if ((role === 'spender' || role === 'operator') && (k === 'plain' || k === 'delegated')) e.flags.push({ level: 'danger', text: `The ${role} ${short(a)} is ${k === 'plain' ? 'a plain address, not a contract' : 'a key account that runs delegated code (EIP-7702), not an ordinary contract: whoever holds its key can take the tokens'}. Approvals and permits to plain addresses are the usual sign of a drainer. Reject it.` });
     if (role === 'target' && k === 'plain' && e.steps.length && !e.steps.every((x) => x.fn === 'plain ETH transfer')) e.flags.push({ level: 'warn', text: `The transaction calls ${short(a)}, which has no code: the call does nothing except send any ETH attached. Check the address.` });
     if (k === 'contract' && s === 'none' && !KNOWN[lc(a)]) e.flags.push({ level: 'warn', text: `The ${role} ${short(a)} is a contract whose source code is not published in the public source registry r0 checks. You cannot see what it does. Block explorers may still have it.` });
+    if (read && weight(role) === 0 && (k === undefined || k === 'unknown')) e.flags.push({ level: 'warn', text: `Whether the ${role} ${short(a)} is a contract could not be checked. A plain address here is the usual sign of a drainer: check again before you sign.` });
     if (role === 'delegate' && k === 'plain') e.flags.push({ level: 'danger', text: `The delegate ${short(a)} has no code at all.` });
   }
   return f;
@@ -446,7 +534,8 @@ export function explainText(e: Explained, f: Facts, at = new Date().toISOString(
   L.push(...e.facts.map((x) => '- ' + x));
   if (e.steps.length) {
     L.push('', '## What it does');
-    for (const s of e.steps.slice(0, 20)) {
+    if (e.steps.length > 60) L.push(`(${e.steps.length} steps; the first 60 are listed. The checks below cover all of them.)`);
+    for (const s of e.steps.slice(0, 60)) {
       L.push(`- ${s.fn}${s.target ? ` on ${s.target}` : ''}`);
       for (const [k, v] of s.args) L.push(`  - ${k}: ${v}`);
     }
@@ -457,7 +546,7 @@ export function explainText(e: Explained, f: Facts, at = new Date().toISOString(
     L.push('', '## Addresses');
     for (const [a, r] of addrs) {
       const k = f.code[a], s = f.source[a];
-      const what = k === 'contract' ? `contract${s === 'exact' || s === 'match' ? ', source published' : s === 'none' ? ', source NOT published' : ''}` : k === 'plain' ? 'plain address (no code)' : k === 'delegated' ? 'key account with an EIP-7702 delegation' : 'not checked';
+      const what = k === 'contract' ? `contract${s === 'exact' || s === 'match' ? ', source published' : s === 'none' ? ', source NOT published' : ', source not checked'}` : k === 'plain' ? 'plain address (no code)' : k === 'delegated' ? 'key account with an EIP-7702 delegation' : 'not checked';
       const n = f.names?.[a];
       L.push(`- ${a} (${r}): ${what}${KNOWN[a] ? `; ${KNOWN[a]}` : ''}${n ? `; name ${n.name} (${n.label}, checked both ways)` : ''}${f.labels?.[a] ? `; your label ${quote(f.labels[a], 60)}` : ''}`);
     }

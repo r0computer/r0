@@ -81,7 +81,7 @@ describe('W4 names', () => {
 describe('W4 names in reports', () => {
   it('W1 report and W2 report carry verified names', async () => {
     const { insightText, insightSummary } = await import('../src/lib/walletInsight.ts');
-    const x: any = { address: ALICE, readAt: 't', risks: [], names: { [ALICE]: { name: 'alice.base.eth', chain: 'base', label: 'Basename' } }, chains: [{ chain: 'base', ok: true, block: 1n, native: 0n, nonce: 0n, tokens: [], approvals: [{ token: '0x' + '01'.repeat(20), tokenName: 'USDC', decimals: 6, spender: ALICE, unlimited: true, spenderIsContract: true, active: true }], approvalsSearched: 1, approvalsPartial: false }] };
+    const x: any = { address: ALICE, readAt: 't', risks: [], names: { [ALICE]: { name: 'alice.base.eth', chain: 'base', label: 'Basename' } }, chains: [{ chain: 'base', ok: true, block: 1n, native: 0n, nonce: 0n, tokens: [], unread: [], approvals: [{ token: '0x' + '01'.repeat(20), tokenName: 'USDC', decimals: 6, spender: ALICE, amount: 1n, unlimited: true, spenderKind: 'contract', active: true }], approvalsSearched: 1, approvalsPartial: false }] };
     const t = insightText(x);
     expect(t).toContain(`Wallet report for ${ALICE} (name: alice.base.eth, Basename, checked both ways)`);
     expect(t).toContain(`spender ${ALICE} (name: alice.base.eth`);

@@ -34,12 +34,13 @@ const node = http.createServer((req, res) => {
         case 'eth_blockNumber': return r('0x1c9c380');
         case 'eth_getBalance': return r('0x' + (15n * 10n ** 17n).toString(16));
         case 'eth_getTransactionCount': return r('0x7');
+        case 'eth_getBlockByNumber': return r({ number: c.params[0], timestamp: '0x' + (Math.floor(Date.now() / 1000) - 11 * 86400).toString(16) });
         case 'eth_getCode': return r('0x');
         case 'eth_getLogs': return r(c.params[0].toBlock === '0x1c9c380' ? [{ address: USDC, blockNumber: '0x1', topics: ['0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', pad(OWNER), pad(PHISH)] }] : []);
         case 'eth_call': {
           const { to, data } = c.params[0];
           if (data.startsWith('0x70a08231')) return r(to.toLowerCase() === USDC ? '0x' + (250_000_000).toString(16) : '0x0');
-          if (data.startsWith('0xdd62ed3e')) return r('0x' + (5_000_000).toString(16));
+          if (data.startsWith('0xdd62ed3e')) return r(data.endsWith(PHISH.slice(2)) ? '0x' + (5_000_000).toString(16) : '0x' + '0'.repeat(64));
         }
       }
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected' } };
@@ -76,7 +77,7 @@ try {
     assert.ok(nodeHits > before, 'the fake node was not asked');
     const chip = p.locator('.doc-chip');
     await chip.getByText('wallet 0xd8dA…6045').waitFor();
-    assert.match(await chip.innerText(), /Base · 1 active approval found · 1 flag/);
+    assert.match(await chip.innerText(), /Base \(Ethereum not read\) · 1 active approval found · 2 flags/);
     assert.match(await chip.innerText(), /read through r0's relay/);
     assert.match(await p.locator('textarea').inputValue(), /^Explain this wallet/);
     await p.screenshot({ path: `${out}/w1-wallet-attached-${name}.png` });
@@ -92,7 +93,7 @@ try {
     r[name] = 'ok';
     await ctx.close();
   }
-  assert.deepEqual([...methods].sort(), ['eth_blockNumber', 'eth_call', 'eth_getBalance', 'eth_getCode', 'eth_getLogs', 'eth_getTransactionCount']);
+  assert.deepEqual([...methods].sort(), ['eth_blockNumber', 'eth_call', 'eth_getBalance', 'eth_getBlockByNumber', 'eth_getCode', 'eth_getLogs', 'eth_getTransactionCount']);
   assert.deepEqual(direct, [], 'the browser called a node or the chain route directly');
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);
   console.log(JSON.stringify({ ok: true, ...r, nodeMethods: [...methods].length }));

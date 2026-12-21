@@ -124,4 +124,78 @@ describe('W2 transaction explainer', () => {
     const f = await lookUp(parseInput(JSON.stringify({ to: USDC, data: '0x' })), async () => { throw new Error('the relay answered 502'); }, source);
     expect(f.readError).toContain('502');
   });
+
+  // Self-audit 2026-12-21: cases where the check said less than it should.
+  const typed = (primaryType: string, message: any, contract = USDC, chainId = 8453) => JSON.stringify({ domain: { name: 'x', chainId, verifyingContract: contract }, types: {}, primaryType, message });
+
+  it('what is not decoded is always flagged: 11th call, 13th packed call, deep nesting, a list of transactions', async () => {
+    const ok = { to: USDC, data: data('transfer', [ROUTER, 1n]) }, bad = { to: USDC, data: data('approve', [PHISH, maxUint256]) };
+    const batch = await run(JSON.stringify({ method: 'wallet_sendCalls', params: [{ chainId: '0x2105', calls: [...Array(10).fill(ok), bad] }] }));
+    expect(batch.flags.some((f) => f.level === 'warn' && f.text.includes('has 11 calls; only the first 10'))).toBe(true);
+    const mc = await run(data('multicall', [[...Array(12).fill(ok.data), bad.data]]));
+    expect(mc.flags.some((f) => f.text.includes('has 13 packed calls'))).toBe(true);
+    const nest = (d: string) => data('multicall', [[d]]);
+    expect((await run(nest(nest(bad.data)))).flags.some((f) => f.text.startsWith('Unlimited approval'))).toBe(true);
+    expect((await run(nest(nest(nest(bad.data))))).flags.some((f) => f.text.includes('packed inside calls'))).toBe(true);
+    const list = await run(JSON.stringify({ method: 'eth_sendTransaction', params: [ok] }).replace('{"method":"eth_sendTransaction","params":', '').replace(/}$/, '').replace(/]$/, ',' + JSON.stringify(bad) + ']'));
+    expect(list.flags[0].level).toBe('danger');
+    expect(() => parseInput(JSON.stringify({ to: USDC, data: ok.data, input: bad.data }))).toThrow(/two different data fields/);
+  });
+
+  it('approve on an unlisted contract: 0 is a revoke only for a token, for an NFT collection it is item 0', async () => {
+    const nft = await run(JSON.stringify({ to: SECRET, data: data('approve', [ROUTER, 0n]), chainId: 8453 }));
+    expect(nft.flags.some((f) => f.level === 'warn' && f.text.includes('right to take item 0'))).toBe(true);
+    expect(nft.txt).not.toContain('That is safe');
+    const token: Reader = async (c, cs) => (await read(c, cs)).map((o, i) => (cs[i].method === 'eth_call' ? { result: '0x' + '6'.padStart(64, '0') } : o));
+    const e = parseInput(JSON.stringify({ to: SECRET, data: data('approve', [ROUTER, 2_500_000n]), chainId: 8453 }));
+    const txt = explainText(e, await lookUp(e, token, source));
+    expect(txt).toContain('amount: 2.5 (token units, 6 decimals)');
+    expect(txt).not.toContain('NFT');
+  });
+
+  it('USDC transfer by signature (ERC-3009) is a payment, not an unknown message', async () => {
+    const r = await run(typed('TransferWithAuthorization', { from: ME, to: PHISH, value: '5000000000', validAfter: 0, validBefore: '99999999999', nonce: '0x00' }));
+    expect(r.txt).toContain('amount: 5,000 USDC');
+    expect(r.flags.some((f) => f.level === 'warn' && f.text.includes('can send 5,000 USDC'))).toBe(true);
+  });
+
+  it('Safe transaction: the inner call is decoded and a delegatecall is a danger', async () => {
+    const base = { to: USDC, value: 0, data: data('approve', [PHISH, maxUint256]), operation: 0, safeTxGas: 0, baseGas: 0, gasPrice: 0, gasToken: ME, refundReceiver: ME, nonce: 4 };
+    const c = await run(typed('SafeTx', base, ROUTER));
+    expect(c.txt).toContain('amount: unlimited');
+    expect(c.flags[0].text).toContain('plain address');
+    const d = await run(typed('SafeTx', { ...base, to: ROUTER, operation: 1 }, ROUTER));
+    expect(d.flags[0]).toMatchObject({ level: 'danger', text: expect.stringContaining('delegatecall') });
+  });
+
+  it('Seaport: falling price, payment in an unknown token, bulk orders; a fair listing is not flagged', async () => {
+    const nft = { itemType: 2, token: ROUTER, identifierOrCriteria: '7', startAmount: '1', endAmount: '1' };
+    const pay = (o: any) => ({ itemType: 0, token: '0x' + '00'.repeat(20), startAmount: '1000000000000000000', endAmount: '1000000000000000000', recipient: ME, ...o });
+    const order = (c: any) => ({ offerer: ME, offer: [nft], consideration: [c], endTime: String(Math.floor(Date.now() / 1000) + 86400) });
+    const S = '0x0000000000000068F116a894984e2DB1123eB395';
+    const fair = await run(typed('OrderComponents', order(pay({})), S, 1));
+    expect(fair.txt).toContain('you receive at least: 1 ETH');
+    expect(fair.flags.filter((f) => f.level === 'danger' || /receive|price/i.test(f.text))).toEqual([]);
+    expect((await run(typed('OrderComponents', order(pay({ endAmount: '0' })), S, 1))).flags[0].text).toContain('list your NFTs for free');
+    expect((await run(typed('OrderComponents', order(pay({ endAmount: '1000' })), S, 1))).flags.some((f) => f.text.includes('price falls'))).toBe(true);
+    expect((await run(typed('OrderComponents', order(pay({ itemType: 1, token: SECRET })), S, 1))).flags.some((f) => f.text.includes('not ETH or a token r0 knows'))).toBe(true);
+    const empty = { offerer: '0x' + '00'.repeat(20), offer: [], consideration: [] };
+    const bulk = await run(typed('BulkOrder', { tree: [[order(pay({})), order(pay({ startAmount: '0', endAmount: '0' }))], [empty, empty]] }, S, 1));
+    expect(bulk.flags[0].level).toBe('danger');
+    expect(bulk.flags.some((f) => f.text.includes('2 marketplace orders at once'))).toBe(true);
+  });
+
+  it('unknown signature types, unreadable amounts, unchecked and delegated spenders are never "nothing flagged"', async () => {
+    const u = await run(typed('Root', { root: '0x' + '12'.repeat(32) }));
+    expect(explainSummary(u.e)).not.toContain('nothing flagged');
+    const n = await run(typed('Permit', { owner: ME, spender: ROUTER, value: 'lots', deadline: '1' }));
+    expect(n.flags[0]).toMatchObject({ level: 'danger', text: expect.stringContaining('not a number') });
+    const req = JSON.stringify({ to: USDC, data: data('approve', [PHISH, 5n]), chainId: 8453 });
+    const e1 = parseInput(req); await lookUp(e1, async () => { throw new Error('502'); }, source);
+    expect(sortedFlags(e1).some((f) => f.text.includes('could not be checked'))).toBe(true);
+    const e2 = parseInput(req); await lookUp(e2, async (_c, cs) => cs.map(() => ({ result: '0xef0100' + 'ee'.repeat(20) })), source);
+    expect(sortedFlags(e2)[0]).toMatchObject({ level: 'danger', text: expect.stringContaining('whoever holds its key') });
+    const odd = 'app.example wants you to sign in with your Ethereum account:\n' + ME + '\n\nHi.\n\nURI: https://other.example/login\nVersion: 1';
+    expect((await run(JSON.stringify({ method: 'personal_sign', params: [toHex(odd), ME] }))).flags.some((f) => f.text.includes('names one site at the top'))).toBe(true);
+  });
 });

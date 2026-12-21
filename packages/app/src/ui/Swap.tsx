@@ -1,7 +1,7 @@
 // W7: swap from chat, Base Sepolia (test network) only. The chip reads a swap from what the user typed; the sheet shows
 // a quote and a confirmation card; the user signs each transaction in their own browser wallet. r0 and the model never
 // sign, never send, never choose the amount, and give no buy or sell advice.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import type { Intent, Quote, Plan } from '../lib/swap.ts';
 import { Icon } from './icons.tsx';
@@ -48,6 +48,10 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   const [chainId, setChainId] = useState<number>();
   const [steps, setSteps] = useState<Step[]>();
   const [flags, setFlags] = useState<import('../lib/txExplain.ts').Flag[]>([]);
+  const [signing, setSigning] = useState(false);
+  // The refs change at once, the state only with the next render: a double click must not start two swaps, and a
+  // closed card must not open another wallet prompt.
+  const running = useRef(false), open = useRef(true);
   const eth = (globalThis as any).ethereum;
 
   const reader = async () => { const { relayReader } = await import('../lib/walletInsight.ts'); return relayReader(cfg) as unknown as import('../lib/swap.ts').Reader; };
@@ -79,11 +83,12 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       await quote(w?.address);
     })();
     const t = setInterval(() => setNow(Date.now()), 5000);
-    return () => clearInterval(t);
+    return () => { open.current = false; clearInterval(t); };
   }, []);
   useEffect(() => { if (q && owner) quote(); }, [slip]);
 
   async function saveCap() {
+    if (S?.thousands(capDraft)) { setErr('Write the limit without a comma, for example 1000.'); return; }
     const n = Number(capDraft.replace(',', '.'));
     if (!(n > 0) || n > 1_000_000) { setErr('Enter your per-trade limit in USDC, more than 0.'); return; }
     await (await import('../lib/vault.ts')).put(CAP_KEY, n); setCap(n); setErr('');
@@ -102,6 +107,12 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   }
 
   async function sign() {
+    if (running.current) return;
+    running.current = true; setSigning(true);
+    try { await signSteps(); } finally { running.current = false; setSigning(false); }
+  }
+
+  async function signSteps() {
     if (!S || !q || !owner) return;
     setErr('');
     if (!eth) { setErr('No browser wallet found in this browser.'); return; }
@@ -121,6 +132,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait' }));
       setSteps([...st]);
       for (let i = 0; i < plan.txs.length; i++) {
+        if (!open.current) return; // the card was closed: nothing more is asked of the wallet
         const t = plan.txs[i];
         st[i] = { ...st[i], state: 'sign', note: 'Confirm it in your wallet.' }; setSteps([...st]);
         const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + S.CHAIN_ID.toString(16) }] });
@@ -156,7 +168,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   const stop = q ? S.blockers(q, { capUsdc: cap, slippageBps: slip, ageMs: age }) : [];
   // A finished swap cannot be signed again from this card: another trade needs a new request.
   const finished = !!steps?.length && steps.every((x) => x.state === 'done');
-  const canSign = !!q && !!plan && walletKind === 'browser' && stop.length === 0 && !busy && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
+  const canSign = !!q && !!plan && walletKind === 'browser' && stop.length === 0 && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
   return (
     <div class="swap-sheet">
       <p class="small">Test network only ({S.NETWORK}). Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>

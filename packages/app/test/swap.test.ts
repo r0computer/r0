@@ -50,6 +50,8 @@ describe('W7 intent from the user\'s words', () => {
     expect(parseIntent('swap 5 USDC to USDC')).toMatchObject({ error: expect.stringMatching(/different/) });
     expect(parseIntent('swap 0 ETH to USDC')).toMatchObject({ error: expect.stringMatching(/more than zero/) });
     expect(parseIntent('swap 1.1234567 USDC to ETH')).toMatchObject({ error: expect.stringMatching(/6 decimals/) });
+    expect(parseIntent('swap 1,000 USDC to ETH')).toMatchObject({ error: expect.stringMatching(/can mean 1000 or 1\.000/) }); // was read as 1 USDC
+    expect(parseIntent('swap 0,125 ETH to USDC')).toMatchObject({ intent: { amountIn: 125n * 10n ** 15n } });
     expect(parseIntent('buy 0.1 ETH with USDC')).toMatchObject({ error: expect.stringMatching(/how much you pay/) });
   });
 });

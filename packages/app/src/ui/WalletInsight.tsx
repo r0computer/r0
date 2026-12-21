@@ -1,6 +1,6 @@
 // W1: wallet insight sheet. Reads public data for one address through r0's relay and attaches a plain report to the
 // message. Read-only: nothing is signed or sent, and no key or recovery phrase is ever asked for.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { getWallet } from '../lib/wallet.ts';
 import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, type Reader } from '../lib/walletInsight.ts';
@@ -35,8 +35,14 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
   const [err, setErr] = useState('');
   const [res, setRes] = useState<{ report: WalletReport; flags: import('../lib/txExplain.ts').Flag[]; chainName?: string; note?: string; addrs: { a: string; role: string; what: string; name?: string; label?: string }[] }>();
 
+  // A result belongs to the text it was made from: when the text or the network changes meanwhile, it is dropped.
+  const run = useRef(0);
+  useEffect(() => () => { run.current = -1; }, []);
+  const changed = () => { run.current++; setBusy(false); setErr(''); setRes(undefined); };
+
   async function check(e?: Event) {
     e?.preventDefault();
+    const id = ++run.current;
     setErr(''); setRes(undefined);
     const tx = await import('../lib/txExplain.ts');
     let x;
@@ -45,14 +51,15 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
     try {
       const f = await tx.lookUp(x, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
       f.labels = await (await import('../lib/addressBook.ts')).labels().catch(() => ({}));
+      if (id !== run.current) return;
       const flags = tx.sortedFlags(x);
       setRes({ report: { name: `check ${x.kind === 'typed-data' || x.kind === 'message' || x.kind === 'blind-hash' ? 'signature' : 'transaction'}`, text: tx.explainText(x, f), summary: tx.explainSummary(x), kind: 'tx' },
-        flags, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: f.readError ? `Address checks missing: ${f.readError}.` : x.chainNote,
+        flags, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: [f.readError && `Address checks missing: ${f.readError}.`, x.chainNote && `${x.chainNote[0].toUpperCase()}${x.chainNote.slice(1)}.`].filter(Boolean).join(' ') || undefined,
         addrs: [...new Map(x.addresses.map(([a, role]) => [a.toLowerCase(), role])).entries()].slice(0, 8).map(([a, role]) => ({ a, role,
-          what: f.code[a] === 'contract' ? (f.source[a] === 'none' ? 'contract, source not published' : f.source[a] === 'exact' || f.source[a] === 'match' ? 'contract, source published' : 'contract') : f.code[a] === 'plain' ? 'plain address' : f.code[a] === 'delegated' ? 'delegated account' : 'not checked',
+          what: f.code[a] === 'contract' ? (f.source[a] === 'none' ? 'contract, source not published' : f.source[a] === 'exact' || f.source[a] === 'match' ? 'contract, source published' : 'contract, source not checked') : f.code[a] === 'plain' ? 'plain address' : f.code[a] === 'delegated' ? 'delegated account' : 'not checked',
           name: f.names?.[a]?.name, label: f.labels?.[a] })) });
-    } catch (y: any) { setErr(y.message || 'Checking failed.'); }
-    finally { setBusy(false); }
+    } catch (y: any) { if (id === run.current) setErr(y.message || 'Checking failed.'); }
+    finally { if (id === run.current) setBusy(false); }
   }
 
   return (
@@ -60,9 +67,9 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
       <p class="small">Paste what a site or wallet asks you to sign: a transaction, calldata, typed data (EIP-712), a message, or a signed raw transaction. Your device decodes it; the model then explains it. r0 never signs or sends anything.</p>
       <label for="tx-in">Transaction or signature request</label>
       <textarea id="tx-in" class="mono" rows={6} autocomplete="off" autocapitalize="off" spellcheck={false} placeholder='0x… or {"method":"eth_signTypedData_v4", …}' value={text}
-        onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setErr(''); setRes(undefined); }} aria-invalid={!!err} aria-describedby={err ? 'tx-err' : undefined} />
+        onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'tx-err' : undefined} />
       <label for="tx-chain">Network (used when the request does not name one)</label>
-      <Select id="tx-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); setRes(undefined); }}
+      <Select id="tx-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); changed(); }}
         options={[{ value: 'base', label: 'Base' }, { value: 'ethereum', label: 'Ethereum' }, { value: 'base-sepolia', label: 'Base Sepolia (test network)' }]} />
       {err && <p id="tx-err" class="error" role="alert">{err}</p>}
       {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !text.trim()}><Icon name="shield" size={14} />{busy ? 'Checking…' : 'Check on this device'}</button></div>}
@@ -96,6 +103,10 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
   const [err, setErr] = useState('');
   useEffect(() => { getWallet().then((w) => setMine(w?.address)).catch(() => {}); }, []);
 
+  // Closing the sheet while it reads means "never mind": nothing is attached to whatever chat is open by then.
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
+
   async function read(e?: Event) {
     e?.preventDefault();
     setErr('');
@@ -104,6 +115,7 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
     setBusy(true);
     try {
       const x = await gatherInsight(reader ?? relayReader(cfg), a);
+      if (!alive.current) return;
       x.labels = Object.fromEntries(saved.map((e) => [e.address.toLowerCase(), e.label]));
       if (!x.chains.some((c) => c.ok)) { setErr('No chain could be read right now. Try again in a minute.'); return; }
       onAttach({ name: `wallet ${x.labels?.[a.toLowerCase()] ?? x.names?.[a.toLowerCase()]?.name ?? short(a)}`, text: insightText(x), summary: insightSummary(x), kind: 'address' });
@@ -115,11 +127,11 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
     <form class="wallet-form" onSubmit={read}>
       <p class="small">Ask the model about any address: balances, activity, approvals and risks. Read-only: r0 never asks for a private key or recovery phrase, and nothing is signed or sent.</p>
       <label for="w-addr">Address (Base and Ethereum)</label>
-      <input id="w-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" value={addr} maxLength={60}
+      <input id="w-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" value={addr} maxLength={60} readOnly={busy}
         onInput={(e) => { setAddr((e.target as HTMLInputElement).value); setErr(''); }} aria-invalid={!!err} aria-describedby={err ? 'w-err' : undefined} />
       {(mine || saved.length > 0) && <div class="quick-picks">
-        {mine && <button type="button" class="link" onClick={() => { setAddr(mine); setErr(''); }}>Use my r0 wallet ({short(mine)})</button>}
-        {saved.slice(0, 8).map((e) => <button type="button" class="link" onClick={() => { setAddr(e.address); setErr(''); }}>{e.label} ({short(e.address)})</button>)}
+        {mine && <button type="button" class="link" disabled={busy} onClick={() => { setAddr(mine); setErr(''); }}>Use my r0 wallet ({short(mine)})</button>}
+        {saved.slice(0, 8).map((e) => <button type="button" class="link" disabled={busy} onClick={() => { setAddr(e.address); setErr(''); }}>{e.label} ({short(e.address)})</button>)}
       </div>}
       {err && <p id="w-err" class="error" role="alert">{err}</p>}
       <div class="row">

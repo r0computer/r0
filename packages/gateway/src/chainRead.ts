@@ -38,6 +38,8 @@ export function checkCall(c: unknown): string | undefined {
   switch (method) {
     case 'eth_blockNumber': case 'eth_chainId': case 'eth_gasPrice':
       return params.length === 0 ? undefined : 'no params expected';
+    case 'eth_getBlockByNumber': // when a block was made (the answer is cut to number and time, see rpcBatch)
+      return params.length === 2 && QTY.test(String(params[0])) && params[1] === false ? undefined : 'expected [block number, false]';
     case 'eth_getTransactionReceipt': // W7: follow a transaction the user sent from their own wallet
       return params.length === 1 && TOPIC.test(String(params[0])) ? undefined : 'expected [transaction hash]';
     case 'eth_getBalance': case 'eth_getTransactionCount': case 'eth_getCode':
@@ -85,7 +87,7 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       signal: AbortSignal.timeout(d.timeoutMs ?? 15_000), redirect: 'error',
     });
-    if (!r.ok) throw new Error(`rpc ${r.status}`);
+    if (!r.ok) { await r.body?.cancel().catch(() => {}); throw new Error(`rpc ${r.status}`); }
     const text = await r.text();
     if (text.length > 4_000_000) throw new Error('rpc answer too large');
     const j = JSON.parse(text);
@@ -94,8 +96,21 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
       const x = arr.find((y) => y && y.id === i);
       if (!x) return { error: 'no answer' };
       if (x.error) return { error: String(x.error.message ?? 'rpc error').slice(0, 200) };
+      if (calls[i].method === 'eth_getBlockByNumber') return x.result ? { result: { number: x.result.number, timestamp: x.result.timestamp } } : { error: 'no such block' };
       return { result: x.result };
     });
+  }
+
+  /** The public nodes behind one address are not all alike: measured 2026-12-21, about one in six log searches is refused
+   *  by a node without the recent history, and the same request passes a moment later. All calls here are reads, so
+   *  asking again is safe. */
+  async function rpcRetry(spec: ChainSpec, calls: Call[]): ReturnType<typeof rpcBatch> {
+    for (let i = 0; ; i++) {
+      try { return await rpcBatch(spec, calls); } catch (e) {
+        if (i >= 2 || !/^rpc (403|429|5\d\d)$/.test((e as Error).message)) throw e;
+        await new Promise((ok) => setTimeout(ok, 150 * (i + 1)));
+      }
+    }
   }
 
   const read = async (r: Req): Promise<Res> => {
@@ -113,8 +128,11 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
       const t = Date.now();
       try {
         const parts: Promise<{ result?: unknown; error?: string }[]>[] = [];
-        for (let i = 0; i < calls.length; i += BATCH) parts.push(rpcBatch(spec, calls.slice(i, i + BATCH)));
-        const results = (await Promise.all(parts)).flat();
+        for (let i = 0; i < calls.length; i += BATCH) parts.push(rpcRetry(spec, calls.slice(i, i + BATCH)));
+        // One refused batch does not throw away the others: its calls come back as errors, which the app shows as "not read".
+        const done = await Promise.allSettled(parts);
+        if (done.every((x) => x.status === 'rejected')) throw new Error('no batch was answered');
+        const results = done.flatMap((x, k) => (x.status === 'fulfilled' ? x.value : calls.slice(k * BATCH, (k + 1) * BATCH).map(() => ({ error: 'the chain provider did not answer' }))));
         log({ event: 'chain_read', chain: q.chain, count: calls.length, ms: Date.now() - t });
         return json(200, { chain: q.chain, chainId: spec.id, results }, { 'cache-control': 'no-store' });
       } catch {

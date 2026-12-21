@@ -26,11 +26,27 @@ export const TOKENS: Record<ChainId, Token[]> = {
 };
 export const CHAIN_NAME: Record<ChainId, string> = { base: 'Base', ethereum: 'Ethereum' };
 /** Approval logs are searched back from the newest block in windows of `span` blocks. The free public node serves
- *  50,000-block searches far back on Base, but on Ethereum only the newest 10,000 blocks (about 1.4 days). */
-export const LOG_WINDOWS: Record<ChainId, { span: number; windows: number }> = { base: { span: 50_000, windows: 8 }, ethereum: { span: 10_000, windows: 1 } };
-/** Seconds per block, only to describe the searched period in words. */
-const BLOCK_SECS: Record<ChainId, number> = { base: 2, ethereum: 12 };
+ *  50,000-block searches about a month back on Base, but on Ethereum only the newest 10,000 blocks (about 1.4 days).
+ *  Base makes 5 blocks a second (measured 2026-12-21), so 100 windows are about 11 days. The period in the report comes
+ *  from the time of the oldest block searched, never from an assumed block time: chains change it. */
+export const LOG_WINDOWS: Record<ChainId, { span: number; windows: number }> = { base: { span: 50_000, windows: 100 }, ethereum: { span: 10_000, windows: 1 } };
+const PER_TRIP = 50; // calls in one relay trip (the gateway takes 60)
 const MAX_APPROVALS = 20;
+/** Contracts that many people approved long ago. Their allowance is read directly, so an approval older than the
+ *  searched period is found too. */
+export const USUAL_SPENDERS: Record<ChainId, { name: string; address: string }[]> = {
+  base: [
+    { name: 'Permit2', address: '0x000000000022d473030f116ddee9f6b43ac78ba3' },
+    { name: 'Uniswap v3 SwapRouter02', address: '0x2626664c2603336e57b271c5c0b26f421741e481' },
+    { name: '1inch router v6', address: '0x111111125421ca6dc452d289314280a0f8842a65' },
+  ],
+  ethereum: [
+    { name: 'Permit2', address: '0x000000000022d473030f116ddee9f6b43ac78ba3' },
+    { name: 'Uniswap v3 SwapRouter02', address: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45' },
+    { name: 'Uniswap v2 router', address: '0x7a250d5630b4cf539739df2c5dacb4c659f2488d' },
+    { name: '1inch router v6', address: '0x111111125421ca6dc452d289314280a0f8842a65' },
+  ],
+};
 
 export const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 const UNLIMITED = 2n ** 128n; // MaxUint256 and the usual "infinite" values are far above this
@@ -50,6 +66,10 @@ export async function parseAddress(text: string): Promise<`0x${string}`> {
 
 const pad32 = (hex: string) => hex.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const big = (x: unknown): bigint => (typeof x === 'string' && /^0x[0-9a-fA-F]*$/.test(x) && x.length > 2 ? BigInt(x.length > 66 ? x.slice(0, 66) : x) : 0n);
+/** A number the node really answered; undefined when the read failed. A failed read is never shown as zero. */
+const got = (r?: { result?: unknown; error?: string }): bigint | undefined => (!r || r.error || typeof r.result !== 'string' || !/^0x[0-9a-fA-F]*$/.test(r.result) ? undefined : big(r.result));
+const DELEGATED = /^0xef0100([0-9a-f]{40})$/i;
+type SpenderKind = 'contract' | 'plain' | 'delegated';
 const addrFromTopic = (t: string) => ('0x' + t.slice(-40)).toLowerCase();
 
 /** 1234567890n with 6 decimals -> "1,234.56789" (at most 6 decimals, no rounding up). */
@@ -62,17 +82,24 @@ export function formatUnits(v: bigint, decimals: number): string {
   return (neg ? '-' : '') + (s === '0' && v > 0n ? '<0.000001' : s);
 }
 
-export interface Approval { token: string; tokenName: string; decimals: number; spender: string; amount?: bigint; unlimited: boolean; spenderIsContract: boolean; active: boolean }
+export interface Approval {
+  token: string; tokenName: string; decimals: number; spender: string; /** a contract from USUAL_SPENDERS */ spenderName?: string;
+  /** What the spender may take now. Undefined: it could not be read, which is not the same as nothing. */ amount?: bigint;
+  unlimited: boolean; active: boolean; /** Undefined: could not be read. */ spenderKind?: SpenderKind;
+}
 export interface ChainReport {
   chain: ChainId; ok: boolean; error?: string; block?: bigint; native?: bigint; nonce?: bigint; isContract?: boolean;
   /** EIP-7702: a key account whose code points to a contract that can act for it. */ delegate?: string;
   tokens: { symbol: string; amount: bigint; decimals: number }[];
+  /** Things that could not be read, in words. */ unread: string[];
   approvals: Approval[]; approvalsSearched: number; approvalsPartial: boolean;
+  /** Time of the oldest block searched (Unix seconds), when the node said it. */ approvalsSince?: number;
+  /** More (token, spender) pairs were found than are listed. */ approvalsCut?: number;
 }
 export interface Insight { address: string; readAt: string; chains: ChainReport[]; risks: string[]; /** W4: verified names, by lower-case address */ names?: Record<string, import('./names.ts').Name>; /** W5: the user's own labels */ labels?: Record<string, string> }
 
 async function readChain(read: Reader, chain: ChainId, owner: string): Promise<ChainReport> {
-  const rep: ChainReport = { chain, ok: false, tokens: [], approvals: [], approvalsSearched: 0, approvalsPartial: false };
+  const rep: ChainReport = { chain, ok: false, tokens: [], unread: [], approvals: [], approvalsSearched: 0, approvalsPartial: false };
   const toks = TOKENS[chain];
   const first: Call[] = [
     { method: 'eth_blockNumber', params: [] },
@@ -85,54 +112,77 @@ async function readChain(read: Reader, chain: ChainId, owner: string): Promise<C
   try { r1 = await read(chain, first); } catch (e) { rep.error = (e as Error).message; return rep; }
   if (r1[0]?.error || r1[1]?.error) { rep.error = r1[0]?.error ?? r1[1]?.error; return rep; }
   rep.ok = true;
-  rep.block = big(r1[0].result); rep.native = big(r1[1].result); rep.nonce = big(r1[2].result);
-  const code = typeof r1[3].result === 'string' ? r1[3].result.toLowerCase() : '0x';
-  const d = /^0xef0100([0-9a-f]{40})$/.exec(code);
-  if (d) rep.delegate = '0x' + d[1]; else rep.isContract = code.length > 2;
-  toks.forEach((t, i) => { const v = big(r1[4 + i]?.result); if (v > 0n) rep.tokens.push({ symbol: t.symbol, amount: v, decimals: t.decimals }); });
+  rep.block = big(r1[0].result); rep.native = big(r1[1].result); rep.nonce = got(r1[2]);
+  if (rep.nonce === undefined) rep.unread.push('the number of transactions sent');
+  if (r1[3]?.error || typeof r1[3]?.result !== 'string') rep.unread.push('the account type');
+  else {
+    const d = DELEGATED.exec(r1[3].result);
+    if (d) rep.delegate = '0x' + d[1].toLowerCase(); else rep.isContract = r1[3].result.length > 2;
+  }
+  toks.forEach((t, i) => { const v = got(r1[4 + i]); if (v === undefined) rep.unread.push(`the ${t.symbol} balance`); else if (v > 0n) rep.tokens.push({ symbol: t.symbol, amount: v, decimals: t.decimals }); });
 
-  // ERC-20 approvals this address gave on the listed tokens in the searched windows.
+  // ERC-20 approvals this address gave on the listed tokens in the searched windows, and what the usual contracts may
+  // take whenever that was approved.
   const logCalls: Call[] = [];
   const { span, windows } = LOG_WINDOWS[chain];
+  let oldest = rep.block;
   for (let w = 0; w < windows; w++) {
-    const to = rep.block - BigInt(w * span); const from = to - BigInt(span - 1);
+    const to = rep.block - BigInt(w * span); let from = to - BigInt(span - 1);
     if (to < 0n) break;
-    logCalls.push({ method: 'eth_getLogs', params: [{ fromBlock: '0x' + (from < 0n ? 0n : from).toString(16), toBlock: '0x' + to.toString(16), address: toks.map((t) => t.address), topics: [APPROVAL_TOPIC, '0x' + pad32(owner)] }] });
+    if (from < 0n) from = 0n;
+    oldest = from;
+    logCalls.push({ method: 'eth_getLogs', params: [{ fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), address: toks.map((t) => t.address), topics: [APPROVAL_TOPIC, '0x' + pad32(owner)] }] });
   }
+  const usual = USUAL_SPENDERS[chain].flatMap((s) => toks.map((t) => ({ s, t })));
+  const allowance = (token: string, spender: string): Call => ({ method: 'eth_call', params: [{ to: token, data: '0xdd62ed3e' + pad32(owner) + pad32(spender) }, 'latest'] });
+  const trips: Call[][] = [];
+  for (let i = 0; i < logCalls.length; i += PER_TRIP) trips.push(logCalls.slice(i, i + PER_TRIP));
+  const none = (n: number) => Array.from({ length: n }, () => ({ error: 'not read' }) as { result?: unknown; error?: string });
+  const safe = (calls: Call[]) => read(chain, calls).catch(() => none(calls.length));
+  const [direct, ...found] = await Promise.all([
+    safe([{ method: 'eth_getBlockByNumber', params: ['0x' + oldest.toString(16), false] }, ...usual.map((u) => allowance(u.t.address, u.s.address))]),
+    ...trips.map(safe),
+  ]);
+  const since = Number(big((direct[0]?.result as any)?.timestamp)); if (since > 0) rep.approvalsSince = since;
   let logs: any[] = [];
-  try {
-    const r2 = await read(chain, logCalls);
-    r2.forEach((x) => { if (Array.isArray(x.result)) { rep.approvalsSearched++; logs.push(...x.result); } else rep.approvalsPartial = true; });
-  } catch { rep.approvalsPartial = true; }
-  // Newest first; one entry per (token, spender, kind).
+  for (const x of found.flat()) { if (Array.isArray(x.result)) { rep.approvalsSearched++; logs.push(...x.result); } else rep.approvalsPartial = true; }
+  // Newest first; one entry per (token, spender).
   logs = logs.filter((l) => l && typeof l.address === 'string' && Array.isArray(l.topics)).sort((a, b) => Number(big(b.blockNumber) - big(a.blockNumber)));
-  const seen = new Map<string, Approval>();
+  const seen = new Map<string, Approval>(), more = new Set<string>();
   for (const l of logs) {
     if (l.topics[0] !== APPROVAL_TOPIC || l.topics.length !== 3 || typeof l.topics[2] !== 'string') continue;
     const token = String(l.address).toLowerCase(), spender = addrFromTopic(l.topics[2]);
     const known = toks.find((t) => t.address.toLowerCase() === token);
     if (!known) continue; // only the listed tokens were asked for
     const key = `${token}:${spender}`;
-    if (seen.has(key) || seen.size >= MAX_APPROVALS) continue;
-    seen.set(key, { token, tokenName: known.symbol, decimals: known.decimals, spender, unlimited: false, spenderIsContract: false, active: false });
+    if (seen.has(key)) continue;
+    if (seen.size >= MAX_APPROVALS) { more.add(key); continue; }
+    seen.set(key, { token, tokenName: known.symbol, decimals: known.decimals, spender, unlimited: false, active: false });
   }
+  const set = (a: Approval, v: bigint | undefined) => { a.amount = v; a.unlimited = v !== undefined && v >= UNLIMITED; a.active = v !== undefined && v > 0n; };
   const list = [...seen.values()];
   if (list.length) {
     // The current state, not the logged one: an approval may have been lowered or revoked since.
-    const calls: Call[] = list.flatMap((a) => [
-      { method: 'eth_call', params: [{ to: a.token, data: '0xdd62ed3e' + pad32(owner) + pad32(a.spender) }, 'latest'] },
-      { method: 'eth_getCode', params: [a.spender, 'latest'] },
-    ]);
-    try {
-      const r3 = await read(chain, calls);
-      list.forEach((a, i) => {
-        const v = big(r3[2 * i]?.result);
-        a.amount = v; a.unlimited = v >= UNLIMITED; a.active = v > 0n;
-        const code = r3[2 * i + 1]?.result;
-        a.spenderIsContract = typeof code === 'string' && code.length > 2;
-      });
-    } catch { rep.approvalsPartial = true; }
+    const r3 = await safe(list.flatMap((a) => [allowance(a.token, a.spender), { method: 'eth_getCode', params: [a.spender, 'latest'] }]));
+    list.forEach((a, i) => {
+      set(a, got(r3[2 * i]));
+      const code = r3[2 * i + 1];
+      a.spenderKind = !code || code.error || typeof code.result !== 'string' ? undefined : DELEGATED.test(code.result) ? 'delegated' : code.result.length > 2 ? 'contract' : 'plain';
+    });
   }
+  let usualUnread = 0;
+  usual.forEach(({ s, t }, i) => {
+    const v = got(direct[i + 1]), key = `${t.address.toLowerCase()}:${s.address}`;
+    const old = seen.get(key);
+    if (old) { old.spenderName = s.name; return; }
+    if (v === undefined) { usualUnread++; return; }
+    if (v === 0n) return;
+    const a: Approval = { token: t.address.toLowerCase(), tokenName: t.symbol, decimals: t.decimals, spender: s.address, spenderName: s.name, unlimited: false, active: false, spenderKind: 'contract' };
+    set(a, v); list.push(a); more.delete(key);
+  });
+  if (more.size) rep.approvalsCut = more.size;
+  if (usualUnread) rep.unread.push(`${usualUnread} of ${usual.length} allowances of well-known contracts`);
+  if (rep.approvalsPartial) rep.unread.push('part of the approval history');
   rep.approvals = list;
   return rep;
 }
@@ -141,13 +191,19 @@ async function readChain(read: Reader, chain: ChainId, owner: string): Promise<C
 export function risksOf(chains: ChainReport[]): string[] {
   const out: string[] = [];
   for (const c of chains) {
-    if (!c.ok) continue;
+    if (!c.ok) { out.push(`${CHAIN_NAME[c.chain]}: could not be read, so this report says nothing about it.`); continue; }
     const n = CHAIN_NAME[c.chain];
-    for (const a of c.approvals.filter((x) => x.active)) {
-      if (!a.spenderIsContract) out.push(`${n}: ${short(a.spender)} may move your ${a.tokenName} and is a plain address, not a contract. Approvals to plain addresses are a common sign of a phishing signature.`);
-      else if (a.unlimited) out.push(`${n}: unlimited ${a.tokenName} approval to ${short(a.spender)}. If that contract is compromised it can take all of this token.`);
+    for (const a of c.approvals) {
+      if (a.amount === undefined) { out.push(`${n}: ${short(a.spender)} was allowed to move your ${a.tokenName}; whether it still may could not be read. Treat it as active and check again.`); continue; }
+      if (!a.active) continue;
+      if (a.spenderKind === 'delegated') out.push(`${n}: ${short(a.spender)} may move your ${a.tokenName} and is a key account that runs delegated code (EIP-7702), not an ordinary contract: whoever holds its key can take the tokens. That is a common sign of a phishing signature.`);
+      else if (a.spenderKind === undefined) out.push(`${n}: ${short(a.spender)} may move ${a.unlimited ? 'all of ' : ''}your ${a.tokenName}; whether it is a contract could not be read.`);
+      else if (a.spenderKind === 'plain') out.push(`${n}: ${short(a.spender)} may move your ${a.tokenName} and is a plain address, not a contract. Approvals to plain addresses are a common sign of a phishing signature.`);
+      else if (a.unlimited) out.push(`${n}: unlimited ${a.tokenName} approval to ${a.spenderName ? `${a.spenderName} (${short(a.spender)})` : short(a.spender)}. If that contract is compromised it can take all of this token.`);
     }
     if (c.delegate) out.push(`${n}: this key account has delegated to the contract ${short(c.delegate)} (EIP-7702), which can act for it, including moving its funds. Make sure you set this up yourself; a delegation signed on a phishing site is a known way to drain an account.`);
+    if (c.approvalsCut) out.push(`${n}: ${c.approvalsCut} more approvals were found than this report lists. Use an approval checker you trust to see all of them.`);
+    if (c.unread.length) out.push(`${n}: this report is incomplete. Could not be read: ${c.unread.join(', ')}. Read it again before relying on it.`);
     if (c.isContract) out.push(`${n}: this address is a contract (for example a smart wallet or a multisig), not a plain key account.`);
   }
   return out;
@@ -161,6 +217,17 @@ export async function gatherInsight(read: Reader, address: string, chains: Chain
   const { lookupNames } = await import('./names.ts');
   const names = await lookupNames(read, [address, ...reps.flatMap((c) => c.approvals.map((a) => a.spender))]).catch(() => ({}));
   return { address, readAt: new Date().toISOString(), chains: reps, risks: risksOf(reps), names };
+}
+
+const KIND = { contract: 'contract', plain: 'plain address', delegated: 'key account with an EIP-7702 delegation', unread: 'contract or not: could not be read' } as const;
+
+/** "in the last 5,000,000 blocks (about 12 days, since 2026-12-10 08:00 UTC)". The time is the oldest block's own. */
+export function searchedPeriod(c: ChainReport, readAt: string): string {
+  const { span, windows } = LOG_WINDOWS[c.chain];
+  const blocks = Math.min(windows * span, Number(c.block ?? 0n) + 1);
+  if (!c.approvalsSince) return `in the last ${blocks.toLocaleString('en')} blocks`;
+  const hours = Math.max(1, Math.round((Date.parse(readAt) / 1000 - c.approvalsSince) / 3600));
+  return `in the last ${blocks.toLocaleString('en')} blocks (about ${hours >= 48 ? Math.round(hours / 24) + ' days' : hours + (hours === 1 ? ' hour' : ' hours')}, since ${new Date(c.approvalsSince * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC)`;
 }
 
 /** The report the model reads (inside the encrypted message). Plain text, every number with its unit. */
@@ -179,15 +246,16 @@ export function insightText(x: Insight): string {
     const n = CHAIN_NAME[c.chain];
     L.push(`## ${n} (mainnet)`);
     if (!c.ok) { L.push(`Not read: ${c.error ?? 'no answer'}.`, ''); continue; }
-    L.push(`Block: ${c.block}`, `Account type: ${c.delegate ? `plain key account (EOA) with an EIP-7702 delegation to ${c.delegate}` : c.isContract ? 'contract' : 'plain key account (EOA)'}`,
-      `ETH balance: ${formatUnits(c.native!, 18)} ETH`, `Transactions sent (nonce): ${c.nonce}`);
-    L.push(c.tokens.length ? `Token balances: ${c.tokens.map((t) => `${formatUnits(t.amount, t.decimals)} ${t.symbol}`).join(', ')}` : `Token balances: none of ${TOKENS[c.chain].map((t) => t.symbol).join(', ')}`);
-    const blocks = c.approvalsSearched * LOG_WINDOWS[c.chain].span, hours = Math.round(blocks * BLOCK_SECS[c.chain] / 3600);
-    L.push(`Approvals of the listed tokens given by this address in the last ${blocks.toLocaleString('en')} blocks (about ${hours >= 48 ? Math.round(hours / 24) + ' days' : hours + ' hours'})${c.approvalsPartial ? ' (the search was incomplete: some blocks could not be read)' : ''}; older approvals were not searched:`);
+    L.push(`Block: ${c.block}`, `Account type: ${c.delegate === undefined && c.isContract === undefined ? 'could not be read' : c.delegate ? `plain key account (EOA) with an EIP-7702 delegation to ${c.delegate}` : c.isContract ? 'contract' : 'plain key account (EOA)'}`,
+      `ETH balance: ${formatUnits(c.native!, 18)} ETH`, `Transactions sent (nonce): ${c.nonce ?? 'could not be read'}`);
+    const missing = TOKENS[c.chain].map((t) => t.symbol).filter((s) => c.unread.includes(`the ${s} balance`));
+    if (missing.length) L.push(`Token balances that could not be read: ${missing.join(', ')}`);
+    L.push(c.tokens.length ? `Token balances: ${c.tokens.map((t) => `${formatUnits(t.amount, t.decimals)} ${t.symbol}`).join(', ')}` : `Token balances: none of ${TOKENS[c.chain].map((t) => t.symbol).filter((s) => !missing.includes(s)).join(', ') || '(nothing was read)'}`);
+    L.push(`Approvals of the listed tokens given by this address ${searchedPeriod(c, x.readAt)}${c.approvalsPartial ? ' (the search was incomplete: some blocks could not be read)' : ''}. Older approvals were not searched, except those to ${USUAL_SPENDERS[c.chain].map((s) => s.name).join(', ')}, which were read directly:`);
     if (!c.approvals.length) L.push('- none found');
     for (const a of c.approvals) {
       const amount = a.unlimited ? 'unlimited' : a.amount !== undefined ? `${formatUnits(a.amount, a.decimals)} ${a.tokenName}` : 'unknown';
-      L.push(`- ${a.tokenName} (${a.token}) -> spender ${a.spender}${nm(a.spender)} (${a.spenderIsContract ? 'contract' : 'plain address'}): ${a.active ? 'still active, ' + amount : 'no longer active (revoked or used up)'}`);
+      L.push(`- ${a.tokenName} (${a.token}) -> spender ${a.spender}${nm(a.spender)} (${a.spenderName ? `${a.spenderName}, ` : ''}${KIND[a.spenderKind ?? 'unread']}): ${a.amount === undefined ? 'COULD NOT BE READ, may still be active' : a.active ? 'still active, ' + amount : 'no longer active (revoked or used up)'}`);
     }
     L.push('');
   }
@@ -203,7 +271,8 @@ export const DEFAULT_QUESTION = 'Explain this wallet in plain words: balances, a
 export function insightSummary(x: Insight): string {
   const ok = x.chains.filter((c) => c.ok).map((c) => CHAIN_NAME[c.chain]);
   const appr = x.chains.reduce((n, c) => n + c.approvals.filter((a) => a.active).length, 0);
-  return [ok.length ? ok.join(' + ') : 'no chain answered', `${appr} active approval${appr === 1 ? '' : 's'} found`, x.risks.length ? `${x.risks.length} flag${x.risks.length === 1 ? '' : 's'}` : 'nothing flagged'].join(' · ');
+  const not = x.chains.filter((c) => !c.ok).map((c) => CHAIN_NAME[c.chain]);
+  return [ok.length ? ok.join(' + ') + (not.length ? ` (${not.join(', ')} not read)` : '') : 'no chain answered', `${appr} active approval${appr === 1 ? '' : 's'} found`, x.risks.length ? `${x.risks.length} flag${x.risks.length === 1 ? '' : 's'}` : 'nothing flagged'].join(' · ');
 }
 
 /** Reads through r0's relay (Oblivious HTTP): the gateway route forwards only read methods to a public node. */

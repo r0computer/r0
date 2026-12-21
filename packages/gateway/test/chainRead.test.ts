@@ -42,6 +42,8 @@ describe('chain reads (W1/W3)', () => {
     expect(checkCall({ method: 'eth_gasPrice', params: [] })).toBeUndefined();
     expect(checkCall({ method: 'eth_getTransactionReceipt', params: ['0x' + 'ab'.repeat(32)] })).toBeUndefined();
     expect(checkCall({ method: 'eth_getTransactionReceipt', params: ['0x12'] })).toBeTypeOf('string');
+    expect(checkCall({ method: 'eth_getBlockByNumber', params: ['0x10', false] })).toBeUndefined();
+    for (const params of [['0x10', true], ['latest', false], ['0x10'], [A, false]]) expect(checkCall({ method: 'eth_getBlockByNumber', params })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_gasPrice', params: [1] })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_getLogs', params: [{ fromBlock: '0x1', toBlock: '0xc350', address: [A, A], topics: [['0x' + 'ab'.repeat(32), '0x' + 'cd'.repeat(32)], T] }] })).toBeUndefined();
     for (const bad of [
@@ -117,5 +119,27 @@ describe('chain reads (W1/W3)', () => {
     expect(upstreamCalls[0].url).toBe(`https://sourcify.dev/server/v2/contract/8453/${A}`);
     expect(JSON.stringify(logs)).not.toContain('1111111111');
     expect(logs.some((l) => l.event === 'chain_source' && l.count === 4)).toBe(true);
+  });
+
+  it('asks again after a random refusal, keeps the batches that were answered, and cuts blocks to number and time', async () => {
+    const run = async (fail: (n: number, body: any[]) => boolean, calls: any[]) => {
+      let n = 0;
+      const routes = chainReadRoutes({ specs: chainSpecs({}), fetchImpl: (async (_u: string, init: any) => {
+        const body = JSON.parse(init.body);
+        if (fail(n++, body)) return new Response('[]', { status: 403 });
+        return new Response(JSON.stringify(body.map((c: any) => ({ id: c.id, result: c.method === 'eth_getBlockByNumber' ? { number: '0x10', timestamp: '0x20', transactions: ['x'] } : '0x1' }))));
+      }) as any });
+      const r: any = await (routes as any)['POST /chain/read']({ via: 'ohttp', headers: {}, body: new TextEncoder().encode(JSON.stringify({ chain: 'base', calls })) });
+      return { r, n };
+    };
+    const one = await run((n) => n < 2, [{ method: 'eth_getBlockByNumber', params: ['0x10', false] }]);
+    expect(one.n).toBe(3);
+    expect(one.r.body.results).toEqual([{ result: { number: '0x10', timestamp: '0x20' } }]);
+    const many = Array.from({ length: 15 }, (_, i) => ({ method: 'eth_getBalance', params: ['0x' + String(i).padStart(40, '0'), 'latest'] }));
+    const part = await run((_n, b) => b.length === 5, many);
+    expect(part.r.status).toBe(200);
+    expect(part.r.body.results.filter((x: any) => x.result)).toHaveLength(10);
+    expect(part.r.body.results[14].error).toMatch(/did not answer/);
+    expect((await run(() => true, many)).r.status).toBe(502);
   });
 });

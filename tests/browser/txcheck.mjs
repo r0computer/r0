@@ -32,7 +32,7 @@ function ens(to, data) {
   if (d.functionName === 'addr' && to.toLowerCase() === RES && node === FWD) return encodeFunctionResult({ abi: ABI, functionName: 'addr', result: PHISH });
   return '0x';
 }
-let hits = 0;
+let hits = 0, slow = 0;
 
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
@@ -40,12 +40,12 @@ const node = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     if (req.url.startsWith('/src/')) { sourceAsked.push(req.url); res.end(JSON.stringify({ match: 'exact_match' })); return; }
     const calls = JSON.parse(b);
-    res.end(JSON.stringify(calls.map((c) => {
+    setTimeout(() => res.end(JSON.stringify(calls.map((c) => {
       methods.add(c.method);
       if (c.method === 'eth_getCode') return { jsonrpc: '2.0', id: c.id, result: c.params[0].toLowerCase() === USDC.toLowerCase() ? '0x6080' : '0x' };
       if (c.method === 'eth_call') return { jsonrpc: '2.0', id: c.id, result: req.url === '/eth' ? '0x' : ens(c.params[0].to, c.params[0].data) };
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected' } };
-    })));
+    }))), slow);
   });
 }).listen(18545, '127.0.0.1');
 
@@ -80,7 +80,16 @@ try {
     await p.getByText(/could also be a private key/).waitFor();
     assert.equal(hits, h0, 'a 32-byte value reached the node');
 
+    // A result belongs to its text: change the text while the first check still runs, and no result may show under it.
+    slow = 700;
+    await box.fill(REQ.replace('f'.repeat(64), '0'.repeat(64)));
+    await p.getByRole('button', { name: 'Check on this device' }).click();
+    await p.waitForTimeout(150);
     await box.fill(REQ);
+    await p.waitForTimeout(3500);
+    assert.equal(await p.locator('.tx-result').count(), 0, 'the result of another request is shown');
+    slow = 0;
+
     await p.getByRole('button', { name: 'Check on this device' }).click();
     const result = p.locator('.tx-result');
     await result.waitFor({ timeout: 30000 });
