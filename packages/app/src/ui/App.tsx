@@ -1471,7 +1471,7 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       const src = { ...(await chats.backupSource()), addresses: await book.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds() } };
       const m = backup.merge({ ...src, credits: await credits.snapshot(cfg) }, data, cfg.issuerKey);
       await chats.applyRestore(m);
-      if (m.addresses) await book.putList(m.addresses);
+      if (m.newAddresses) await book.addEntries(m.newAddresses);
       if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
       setMsg('Restored: ' + backup.describe(m.report));
       reset(); setMode(''); onChanged();

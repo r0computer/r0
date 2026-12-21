@@ -24,6 +24,16 @@ export async function list(): Promise<Entry[]> {
   return ((await vault.get<Entry[]>(KEY)) ?? []).filter(valid).sort((a, b) => a.label.localeCompare(b.label));
 }
 export async function putList(items: Entry[]): Promise<void> { await vault.update<Entry[]>(KEY, () => items); }
+/** U-restorerace: adds entries from a restore without touching the list as it is now (an entry added, changed or removed
+ *  in another tab while the restore ran stays so). An address or id already here is skipped. */
+export async function addEntries(add: Entry[]): Promise<void> {
+  if (!add.length) return;
+  await vault.update<Entry[]>(KEY, (old) => {
+    const cur = old ?? [], have = new Set(cur.map((e) => e.address.toLowerCase())), ids = new Set(cur.map((e) => e.id));
+    const n = add.filter((e) => !have.has(e.address.toLowerCase()) && !ids.has(e.id) && (have.add(e.address.toLowerCase()), true));
+    return n.length ? [...cur, ...n].slice(0, MAX_ENTRIES) : undefined;
+  });
+}
 export async function removedIds(): Promise<string[]> { return (await vault.get<string[]>(KEY + '-removed')) ?? []; }
 
 /** Labels by lower-case address, for reports and panels. */

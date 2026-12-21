@@ -12,6 +12,7 @@ vi.mock('../src/lib/vault.ts', () => ({
 }));
 const chats = await import('../src/lib/chats.ts');
 const backup = await import('../src/lib/backup.ts');
+const book = await import('../src/lib/addressBook.ts');
 type Chat = import('../src/lib/chats.ts').Chat;
 
 const NOW = Date.parse('2026-12-21T12:00:00Z');
@@ -62,5 +63,15 @@ describe('U-restorerace: what changed during the restore stays', () => {
     expect(list.find((i) => i.id === 'c2')).toMatchObject({ ttl: '1h', expiresAt: at(-9) });
     expect(store.get('folders')).toEqual([{ id: 'f2', name: 'New' }]);
     expect(store.get('personas').map((p: any) => p.id)).toEqual(['p2']);
+  });
+  it('the address book keeps entries changed or removed during the restore', async () => {
+    store = new Map();
+    const e = (id: string, n: string) => ({ id, address: '0x' + n.repeat(40), label: 'L' + id, updatedAt: at(-5) });
+    store.set('addressbook', [e('a1', '1'), e('a2', '2')]);
+    const m = backup.merge({ index: [], folders: [], personas: [], addresses: await book.list() }, file([], { addresses: [e('a1', '1'), e('a3', '3')] as any }), 'K', NOW);
+    expect(m.newAddresses?.map((x) => x.id)).toEqual(['a3']);
+    store.set('addressbook', [{ ...e('a1', '1'), label: 'renamed' }]); // meanwhile: a1 renamed, a2 removed
+    await book.addEntries(m.newAddresses!);
+    expect(store.get('addressbook').map((x: any) => [x.id, x.label])).toEqual([['a1', 'renamed'], ['a3', 'La3']]);
   });
 });

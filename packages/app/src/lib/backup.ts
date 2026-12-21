@@ -121,7 +121,7 @@ export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Fold
 export interface MergeResult {
   index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[];
   /** U-restorerace: only the folders and personas this restore adds (applyRestore writes just these) */
-  newFolders: Folder[]; newPersonas: Persona[];
+  newFolders: Folder[]; newPersonas: Persona[]; newAddresses?: Entry[];
   /** W5: the address book after the merge (undefined: unchanged) */
   addresses?: Entry[];
   /** credit tokens to add (not already on this device) */
@@ -168,12 +168,12 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
   const personas = [...cur.personas];
   for (const p of b.personas) { const id = nextId(p.id, gone.personas); if (!pIds.has(id)) { personas.push({ ...p, id }); newPersonas.push({ ...p, id }); pIds.add(id); r.personas++; } }
   // W5: addresses this device does not have yet are added; an address here keeps its own label and note.
-  let addresses: Entry[] | undefined;
+  let addresses: Entry[] | undefined, newAddresses: Entry[] | undefined;
   if (b.addresses?.length) {
     const have = new Set((cur.addresses ?? []).map((e) => e.address.toLowerCase()));
     const ids = new Set((cur.addresses ?? []).map((e) => e.id));
     const add = b.addresses.map((e) => ({ ...e, id: nextId(e.id, gone.addresses) })).filter((e) => !have.has(e.address.toLowerCase()) && !ids.has(e.id) && (have.add(e.address.toLowerCase()), true));
-    if (add.length) { addresses = [...(cur.addresses ?? []), ...add].slice(0, MAX_ENTRIES); r.addresses = add.length; }
+    if (add.length) { addresses = [...(cur.addresses ?? []), ...add].slice(0, MAX_ENTRIES); newAddresses = add; r.addresses = add.length; }
   }
   let tokens: string[] | undefined;
   if (b.credits?.tokens.length) {
@@ -184,7 +184,7 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
       for (const t of b.credits.tokens) if (!have.has(t)) { have.add(t); tokens.push(t); r.credits++; }
     }
   }
-  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, addresses, tokens, report: r };
+  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, newAddresses, addresses, tokens, report: r };
 }
 
 export function describe(r: MergeResult['report']): string {
