@@ -198,4 +198,25 @@ describe('W2 transaction explainer', () => {
     const odd = 'app.example wants you to sign in with your Ethereum account:\n' + ME + '\n\nHi.\n\nURI: https://other.example/login\nVersion: 1';
     expect((await run(JSON.stringify({ method: 'personal_sign', params: [toHex(odd), ME] }))).flags.some((f) => f.text.includes('names one site at the top'))).toBe(true);
   });
+
+  it('address poisoning: an address that imitates a saved one is a danger, the saved one itself is not', async () => {
+    const { flagImitations } = await import('../src/lib/txExplain.ts');
+    const { imitates } = await import('../src/lib/addressBook.ts');
+    const saved = '0x1234' + 'ab'.repeat(16) + '9f9f', fake = '0x1234' + 'cd'.repeat(16) + '9F9F';
+    const own = [{ address: saved, label: 'exchange' }];
+    const send = async (to: string, from?: string) => { const e = parseInput(JSON.stringify({ from, to: USDC, data: data('transfer', [to.toLowerCase(), 5n]), chainId: 8453 })); await flagImitations(e, own); return sortedFlags(e); };
+    const bad = await send(fake);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatchObject({ level: 'danger', text: expect.stringContaining('looks like your saved address "exchange"') });
+    expect(bad[0].text).toContain(saved);
+    expect(await send(saved)).toEqual([]);
+    expect(await send(ROUTER)).toEqual([]);
+    expect((await send('0x' + ME.slice(2, 6) + '0'.repeat(32) + ME.slice(-4), ME))[0].text).toContain('the account that signs');
+    expect(imitates('0x1234' + 'cd'.repeat(16) + '9f9e', own)).toBeUndefined();
+    const { addImitations } = await import('../src/lib/walletInsight.ts');
+    const x: any = { address: fake, chains: [], risks: ['other'] };
+    await addImitations(x, own);
+    expect(x.risks).toHaveLength(2);
+    expect(x.risks[0]).toContain('Compare every character');
+  });
 });

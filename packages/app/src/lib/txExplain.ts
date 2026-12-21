@@ -72,7 +72,7 @@ export type Kind = 'transaction' | 'calldata' | 'typed-data' | 'message' | 'blin
 export interface Step { fn: string; args: [string, string][]; target?: string }
 export interface Flag { level: 'danger' | 'warn' | 'info'; text: string }
 export interface Explained {
-  kind: Kind; chain?: Chain; chainNote?: string;
+  kind: Kind; chain?: Chain; chainNote?: string; /** The sender, when the request names one. */ from?: string;
   /** Plain facts, one per line, in the order they matter. */ facts: string[];
   steps: Step[]; flags: Flag[];
   /** Addresses worth a look-up: [address, role]. */ addresses: [string, string][];
@@ -192,7 +192,7 @@ function fromCalls(x: any, fb: Chain, intro?: string): Explained {
 }
 function merge(into: Explained, x: Explained) {
   into.facts.push(...x.facts); into.steps.push(...x.steps); into.flags.push(...x.flags); into.addresses.push(...x.addresses); into.quoted.push(...x.quoted);
-  into.chainNote ??= x.chainNote;
+  into.chainNote ??= x.chainNote; into.from ??= x.from;
   if (x.unsure) (into.unsure ??= []).push(...x.unsure);
 }
 
@@ -205,7 +205,7 @@ function fromTx(tx: any, fb: Chain, signed = false): Explained {
   if (tx.data !== undefined && tx.input !== undefined && lc(tx.data) !== lc(tx.input)) throw new Error('This transaction has two different data fields ("data" and "input"), so what is signed depends on the wallet. Do not sign it.');
   const to = tx.to, data: string = tx.data ?? tx.input ?? '0x', value = tx.value === undefined || tx.value === null || tx.value === '' ? 0n : amountOf(e, tx.value, 'ETH value');
   e.facts.push(signed ? 'A signed transaction, ready to be broadcast.' : 'A transaction request: the wallet will ask you to sign and send it.');
-  if (isAddr(tx.from)) e.facts.push(`From: ${tx.from}`);
+  if (isAddr(tx.from)) { e.from = tx.from; e.facts.push(`From: ${tx.from}`); }
   if (to === null || to === undefined || to === '') { e.facts.push('No recipient: this creates a new contract.'); e.flags.push({ level: 'warn', text: 'This deploys a new contract. Most sites never ask you to do that.' }); }
   else if (isAddr(to)) { e.facts.push(`To: ${to}${KNOWN[lc(to)] ? ` (${KNOWN[lc(to)]})` : ''}`); e.addresses.push([to, 'target']); }
   else throw new Error('The "to" field is not an address.');
@@ -515,6 +515,17 @@ export async function lookUp(e: Explained, read?: Reader, source?: SourceChecker
     if (role === 'delegate' && k === 'plain') e.flags.push({ level: 'danger', text: `The delegate ${short(a)} has no code at all.` });
   }
   return f;
+}
+
+/** Flags addresses in the request that imitate one of the user's own (or the sender, from the request itself). */
+export async function flagImitations(e: Explained, own: { address: string; label: string }[]): Promise<void> {
+  const { imitates, imitationText } = await import('./addressBook.ts');
+  const from = e.from && !own.some((x) => lc(x.address) === lc(e.from)) ? [{ address: e.from, label: 'the account that signs' }] : [];
+  const flagged = new Set<string>();
+  for (const [a] of e.addresses) {
+    const hit = imitates(a, [...own, ...from]);
+    if (hit && !flagged.has(lc(a))) { flagged.add(lc(a)); e.flags.push({ level: 'danger', text: imitationText(a, hit) }); }
+  }
 }
 
 const LEVEL = { danger: 'DANGER', warn: 'CAUTION', info: 'NOTE' } as const;

@@ -81,12 +81,12 @@ try {
     assert.equal(hits, h0, 'a 32-byte value reached the node');
 
     // A result belongs to its text: change the text while the first check still runs, and no result may show under it.
-    slow = 700;
+    slow = 250;
     await box.fill(REQ.replace('f'.repeat(64), '0'.repeat(64)));
     await p.getByRole('button', { name: 'Check on this device' }).click();
     await p.waitForTimeout(150);
     await box.fill(REQ);
-    await p.waitForTimeout(3500);
+    await p.waitForTimeout(2300); // longer than the whole first check (about 5 trips of 250 ms)
     assert.equal(await p.locator('.tx-result').count(), 0, 'the result of another request is shown');
     slow = 0;
 
@@ -97,7 +97,7 @@ try {
     assert.match(t, /transaction · approve · 1 danger · 1 caution/);
     assert.match(t, /Danger[\s\S]*plain address, not a contract/);
     assert.match(t, /Unlimited approval/);
-    assert.match(t, /spender 0xbbbb…bbbb · drainer\.base\.eth · plain address/);
+    assert.match(t, new RegExp(`spender ${PHISH} · drainer\\.base\\.eth · plain address`, 'i'));
     assert.match(t, /A name says who set it up, not that it is safe/);
     await p.screenshot({ path: `${out}/w2-txcheck-${name}.png` });
 

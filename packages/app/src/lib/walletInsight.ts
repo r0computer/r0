@@ -264,6 +264,15 @@ export function insightText(x: Insight): string {
   return L.join('\n');
 }
 
+/** Adds a risk when the address imitates one of the user's own, or one of its spenders does. */
+export async function addImitations(x: Insight, own: { address: string; label: string }[]): Promise<void> {
+  const { imitates, imitationText } = await import('./addressBook.ts');
+  for (const a of new Set([x.address, ...x.chains.flatMap((c) => c.approvals.map((p) => p.spender))].map((s) => s.toLowerCase()))) {
+    const hit = imitates(a, own);
+    if (hit) x.risks.unshift(imitationText(a, hit));
+  }
+}
+
 /** The question put in the message box when it is empty (the user can change it before sending). */
 export const DEFAULT_QUESTION = 'Explain this wallet in plain words: balances, activity, approvals and risks. No buy or sell advice.';
 

@@ -31,6 +31,24 @@ export async function labels(): Promise<Record<string, string>> {
   return Object.fromEntries((await list()).map((e) => [e.address.toLowerCase(), e.label]));
 }
 
+/** Address poisoning: a scammer makes an address with the same first and last characters as one you use, sends you
+ *  nothing or a cent from it, and waits for you to copy it from your history. Returns the saved address that `address`
+ *  imitates: at least the first 4 and the last 4 hex digits are the same, but it is another address. (By chance that
+ *  happens once in about 4 billion.) */
+export function imitates(address: string, saved: { address: string; label: string }[]): { address: string; label: string } | undefined {
+  const a = address.toLowerCase();
+  if (!ADDR.test(a) || saved.some((e) => e.address.toLowerCase() === a)) return undefined;
+  return saved.find((e) => { const b = e.address.toLowerCase(); return b.slice(0, 6) === a.slice(0, 6) && b.slice(-4) === a.slice(-4); });
+}
+export const imitationText = (address: string, e: { address: string; label: string }) => `${address} looks like your saved address "${e.label}" but is a different one (yours is ${e.address}). Scammers make look-alike addresses so that you copy the wrong one. Compare every character.`;
+
+/** The user's own addresses: the book and the r0 wallet. */
+export async function known(): Promise<{ address: string; label: string }[]> {
+  const { getWallet } = await import('./wallet.ts');
+  const [items, w] = await Promise.all([list().catch(() => []), getWallet().catch(() => undefined)]);
+  return [...items.map((e) => ({ address: e.address, label: e.label })), ...(w ? [{ address: w.address, label: 'my r0 wallet' }] : [])];
+}
+
 /** Create (no id) or update. The address is checked (EIP-55 when mixed case) and stored checksummed; one entry per
  *  address (saving an address that is already there updates it). Throws a plain sentence. */
 export async function save(p: { id?: string; address: string; label: string; note?: string }): Promise<Entry> {

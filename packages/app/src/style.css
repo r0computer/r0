@@ -639,7 +639,7 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 .book-list .row { gap: 12px; }
 .book-note { white-space: pre-wrap; }
 .wallet-sheet .book-form input:not(.mono), .wallet-sheet .book-form textarea { font-family: inherit; }
-.tx-flags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.tx-flags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .tx-flags .tx-pill { display: inline-block; font-size: var(--fs-sm); border: var(--bw) solid currentColor; border-radius: var(--radius); padding: 0 6px; margin-right: 4px; }
 .tx-flags .flag-danger .tx-pill { color: var(--bad); }
 .tx-flags .flag-warn .tx-pill { color: var(--warn); }

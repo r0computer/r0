@@ -72,7 +72,22 @@ try {
   await p.getByLabel('Transaction or signature request').fill(JSON.stringify({ to: USDC, chainId: 8453, data: '0xa9059cbb' + A.slice(2).toLowerCase().padStart(64, '0') + '1'.padStart(64, '0') }));
   await p.getByRole('button', { name: 'Check on this device' }).click();
   await p.locator('.tx-result').getByText('(your label)').waitFor({ timeout: 30000 });
-  assert.match(await p.locator('.tx-addrs').innerText(), /recipient 0xd8da…6045 · Cold wallet/);
+  assert.match(await p.locator('.tx-addrs').innerText(), new RegExp(`recipient ${A} · Cold wallet`, 'i')); // the full address, not a short form
+  assert.equal(await p.locator('.tx-flags .flag-danger', { hasText: 'looks like your saved address' }).count(), 0);
+  // Address poisoning: same first and last characters as the saved address, but another one.
+  const fake = A.slice(0, 6).toLowerCase() + '0'.repeat(32) + A.slice(-4);
+  const reqBox = p.getByLabel('Transaction or signature request');
+  const real = await reqBox.inputValue();
+  assert.ok(real.toLowerCase().includes(A.slice(2).toLowerCase()));
+  await reqBox.fill(real.replace(new RegExp(A.slice(2), 'i'), fake.slice(2)));
+  await p.getByRole('button', { name: 'Check on this device' }).click();
+  await p.locator('.tx-flags .flag-danger', { hasText: 'looks like your saved address "Cold wallet"' }).waitFor({ timeout: 30000 });
+  await p.locator('.tx-result').scrollIntoViewIfNeeded();
+  assert.equal(await p.locator('.tx-flags').evaluate((e) => e.scrollWidth <= e.clientWidth), true, 'an address in the warning runs off the screen');
+  await p.screenshot({ path: `${out}/w5-lookalike.png` });
+  await reqBox.fill(real);
+  await p.getByRole('button', { name: 'Check on this device' }).click();
+  await p.locator('.tx-addrs').waitFor({ timeout: 30000 });
 
   // Delete (with confirmation).
   await sheet.getByRole('tab', { name: 'Address book' }).click();

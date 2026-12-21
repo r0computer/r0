@@ -50,7 +50,9 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
     setBusy(true);
     try {
       const f = await tx.lookUp(x, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
-      f.labels = await (await import('../lib/addressBook.ts')).labels().catch(() => ({}));
+      const book = await import('../lib/addressBook.ts');
+      f.labels = await book.labels().catch(() => ({}));
+      await tx.flagImitations(x, await book.known());
       if (id !== run.current) return;
       const flags = tx.sortedFlags(x);
       setRes({ report: { name: `check ${x.kind === 'typed-data' || x.kind === 'message' || x.kind === 'blind-hash' ? 'signature' : 'transaction'}`, text: tx.explainText(x, f), summary: tx.explainSummary(x), kind: 'tx' },
@@ -78,7 +80,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
           <p><b>{res.report.summary}</b>{res.chainName && <span class="muted"> · {res.chainName}</span>}</p>
           {res.flags.length ? <ul class="tx-flags">{res.flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : f.level === 'warn' ? 'Caution' : 'Note'}</span> {f.text}</li>)}</ul>
             : <p class="small muted">Nothing flagged by the device checks. They cover known patterns only; read the explanation too.</p>}
-          {res.addrs.length > 0 && <ul class="tx-addrs small">{res.addrs.map((x) => <li><span class="muted">{x.role}</span> <span class="mono" title={x.a}>{short(x.a)}</span>{x.label && <> · <b>{x.label}</b> <span class="muted">(your label)</span></>}{x.name && <> · <b>{x.name}</b></>} <span class="muted">· {x.what}</span></li>)}</ul>}
+          {res.addrs.length > 0 && <ul class="tx-addrs small">{res.addrs.map((x) => <li><span class="muted">{x.role}</span> <span class="mono">{x.a}</span>{x.label && <> · <b>{x.label}</b> <span class="muted">(your label)</span></>}{x.name && <> · <b>{x.name}</b></>} <span class="muted">· {x.what}</span></li>)}</ul>}
           {res.addrs.some((x) => x.name) && <p class="small muted">Names are shown only when they point back to the same address. A name says who set it up, not that it is safe.</p>}
           {res.note && <p class="small muted">{res.note}</p>}
           <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>
@@ -117,6 +119,8 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
       const x = await gatherInsight(reader ?? relayReader(cfg), a);
       if (!alive.current) return;
       x.labels = Object.fromEntries(saved.map((e) => [e.address.toLowerCase(), e.label]));
+      await (await import('../lib/walletInsight.ts')).addImitations(x, await (await import('../lib/addressBook.ts')).known());
+      if (!alive.current) return;
       if (!x.chains.some((c) => c.ok)) { setErr('No chain could be read right now. Try again in a minute.'); return; }
       onAttach({ name: `wallet ${x.labels?.[a.toLowerCase()] ?? x.names?.[a.toLowerCase()]?.name ?? short(a)}`, text: insightText(x), summary: insightSummary(x), kind: 'address' });
     } catch (x: any) { setErr(x.message || 'Reading the chain failed.'); }
@@ -180,7 +184,7 @@ function BookTab({ onCheck }: { onCheck: (address: string) => void }) {
       {items.length === 0 ? <p class="small muted">No saved addresses yet.</p> : (
         <ul class="book-list">{items.map((e) => (
           <li>
-            <div><b>{e.label}</b> <span class="mono small" title={e.address}>{short(e.address)}</span></div>
+            <div><b>{e.label}</b> <span class="mono small">{e.address}</span></div>
             {e.note && <div class="small muted book-note">{e.note}</div>}
             {confirm === e.id
               ? <div class="row small">Delete this address? <button class="link danger" onClick={async () => { await (await book()).remove(e.id); setConfirm(undefined); await load(); }}>Delete</button><button class="link" onClick={() => setConfirm(undefined)}>Keep</button></div>
