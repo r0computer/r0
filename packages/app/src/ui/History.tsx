@@ -33,9 +33,9 @@ async function saveText(id: string, modelName: (id?: string) => string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
 
-export function History({ modelName, list, current, onOpen, onChanged, onDeleted, onRenamed, timeLeft, searchRef }: {
+export function History({ modelName, list, current, onOpen, onChanged, onDeleted, onRenamed, onNewIn, onInstructions, timeLeft, searchRef }: {
   modelName: (id?: string) => string; list: chats.ChatIndexItem[]; current: string; onOpen: (id: string) => void; onChanged: () => Promise<void> | void;
-  onDeleted: (id: string) => void; onRenamed: (id: string, title: string) => void; timeLeft: (iso: string) => string; searchRef: { current: HTMLInputElement | null };
+  onNewIn: (f: Folder) => void; onInstructions: (f: Folder) => void; onDeleted: (id: string) => void; onRenamed: (id: string, title: string) => void; timeLeft: (iso: string) => string; searchRef: { current: HTMLInputElement | null };
 }) {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [q, setQ] = useState('');
@@ -111,6 +111,8 @@ export function History({ modelName, list, current, onOpen, onChanged, onDeleted
                     <button class="more" aria-label={`Options for folder ${s.title}`} aria-expanded={menu === s.key} onClick={(e) => { anchor.current = e.currentTarget; setMenu(menu === s.key ? undefined : s.key); }}><Icon name="dots" size={14} /></button>
                     {menu === s.key && (
                       <RowMenu anchor={anchor.current} title={`Folder ${s.title}`} onClose={closeMenu}>
+                        <button role="menuitem" onClick={() => { setMenu(undefined); onNewIn(s.folder!); }}><Icon name="plus" size={13} />New chat in this folder</button>
+                        <button role="menuitem" onClick={() => { setMenu(undefined); onInstructions(s.folder!); }}><Icon name="doc" size={13} />Instructions{s.folder.prompt ? '' : ' (none)'}</button>
                         <button role="menuitem" onClick={() => { setMenu(undefined); setRenaming(s.key); }}><Icon name="edit" size={13} />Rename folder</button>
                         <button role="menuitem" class="danger" onClick={async () => { if (confirm(`Delete the folder "${s.title}"? Its chats stay, in the main list.`)) { await chats.removeFolder(s.folder!.id); await done(); } }}><Icon name="cross" size={13} />Delete folder</button>
                       </RowMenu>

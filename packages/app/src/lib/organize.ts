@@ -1,7 +1,10 @@
 // Pins and folders. Stored only inside the encrypted vault (chat index entries + a folder list); r0 never sees them.
 import type { ChatIndexItem } from './chats.ts';
 
-export interface Folder { id: string; name: string; /** last add or rename (sync keeps the newer) */ at?: string }
+export interface Folder { id: string; name: string; /** last add, rename or change of instructions (sync keeps the newer) */ at?: string;
+  /** U-folderprompt: instructions every new chat started in this folder begins with */ prompt?: string }
+/** A folder from outside this vault (sync, backup). */
+export const validFolder = (f: any): f is Folder => typeof f?.id === 'string' && f.id.length <= 100 && typeof f.name === 'string' && f.name.length <= 200 && (f.at === undefined || typeof f.at === 'string') && (f.prompt === undefined || (typeof f.prompt === 'string' && f.prompt.length <= 100_000));
 export interface Section { key: string; title: string; folder?: Folder; items: ChatIndexItem[]; collapsed: boolean }
 
 export const MAX_FOLDER_NAME = 40;

@@ -48,7 +48,8 @@ async function focusStaysIn(p, where, sel) {
   if (!inside) problems.push(`${where}: focus escaped ${sel}`);
 }
 
-for (const [size, viewport] of Object.entries({ narrow: { width: 360, height: 640 }, mobile: { width: 390, height: 844 }, desktop: { width: 1280, height: 820 } })) {
+// The three sizes run side by side, each in its own browser profile.
+await Promise.all(Object.entries({ narrow: { width: 360, height: 640 }, mobile: { width: 390, height: 844 }, desktop: { width: 1280, height: 820 } }).map(async ([size, viewport]) => {
   const ctx = await b.newContext({ viewport, hasTouch: size !== 'desktop', extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => problems.push(`${size}: pageerror ${e}`));
@@ -56,6 +57,7 @@ for (const [size, viewport] of Object.entries({ narrow: { width: 360, height: 64
   await p.getByText('Skip intro').waitFor();
   await audit(p, `${size} intro`);
   await p.getByText('Skip intro').click();
+  await p.getByText('Device key only').waitFor(); // the vault may still be opening
   await audit(p, `${size} setup`);
   await p.getByText('Device key only').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
@@ -92,6 +94,7 @@ for (const [size, viewport] of Object.entries({ narrow: { width: 360, height: 64
   await acctItem(p, 'Settings'); await audit(p, `${size} settings`);
   await p.getByRole('button', { name: 'Back up (encrypted file)' }).click(); await p.getByRole('button', { name: 'Generate a passphrase' }).click(); await audit(p, `${size} settings backup`);
   await p.getByRole('button', { name: 'Restore from a backup' }).click(); await audit(p, `${size} settings restore`);
+  await p.getByRole('button', { name: 'Import from ChatGPT or Claude' }).click(); await audit(p, `${size} settings import`);
   await p.getByRole('button', { name: 'I have a code from another device' }).click(); await audit(p, `${size} settings sync join`); await p.keyboard.press('Escape');
   await p.goto(url + '#/how'); await audit(p, `${size} how`);
   await p.goto(url + '#/verify'); await audit(p, `${size} verify-page`);
@@ -100,7 +103,7 @@ for (const [size, viewport] of Object.entries({ narrow: { width: 360, height: 64
   await p.goto(url + '#/status'); await p.locator('.scard').first().waitFor({ timeout: 90000 }); await p.getByRole('button', { name: 'Show as table' }).first().click(); await audit(p, `${size} status`);
   await p.goto(url + '#/intro'); await audit(p, `${size} intro-replay`);
   await ctx.close();
-}
+}));
 await b.close();
 console.log(JSON.stringify({ screens, problems }, null, 1));
 if (problems.length) process.exit(1);

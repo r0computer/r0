@@ -2,6 +2,8 @@
 import { useState } from 'preact/hooks';
 import { useTextField } from './useTyping.ts';
 import * as personas from '../lib/personas.ts';
+import { setFolderPrompt } from '../lib/chats.ts';
+import type { Folder } from '../lib/organize.ts';
 import { scan, describe as describeFindings } from '../lib/promptGuard.ts';
 import { Icon } from './icons.tsx';
 import { cleanPaste, pasteNote } from '../lib/paste.ts';
@@ -77,6 +79,32 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
       {mine.length ? <ul class="personas">{mine.map(row)}</ul> : <p class="small muted">None yet.</p>}
       <h3>Built in</h3>
       <ul class="personas">{builtins.map(row)}</ul>
+    </div>
+  );
+}
+
+/** U-folderprompt: the instructions of a folder. */
+export function FolderSheet({ folder, onDone }: { folder: Folder; onDone: (saved: boolean) => Promise<void> }) {
+  const tf = useTextField();
+  const [text, setText] = useState(folder.prompt ?? '');
+  const [pasted, setPasted] = useState(''); const [err, setErr] = useState('');
+  const found = scan(text);
+  async function save() {
+    if (text.length > personas.MAX_PERSONA_PROMPT) { setErr(`Keep the instructions under ${personas.MAX_PERSONA_PROMPT} characters (now ${text.length}).`); return; }
+    try { await setFolderPrompt(folder.id, text); await onDone(true); } catch (x: any) { setErr(x.message); }
+  }
+  return (
+    <div class="persona-form">
+      <label for="fp">Instructions for the model</label>
+      <textarea id="fp" rows={8} {...tf} value={text} aria-describedby="fp-help" onPaste={(e) => { const r = cleanPaste(e, e.currentTarget as HTMLTextAreaElement, setText); setPasted(r ? pasteNote(r) : ''); }} onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setErr(''); }} />
+      {pasted && <p class="small callout" role="status">{pasted}</p>}
+      <p id="fp-help" class="small muted">{text.length} / {personas.MAX_PERSONA_PROMPT} characters. Every new chat you start in this folder begins with them; chats that exist already do not change. Kept in your encrypted history, sent encrypted to the enclave with each message of those chats.</p>
+      {found.length > 0 && <p class="small warn" role="status"><Icon name="alert" size={12} /> These instructions look like they contain {describeFindings(found)}. They are sent with every message of chats started in this folder.</p>}
+      {err && <p class="error" role="alert">{err}</p>}
+      <div class="row-btns">
+        <button class="btn" onClick={save}>Save instructions</button>
+        <button class="btn ghost" onClick={() => void onDone(false)}>Cancel</button>
+      </div>
     </div>
   );
 }

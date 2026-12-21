@@ -7,7 +7,7 @@
 import { scryptAsync } from '@noble/hashes/scrypt.js';
 import { enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src/bytes.ts';
 import type { Chat, ChatIndexItem } from './chats.ts';
-import type { Folder } from './organize.ts';
+import { validFolder, type Folder } from './organize.ts';
 import type { Persona } from './personas.ts';
 import { valid as validEntry, MAX_ENTRIES, type Entry } from './addressBook.ts';
 import { cleanChat, cleanIndexItem } from './chatSchema.ts';
@@ -99,7 +99,7 @@ function validate(d: any, kind: 'backup' | 'export', now = Date.now()): BackupDa
     exportedAt: str(d.exportedAt) ? d.exportedAt : '',
     chats,
     index: d.index.map((i: unknown) => cleanIndexItem(i, now)).filter(Boolean),
-    folders: Array.isArray(d.folders) ? d.folders.filter((f: any) => f && str(f.id) && f.id.length <= 100 && str(f.name) && f.name.length <= 200 && (f.at === undefined || str(f.at))) : [],
+    folders: Array.isArray(d.folders) ? d.folders.filter(validFolder) : [],
     personas: Array.isArray(d.personas) ? d.personas.filter((p: any) => p && str(p.id) && str(p.name) && str(p.prompt) && p.prompt.length <= 100_000) : [],
     ...(Array.isArray(d.addresses) && d.addresses.some(validEntry) ? { addresses: d.addresses.filter(validEntry).slice(0, MAX_ENTRIES) } : {}),
     credits: d.credits && str(d.credits.issuerKey) && Array.isArray(d.credits.tokens) ? { issuerKey: d.credits.issuerKey, tokens: d.credits.tokens.filter((t: unknown) => str(t) && (t as string).length <= 1000) } : undefined,

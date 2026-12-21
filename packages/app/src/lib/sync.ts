@@ -11,7 +11,7 @@ import { ohttpJson } from '../../../attest/src/client.ts';
 import { syncKeys, newSyncCode, parseCode, formatCode, sealRecord, type SyncPlain } from '../../../attest/src/sync.ts';
 import { syncOnce, type LocalStore, type LocalItem, type SyncState, type SyncResult } from './syncEngine.ts';
 import { ohttp, type Config } from './api.ts';
-import type { Folder } from './organize.ts';
+import { validFolder, type Folder } from './organize.ts';
 import { myHead, others, updateOthers, validDeviceHead, type DeviceHead } from './deviceHeads.ts';
 const HEAD_SLOT = 'keylog-head:';
 import { forgetKeyLog } from './keyLog.ts';
@@ -85,7 +85,7 @@ export const store: LocalStore = {
     return out;
   },
   async apply(p: SyncPlain, base?: { u: string }) {
-    if (p.name === 'folders') return (await applyList<Folder>('folders', p.data, (f: any) => typeof f?.id === 'string' && typeof f.name === 'string', (f) => f.at ?? '')) ? 'applied' : 'same';
+    if (p.name === 'folders') return (await applyList<Folder>('folders', p.data, validFolder, (f) => f.at ?? '')) ? 'applied' : 'same';
     if (p.name === 'personas') return (await applyList<personas.Persona>('personas', p.data, (x: any) => typeof x?.id === 'string' && typeof x.prompt === 'string' && typeof x.name === 'string', (x) => x.updatedAt ?? '')) ? 'applied' : 'same';
     if (p.name === 'addressbook') return (await applyList<book.Entry>('addressbook', p.data, book.valid, (x) => x.updatedAt, book.MAX_ENTRIES)) ? 'applied' : 'same';
     if (p.name === 'keylog-heads') {

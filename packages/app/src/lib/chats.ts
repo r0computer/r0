@@ -56,7 +56,7 @@ export interface Msg {
   /** Item 112: what the page watch had seen when this answer was requested (DOM changes r0 did not make). */
   page?: { changes: number; first?: string; watched: boolean };
 }
-export interface Chat { id: string; title: string; model: string; createdAt: string; updatedAt: string; ttl: Ttl; expiresAt?: string; messages: Msg[]; /** never written to the vault */ incognito?: boolean;
+export interface Chat { /** U-folderprompt: the folder a chat that has no message yet will be put in; never stored */ startIn?: { id: string; name: string }; id: string; title: string; model: string; createdAt: string; updatedAt: string; ttl: Ttl; expiresAt?: string; messages: Msg[]; /** never written to the vault */ incognito?: boolean;
   /** System prompt this chat started with (a copy, so later edits to the persona do not change it). */ persona?: ChatPersona;
   /** Random per-chat secret sent inside sealed bodies so a provider's prompt cache is scoped to this chat only. */ cacheSecret?: string;
   /** Item 147 (review 149): independent random secret for the prompt-cache tag (never sent anywhere; only its hash, as the tag). */ saltSecret?: string }
@@ -97,8 +97,13 @@ export async function save(c: Chat): Promise<void> {
   if (c.ttl) c.expiresAt = expiryOf(c.createdAt, c.ttl);
   else delete c.expiresAt;
   if (c.title === 'New chat') { const first = c.messages.find((m) => m.role === 'user'); if (first) c.title = titleFor(first); }
-  await vault.put('chat:' + c.id, c);
-  await updateIndex((l) => upsertIndex(l, { id: c.id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }));
+  const { startIn, ...stored } = c;
+  await vault.put('chat:' + c.id, stored);
+  await updateIndex((l) => {
+    const first = !!startIn && !l.some((x) => x.id === c.id); // later the list knows better: the chat may have been moved
+    const next = upsertIndex(l, { id: c.id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl });
+    return first ? next.map((x) => (x.id === c.id ? { ...x, folder: startIn!.id } : x)) : next;
+  });
   dropSearchCache();
 }
 
@@ -205,6 +210,14 @@ export async function addFolder(name: string): Promise<Folder | undefined> {
 export async function renameFolder(id: string, name: string): Promise<void> {
   const n = cleanName(name);
   if (n) await changeFolders((l) => l.map((f) => (f.id === id ? { ...f, name: n, at: new Date().toISOString() } : f)));
+}
+export async function setFolderPrompt(id: string, prompt: string): Promise<void> {
+  const t = prompt.trim();
+  await changeFolders((l) => l.map((f) => { if (f.id !== id) return f; const { prompt: _, ...rest } = f; return { ...rest, ...(t ? { prompt: t } : {}), at: new Date().toISOString() }; }));
+}
+/** A new chat in a folder. It keeps a copy of the folder's instructions, sent like a persona: later edits do not change it. */
+export function newChatIn(f: Folder, model: string): Chat {
+  return { ...newChat(model), startIn: { id: f.id, name: f.name }, ...(f.prompt ? { persona: { id: 'f-' + f.id, name: f.name, prompt: f.prompt } } : {}) };
 }
 /** Deletes the folder only; its chats move back to the main list. */
 export async function removeFolder(id: string): Promise<void> {

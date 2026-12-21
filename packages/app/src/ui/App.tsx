@@ -70,7 +70,8 @@ import { roughTokens } from '../lib/limits.ts';
 import { plainEnter, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
-import { PersonasSheet } from './Personas.tsx';
+import { PersonasSheet, FolderSheet } from './Personas.tsx';
+import type { Folder } from '../lib/organize.ts';
 import { WalletSheet } from './WalletInsight.tsx';
 import { SwapChip, SwapSheet } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
@@ -330,7 +331,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const modelNow = useRef(chat.model); modelNow.current = chat.model;
   const [busyOf, setBusyOf] = useState<string[]>([]);
   const vBusy = busyOf.includes(chat.model);
-  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'wallet' | 'swap'>('');
+  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap'>('');
+  const [folderEdit, setFolderEdit] = useState<Folder>();
   const [swapIntent, setSwapIntent] = useState<import('../lib/swap.ts').Intent>();
   const [plist, setPlist] = useState<personas.Persona[]>(personas.BUILTIN);
   const loadPersonas = async () => setPlist(await personas.all());
@@ -904,7 +906,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       <aside class={`drawer ${drawer ? 'open' : ''}`} aria-label="Chats and settings" ref={drawerRef}>
         <div class="drawer-head"><Brand size={22} /><button class="x mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><Icon name="close" /></button></div>
         <button class="btn block" onClick={fresh}><Icon name="plus" />New chat</button>
-        <History modelName={modelName} list={list} current={chat.id} onOpen={open} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
+        <History onNewIn={(f) => { if (!leaveOk()) return; setChat(chats.newChatIn(f, chat.model)); setDrawer(false); toBox(); }}
+          onInstructions={(f) => { setFolderEdit(f); setDrawer(false); setSheet('folder'); }} modelName={modelName} list={list} current={chat.id} onOpen={open} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
           onDeleted={(id) => { setUnsaved((l) => l.filter((u) => u.chat.id !== id)); if (id === live.current?.id) abort.current?.abort(); if (id === chat.id) setChat(chats.newChat(chat.model)); }}
           onRenamed={(id, title) => setChat((c) => (c.id === id ? { ...c, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) } : c))} />
         <div class="drawer-foot">
@@ -937,6 +940,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                   options={[{ value: '', label: 'None' }, ...(chat.persona && !plist.some((x) => x.id === chat.persona!.id) ? [{ value: chat.persona.id, label: chat.persona.name }] : []), ...plist.map((p) => ({ value: p.id, label: p.name }))]} />
                 <button class="link" onClick={() => setSheet('personas')}>Manage personas</button>
               </div>
+              {chat.startIn && <p class="small muted start-in">This chat will be in the folder {chat.startIn.name}.</p>}
               {chat.persona && <p class="small muted persona-preview">{chat.persona.prompt}</p>}
               <div class="starters" role="group" aria-label="Example prompts">
                 {STARTERS.map((t) => <button key={t} class="starter" aria-expanded={t === HOW_KNOW ? howKnow : undefined}
@@ -948,7 +952,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             </div>
           )}
           {chat.persona && chat.messages.length > 0 && (
-            <details class="persona-chip small"><summary>Persona: <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
+            <details class="persona-chip small"><summary>{chat.persona.id.startsWith('f-') ? 'Instructions of the folder' : 'Persona:'} <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
           )}
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role}`}>
@@ -1085,6 +1089,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
       {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={() => { if (!unsaved.length || confirm('Lock now? Messages that could not be saved will be gone.')) onLock(); }} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
       {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
         onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
       {sheet === 'wallet' && <Sheet title="Wallet" onClose={() => setSheet('')}><WalletSheet cfg={cfg} onAttach={(r) => {
