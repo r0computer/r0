@@ -29,7 +29,7 @@ export interface Msg {
   at: string;
   doc?: MsgDoc; /** U-manyfiles: the documents after the first (lib/msgDocs.ts) */ docs?: MsgDoc[];
   /** P2: an image attached to a user message (re-encoded on this device; kept only in the encrypted vault). */
-  image?: ImageAttachment;
+  image?: ImageAttachment; /** U-manyimages: the pictures after the first */ images?: ImageAttachment[];
   model?: string;
   verify?: VerifySnap;
   receipt?: Receipt;

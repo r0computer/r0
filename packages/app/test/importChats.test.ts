@@ -67,6 +67,16 @@ describe('U-import', () => {
     expect(c.messages[0]).toMatchObject({ role: 'user', doc: { name: 'a.txt', text: 'long text', chars: 9 } });
     expect(c.messages[1]).toMatchObject({ role: 'assistant', content: 'Short.', restored: { kind: 'claude' } });
   });
+  it('Claude: of an edited message only the last version (U-claudebranch)', async () => {
+    const ROOT = '00000000-0000-4000-8000-000000000000';
+    const m = (uuid: string, parent: string, sender: string, text: string, min: number) => ({ uuid, parent_message_uuid: parent, sender, text, created_at: new Date(NOW - 3_600_000 + min * 60_000).toISOString() });
+    const list = [m('a', ROOT, 'human', 'first try', 1), m('b', 'a', 'assistant', 'old answer', 2), m('c', ROOT, 'human', 'second try', 3), m('d', 'c', 'assistant', 'new answer', 4)];
+    const read = async (x: object) => (await readExport(file([{ uuid: 'k', name: 'T', created_at: list[0].created_at, updated_at: list[3].created_at, chat_messages: list, ...x }]), 'm', NOW)).chats[0].messages.map((y) => y.content);
+    expect(await read({})).toEqual(['second try', 'new answer']);
+    expect(await read({ current_leaf_message_uuid: 'b' })).toEqual(['first try', 'old answer']);
+    expect(await read({ chat_messages: [list[0], list[1]] })).toEqual(['first try', 'old answer']);
+    expect(await read({ chat_messages: [{ ...list[0], parent_message_uuid: 'b' }, list[1], m('x', 'a', 'assistant', 'loop', 5)] })).toEqual(['old answer', 'first try', 'loop']); // a loop ends
+  });
   it('reads the conversation files of a zip (one or several), packed or stored, and nothing else in it', async () => {
     const two = { ...gpt, conversation_id: 'c2' };
     for (const stored of [false, true]) {

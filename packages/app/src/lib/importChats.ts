@@ -130,9 +130,23 @@ function lastNode(map: Record<string, any>): string | undefined {
   return best;
 }
 
+/** U-claudebranch: when the messages name the one they follow, only the version of the chat that was open (else the one
+ *  with the newest message), as for ChatGPT. Without such names, or when they do not add up, all in the file's order. */
+function lastVersion(all: any[], leaf: string): any[] {
+  const byId = new Map<string, any>(all.filter((m) => isObj(m) && str(m.uuid)).map((m) => [m.uuid, m]));
+  const parents = new Map<string, number>();
+  for (const m of byId.values()) { const p = str(m.parent_message_uuid); if (p) parents.set(p, (parents.get(p) ?? 0) + 1); }
+  if (![...parents.values()].some((n) => n > 1)) return all; // one version only
+  let at = byId.has(leaf) ? leaf : '';
+  if (!at) for (const [id, m] of byId) if (!parents.has(id) && (!at || str(m.created_at) >= str(byId.get(at).created_at))) at = id;
+  const path: any[] = [], seen = new Set<string>();
+  while (byId.has(at) && !seen.has(at)) { seen.add(at); const m = byId.get(at); path.push(m); at = str(m.parent_message_uuid); }
+  return path.length ? path.reverse() : all;
+}
+
 function fromClaude(c: Record<string, any>, model: string, now: number): Chat | undefined {
   const pieces: Piece[] = [];
-  for (const m of c.chat_messages as any[]) {
+  for (const m of lastVersion(c.chat_messages as any[], str(c.current_leaf_message_uuid))) {
     if (!isObj(m) || (m.sender !== 'human' && m.sender !== 'assistant')) continue;
     const parts = Array.isArray(m.content) ? m.content.filter((p: any) => isObj(p) && p.type === 'text').map((p: any) => str(p.text)).filter(Boolean) : [];
     let text = parts.length ? parts.join('\n\n') : str(m.text);

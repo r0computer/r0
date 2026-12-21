@@ -1,6 +1,6 @@
 // Local chat search. Runs in memory on chats decrypted from the vault; no index is written to disk and nothing
 // leaves the device. Case- and accent-insensitive; every word of the query must match (AND).
-import { docsOf } from './msgDocs.ts';
+import { docsOf, imagesOf } from './msgDocs.ts';
 import type { Chat } from './chats.ts';
 
 export interface Hit { id: string; title: string; updatedAt: string; inTitle: boolean; snippet?: { before: string; match: string; after: string }; count: number }
@@ -32,7 +32,7 @@ export function search(query: string, chats: Chat[], limit = 50): Hit[] {
   if (!ts.length) return [];
   const hits: (Hit & { score: number })[] = [];
   for (const c of chats) {
-    const texts = [c.title, ...c.messages.map((m) => m.content), ...c.messages.filter((m) => m.alt).map((m) => m.alt!.content), ...c.messages.flatMap((m) => docsOf(m).map((d) => d.name)), ...c.messages.filter((m) => m.image).map((m) => m.image!.name)];
+    const texts = [c.title, ...c.messages.map((m) => m.content), ...c.messages.filter((m) => m.alt).map((m) => m.alt!.content), ...c.messages.flatMap((m) => docsOf(m).map((d) => d.name)), ...c.messages.flatMap((m) => imagesOf(m).map((i) => i.name))];
     const folded = texts.map(fold);
     if (!ts.every((t) => folded.some((f) => f.includes(t)))) continue;
     const ft = fold(c.title);

@@ -41,8 +41,9 @@ describe('image attachments', () => {
     expect(imageRef({ ...img, name: 'a]b[c\nd' })).toContain('a b c d');
   });
   it('estimates the credits an image adds', () => {
-    expect(imageCredits({ ...img, data: 'A'.repeat(65536) }, 5)).toBe(5);
-    expect(imageCredits({ ...img, data: 'A'.repeat(65537) }, 2)).toBe(4);
+    expect(imageCredits([{ ...img, data: 'A'.repeat(65536) }], 5)).toBe(5);
+    expect(imageCredits([{ ...img, data: 'A'.repeat(65537) }], 2)).toBe(4);
+    expect(imageCredits([{ ...img, data: 'A'.repeat(30000) }, { ...img, data: 'A'.repeat(30000) }], 2)).toBe(2); // counted together
   });
   it('stored chats keep a valid image and drop a forged one', () => {
     const now = Date.now(), at = new Date(now - 1000).toISOString();
@@ -84,9 +85,9 @@ describe('images on the wire (inside the encrypted body only)', () => {
     expect(r.every((m) => typeof m.content === 'string')).toBe(true);
   });
   it('send and edit carry the image', () => {
-    const c2 = withUserMessage(chat([]), 'hi', undefined, undefined, img);
+    const c2 = withUserMessage(chat([]), 'hi', undefined, undefined, [img]);
     expect(c2.messages[0].image).toBe(img);
-    expect(editDraft(c2)?.image).toBe(img);
+    expect(editDraft(c2)?.images).toEqual([img]);
     expect(withUserMessage(chat([]), 'hi').messages[0].image).toBeUndefined();
   });
 });

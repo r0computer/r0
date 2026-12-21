@@ -48,7 +48,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   assert.deepEqual(await names(), ['plan.md', 'prices.csv', 'mail.txt']);
   assert.match(await p.locator('.hidden-text').innerText(), /hidden characters? from plan\.md/);
   await pick(['4', '5', '6', '7'].map((n) => txt(`n${n}.txt`, `R0MARKERN${n}`)));
-  await p.locator('.toast').getByText('Not attached: n6.txt, n7.txt. A message can hold 5 documents and one image.').waitFor();
+  await p.locator('.toast').getByText('Not attached: n6.txt, n7.txt. A message can hold 5 documents and 4 images.').waitFor();
   assert.equal((await names()).length, 5);
   await p.screenshot({ path: `${out}/manyfiles-composer-${size}.png`, caret: 'initial' });
   const see = await p.evaluate(() => { const r = document.querySelector('.composer textarea').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth; });

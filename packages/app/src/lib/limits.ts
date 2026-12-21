@@ -1,6 +1,6 @@
 // U-long: what fits into one message. The gateway takes at most 1.5 MB of encrypted body, and a model reads at most its
 // context size. Pure functions, no network: the app says what does not fit instead of leaving a chat that only fails.
-import { docsOf } from './msgDocs.ts';
+import { docsOf, imagesOf } from './msgDocs.ts';
 import type { Chat, Msg } from './chats.ts';
 
 export const MAX_BODY = 1_500_000;
@@ -9,7 +9,7 @@ export const plainBudget = (e2ee?: string): number => (e2ee === 'ehbp' || e2ee =
 
 const bytes = (s: string) => new TextEncoder().encode(JSON.stringify(s)).length;
 
-/** Pictures that do not fit any more, oldest first out. The picture of the last question is always kept. */
+/** Messages whose pictures do not fit any more, oldest first out. The pictures of the last question are always kept. */
 export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
   const out = new Set<Msg>();
   const withImage = messages.filter((m) => m.role === 'user' && m.image && !m.error);
@@ -18,7 +18,7 @@ export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
   const last = [...messages].reverse().find((m) => m.role === 'user');
   let full = false;
   for (const m of withImage.reverse()) {
-    const n = m.image!.data.length + 100;
+    const n = imagesOf(m).reduce((k, i) => k + i.data.length + 100, 0);
     if (m !== last && (full || used + n > budget)) { full = true; out.add(m); } else used += n;
   }
   return out;

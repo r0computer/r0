@@ -19,6 +19,12 @@ export const MAX_IMAGE_SIDE = 1280;
 export const JPEG_QUALITY = 0.82;
 /** Upper bound for one encoded image (base64), well under the gateway's 1.5 MB message limit. */
 export const MAX_IMAGE_B64 = 600_000;
+/** Pictures one message can hold, and what they may take together: with NEAR's envelope about 730 KB of a request fit. */
+export const MAX_IMAGES = 4;
+export const IMAGES_BUDGET = 640_000;
+export const imageCap = (n: number): number => Math.min(MAX_IMAGE_B64, Math.floor(IMAGES_BUDGET / Math.max(1, n)));
+/** Tried in this order until a picture fits: less JPEG quality first, because text stays readable longer that way. */
+const STEPS: [side: number, quality: number][] = [[MAX_IMAGE_SIDE, JPEG_QUALITY], [MAX_IMAGE_SIDE, 0.65], [1088, 0.65], [960, 0.6], [768, 0.6], [560, 0.6]];
 
 /** iPhone photos. Safari can read them; other browsers cannot. Not in IMAGE_TYPES, so an iPhone's picker still hands over a JPEG. */
 const isHeic = (f: { type: string; name: string }) => /^image\/hei[cf]$/i.test(f.type) || /\.(heic|heif)$/i.test(f.name);
@@ -47,6 +53,12 @@ export const IMAGE_NOT_SENT = '[The user attached an image here. It was not sent
 /** What the model is told about an older picture that no longer fits into one message. */
 export const IMAGE_LEFT_OUT = '[The user attached an image here earlier. It is left out now: the chat is too large to send it again.]';
 
+/** What the model is told in place of n pictures: `reads` when it reads images but the chat is too large. */
+export function imagesNote(n: number, reads: boolean): string {
+  if (n === 1) return reads ? IMAGE_LEFT_OUT : IMAGE_NOT_SENT;
+  return reads ? `[The user attached ${n} images here earlier. They are left out now: the chat is too large to send them again.]` : `[The user attached ${n} images here. They were not sent: this model does not read images.]`;
+}
+
 function b64(bytes: Uint8Array): string {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -58,16 +70,15 @@ export function fromJpeg(name: string, jpeg: Uint8Array, w: number, h: number): 
 }
 
 /** Rough extra credits this image adds to a message (1 per started 64 KiB beyond the first, times the model's rate). */
-export function imageCredits(img: ImageAttachment, per64k = 1): number { return per64k * Math.ceil(img.data.length / 65536); }
+export function imageCredits(imgs: Pick<ImageAttachment, 'data'>[], per64k = 1): number { return per64k * Math.ceil(imgs.reduce((n, i) => n + i.data.length, 0) / 65536); }
 
 /** Decodes, scales and re-encodes the file on this device. Nothing is uploaded. */
-export async function readImage(f: File): Promise<ImageAttachment> {
+export async function readImage(f: File, cap = MAX_IMAGE_B64): Promise<ImageAttachment> {
   if (f.size > MAX_IMAGE_INPUT_BYTES) throw new Error(`This image is too large (over ${MAX_IMAGE_INPUT_BYTES / 1e6} MB).`);
   let bmp: ImageBitmap;
   try { bmp = await createImageBitmap(f); } catch { throw new Error(isHeic(f) ? 'This browser cannot read HEIC photos. Save the photo as JPEG and attach that, or open r0 in Safari.' : 'This image could not be read in this browser. Try a PNG or JPEG.'); }
   try {
-    let side = MAX_IMAGE_SIDE;
-    for (let tries = 0; tries < 4; tries++, side = Math.round(side * 0.75)) {
+    for (const [side, quality] of STEPS) {
       const { w, h } = fitSize(bmp.width, bmp.height, side);
       const cv = document.createElement('canvas');
       cv.width = w; cv.height = h;
@@ -75,13 +86,19 @@ export async function readImage(f: File): Promise<ImageAttachment> {
       if (!g) throw new Error('This browser cannot draw images.');
       g.fillStyle = 'white'; g.fillRect(0, 0, w, h); // transparent areas become white, not black, in JPEG
       g.drawImage(bmp, 0, 0, w, h);
-      const blob: Blob | null = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', JPEG_QUALITY));
+      const blob: Blob | null = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', quality));
       if (!blob) throw new Error('This image could not be encoded.');
       const img = fromJpeg(f.name, new Uint8Array(await blob.arrayBuffer()), w, h);
-      if (img.data.length <= MAX_IMAGE_B64) return img;
+      if (img.data.length <= cap) return img;
     }
     throw new Error('This image is still too large after scaling.');
   } finally { bmp.close?.(); }
+}
+
+/** The same picture, made smaller when it takes more than `cap`. */
+export async function fitImage(img: ImageAttachment, cap: number): Promise<ImageAttachment> {
+  if (img.data.length <= cap) return img;
+  return readImage(new File([Uint8Array.from(atob(img.data), (c) => c.charCodeAt(0))], img.name, { type: img.type }), cap);
 }
 
 export function validImage(x: any): boolean {

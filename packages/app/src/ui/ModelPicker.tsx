@@ -1,5 +1,5 @@
 // Model picker: lists only open models whose enclave attestation verified in this browser, each with a hardware badge.
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { onlyNotes, notes } from '../lib/plainChecks.ts';
 import type { Model } from '../lib/api.ts';
@@ -78,7 +78,7 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
   useLayoutEffect(() => {
     if (!open) return;
     onOpen?.();
-    setQ(''); setOn([]); setInfo(undefined);
+    setQ(''); setOn([]); setInfo(undefined); setWait(undefined);
     setHi(Math.max(0, groupByFamily(all).flatMap((g) => g.models).findIndex(isCur)));
     setPhone(isPhone());
     list.current?.focus();
@@ -96,7 +96,18 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
     if (!a || a === document.body || root.current?.contains(a)) btn.current?.focus();
   };
   const usable = (m: Model) => canPick(vmap[m.id], last[m.id], m.checkedAt) || isCur(m);
-  const choose = (m: Model) => { if (!usable(m)) return; onPick(m.id); close(); };
+  // U-pickwait: a tap on a model whose check still runs is kept, and the model is picked when the check passes; a tap on
+  // one that failed shows why. Before, both did nothing.
+  const [wait, setWait] = useState<string>();
+  const choose = (m: Model) => {
+    if (usable(m)) { onPick(m.id); close(); return; }
+    if (vmap[m.id]) { setWait(undefined); setInfo(sameModelKey(m)); } else setWait(sameModelKey(m));
+  };
+  useEffect(() => {
+    if (!open || !wait || info !== undefined) return;
+    const m = shown.find((x) => sameModelKey(x) === wait);
+    if (m && usable(m)) choose(m); else if (!m || vmap[m.id]) setWait(undefined); // failed: its row says so
+  }, [vmap, open, wait, info]);
   const find = (text: string) => { setQ(text); setHi(0); };
   const toggle = (id: FilterId) => { setOn(on.includes(id) ? on.filter((x) => x !== id) : [...on, id]); setHi(0); };
   const onKey = (e: KeyboardEvent) => {
@@ -170,6 +181,7 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
                     </span>
                   </div>
                   <div class="opt-tags" role="gridcell">
+                    {wait === sameModelKey(m) && <span class="tag waiting" role="status">Picked when its check passes</span>}
                     <span class="tag">{contextLabel(m.context)} context</span>
                     <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
                     {m.images && <span class="tag img">Reads images</span>}

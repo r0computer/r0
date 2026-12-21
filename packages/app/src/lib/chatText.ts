@@ -1,5 +1,5 @@
 // U-export: a chat as a Markdown file, made on this device. Pure text; no receipts, keys or credits in it.
-import { docsOf } from './msgDocs.ts';
+import { docsOf, imagesOf } from './msgDocs.ts';
 import type { Chat, Msg } from './chats.ts';
 import { stripInvisible } from './hiddenText.ts';
 
@@ -22,7 +22,7 @@ export function chatText(c: Chat, name: (id?: string) => string = (x) => x ?? ''
   if (c.persona?.prompt) out.push(`## Instructions\n\n${c.persona.prompt}`);
   for (const m of c.messages) {
     if (m.role === 'user') {
-      const files = [...docsOf(m).map((d) => `*Attached: ${one(d.name)} (its text is not in this file)*`), m.image ? `*Attached picture: ${one(m.image.name)} (not in this file)*` : ''].filter(Boolean);
+      const files = [...docsOf(m).map((d) => `*Attached: ${one(d.name)} (its text is not in this file)*`), ...imagesOf(m).map((i) => `*Attached picture: ${one(i.name)} (not in this file)*`)].filter(Boolean);
       out.push([`## You`, `*${when(m.at)}*`, ...files, m.content].filter(Boolean).join('\n\n'));
     } else {
       out.push(answer(m, name, 'Answer'));

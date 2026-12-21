@@ -3,7 +3,7 @@ import { recordPad } from './padUsage.ts';
 import { paceOn } from './pace.ts';
 import { effortFor } from './quick.ts';
 import { privateChat, creditsFor, type ChatMessage, type ContentPart } from '../../../attest/src/client.ts';
-import { dataUrl, imageRef, IMAGE_NOT_SENT, IMAGE_LEFT_OUT } from './images.ts';
+import { dataUrl, imageRef, imagesNote, type ImageAttachment } from './images.ts';
 import { sampleOf, recordSpeed } from './speed.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import { bytesToHex } from '../../../attest/src/bytes.ts';
@@ -24,7 +24,7 @@ import { strictReason } from '../../../attest/src/strict.ts';
 /** Review 92a: the failover target was only partly verified, so nothing was sent there. */
 export const FAILOVER_PARTLY = 'The same model at the other provider is only partly verified, so r0 did not switch to it on its own. Pick that model yourself if you accept the warning';
 import { docsMessage } from './docs.ts';
-import { docsOf } from './msgDocs.ts';
+import { docsOf, imagesOf } from './msgDocs.ts';
 import { MAX_BODY, TOO_BIG, imagesLeftOut, plainBudget, plainLimitError } from './limits.ts';
 import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
@@ -41,12 +41,13 @@ export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<
   for (const m of chat.messages) {
     if (m.error && !m.content) continue; // U-dropped: what is on screen of an answer that broke off is sent, so "go on" makes sense
     const said = [docsMessage(docsOf(m)), m.content].filter(Boolean).join('\n\n');
-    if (m.image && m.role === 'user') {
+    const pics = imagesOf(m);
+    if (pics.length && m.role === 'user') {
       // P2: models that read images get the picture as a content part (inside the encrypted body); others are told
       // an image was left out, so the conversation still makes sense after switching models.
-      const send = images && !leftOut?.has(m), why = images ? IMAGE_LEFT_OUT : IMAGE_NOT_SENT;
+      const send = images && !leftOut?.has(m), why = imagesNote(pics.length, images);
       const parts: ContentPart[] = send
-        ? [...(said ? [{ type: 'text' as const, text: said }] : []), { type: 'image_url', image_url: { url: dataUrl(m.image) } }]
+        ? [...(said ? [{ type: 'text' as const, text: said }] : []), ...pics.map((i) => ({ type: 'image_url' as const, image_url: { url: dataUrl(i) } }))]
         : [{ type: 'text', text: said ? `${said}\n\n${why}` : why }];
       out.push({ role: 'user', content: send ? parts : (parts[0] as { text: string }).text });
     } else if (said) out.push({ role: m.role, content: said });
@@ -71,7 +72,7 @@ export function withoutTag(wire: ChatMessage[]): ChatMessage[] {
 /** The conversation as receipts and proofs record it: text only. An image is recorded by its name, size and SHA-256
  *  (the receipt never holds the picture; the enclave signs the hash of the encrypted body that carried it). */
 export function receiptView(wire: ChatMessage[], chat: Pick<Chat, 'messages'>): { role: ChatMessage['role']; content: string }[] {
-  const byUrl = new Map(chat.messages.filter((m) => m.image).map((m) => [dataUrl(m.image!), m.image!]));
+  const byUrl = new Map(chat.messages.flatMap(imagesOf<ImageAttachment>).map((i) => [dataUrl(i), i]));
   const ref = (url: string) => { const img = byUrl.get(url); return img ? imageRef(img) : '[image]'; };
   return wire.map((m) => typeof m.content === 'string' ? { role: m.role, content: m.content }
     : { role: m.role, content: m.content.map((p) => p.type === 'text' ? p.text : ref(p.image_url.url)).join('\n\n') });
@@ -169,7 +170,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   if (refusal) return { msg: { ...base, error: refusal }, retry: 'its enclave did not pass every check' };
   // Review 149: every provider gets the tag; sealed providers also get user_cache_secret (an independent secret).
   const leftOut = model.images ? imagesLeftOut(chat.messages, plainBudget(model.e2ee)) : undefined;
-  if (leftOut?.size) base.imagesLeft = leftOut.size;
+  if (leftOut?.size) base.imagesLeft = [...leftOut].reduce((n, m) => n + imagesOf(m).length, 0);
   const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date());
   let taken: string[] = [];
   let text = '', reasoning = '';

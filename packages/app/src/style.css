@@ -208,6 +208,7 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .opt-name { color: var(--fg-strong); font-weight: 500; }
 .hw { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); border: var(--bw) solid var(--line-strong); border-radius: 999px; padding: 1px 8px; white-space: nowrap; color: var(--mut); }
 .hw.ok { color: var(--accent); border-color: var(--accent); } .hw.warn, .hw.demo { color: var(--warn); border-color: var(--warn); } .hw.bad { color: var(--bad); border-color: var(--bad); }
+.picker-opt .tag.waiting { color: var(--fg); border-color: var(--line-strong); }
 .picker-opt .opt-name { min-width: 0; }
 /* U-badge: the status chip is its own button. The tap area (::after) is 44 px high without making rows taller; it grows
    downwards, over the tags of the same row, not into the row above. */
@@ -538,6 +539,12 @@ details.reasoning summary { margin-top: 0; font-size: var(--fs-sm); }
 .tag.img { color: var(--fg); border-color: var(--line-strong); }
 .model-btn .tag.img { padding: 0 4px; }
 .img-chip .img-thumb { width: 48px; height: auto; border: var(--bw) solid var(--line); border-radius: var(--radius); flex: none; object-fit: cover; }
+/* U-manyimages */
+.img-row { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.img-row li { display: flex; align-items: center; gap: 6px; border: var(--bw) solid var(--line); border-radius: var(--radius); padding: 4px 4px 4px 6px; max-width: 100%; }
+.img-row .img-thumb { width: 36px; height: 36px; border: 0; }
+.img-row .img-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-image.of-many img { max-width: min(100%, 220px); }
 .msg-image { margin: 0 0 6px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; max-width: 85%; }
 .msg-image img { max-width: min(100%, 360px); height: auto; border: var(--bw) solid var(--line); border-radius: var(--radius-lg); }
 .warn-text { color: var(--warn); }

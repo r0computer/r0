@@ -42,6 +42,7 @@ function cleanMsg(m: any, now: number, depth = 0): Msg | undefined {
     doc: isDoc,
     docs: (x) => isDoc(m.doc) && Array.isArray(x) && x.length > 0 && x.length <= 20 && x.every(isDoc),
     image: validImage,
+    images: (x) => validImage(m.image) && Array.isArray(x) && x.length > 0 && x.length <= 20 && x.every(validImage),
     receipt: (x) => isObj(x) && isObj(x.core) && isStr(x.receiptHash, 100) && isObj(x.r0) && isStr(x.r0.signer, 100) && isStr(x.r0.signature, 400),
     relay: (x) => isObj(x) && Number.isSafeInteger(x.requestBytes) && Number.isSafeInteger(x.responseBytes) && Number.isFinite(x.ms) && Array.isArray(x.pieces) && x.pieces.every((p: any) => isObj(p) && Number.isSafeInteger(p.size) && Number.isSafeInteger(p.count)),
     search: (x) => isObj(x) && Array.isArray(x.queries) && x.queries.length <= 50 && x.queries.every((q: any) => isObj(q) && isStr(q.asked, 10_000) && (q.sent === undefined || isStr(q.sent, 10_000)) && typeof q.ok === 'boolean' && (q.cut === undefined || typeof q.cut === 'boolean')) && (x.more === undefined || Number.isSafeInteger(x.more) && x.more > 0) && Array.isArray(x.sources) && x.sources.length <= 100 && x.sources.every((q: any) => isObj(q) && isStr(q.url, 4000) && /^https?:\/\//i.test(q.url) && isStr(q.title, 1000)),

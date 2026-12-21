@@ -46,12 +46,13 @@ import { imageModel } from '../lib/imagegen.ts';
 import { GuardPanel } from './GuardPanel.tsx';
 import { ImagePanel } from './ImagePanel.tsx';
 import { ReadAloud } from './ReadAloud.tsx';
-import { readImage, isImageFile, dataUrl, imageCredits, IMAGE_TYPES, type ImageAttachment } from '../lib/images.ts';
+import { readImage, fitImage, imageCap, isImageFile, dataUrl, IMAGE_TYPES, MAX_IMAGES, type ImageAttachment } from '../lib/images.ts';
 import { stripInvisible } from '../lib/hiddenText.ts';
 import { visible as visibleChars } from '../lib/linkCheck.ts';
 import { cleanPaste, pasteNote } from '../lib/paste.ts';
 import { DocChips, attached, type AttachedDoc } from './DocChips.tsx';
-import { docsOf, nameList, MAX_DOCS } from '../lib/msgDocs.ts';
+import { ImageChips } from './ImageChips.tsx';
+import { docsOf, imagesOf, nameList, MAX_DOCS } from '../lib/msgDocs.ts';
 import { Badge, VerifySheet, stateLabel, DocLink } from './Badge.tsx';
 import { HowKnowCard } from './HowKnowCard.tsx';
 import { Markdown } from './md.tsx';
@@ -328,7 +329,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [bal, setBal] = useState(0);
   const [streaming, setStreaming] = useState(false);
   const [draft, setDraft] = useState('');
-  const [img, setImg] = useState<ImageAttachment>();
+  const [imgs, setImgs] = useState<ImageAttachment[]>([]);
+  const imgsNow = useRef(imgs); imgsNow.current = imgs;
   // P6f: an audio file waiting to be transcribed (never sent to the chat model itself)
   const [imgTool, setImgTool] = useState(false); // P6g: the "Image" tool panel is open
   const [audio, setAudio] = useState<{ name: string; type: string; bytes: Uint8Array; busy?: boolean }>();
@@ -643,7 +645,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   };
   async function send(force = false) {
     const text = draft.trim();
-    if ((!text && !docs.length && !img) || streaming) return;
+    if ((!text && !docs.length && !imgs.length) || streaming) return;
     if (reading.length) { setNote(`Still reading ${nameList(reading)}. Send the message when it is attached.`); return; }
     if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
     if (!force && guardEnabled()) {
@@ -654,10 +656,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setGuard(undefined);
     if (holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
-    const c = withUserMessage(chat, text, docs, editing, img);
+    const c = withUserMessage(chat, text, docs, editing, imgs);
     const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
-    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs, img } };
-    setDraft(''); setDocs([]); setImg(undefined); setEditing(undefined);
+    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs, imgs } };
+    setDraft(''); setDocs([]); setImgs([]); setEditing(undefined);
     await turn(c, cmpModel, isNew, back);
   }
 
@@ -673,7 +675,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     return p;
   }
   const [checked, setChecked] = useState<{ main?: boolean; alt?: boolean }>({}); // U-thinking: whose enclave check is done, for the line shown before the first word
-  async function answerTurn(c: chats.Chat, altModel?: string, saveFirst = false, back?: { messages: chats.Msg[]; edit?: { index: number; text: string; docs: typeof docs; img: typeof img } }) {
+  async function answerTurn(c: chats.Chat, altModel?: string, saveFirst = false, back?: { messages: chats.Msg[]; edit?: { index: number; text: string; docs: typeof docs; imgs: typeof imgs } }) {
     setNoNew(undefined); setMoved(undefined);
     const search = webOn && !altModel; setWeb(false);
     setAnnounce(altModel ? 'Two models are answering…' : 'Answering…');
@@ -710,7 +712,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (back && keepEarlier(back.messages, ans, alt)) {
       put(back.messages); live.current = undefined; setStreaming(false);
       const e = back.edit, here = chatRef.current.id === c.id && !box.current?.value;
-      if (e && here) { editChat.current = c.id; setEditing(e.index); setDraft(e.text); setDocs(e.docs); setImg(e.img); }
+      if (e && here) { editChat.current = c.id; setEditing(e.index); setDraft(e.text); setDocs(e.docs); setImgs(e.imgs); }
       setNoNew({ chat: c.id, error: ans.error, edit: !!e && here });
       setAnnounce(`${ans.error ? `No new answer: ${ans.error.replace(/[.\s]*$/, '.')}` : 'Stopped before any text arrived.'} Your earlier answer is kept.`);
       await refresh();
@@ -758,10 +760,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (streaming) return;
     const d = editDraft(chat);
     if (!d) return;
-    editChat.current = chat.id; setEditing(d.index); setDraft(d.text); setDocs(d.docs.map(attached)); setImg(d.image);
+    editChat.current = chat.id; setEditing(d.index); setDraft(d.text); setDocs(d.docs.map(attached)); setImgs(d.images);
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(d.text.length, d.text.length); });
   }
-  function cancelEdit() { setEditing(undefined); setDraft(''); setDocs([]); setImg(undefined); }
+  function cancelEdit() { setEditing(undefined); setDraft(''); setDocs([]); setImgs([]); }
 
   /** Item 136: pasted text loses invisible Unicode (hidden instructions copied from a web page or a file), with a note. */
   function pasteClean(e: ClipboardEvent) {
@@ -849,27 +851,31 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setChat((c) => (c.id === id ? { ...c, ttl: t, expiresAt: t && c.messages.length ? chats.expiryOf(c.createdAt, t) : undefined } : c));
     if (chat.messages.length) { await chats.setTimer(id, t); await refresh(); }
   }
-  /** A message holds up to MAX_DOCS documents, one image and one audio file; what does not fit is named. */
+  /** A message holds up to MAX_DOCS documents, MAX_IMAGES images and one audio file; what does not fit is named. */
   async function attachAll(files: File[]) {
     setNote('');
     const kinds = new Set<string>(), left: string[] = [];
     let room = MAX_DOCS - docsNow.current.length - reading.length;
     const round = readRound.current;
+    // Pictures share one size limit, so how small each has to be follows from how many there will be.
+    let slots = MAX_IMAGES - imgsNow.current.length;
+    const cap = imageCap(imgsNow.current.length + Math.min(slots, files.filter((f) => !isAudioFile(f) && isImageFile(f)).length));
     for (const f of files) {
       if (round !== readRound.current) return;
       const k = isAudioFile(f) ? 'audio' : isImageFile(f) ? 'image' : 'document';
-      if (k === 'document' ? room <= 0 : kinds.has(k)) { left.push(f.name); continue; }
+      if (k === 'document' ? room <= 0 : k === 'image' ? slots <= 0 : kinds.has(k)) { left.push(f.name); continue; }
       kinds.add(k);
       setReading((l) => [...l, f.name]);
-      const ok = await attach(f, files.length > 1).finally(() => round === readRound.current && setReading((l) => { const i = l.indexOf(f.name); return l.filter((_, n) => n !== i); }));
+      const ok = await attach(f, files.length > 1, cap).finally(() => round === readRound.current && setReading((l) => { const i = l.indexOf(f.name); return l.filter((_, n) => n !== i); }));
       if (ok && k === 'document') room--;
+      if (ok && k === 'image') slots--;
     }
-    if (left.length) addNote(`Not attached: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A message can hold ${MAX_DOCS} documents and one image.`);
+    if (left.length) addNote(`Not attached: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A message can hold ${MAX_DOCS} documents and ${MAX_IMAGES} images.`);
   }
   const stopReading = () => { readRound.current++; setReading([]); box.current?.focus(); };
   const addNote = (t: string) => setNote((n) => (n ? `${n} ${t}` : t));
   /** True when the file is attached. `named`: one of several, so an error says which. */
-  async function attach(f: File, named = false): Promise<boolean> {
+  async function attach(f: File, named = false, cap = imageCap(1)): Promise<boolean> {
     const round = readRound.current, stopped = () => round !== readRound.current;
     const fail = (why: string) => { if (!stopped()) addNote(named ? `${f.name}: ${why}` : why); return false; };
     if (isAudioFile(f)) {
@@ -884,7 +890,14 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (isImageFile(f)) {
       // P2: only models that read images get one; the picture is re-drawn here (metadata dropped) and sent encrypted.
       if (!curModel?.images) return fail(`${curModel?.name ?? 'This model'} does not read images. Pick a model tagged "Reads images" in the model list.`);
-      try { const x = await readImage(f); if (stopped()) return false; setImg(x); setAnnounce('Image attached.'); box.current?.focus(); return true; } catch (x: any) { return fail(x.message); }
+      try {
+        const x = await readImage(f, cap), before = imgsNow.current;
+        const fitted = new Map(await Promise.all(before.map(async (i) => [i, await fitImage(i, cap)] as const)));
+        if (stopped()) return false;
+        setImgs((l) => (l.length >= MAX_IMAGES || l.some((y) => y.sha256 === x.sha256) ? l : [...l.map((y) => fitted.get(y) ?? y), x]));
+        setAnnounce('Image attached.'); box.current?.focus();
+        return true;
+      } catch (x: any) { return fail(x.message); }
     }
     try {
       const d = attached(await readDocument(f));
@@ -970,7 +983,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role}`}>
               {docsOf(m).map((d, k) => <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
-              {m.image && <figure class="msg-image"><img src={dataUrl(m.image)} alt={`Attached image: ${m.image.name}`} width={m.image.w} height={m.image.h} loading="lazy" /><figcaption class="small muted">{m.image.name} · {m.image.w}×{m.image.h}, re-drawn on this device, sent encrypted</figcaption></figure>}
+              {imagesOf(m).map((x) => <figure key={x.sha256} class={`msg-image ${m.images ? 'of-many' : ''}`}><img src={dataUrl(x)} alt={`Attached image: ${x.name}`} width={x.w} height={x.h} loading="lazy" /><figcaption class="small muted">{x.name} · {x.w}×{x.h}, re-drawn on this device, sent encrypted</figcaption></figure>)}
               {m.role === 'user' && m.content && <div class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
               {m.role === 'assistant' && !m.alt && answer(m, i)}
               {m.role === 'assistant' && m.alt && (
@@ -1021,12 +1034,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
-          {img && (
-            <div class="chip doc-chip img-chip">
-              <span><img class="img-thumb" src={dataUrl(img)} alt="" width={48} height={Math.max(1, Math.round(48 * img.h / img.w))} /><span><b>{img.name}</b> <span class="muted">· {img.w}×{img.h}{curModel?.creditsPer64k !== undefined ? ` · about +${imageCredits(img, curModel.creditsPer64k)} credit${imageCredits(img, curModel.creditsPer64k) === 1 ? '' : 's'}` : ''}</span><br /><span class="small muted">Re-drawn on this device, which removes location and camera data. Sent only inside the encrypted message to the enclave; never stored by r0. The prompt guard cannot read text inside images.</span>{!curModel?.images && <><br /><span class="small warn-text">{curModel?.name ?? 'This model'} does not read images: it will be told an image was left out. Pick a model tagged "Reads images" to send it.</span></>}</span></span>
-              <button class="x" onClick={() => setImg(undefined)} aria-label="Remove image"><Icon name="close" size={14} /></button>
-            </div>
-          )}
+          <ImageChips imgs={imgs} model={curModel} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
           {imgTool && imageModel(cfg) && <ImagePanel cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
           {audio && (() => { const am = audioModel(cfg); return (
             <div class="chip doc-chip audio-chip">
@@ -1046,7 +1054,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             </div>); })()}
           <DocChips docs={docs} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
           <div class="row">
-            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word or Excel files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? ', or an image' : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
+            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word or Excel files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
               <Icon name="attach" size={18} /><input type="file" multiple accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
@@ -1055,7 +1063,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                 if (plainEnter(e)) { e.preventDefault(); send(); }
                 else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }
               }} />
-            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !img) || !!held || reading.length > 0} aria-label="Send"><Icon name="send" size={18} /></button>}
+            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !imgs.length) || !!held || reading.length > 0} aria-label="Send"><Icon name="send" size={18} /></button>}
           </div>
           <OptsRow>
             {(cmpAny || compare) && <>

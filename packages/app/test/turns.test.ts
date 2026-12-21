@@ -22,7 +22,7 @@ describe('turns', () => {
   });
   it('editDraft returns the last user message, with its document', () => {
     const c = chat(u('one'), a('1'), u('read this', { name: 'a.pdf', chars: 3, text: 'abc' }), a('2'));
-    expect(editDraft(c)).toEqual({ index: 2, text: 'read this', docs: [{ name: 'a.pdf', text: 'abc' }] });
+    expect(editDraft(c)).toEqual({ index: 2, text: 'read this', docs: [{ name: 'a.pdf', text: 'abc' }], images: [] });
     expect(editDraft(chat())).toBeUndefined();
     expect(lastUserIndex(c)).toBe(2);
   });

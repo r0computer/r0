@@ -6,6 +6,12 @@ export const MAX_DOCS = 5;
 
 export const docsOf = <D>(m: { doc?: D; docs?: D[] }): D[] => (m.doc ? [m.doc, ...(m.docs ?? [])] : []);
 
+/** U-manyimages: the pictures of one message, kept the same way (`image`, then `images`). */
+export const imagesOf = <I>(m: { image?: I; images?: I[] }): I[] => (m.image ? [m.image, ...(m.images ?? [])] : []);
+export function imageFields<I>([image, ...images]: I[]): { image?: I; images?: I[] } {
+  return { ...(image ? { image } : {}), ...(images.length ? { images } : {}) };
+}
+
 /** The message fields for these documents. */
 export function docFields(list: { name: string; text: string; pages?: number; truncated?: boolean }[]): { doc?: MsgDoc; docs?: MsgDoc[] } {
   const [doc, ...docs] = list.map((d): MsgDoc => ({ name: d.name, chars: d.text.length, text: d.text, ...(d.pages !== undefined ? { pages: d.pages } : {}), ...(d.truncated ? { truncated: true } : {}) }));
