@@ -32,7 +32,9 @@ async function device(width, height) {
 const drawer = async (p) => { const m = p.getByLabel('Menu', { exact: true }); if (await m.isVisible() && !(await p.locator('.drawer.open').count())) await m.click(); };
 const settings = async (p) => { await drawer(p); await acctItem(p, 'Settings'); await p.getByRole('heading', { name: 'Sync between your devices' }).waitFor(); };
 const done = (p) => p.locator('.send:not(.stop)').waitFor({ timeout: 12000 });
-const boxes = () => { const d = path.join(data, 'sync'); return fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith('.json')) : []; };
+const others = new Set(); // mailboxes other tests left on this stack
+const boxes = () => { const d = path.join(data, 'sync'); return fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith('.json') && !others.has(f)) : []; };
+for (const f of boxes()) others.add(f);
 
 const A = await device(1280, 860);
 await A.locator('.model-btn').click(); await A.locator('.picker-opt', { hasText: 'Demo model 2' }).click();

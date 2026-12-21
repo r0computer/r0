@@ -5,7 +5,8 @@
 // Restoring merges: missing chats are added, a chat in both keeps the newer copy, folders/personas by id, credit tokens
 // de-duplicated (a credit works once; spending it on two devices fails the second time).
 import { scryptAsync } from '@noble/hashes/scrypt.js';
-import { enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src/bytes.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src/bytes.ts';
 import type { Chat, ChatIndexItem } from './chats.ts';
 import { validFolder, type Folder } from './organize.ts';
 import type { Persona } from './personas.ts';
@@ -126,34 +127,44 @@ export interface MergeResult {
   report: { added: number; updated: number; kept: number; expired: number; folders: number; personas: number; credits: number; creditsSkipped: number; addresses?: number };
 }
 
-/** Merges a backup into what this device has. Pure: the caller writes the result. */
-export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; credits?: { issuerKey: string; tokens: string[] } }, b: BackupData, issuerKey: string, now = Date.now()): MergeResult {
+/** U-restoresync: sync keeps the ids of deleted folders, personas and addresses, and would delete a restored one again.
+ *  It comes back under its next id. The id follows from the old one, so restoring twice, or on two devices, adds one. */
+export function nextId(id: string, removed: Set<string>): string {
+  for (let n = 0; removed.has(id) && n < 100; n++) id = bytesToHex(sha256(enc.encode('r0-restored|' + id))).slice(0, 16);
+  return id;
+}
+/** Merges a backup into what this device has. Pure: the caller writes the result. `removed`: ids deleted here or on a
+ *  synced device. */
+export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; credits?: { issuerKey: string; tokens: string[] }; removed?: { folders: string[]; personas: string[]; addresses?: string[] } }, b: BackupData, issuerKey: string, now = Date.now()): MergeResult {
   const r: MergeResult['report'] = { added: 0, updated: 0, kept: 0, expired: 0, folders: 0, personas: 0, credits: 0, creditsSkipped: 0 };
   const index = new Map(cur.index.map((i) => [i.id, i]));
   const bIndex = new Map(b.index.map((i) => [i.id, i]));
   const write: Chat[] = [];
   const folderIds = new Set(cur.folders.map((f) => f.id));
   const folders = [...cur.folders];
-  for (const f of b.folders) if (!folderIds.has(f.id)) { folders.push(f); folderIds.add(f.id); r.folders++; }
+  const gone = { folders: new Set(cur.removed?.folders), personas: new Set(cur.removed?.personas), addresses: new Set(cur.removed?.addresses) };
+  for (const f of b.folders) { const id = nextId(f.id, gone.folders); if (!folderIds.has(id)) { folders.push({ ...f, id }); folderIds.add(id); r.folders++; } }
   for (const c of b.chats) {
     if (c.expiresAt && Date.parse(c.expiresAt) <= now) { r.expired++; continue; } // never bring back an expired chat
     const have = index.get(c.id);
     if (have && have.updatedAt >= c.updatedAt) { r.kept++; continue; }
     const bi = bIndex.get(c.id);
-    const folder = bi?.folder && folderIds.has(bi.folder) ? bi.folder : have?.folder;
-    index.set(c.id, { id: c.id, title: c.title, updatedAt: c.updatedAt, ttl: c.ttl ?? null, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(bi?.pinned || have?.pinned ? { pinned: true } : {}), ...(folder ? { folder } : {}) });
+    const inFolder = bi?.folder && nextId(bi.folder, gone.folders);
+    const folder = inFolder && folderIds.has(inFolder) ? inFolder : have?.folder;
+    index.set(c.id, { id: c.id, title: c.title, updatedAt: c.updatedAt, ttl: c.ttl ?? null, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(bi?.pinned || have?.pinned ? { pinned: true } : {}), ...(folder ? { folder } : {}),
+      ...(have ? {} : { metaAt: new Date(now).toISOString() }) }); // newer than a deletion sync may know of, so the chat reaches the other devices too
     write.push({ ...c, incognito: undefined } as Chat);
     if (have) r.updated++; else r.added++;
   }
   const pIds = new Set(cur.personas.map((p) => p.id));
   const personas = [...cur.personas];
-  for (const p of b.personas) if (!pIds.has(p.id)) { personas.push(p); pIds.add(p.id); r.personas++; }
+  for (const p of b.personas) { const id = nextId(p.id, gone.personas); if (!pIds.has(id)) { personas.push({ ...p, id }); pIds.add(id); r.personas++; } }
   // W5: addresses this device does not have yet are added; an address here keeps its own label and note.
   let addresses: Entry[] | undefined;
   if (b.addresses?.length) {
     const have = new Set((cur.addresses ?? []).map((e) => e.address.toLowerCase()));
     const ids = new Set((cur.addresses ?? []).map((e) => e.id));
-    const add = b.addresses.filter((e) => !have.has(e.address.toLowerCase()) && !ids.has(e.id) && (have.add(e.address.toLowerCase()), true));
+    const add = b.addresses.map((e) => ({ ...e, id: nextId(e.id, gone.addresses) })).filter((e) => !have.has(e.address.toLowerCase()) && !ids.has(e.id) && (have.add(e.address.toLowerCase()), true));
     if (add.length) { addresses = [...(cur.addresses ?? []), ...add].slice(0, MAX_ENTRIES); r.addresses = add.length; }
   }
   let tokens: string[] | undefined;

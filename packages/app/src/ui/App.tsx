@@ -850,7 +850,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   /** The unsent text is written first (at most a second): once locked, nothing can be. */
   const lockAfterSave = async (reason?: string) => { await Promise.race([flushDraft.current(), new Promise((ok) => setTimeout(ok, 1000))]); autoLock.current(reason); };
   const lockNow = () => {
-    if (unsaved.length ? confirm('Lock now? Messages that could not be saved will be gone.') : leaveOk()) void lockAfterSave();
+    if (!(unsaved.length ? confirm('Lock now? Messages that could not be saved will be gone.') : leaveOk())) return;
+    // U-lockanswer: an answer being written is stopped, and what is there of it is saved, before the key is gone
+    const written = streamingRef.current ? storing.current : undefined;
+    if (written) abort.current?.abort();
+    void Promise.race([Promise.resolve(written), new Promise((ok) => setTimeout(ok, 3000))]).then(() => lockAfterSave());
   };
   useEffect(() => {
     if (!lockable) return;
@@ -1394,7 +1398,7 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       setBusy('Opening…');
       const data = await backup.open(file.text, pass, progress('Unlocking'));
       const book = await import('../lib/addressBook.ts');
-      const src = { ...(await chats.backupSource()), addresses: await book.list() };
+      const src = { ...(await chats.backupSource()), addresses: await book.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds() } };
       const m = backup.merge({ ...src, credits: await credits.snapshot(cfg) }, data, cfg.issuerKey);
       await chats.applyRestore(m);
       if (m.addresses) await book.putList(m.addresses);

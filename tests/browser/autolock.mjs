@@ -38,6 +38,22 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   await p.getByText('The passkey prompt was closed or timed out').waitFor({ timeout: 10000 });
   await p.getByRole('button', { name: 'Unlock' }).click();
   await p.locator('.composer textarea').waitFor({ timeout: 10000 });
+  // U-lockanswer: an answer being written is stopped and kept
+  await p.locator('.composer textarea').fill('Tell me how the enclave protects this message. '.repeat(6)); await p.locator('.composer .send').click();
+  await p.waitForFunction(() => document.querySelector('.send.stop') && (document.querySelector('.msg.assistant .md')?.textContent.length ?? 0) > 5, null, { timeout: 15000, polling: 20 });
+  const writing = await p.evaluate(async () => { // in the page: the short demo answer must not end first
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    document.querySelector('.acct-row').click(); await tick(); await tick();
+    const on = !!document.querySelector('.send.stop');
+    [...document.querySelectorAll('#acct-menu [role=menuitem]')].find((x) => x.textContent === 'Lock now').click();
+    return on;
+  });
+  assert.ok(writing, 'the answer ended before the lock'); await locked(p);
+  await p.getByRole('button', { name: 'Unlock' }).click(); await p.locator('.composer textarea').waitFor({ timeout: 10000 });
+  await menu(p); await p.locator('.history .hist').first().click();
+  await p.locator('.msg.assistant').first().waitFor({ timeout: 5000 });
+  const kept = await p.locator('.msg.assistant').first().innerText();
+  assert.ok(kept.length > 20 && /Stopped/.test(kept), kept);
   await skip(p, 600); await p.waitForTimeout(300);
   assert.equal(await p.getByRole('button', { name: 'Unlock' }).count(), 0, 'locked although the setting is off');
   await menu(p); await acctItem(p, 'Settings');
