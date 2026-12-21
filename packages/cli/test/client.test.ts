@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TokenPool } from '../src/agent.ts';
+import { TokenPool, plainError } from '../src/agent.ts';
 import { R0, R0Error } from '../src/client.ts';
 import { createApp } from '../../gateway/src/app.ts';
 import { MockUpstream } from '../../gateway/src/upstream/mock.ts';
@@ -124,6 +124,15 @@ describe('X3 client', () => {
     const r0 = new R0({ free: true, api: API, fetchImpl: f });
     await expect(r0.chat.completions.create({ messages: [] })).rejects.toMatchObject({ type: 'invalid_request_error', status: 400 });
     expect((await r0.models.list()).data.length).toBeGreaterThan(0);
+  });
+  it('a lost connection is told in words, before and during an answer', async () => {
+    const down = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
+    for (const stream of [false, true]) {
+      const e: any = await (async () => { const r: any = await new R0({ free: true, api: API, fetchImpl: down as any }).chat.completions.create({ messages: ask, stream } as any); for await (const _ of r) { /* read */ } })().catch((x) => x);
+      expect(e).toBeInstanceOf(R0Error); expect(e.message).toMatch(/^r0 could not be reached, or the connection broke off \(ENOTFOUND\)/); expect(e.message).not.toMatch(/not sent|nothing/);
+    }
+    expect(plainError(new TypeError('terminated'))).toMatch(/broke off \(terminated\)/);
+    expect(plainError(new Error('the model fetch failed its check'))).toBe('the model fetch failed its check'); expect(plainError({})).toBe('failed');
   });
   it('every failed call is an R0Error with a plain sentence, not only the paid one', async () => {
     const r0 = new R0({ free: true, api: API, fetchImpl: f });

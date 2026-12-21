@@ -4,7 +4,7 @@
 // Everything happens in this process, by the same code as `r0 serve` (agent.ts) and the app: the enclave and r0's key
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
-import { agentHandler, TokenPool, savedCredits, x402Credits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
+import { agentHandler, plainError, TokenPool, savedCredits, x402Credits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
 import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
@@ -33,7 +33,7 @@ export class R0Error extends Error {
 }
 
 /** Whatever goes wrong inside a check reaches the caller as an R0Error. */
-const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instanceof R0Error ? e : new R0Error(e?.message ?? 'failed', 'r0_error'); });
+const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instanceof R0Error ? e : new R0Error(plainError(e), 'r0_error'); });
 
 /** A web page (or its worker), where requests carry the website's name. */
 const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.protocol ?? '');

@@ -427,7 +427,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     out(USAGE);
     return cmd && cmd !== 'help' && !flags.help ? 2 : 0;
   } catch (e: any) {
-    out(`error: ${e?.message ?? e}`);
+    out(`error: ${(await import('./agent.ts')).plainError(e)}`);
     const doc = errorDoc(String(e?.message ?? e)); // item 78
     if (doc) out(`what this means: ${doc}`);
     return 1;
