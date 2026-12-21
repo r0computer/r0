@@ -108,6 +108,16 @@ describe('X3 client', () => {
     await new R0(o).chat.completions.create({ messages: ask }); // the next page load: same credits, no new signature
     expect(asked).toHaveLength(1); expect(payHeaders).toHaveLength(n + 1); expect(JSON.parse(text!).tokens.length).toBe(left - 1);
   });
+  it('spends existing credits without a wallet, takes a given credit in once, and never buys', async () => {
+    const paid = tmp(); await new R0({ privateKey: key, api: API, fetchImpl: f, creditsFile: paid }).chat.completions.create({ messages: ask });
+    const [a, b] = JSON.parse(fs.readFileSync(paid, 'utf8')).tokens as string[], file = tmp(), n = payHeaders.length;
+    const make = (credits: string[] | true) => new R0({ credits, api: API, fetchImpl: f, creditsFile: file }), left = () => JSON.parse(fs.readFileSync(file, 'utf8')).tokens;
+    expect((await make([a, b, a]).chat.completions.create({ messages: ask })).r0.receipt).toBeTruthy(); expect(left()).toHaveLength(1);
+    await make([a, b]).chat.completions.create({ messages: ask }); expect(left()).toHaveLength(0); // the same settings after a restart: the spent one does not come back
+    for (const c of [[a, b], true] as const) await expect(make(c as any).chat.completions.create({ messages: ask })).rejects.toThrow(/needs 1 credit and 0 are left/);
+    await expect(make(['nonsense']).chat.completions.create({ messages: ask })).rejects.toThrow(/not an r0 credit/);
+    expect(() => make([])).toThrow(/credits must be/); expect(payHeaders).toHaveLength(n);
+  });
   it('says what is wrong with the options without repeating a key', async () => {
     expect(() => new R0({} as any)).toThrow(/exactly one/); expect(() => new R0({ free: true, privateKey: key })).toThrow(/exactly one/);
     try { new R0({ privateKey: '0xSECRETKEY' as any }); expect.unreachable(); } catch (e: any) { expect(e.message).toMatch(/64 hex/); expect(e.message).not.toContain('SECRET'); }

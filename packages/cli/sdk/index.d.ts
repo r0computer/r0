@@ -9,9 +9,10 @@ export interface CreditsStore { load(): string | null | undefined; save(text: st
 export interface Payer { address: `0x${string}`; signTypedData(typedData: any): Promise<`0x${string}`> }
 export interface TokenSource { take(n: number): Promise<string[]>; left(): number; failed?(tokens: string[], error: unknown): void }
 export interface R0Options {
-  /** Base Sepolia test wallet key. Give exactly one of privateKey, wallet, tokens or free. */ privateKey?: `0x${string}`;
+  /** Base Sepolia test wallet key. Give exactly one of privateKey, wallet, credits, tokens or free. */ privateKey?: `0x${string}`;
   wallet?: Payer;
   /** The public free tier, for programs. Not in web pages. */ free?: boolean;
+  /** Spend existing credits and never buy: a list (each is taken in once), or true for the ones already in creditsFile or creditsStore. */ credits?: string[] | true;
   tokens?: TokenSource;
   /** Refuse when a check only warns, too. */ strict?: boolean;
   /** Default ~/.r0/sdk-credits.json; false: in memory only. */ creditsFile?: string | false;

@@ -42,6 +42,8 @@ Give exactly one of these:
   out, in your process, and nothing else.
 - `wallet`: `{ address, signTypedData }`, for a wallet that signs itself. Use this in web pages.
 - `free: true`: the public free tier, for programs only. It does not work in web pages.
+- `credits`: spend existing credits and never buy, so this machine needs no wallet key: a list of credits (each is taken
+  in once), or `true` for the ones already saved.
 - `tokens`: your own source of credits.
 
 Unspent credits are kept in `~/.r0/sdk-credits.json` (Node.js), or where `creditsStore: { load, save }` puts them.

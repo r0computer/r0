@@ -12,7 +12,7 @@ import { ohttpJson } from '../../attest/src/client.ts';
 import { readTools, readToolChoice, readToolCalls } from '../../attest/src/toolCalls.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
 import { buyCall } from '../../attest/src/buyCall.ts';
-import type { SavedPending } from '../../attest/src/credits.ts';
+import { decodeToken, spentId, type SavedPending } from '../../attest/src/credits.ts';
 
 export const MAX_BODY = 2_000_000;
 export const MAX_MESSAGES = 200;
@@ -49,13 +49,13 @@ export const fileStore = (file: string, fs: typeof import('node:fs')): CreditsSt
   },
 });
 
-interface PoolState { tokens: string[]; doubt: Doubt[]; buying: Buying[] }
+interface PoolState { tokens: string[]; doubt: Doubt[]; buying: Buying[]; /** ids of credits that were handed in (addNew), so a credit listed in a settings file is taken in once, also after it is spent */ seen: string[] }
 function parsePool(text: string | null | undefined): PoolState {
-  if (!text) return { tokens: [], doubt: [], buying: [] };
+  if (!text) return { tokens: [], doubt: [], buying: [], seen: [] };
   let j: any;
   try { j = JSON.parse(text); if (!j || typeof j !== 'object') throw new Error(); } catch { throw new Error('the saved credits cannot be read (damaged file or entry); it was left as it is. Move it away to start with none'); }
   const str = (x: unknown): x is string => typeof x === 'string', list = (x: unknown): any[] => (Array.isArray(x) ? x : x ? [x] : []);
-  return { tokens: list(j.tokens).filter(str), doubt: list(j.doubt).filter((d) => Array.isArray(d?.tokens) && d.tokens.length && d.tokens.every(str)), buying: list(j.buying).filter((b) => typeof b?.header === 'string') };
+  return { tokens: list(j.tokens).filter(str), doubt: list(j.doubt).filter((d) => Array.isArray(d?.tokens) && d.tokens.length && d.tokens.every(str)), buying: list(j.buying).filter((b) => typeof b?.header === 'string'), seen: list(j.seen).filter(str) };
 }
 
 /** A credit pool kept in memory and, if a file or store is given, there instead, so unspent credits survive a restart.
@@ -63,13 +63,13 @@ function parsePool(text: string | null | undefined): PoolState {
  *  Credits are bearer tokens: anyone who has the file can spend them. */
 export class TokenPool {
   private store?: CreditsStore;
-  private mem: PoolState = { tokens: [], doubt: [], buying: [] };
+  private mem: PoolState = { tokens: [], doubt: [], buying: [], seen: [] };
   constructor(at?: string | CreditsStore, fs?: typeof import('node:fs')) { this.store = typeof at === 'string' ? (fs ? fileStore(at, fs) : undefined) : at; }
   private read(): PoolState { return this.store ? parsePool(this.store.load()) : this.mem; }
   private change<T>(fn: (s: PoolState) => T): T {
     const store = this.store;
     if (!store) return fn(this.mem);
-    const run = () => { const s = parsePool(store.load()), out = fn(s); store.save(JSON.stringify({ tokens: s.tokens, ...(s.doubt.length ? { doubt: s.doubt } : {}), ...(s.buying.length ? { buying: s.buying } : {}) })); return out; };
+    const run = () => { const s = parsePool(store.load()), out = fn(s); store.save(JSON.stringify({ tokens: s.tokens, ...(s.doubt.length ? { doubt: s.doubt } : {}), ...(s.buying.length ? { buying: s.buying } : {}), ...(s.seen.length ? { seen: s.seen } : {}) })); return out; };
     return store.lock ? store.lock(run) : run();
   }
   /** tokens of requests without an answer: kept until the gateway says whether they were spent */
@@ -78,6 +78,14 @@ export class TokenPool {
   get buying() { return this.read().buying; }
   left() { return this.read().tokens.length; }
   add(t: string[]) { this.change((s) => { const have = new Set(s.tokens); s.tokens.push(...t.filter((x) => !have.has(x))); }); }
+  /** Takes in credits from outside, each one once for this store. Returns how many were new. */
+  addNew(t: string[]): number {
+    const ids = t.map((x) => { try { decodeToken(x); return spentId(x); } catch { throw new Error('one of the credits given is not an r0 credit; none was added'); } });
+    return this.change((s) => {
+      const seen = new Set([...s.seen, ...s.tokens.map(spentId)]), add = t.filter((_, i) => !seen.has(ids[i]) && !!seen.add(ids[i]));
+      s.tokens.push(...add); s.seen = [...new Set([...s.seen, ...ids])]; return add.length;
+    });
+  }
   take(n: number) { return this.left() < n ? undefined : this.change((s) => (s.tokens.length < n ? undefined : s.tokens.splice(0, n))); }
   startBuy(b: Buying) { this.change((s) => { s.buying.push(b); }); }
   /** Ends a purchase, once: when another program has already booked its credits, they are not added again. */
@@ -107,6 +115,18 @@ export class TokenPool {
     return n;
   }
 }
+
+/** Spends the credits a pool holds and never buys: for a machine that should not have a wallet key. */
+export const savedCredits = (o: Options & { pool: TokenPool }): TokenSource => ({
+  left: () => o.pool.left(),
+  failed: (t, e) => o.pool.failed(t, e),
+  async take(n) {
+    await o.pool.settleDoubt(o);
+    const t = o.pool.take(n);
+    if (!t) throw new Error(`this needs ${n} credit${n === 1 ? '' : 's'} and ${o.pool.left()} ${o.pool.left() === 1 ? 'is' : 'are'} left; nothing was sent and nothing is bought without a wallet`);
+    return t;
+  },
+});
 
 /** Buys a pack of blind credits with x402 (Base Sepolia only) from `privateKey` or `wallet` when the pool runs low. */
 export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: Payer; pack?: string; pool: TokenPool; rpc?: string; onBuy?: (credits: number, tx?: string) => void }): TokenSource {
