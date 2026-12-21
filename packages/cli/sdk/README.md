@@ -64,7 +64,8 @@ Full guide: https://docs.r0.computer/build.html
 - r0 runs both its relay and its gateway today. Neither can read the conversation, but you trust r0 not to combine what
   they record about your address and your use. `relayUrl` sends through someone else's relay.
 - In a web page, visitors trust the page: it sees the conversation and holds the credits.
-- `browser.mjs` is the same file as `r0-browser.mjs` on docs.r0.computer, and its SHA-256 is in r0's public key log.
+- The SHA-256 of `node.mjs` and `browser.mjs` is in r0's public key log. To check an installed copy, choose the file at
+  https://app.r0.computer/#/verify, or run `node r0.mjs verify-download <file>` with the command line from docs.r0.computer.
 
 ## Licence
 

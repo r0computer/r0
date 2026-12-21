@@ -115,4 +115,18 @@ describe('X3 client', () => {
     await expect(r0.chat.completions.create({ messages: [] })).rejects.toMatchObject({ type: 'invalid_request_error', status: 400 });
     expect((await r0.models.list()).data.length).toBeGreaterThan(0);
   });
+  it('every failed call is an R0Error with a plain sentence, not only the paid one', async () => {
+    const r0 = new R0({ free: true, api: API, fetchImpl: f });
+    for (const bad of [{}, null, [], 'x', { core: {} }, { core: {}, receiptHash: '0x1', r0: {} }, { core: {}, receiptHash: '0x1', r0: { signer: '0x1', signature: '0x1' }, r0pq: {} }] as any[]) {
+      const e = await r0.receipts.verify(bad).then((r) => (r.ok ? 'passed' : 'failed'), (x) => x);
+      if (typeof e === 'string') { expect(e).toBe('failed'); continue; } // has the shape of a receipt: its checks fail
+      expect(e).toBeInstanceOf(R0Error); expect(e.type).toBe('invalid_request_error'); expect(e.message).toMatch(/not an r0 receipt/);
+    }
+    await expect(r0.models.verify('no/such-model')).rejects.toBeInstanceOf(R0Error);
+    // r0 down or busy: an error, never an empty list
+    for (const down of [async () => { throw new TypeError('fetch failed'); }, async () => Response.json({ error: 'busy' }, { status: 503 }), async () => new Response('<html>', { status: 200 })] as any[]) {
+      const e: any = await new R0({ free: true, api: API, fetchImpl: down }).models.list().catch((x) => x);
+      expect(e).toBeInstanceOf(R0Error); expect(e.type).toBe('r0_error'); expect(e.status).toBe(502); expect(e.message).toMatch(/r0 could not be reached/);
+    }
+  });
 });

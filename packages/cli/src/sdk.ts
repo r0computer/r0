@@ -12,7 +12,7 @@ import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts
 import { pccsFetcher, relayedFetcher, perPlatform } from '../../attest/src/dcap.ts';
 import { relayedAmdFetcher, directAmdFetcher } from '../../attest/src/dstackSnp.ts';
 import { verifyNrasResponse, nrasAnswer, freshNrasKeys } from '../../attest/src/nvidia.ts';
-import { verifyReceipt } from '../../attest/src/receiptCheck.ts';
+import { verifyReceipt, isReceipt } from '../../attest/src/receiptCheck.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import type { Check, VerificationResult } from '../../attest/src/types.ts';
 import { checkKeyLog, type KeyLogUse, type SeenHead } from '../../attest/src/keyLogCheck.ts';
@@ -90,6 +90,7 @@ export const relayOpts = (o: Options, c: any, retry = true): OhttpClientOpts => 
 const relabel = (v: VerificationResult): VerificationResult => ({ ...v, checks: v.checks.map((c) => ({ ...c, by: c.by.replace(/your browser/g, ME) })) });
 
 export async function verifyReceiptFile(r: Receipt, o: Options & { rpc?: string } = {}) {
+  if (!isReceipt(r)) throw new Error('this is not an r0 receipt');
   return verifyReceipt(r, { api: o.api ?? DEFAULT_API, me: ME, fetchImpl: o.fetchImpl, rpc: o.rpc });
 }
 

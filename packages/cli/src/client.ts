@@ -8,6 +8,7 @@ import { agentHandler, TokenPool, x402Credits, type TokenSource, type CreditsSto
 import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, type Options } from './sdk.ts';
 import type { ChatMessage } from '../../attest/src/client.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
+import { isReceipt } from '../../attest/src/receiptCheck.ts';
 
 export interface R0Options extends Options {
   /** Base Sepolia test wallet (hex) that pays for credits with x402. It signs USDC authorizations for packs, nothing else. */ privateKey?: `0x${string}`;
@@ -28,6 +29,9 @@ export interface Chunk { id: string; object: 'chat.completion.chunk'; created: n
 export class R0Error extends Error {
   constructor(message: string, readonly type: string, readonly status?: number) { super(message); this.name = 'R0Error'; }
 }
+
+/** Whatever goes wrong inside a check reaches the caller as an R0Error. */
+const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instanceof R0Error ? e : new R0Error(e?.message ?? 'failed', 'r0_error'); });
 
 /** A web page (or its worker), where requests carry the website's name. */
 const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.protocol ?? '');
@@ -82,13 +86,20 @@ export class R0 {
 
   readonly models = {
     /** Models whose enclave passed r0's own check. Your calls check again. */
-    list: async (): Promise<{ object: 'list'; data: { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }[] }> => (await this.handle(new Request('http://localhost/v1/models'))).json() as any,
+    list: async (): Promise<{ object: 'list'; data: { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }[] }> => {
+      const res = await wrap(this.handle(new Request('http://localhost/v1/models'))), j: any = await res.json();
+      if (!res.ok) throw new R0Error(j.error?.message ?? 'failed', j.error?.type ?? 'r0_error', res.status);
+      return j;
+    },
     /** Fresh attestation of a model's enclave, checked in this process. Costs nothing and sends no text. */
-    verify: (model: string) => verifyEnclave({ ...this.base(), model }),
+    verify: (model: string) => wrap(verifyEnclave({ ...this.base(), model })),
   };
   readonly receipts = {
     /** Signatures, conversation and the record on Base Sepolia. */
-    verify: (r: Receipt) => verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc }),
+    verify: async (r: Receipt) => {
+      if (!isReceipt(r)) throw new R0Error('this is not an r0 receipt', 'invalid_request_error');
+      return wrap(verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc }));
+    },
   };
   private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe }; }
 }

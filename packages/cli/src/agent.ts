@@ -206,9 +206,11 @@ export function agentHandler(o: ServeOptions) {
     const url = new URL(req.url);
     if (o.token && req.headers.get('authorization') !== `Bearer ${o.token}`) return err(401, 'missing or wrong bearer token', 'authentication_error');
     if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models')) {
-      const cfg: any = await (await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config')).json();
+      let cfg: any;
+      try { const r = await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config'); cfg = r.ok ? await r.json() : undefined; } catch { /* no network, or not JSON */ }
+      if (!Array.isArray(cfg?.models)) return err(502, 'r0 could not be reached: the model list did not load', 'r0_error');
       const now = Math.floor(Date.now() / 1000);
-      return Response.json({ object: 'list', data: (cfg.models ?? []).filter(sendable).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: m.provider, r0: { credits: m.credits, context: m.context, images: !!m.images, note: 'listed only after r0\'s attestation check; checked again on every call' } })) });
+      return Response.json({ object: 'list', data: cfg.models.filter(sendable).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: m.provider, r0: { credits: m.credits, context: m.context, images: !!m.images, note: 'listed only after r0\'s attestation check; checked again on every call' } })) });
     }
     if (req.method !== 'POST' || !(url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) return err(404, 'unknown route: use POST /v1/chat/completions or GET /v1/models', 'not_found');
     const raw = await req.text();

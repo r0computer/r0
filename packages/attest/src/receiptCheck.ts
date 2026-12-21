@@ -18,6 +18,10 @@ export function describeChecked(c: CheckedState): string {
 import type { Check } from './types.ts';
 
 
+/** Has the parts every r0 receipt has (nothing is checked yet). Anything else is not a receipt, rather than a bad one. */
+export const isReceipt = (r: any): r is Receipt => !!r && typeof r === 'object' && !!r.core && typeof r.core === 'object' && typeof r.receiptHash === 'string'
+  && !!r.r0 && typeof r.r0.signer === 'string' && typeof r.r0.signature === 'string';
+
 /** Checks that need no network: receipt hash, r0 signature, enclave signature, conversation hash, demo flag.
  *  receiptSigner: the current r0 receipt key, if known (undefined = cannot compare). */
 export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, receiptPqKeyId?: string, me = 'your browser'): Promise<Check[]> {
@@ -33,8 +37,8 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
   // Post-quantum signature (ML-DSA-65). Receipts from before it existed simply do not have one.
   if (r.r0pq) {
     const { pqVerify, pqKeyId } = await import('./pqsig.ts');
-    const ok = pqVerify(rh, r.r0pq);
-    const id = pqKeyId(r.r0pq.publicKey);
+    let ok = false, id = 'unreadable';
+    try { ok = pqVerify(rh, r.r0pq); id = pqKeyId(r.r0pq.publicKey); } catch { ok = false; /* malformed */ }
     const known = !receiptPqKeyId || receiptPqKeyId === id;
     add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', ok ? (known ? 'pass' : 'warn') : 'fail', `key ${id}${known ? '' : ' (not the current r0 key)'}`);
   } else add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'skip', 'older receipt, made before r0 added this signature');

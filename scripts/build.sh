@@ -43,6 +43,6 @@ if [ "$A" != "$B" ]; then echo "build is not reproducible: $A != $B" >&2; exit 1
 echo "reproducible build: root $A"
 cmp -s "$CHECK/r0.mjs" dist/cli/r0.mjs && cmp -s "$CHECK/r0-browser.mjs" dist/cli/r0-browser.mjs && cmp -s "$CHECK/r0-relay.mjs" dist/relay/r0-relay.mjs || { echo "downloads are not reproducible" >&2; exit 1; }
 echo "reproducible downloads: r0.mjs $(sha256sum dist/cli/r0.mjs | cut -c1-16)… r0-browser.mjs $(sha256sum dist/cli/r0-browser.mjs | cut -c1-16)… r0-relay.mjs $(sha256sum dist/relay/r0-relay.mjs | cut -c1-16)…"
-step sdk scripts/sdk-package.sh   # X3f: @r0computer/sdk, packed and checked; not published
+step sdk scripts/sdk-package.sh   # X3f: @r0computer/sdk, packed and checked; published by tools/npm-publish.sh
 finish
 npx vitest run

@@ -1,7 +1,7 @@
 #!/bin/bash
 # X3f: assembles the npm package @r0computer/sdk in dist/sdk from the built client (run after build.sh's bundles), packs
 # it, and checks the tarball as a stranger would: installed offline in an empty folder, types checked, used in Node.
-# The tarball goes next to the forks' (~/work/forks/packs). Nothing is published here (needs GITHUB GO).
+# The tarball goes next to the forks' (~/work/forks/packs). Nothing is published here: tools/npm-publish.sh does that, once per version.
 # usage: scripts/sdk-package.sh [out dir for the tarball]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,6 +11,7 @@ cp packages/cli/sdk/{package.json,README.md,index.d.ts} LICENSE $D/
 node scripts/bundle-node.mjs packages/cli/src/client.ts $D/node.mjs --all >/dev/null
 cp dist/cli/r0-browser.mjs $D/browser.mjs   # the same bytes as the download in the key log
 { cat $D/node.mjs.LICENSES.txt; printf '\n\n'; cat dist/cli/r0-browser.mjs.LICENSES.txt; } > $D/THIRD-PARTY-LICENSES.txt; rm $D/node.mjs.LICENSES.txt
+rm -f "$OUT"/r0computer-sdk-[0-9]*.tgz   # one tarball, the current version (npm-publish.sh wants exactly one)
 TGZ=$(cd $D && npm pack -q --pack-destination "$OUT")
 cat > "$T/package.json" <<< '{"type":"module","private":true}'
 cat > "$T/use.ts" <<'X'
