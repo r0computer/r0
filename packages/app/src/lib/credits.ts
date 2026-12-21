@@ -207,7 +207,8 @@ export async function resumeBuy(c: Config): Promise<{ credits: number; tx?: stri
 
 export async function buy(c: Config, packId: string, onProgress?: (msg: string) => void): Promise<{ credits: number; tx?: string }> {
   const pack = c.packs.find((p) => p.id === packId)!;
-  if ((await getWallet())?.kind === 'smart' && !c.smartPay) throw new Error(SMART_PAY_OFF); // refuse before any request
+  const have = await getWallet();
+  if ((have?.kind === 'smart' || (have?.kind === 'browser' && have.via === 'base')) && !c.smartPay) throw new Error(SMART_PAY_OFF); // refuse before any request
   const before = await resumeBuy(c).catch((e) => { if (e.dropped) return undefined; throw e; }); // an interrupted purchase first: never pay twice for one
   if (before) return before;
   onProgress?.('Preparing blinded credits…');

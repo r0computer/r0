@@ -801,3 +801,9 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
   .picker-pop.as-sheet, .sheet { max-height: 96dvh; }
 }
 @media (pointer: coarse) { .top .model-btn { min-height: 44px; } }
+
+/* X6: the one extra click before the Coinbase Wallet window opens (lib/baseAccount.ts) */
+.wallet-ask { max-width: min(400px, calc(100vw - 32px)); padding: var(--sp-4); border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); }
+.wallet-ask::backdrop { background: var(--scrim); }
+.wallet-ask h3 { margin-top: 0; }
+.wallet-ask .account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }

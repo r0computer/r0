@@ -211,6 +211,9 @@ export async function walletSign(message: string): Promise<{ address: string; si
 }
 export async function setupWallet(): Promise<void> {
   const a = await walletSign(WALLET_MESSAGE);
+  // X6: a smart account (Coinbase Wallet, Base Account) signs with a passkey or a wrapper: longer than 65 bytes and
+  // different every time. Say so after the first prompt instead of asking for a second one that cannot help.
+  if (a.sig.length !== 132) throw new Error('This wallet is a smart account. Its signatures change every time, so they cannot lock your history. Use a passkey or a device key here; you can still pay with this wallet in Account.');
   const b = await walletSign(WALLET_MESSAGE);
   if (a.sig !== b.sig) throw new Error('Your wallet produces random signatures, so it cannot derive a stable key. Use a passkey or device key.');
   const salt = randomBytes(16);

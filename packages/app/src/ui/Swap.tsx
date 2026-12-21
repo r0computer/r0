@@ -78,7 +78,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       const c = await v.get<number>(CAP_KEY).catch(() => undefined);
       if (typeof c === 'number' && c > 0) { setCap(c); setCapDraft(String(c)); }
       const w = await (await import('../lib/wallet.ts')).getWallet().catch(() => undefined);
-      setWalletKind(w?.kind); setOwner(w?.address);
+      setWalletKind(w?.kind === 'browser' && w.via === 'base' ? 'base' : w?.kind); setOwner(w?.address);
       if (w?.kind === 'browser' && eth) { try { setChainId(parseInt(await eth.request({ method: 'eth_chainId' }), 16)); } catch { /* unknown */ } }
       await quote(w?.address);
     })();
@@ -172,7 +172,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   return (
     <div class="swap-sheet">
       <p class="small">Test network only ({S.NETWORK}). Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
-      {walletKind !== 'browser' && <p class="small warn-text">{walletKind ? 'Swaps are signed in a browser wallet; signing with the wallet created in r0: soon.' : 'No wallet connected.'} Connect a browser wallet in Account to sign. You can still see the quote.</p>}
+      {walletKind !== 'browser' && <p class="small warn-text">{walletKind ? 'Swaps are signed in a browser wallet; signing with the wallet connected or created in r0: soon.' : 'No wallet connected.'} Connect a browser wallet in Account to sign. You can still see the quote.</p>}
       {q && plan && <dl class="swap-card">{S.cardLines(q, plan, slip).map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>}
       {q && !plan && <p class="small">Quote: {q.intent.amount} {q.intent.pay} for about {Number((Number(q.amountOut) / 10 ** S.TOKENS[q.intent.receive].decimals).toPrecision(6))} {q.intent.receive} (pool fee {q.fee / 10_000}%).</p>}
       {flags.length > 0 && <ul class="tx-flags">{flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : 'Caution'}</span> {f.text}</li>)}</ul>}

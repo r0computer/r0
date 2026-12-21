@@ -7,13 +7,15 @@
 import * as vault from './vault.ts';
 import { relayRpc, relayTransport } from './chainRelay.ts';
 import { loadConfig } from './api.ts';
+import { connectBaseAccount, signWithBaseAccount } from './baseAccount.ts'; // not loaded on demand: Safari opens a window only while the click is fresh
 
 export type PayWallet =
   | { kind: 'local'; key: `0x${string}`; address: `0x${string}`; createdAt: string; imported?: boolean; exportedAt?: string;
       /** P4c: the key was derived from a 12-word recovery phrase (BIP-39, path m/44'/60'/0'/0/0). The phrase itself is
        *  never stored: it is shown once at creation. */
       fromPhrase?: boolean; backup?: 'phrase' | 'key' }
-  | { kind: 'browser'; address: `0x${string}`; connectedAt: string }
+  /** X6: `via: 'base'` is Coinbase Wallet's web account (lib/baseAccount.ts), confirmed in its own window. */
+  | { kind: 'browser'; address: `0x${string}`; connectedAt: string; via?: 'base' }
   /** P4d: a smart account on Base Sepolia (Coinbase Smart Wallet contracts v1.1, through viem) whose only owner is a
    *  passkey (P-256) on this device. r0 keeps the passkey's id and public key; the private key never leaves the
    *  authenticator. Its address is counterfactual: the contract is deployed only with its first transaction. */
@@ -33,7 +35,7 @@ export function validWallet(w: any): w is PayWallet {
   if (!w || typeof w !== 'object' || !ADDR.test(w.address)) return false;
   if (w.kind === 'local') return KEY.test(w.key) && typeof w.createdAt === 'string';
   if (w.kind === 'smart') return typeof w.credentialId === 'string' && w.credentialId.length > 0 && /^0x[0-9a-fA-F]{128,130}$/.test(w.publicKey) && typeof w.createdAt === 'string';
-  return w.kind === 'browser' && typeof w.connectedAt === 'string';
+  return w.kind === 'browser' && typeof w.connectedAt === 'string' && (w.via === undefined || w.via === 'base');
 }
 
 export async function getWallet(): Promise<PayWallet | undefined> {
@@ -149,6 +151,16 @@ export async function connectWallet(): Promise<PayWallet> {
   return w;
 }
 
+/** X6: true inside Coinbase Wallet's own in-app browser, which hands the page its wallet like any browser wallet. */
+export function inCoinbaseWallet(): boolean { return (globalThis as any).ethereum?.isCoinbaseBrowser === true; }
+
+/** X6: connects Coinbase Wallet's web account in its own window. Call it directly from a click. */
+export async function connectBase(): Promise<PayWallet> {
+  const w: PayWallet = { kind: 'browser', via: 'base', address: await connectBaseAccount(), connectedAt: new Date().toISOString() };
+  await vault.put(REC, w);
+  return w;
+}
+
 /** Notes that the user backed the wallet up: wrote down the phrase and passed the check, or saw the key under Advanced
  *  (the Account screen then stops warning about a backup). */
 export async function markExported(how: 'phrase' | 'key' = 'key'): Promise<void> {
@@ -195,6 +207,16 @@ export async function x402Signer(w: PayWallet): Promise<{ address: `0x${string}`
     const account = privateKeyToAccount(w.key);
     const wc = createWalletClient({ account, chain: baseSepolia, transport: await relayTransport(() => loadConfig(), 'base-sepolia') }).extend(publicActions);
     return { address: account.address, signTypedData: (m: any) => account.signTypedData(m), readContract: (a: any) => wc.readContract(a) };
+  }
+  if (w.via === 'base') {
+    const { createPublicClient } = await import('viem');
+    const pc = createPublicClient({ chain: baseSepolia, transport: await relayTransport(() => loadConfig(), 'base-sepolia') });
+    // viem's wallet client writes the typed data (network and contract included), as for every other wallet.
+    const wc = createWalletClient({ account: w.address, chain: baseSepolia, transport: custom({ request: async ({ method, params }: any) => {
+      if (method !== 'eth_signTypedData_v4') throw new Error(`r0 does not send ${method} to this wallet.`);
+      return signWithBaseAccount(params[0], params[1]);
+    } }, { retryCount: 0 }) });
+    return { address: w.address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: w.address }), readContract: (a: any) => pc.readContract(a) };
   }
   const eth = (globalThis as any).ethereum;
   if (!eth) throw new Error('The connected browser wallet is not available in this browser. Connect it again or create a wallet in Account.');

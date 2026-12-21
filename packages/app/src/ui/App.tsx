@@ -32,7 +32,7 @@ import { ModelPicker } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
 import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
 import { Account } from './Account.tsx';
-import { getWallet, type PayWallet } from '../lib/wallet.ts';
+import { getWallet, inCoinbaseWallet, type PayWallet } from '../lib/wallet.ts';
 import { lastChecks } from '../lib/lastChecks.ts';
 import { loadSpeeds, type SpeedLog } from '../lib/speed.ts';
 import { History } from './History.tsx';
@@ -258,6 +258,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
       <Brand as="h1" size={28} />
       <p class="lead">Verifiable privacy for AI. No account. Your messages are encrypted to a sealed hardware enclave, and your history stays encrypted on this device.</p>
       {live > 0 && <p class="live-count"><span class="hwdot ok" aria-hidden="true" />{live} open model{live === 1 ? '' : 's'} in verified hardware right now. Your device checks each one again before it sends anything.</p>}
+      {inCoinbaseWallet() && <p class="small muted">You are in Coinbase Wallet's browser. History saved here stays here: Safari or Chrome on this phone will not show it. To move it later, use a backup or sync in Settings.</p>}
       <h3>Lock your history on this device</h3>
       {pk !== false && (
         <button class="btn block" disabled={!!busy || pk === undefined} onClick={() => go('passkey')}>
@@ -1222,7 +1223,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <h3>Buy with USDC (Base Sepolia testnet)</h3>
       <p class="small muted">Test network only: payments use test USDC, no real money. Mainnet is switched off.</p>
       {payW !== undefined && <p class="small">{payW
-        ? <>Pays from <span class="mono">{payW.address.slice(0, 6)}…{payW.address.slice(-4)}</span> ({payW.kind === 'browser' ? 'browser wallet' : payW.kind === 'smart' ? 'passkey account' : 'wallet on this device'}). <button class="link" onClick={onAccount}>Change in Account</button></>
+        ? <>Pays from <span class="mono">{payW.address.slice(0, 6)}…{payW.address.slice(-4)}</span> ({payW.kind === 'browser' ? (payW.via === 'base' ? 'Coinbase Wallet' : 'browser wallet') : payW.kind === 'smart' ? 'passkey account' : 'wallet on this device'}). <button class="link" onClick={onAccount}>Change in Account</button></>
         : <>No payment wallet yet. <button class="link" onClick={onAccount}>Create or connect one in Account</button></>}</p>}
       <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price}</button>)}</div>
       {msg && <p class="small">{msg}</p>}

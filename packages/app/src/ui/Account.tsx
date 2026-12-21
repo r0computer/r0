@@ -79,6 +79,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
     return () => { live = false; };
   }, [w?.address]);
   const browserWallet = vault.hasWallet();
+  const inCb = wallet.inCoinbaseWallet();
   const [pkOk, setPkOk] = useState(false);
   const [pkAny, setPkAny] = useState(false);
   useEffect(() => { (globalThis as any).PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().then((x: boolean) => setPkAny(!!x), () => {}); }, []);
@@ -121,17 +122,20 @@ export function Account({ onCredits }: { onCredits: () => void }) {
       {!loaded ? <p class="small muted">Loading…</p> : !w ? (
         <div class="account-actions">
           <button class="btn" disabled={busy} onClick={() => act(async () => { const r = await wallet.createWallet(); setPhrase(r.phrase); return r.wallet; }, 'Wallet created. Its key is kept only in this device\'s encrypted vault.')}>Create a wallet</button>
-          <button class="btn ghost" disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>Connect browser wallet</button>
+          <button class="btn ghost" disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>{inCb ? 'Connect Coinbase Wallet' : 'Connect browser wallet'}</button>
+          {!inCb && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.connectBase, 'Coinbase Wallet connected.')}>Connect Coinbase Wallet</button>}
           {pkAny && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.createPasskeyAccount, 'Passkey account created. Add test USDC to it to pay for credits; your passkey confirms each payment.')}>Create with a passkey</button>}
           {!browserWallet && <p class="small muted">No browser wallet found on this device. Creating one here needs no app or extension.</p>}
-          {pkAny && <p class="small muted">With a passkey: a smart account on Base Sepolia owned by a passkey on this device, with no key or phrase to write down. Finding its address asks the public Base Sepolia network once. Paying credits from it: soon.</p>}
+          {pkAny && <p class="small muted">With a passkey: a smart account on Base Sepolia owned by a passkey on this device, with no key or phrase to write down. Finding its address asks the public Base Sepolia network once.</p>}
+          {!inCb && <p class="small muted">Coinbase Wallet (Base Account) opens in its own window, keys.coinbase.com. Coinbase then learns that you use r0 and sees each payment you approve, never your chats.</p>}
         </div>
       ) : (
         <div class="wallet-card">
           <div class="row"><span class="mono">{w.address}</span><button class="link" onClick={async () => { if (await copyText(w.address)) setMsg('Address copied.'); }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button></div>
           {name && <p class="small wallet-name"><b>{name.name}</b> <span class="muted">· {name.label}, checked both ways (the name points back to this address)</span></p>}
           <p class="small muted">{w.kind === 'browser'
-            ? 'A browser wallet you connected. r0 keeps only its address; your wallet signs each payment.'
+            ? w.via === 'base' ? 'Your Coinbase Wallet account (Base Account). r0 keeps only its address; you confirm each payment in the Coinbase Wallet window. It needs test USDC on Base Sepolia, no ETH.'
+            : 'A browser wallet you connected. r0 keeps only its address; your wallet signs each payment.'
             : w.kind === 'smart'
             ? `A smart account on Base Sepolia, created ${w.createdAt.slice(0, 10)}, owned by a passkey on this device. The passkey is its key: it stays in your device's authenticator (and in your passkey sync, if you use one). The contract is deployed with its first transaction.`
             : `${w.imported ? 'Imported' : 'Created'} in this browser ${w.createdAt.slice(0, 10)}. Its private key is kept only in this device's encrypted vault, locked like your chats. It is not in backups or sync.`}</p>
