@@ -21,6 +21,10 @@ rsync -a --delete packages/app/dist/ /var/www/r0-app/
 if [ -d /var/www/r0-proof ] && [ -f packages/proof/dist/index.html ]; then
   rsync -a --exclude index.html packages/proof/dist/ /var/www/r0-proof/ && for p in check/index.html index.html; do cp packages/proof/dist/$p /var/www/r0-proof/.page.new && mv -f /var/www/r0-proof/.page.new /var/www/r0-proof/$p; done   # each swapped in one step
 fi
+# X3-home: the home page of api.r0.computer (index.html and /assets/ only), the page last here too.
+if [ -d /var/www/r0-api-home ] && [ -f packages/apihome/dist/index.html ]; then
+  rsync -a packages/apihome/dist/assets/ /var/www/r0-api-home/assets/ && cp packages/apihome/dist/index.html /var/www/r0-api-home/.page.new && mv -f /var/www/r0-api-home/.page.new /var/www/r0-api-home/index.html
+fi
 if pm2 describe r0-gateway >/dev/null 2>&1; then pm2 reload ecosystem.config.cjs --update-env; else pm2 start ecosystem.config.cjs; fi
 pm2 save >/dev/null
 # The gateway answers at once when its saved model lists are recent; without them it first checks every model, which has

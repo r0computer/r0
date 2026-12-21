@@ -23,6 +23,7 @@ step types npx tsc -p .
 step contracts contracts
 step app app
 step proof npx vite build packages/proof   # X1: proof.r0.computer
+step apihome npx vite build packages/apihome   # X3-home: api.r0.computer
 finish
 # Reproducibility gate: a second build of the same source must give the same files (same manifest root hash).
 step app-again app_again

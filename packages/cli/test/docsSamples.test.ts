@@ -70,6 +70,11 @@ describe.skipIf(!fs.existsSync(PAGE))('X3-docs: the samples of the Build with r0
     expect(out).toMatch(/0x[0-9a-f]{64}/); expect(out).toMatch(/^pass Receipt fields are unchanged/m); expect(out).not.toMatch(/^fail /m);
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'receipt.json'), 'utf8')).receiptHash).toMatch(/^0x/);
   });
+  it('the quick start on api.r0.computer (X3-home): six lines that run', async () => {
+    const home = fs.readFileSync(new URL('../../apihome/index.html', import.meta.url), 'utf8'), code = /<code id="sample">([\s\S]*?)<\/code>/.exec(home)![1];
+    expect(code.split('\n')).toHaveLength(6); expect(code).not.toMatch(/[<&]/);
+    expect((await run(code)).trim().length).toBeGreaterThan(3);
+  });
   it('streaming, the model list and errors', async () => {
     expect(await run(quick, find(/stream: true/))).toMatch(/\S{3,}[\s\S]*0x[0-9a-f]{64}\n$/);
     const models = await run(quick, find(/models\.list/));

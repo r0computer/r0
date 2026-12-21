@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+  <title>r0 API: open models in verified hardware, from your code</title>
+  <meta name="description" content="Call open models in verified hardware from your own code. The SDK checks the enclave and encrypts on your machine." />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="r0 API" /><meta property="og:description" content="Call open models in verified hardware from your own code. The SDK checks the enclave and encrypts on your machine." /><meta property="og:url" content="https://api.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
+  <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="top">
+    <a class="brand" href="https://r0.computer"><svg width="26" height="26" viewBox="337 212 351 344" aria-hidden="true"><path fill="currentColor" d="M424 212.2 H555.8 A131.7 131.7 0 0 1 600 467.9 V300 H424 Z M337 300 H424 V468 H688 V556 H337 Z M424 384 A145.4 145.4 0 0 0 512 300 A145.4 145.4 0 0 0 600 384 A145.4 145.4 0 0 0 512 468 A145.4 145.4 0 0 0 424 384 Z"/></svg>r0 <span>API</span></a>
+    <nav aria-label="Main"><a href="https://docs.r0.computer/build">Docs</a><a href="https://app.r0.computer">Open the app</a></nav>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <h1>r0 API</h1>
+      <p class="lead">Call open models in verified hardware from your own code: the SDK checks the enclave and encrypts on your machine before anything is sent.</p>
+      <p class="live" id="live" role="status"><i></i><span id="live-text">Asking the API…</span></p>
+      <noscript><p class="live">The status needs JavaScript. The rest of this page does not.</p></noscript>
+    </section>
+
+    <section aria-labelledby="h-base">
+      <h2 id="h-base">Base URL</h2>
+      <div class="box"><code id="base">https://api.r0.computer/v1</code><button type="button" data-copy="base" aria-label="Copy the base URL" hidden>Copy</button></div>
+    </section>
+
+    <section aria-labelledby="h-start">
+      <h2 id="h-start">Quick start</h2>
+      <p class="about">Node.js 22 or newer. Install the SDK:</p>
+      <div class="box"><code id="install">npm install @r0computer/sdk</code><button type="button" data-copy="install" aria-label="Copy the install command" hidden>Copy</button></div>
+      <p class="about">Save as <code>ask.mjs</code> and run <code>node ask.mjs</code>:</p>
+      <div class="box code"><pre tabindex="0" role="region" aria-label="Quick start code"><code id="sample">import { R0 } from '@r0computer/sdk';
+const r0 = new R0({ free: true });
+const res = await r0.chat.completions.create({
+  messages: [{ role: 'user', content: 'What is a Merkle tree?' }],
+});
+console.log(res.choices[0].message.content);</code></pre><button type="button" data-copy="sample" aria-label="Copy the quick start code" hidden>Copy</button></div>
+      <p class="about">This uses a few free requests a day, no wallet needed. Beyond that, calls are paid with test USDC on Base Sepolia, a public test network. Test USDC has no value.</p>
+    </section>
+
+    <section aria-labelledby="h-sdk">
+      <h2 id="h-sdk">Why the SDK</h2>
+      <p class="about">The SDK verifies the hardware and encrypts on your machine. A plain HTTP call without it does not get these privacy guarantees, so r0 refuses a chat request that it could read.</p>
+    </section>
+
+    <section aria-labelledby="h-more">
+      <h2 id="h-more">More</h2>
+      <ul class="rows">
+        <li><a href="https://docs.r0.computer/build">Documentation</a><span>Streaming, receipts, payment, limits, errors</span></li>
+        <li><a href="https://www.npmjs.com/package/@r0computer/sdk" target="_blank" rel="noopener noreferrer">npm</a><span>@r0computer/sdk, no dependencies</span></li>
+        <li><a href="https://github.com/r0computer/r0" target="_blank" rel="noopener noreferrer">GitHub</a><span>The source of the SDK, the gateway and this page</span></li>
+        <li><a href="https://proof.r0.computer">Proof</a><span>Check a receipt against the chain</span></li>
+      </ul>
+    </section>
+  </main>
+  <footer><a href="https://r0.computer">r0.computer</a><a href="https://docs.r0.computer">Docs</a><a href="https://github.com/r0computer" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://x.com/r0computer" target="_blank" rel="noopener noreferrer">X</a><a href="https://t.me/r0computer" target="_blank" rel="noopener noreferrer">Telegram</a></footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
