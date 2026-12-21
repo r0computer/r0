@@ -775,6 +775,19 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     editChat.current = chat.id; setEditing(d.index); setDraft(d.text); setDocs(d.docs.map(attached)); setImgs(d.images);
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(d.text.length, d.text.length); });
   }
+  /** U-branch: an earlier message is changed in a new chat, so nothing that was said after it is lost. */
+  async function editEarlier(i: number) {
+    const d = editDraft(chat, i);
+    if (streaming || !d) return;
+    if ((draft.trim() || docs.length || imgs.length) && !confirm('Replace what is in the message box with this message?')) return;
+    if (!leaveOk()) return;
+    const f = (await chats.folders().catch(() => [])).find((x) => x.id === list.find((l) => l.id === chat.id)?.folder);
+    setEditing(undefined); setGuard(undefined);
+    setChat(chats.branchAt(chat, i, list.map((l) => l.title), f));
+    setDraft(d.text); setDocs(d.docs.map(attached)); setImgs(d.images);
+    setNote(chat.incognito ? 'A new incognito chat that goes on from here.' : 'A new chat that goes on from here. The other one stays as it was.');
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(d.text.length, d.text.length); });
+  }
   function cancelEdit() { setEditing(undefined); setDraft(''); setDocs([]); setImgs([]); }
 
   /** Item 136: pasted text loses invisible Unicode (hidden instructions copied from a web page or a file), with a note. */
@@ -1059,8 +1072,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                   ))}
                 </div>
               )}
-              {m.role === 'user' && i === lastUserIndex(chat) && editing === undefined && ( /* there while answering too (off), so nothing above the reader moves when it ends */
-                <div class="msg-actions"><button class="act" disabled={streaming} onClick={startEdit} aria-label="Edit your last message"><Icon name="edit" size={13} />Edit</button></div>
+              {m.role === 'user' && editing === undefined && ( /* there while answering too (off), so nothing above the reader moves when it ends */
+                <div class="msg-actions">
+                  {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote('Message')); }} aria-label="Copy your message" title="Copy"><Icon name="copy" size={13} />{i === lastUserIndex(chat) && 'Copy'}</button>}
+                  {i === lastUserIndex(chat)
+                    ? <button class="act" disabled={streaming} onClick={startEdit} aria-label="Edit your last message"><Icon name="edit" size={13} />Edit</button>
+                    : <button class="act" disabled={streaming} onClick={() => void editEarlier(i)} aria-label="Edit this message in a new chat" title="Edit in a new chat (this one stays as it is)"><Icon name="edit" size={13} /></button>}
+                </div>
               )}
             </div>
           ))}
@@ -1508,8 +1526,8 @@ function GuardToggle() {
   );
 }
 
-function answerCopiedNote(): string {
-  return 'Answer copied. The clipboard is outside r0\'s protection: other apps, clipboard history and clipboard sync can read it.' + (clipClearOn() ? ' r0 will try to clear it in one minute (see Settings for when it can).' : '');
+function answerCopiedNote(what = 'Answer'): string {
+  return what + ' copied. The clipboard is outside r0\'s protection: other apps, clipboard history and clipboard sync can read it.' + (clipClearOn() ? ' r0 will try to clear it in one minute (see Settings for when it can).' : '');
 }
 
 function ClipToggle() {

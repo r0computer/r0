@@ -1,3 +1,4 @@
+import { branchAt } from '../src/lib/chats.ts';
 import { describe, it, expect } from 'vitest';
 import { withUserMessage, forRegenerate, editDraft, lastUserIndex } from '../src/lib/turns.ts';
 import { SHORTCUTS, globalAction, display } from '../src/lib/shortcuts.ts';
@@ -31,6 +32,32 @@ describe('turns', () => {
     expect(forRegenerate(chat(u('q'), a('', 'out of credits')))!.messages).toHaveLength(1);
     expect(forRegenerate(chat(u('q')))!.messages.map((m) => m.content)).toEqual(['q']); // closed before the answer: ask again
     expect(forRegenerate(chat())).toBeUndefined();
+  });
+});
+
+describe('U-branch', () => {
+  const base = (): Chat => ({ ...chat(u('one'), a('1'), u('two'), a('2'), u('three'), a('3')), title: 'Trip', persona: { id: 'p', name: 'P', prompt: 'x' }, cacheSecret: 'c', saltSecret: 's' });
+  it('takes what came before the message, with its own id and secrets; the original does not change', () => {
+    const o = base(), before = JSON.stringify(o), b = branchAt(o, 2, ['Trip'], { id: 'f', name: 'Work' });
+    expect(b.messages.map((m) => m.content)).toEqual(['one', '1']);
+    expect(b).toMatchObject({ title: 'Trip (2)', model: o.model, persona: o.persona, startIn: { id: 'f', name: 'Work' } });
+    for (const k of ['id', 'cacheSecret', 'saltSecret'] as const) expect(b[k]).not.toBe(o[k]);
+    expect(JSON.stringify(o)).toBe(before);
+  });
+  it('numbers the title, and names a chat without earlier messages after its own first one', () => {
+    expect(branchAt({ ...base(), title: 'Trip (2)' }, 2, ['Trip', 'Trip (2)', 'Trip (3)']).title).toBe('Trip (4)');
+    expect(branchAt(base(), 0).title).toBe('New chat');
+  });
+  it('does not outlive the timer of the original, and stays incognito', () => {
+    const o: Chat = { ...base(), ttl: '1h', createdAt: '2026-12-21T10:00:00.000Z' };
+    expect(branchAt(o, 2)).toMatchObject({ ttl: '1h', createdAt: o.createdAt });
+    expect(branchAt({ ...base(), incognito: true }, 2).incognito).toBe(true);
+    expect(branchAt(base(), 2).incognito).toBeUndefined();
+  });
+  it('fills the box from any of the user\'s messages', () => {
+    expect(editDraft(base(), 2)).toMatchObject({ index: 2, text: 'two' });
+    expect(editDraft(base())).toMatchObject({ index: 4, text: 'three' });
+    expect(editDraft(base(), 1)).toBeUndefined();
   });
 });
 

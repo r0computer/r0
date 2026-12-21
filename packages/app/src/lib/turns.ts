@@ -42,11 +42,11 @@ export function replacementFor<M extends { id: string }>(models: M[], gone: stri
   return models.find((m) => bare(m.id) === bare(gone)) ?? models[0];
 }
 
-/** What the composer is prefilled with when editing the last user message. */
-export function editDraft(c: Chat): { index: number; text: string; docs: DocAttachment[]; images: ImageAttachment[] } | undefined {
-  const i = lastUserIndex(c);
-  if (i < 0) return undefined;
+/** What the composer is prefilled with when editing the last user message, or message `at`. */
+export function editDraft(c: Chat, at?: number): { index: number; text: string; docs: DocAttachment[]; images: ImageAttachment[] } | undefined {
+  const i = at ?? lastUserIndex(c);
   const m = c.messages[i];
+  if (m?.role !== 'user') return undefined;
   return { index: i, text: m.content, docs: docsOf(m).map((d) => ({ name: d.name, text: d.text, ...(d.pages !== undefined ? { pages: d.pages } : {}), ...(d.truncated ? { truncated: true } : {}) })), images: imagesOf(m) };
 }
 

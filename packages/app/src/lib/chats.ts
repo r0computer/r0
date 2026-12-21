@@ -220,6 +220,17 @@ export async function setFolderPrompt(id: string, prompt: string): Promise<void>
 export function newChatIn(f: Folder, model: string): Chat {
   return { ...newChat(model), startIn: { id: f.id, name: f.name }, ...(f.prompt ? { persona: { id: 'f-' + f.id, name: f.name, prompt: f.prompt } } : {}) };
 }
+/** U-branch: a new chat with everything before message `i` of `c`, which stays as it is. It gets its own ids and secrets,
+ *  and the start time of the original: its timer must not give a copy a longer life. */
+export function branchAt(c: Chat, i: number, titles: string[] = [], folder?: { id: string; name: string }): Chat {
+  const n = newChat(c.model, c.ttl);
+  const out: Chat = { ...n, ...(c.ttl ? { createdAt: c.createdAt } : {}), messages: c.messages.slice(0, i), ...(c.persona ? { persona: c.persona } : {}), ...(c.incognito ? { incognito: true } : {}), ...(folder ? { startIn: { id: folder.id, name: folder.name } } : {}) };
+  if (!out.messages.length) return out; // named after its own first message
+  const base = c.title.replace(/ \(\d+\)$/, '');
+  let k = 2;
+  while (titles.includes(`${base} (${k})`)) k++;
+  return { ...out, title: `${base} (${k})` };
+}
 /** Deletes the folder only; its chats move back to the main list. */
 export async function removeFolder(id: string): Promise<void> {
   await changeFolders((l) => l.filter((f) => f.id !== id));
