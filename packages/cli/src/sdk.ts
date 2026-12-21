@@ -5,7 +5,7 @@
 //   verifyAppBuild({ origin, root })     every file of the served web app against its build manifest
 //   status()                             r0's own 30-minute attestation history
 import { strictReason } from '../../attest/src/strict.ts';
-import { ohttpJson, relayedNras, fetchReport, gatewayKeyFor, type OhttpClientOpts, type ChatMessage } from '../../attest/src/client.ts';
+import { ohttpJson, relayedNras, fetchReport, gatewayKeyFor, type OhttpClientOpts, type ChatMessage, type Sampling } from '../../attest/src/client.ts';
 import { verifyNearReport, newNonce } from '../../attest/src/near.ts';
 import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../attest/src/enginePolicy.ts';
 import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts';
@@ -340,7 +340,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   image?: string;
   /** W6: a whole conversation (OpenAI-style messages) instead of one question; system messages are kept and covered
    *  by the receipt. Image parts only for models that read images. */
-  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal }) {
+  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal; sampling?: Sampling; onReasoning?: (text: string) => void }) {
   if (!p.messages?.length && !p.question) throw new Error('nothing to send');
   const c = await config(p);
   const models: any[] = c.models ?? [];
@@ -394,7 +394,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   const { chutesChat } = await import('../../attest/src/chutesChat.ts');
   const cacheSecret = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   const stream = () => {
-    const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits };
+    const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits, sampling: p.sampling };
     if (m.e2ee === 'chutes-v1') return chutesChat(o, { ...common, instanceId: id.instanceId ?? '' });
     if (m.e2ee === 'ehbp') return sealedChat(o, { ...common, providerModel: m.id.slice(m.id.indexOf('/') + 1), cacheSecret, kem: id.e2eeKem ?? 'xwing', host: id.host ?? '' });
     return privateChat(o, { ...common, pace: p.pace });
@@ -403,7 +403,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
     try {
       for await (const ev of stream()) {
         if (ev.delta) { text += ev.delta; p.onDelta?.(ev.delta); }
-        if (ev.reasoning) reasoning += ev.reasoning;
+        if (ev.reasoning) { reasoning += ev.reasoning; p.onReasoning?.(ev.reasoning); }
         if (ev.raw?.choices?.[0]?.finish_reason === 'length') cut = true;
         if (ev.finish) fin = ev.finish;
       }

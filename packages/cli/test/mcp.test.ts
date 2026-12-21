@@ -95,4 +95,9 @@ describe('W6b MCP server', () => {
     expect(out.find((m) => m.id === 8).result.tools).toHaveLength(4);
     expect(out).toHaveLength(3);
   });
+  it('keeps a character that arrives in two pieces', async () => {
+    const raw = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'g\u00fcn\u20ac' }) + '\n'), lines: string[] = [];
+    await runMcp({ api: API, fetchImpl: f }, Readable.from([...raw].map((b) => Buffer.from([b]))), (s) => lines.push(s));
+    expect(JSON.parse(lines[0]).error.message).toContain('g\u00fcn\u20ac');
+  });
 });

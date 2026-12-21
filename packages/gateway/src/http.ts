@@ -63,7 +63,8 @@ export function startHttp(handle: (r: Req) => Promise<Res>, opts: { port: number
       for (const [k, v] of Object.entries(out.headers ?? {})) res.setHeader(k, v);
       if (out.stream) {
         res.setHeader('x-accel-buffering', 'no');
-        try { for await (const c of out.stream) res.write(c); } catch { /* client gone or upstream error */ }
+        // The reader stopped or left: leaving the loop tells the source, so the provider can stop writing too.
+        try { for await (const c of out.stream) { if (res.destroyed) break; res.write(c); } } catch { /* client gone or upstream error */ }
         res.end();
       } else res.end(Buffer.from(bodyBytes(out)));
       // route + status only: no query strings, no IPs, no bodies

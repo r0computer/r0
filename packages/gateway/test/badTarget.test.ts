@@ -10,7 +10,7 @@ it('r0 serve survives malformed addresses and broken uploads', async () => {
   try {
     await raw(port, 'GET :99999/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n');
     await raw(port, 'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 500\r\n\r\n{"a"', true);
-    expect(await raw(port, 'GET /nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')).toContain('404');
+    expect(await raw(port, 'GET /nothing HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')).toContain('404');
     await new Promise((r) => setTimeout(r, 50)); expect(bad).toEqual([]);
   } finally { process.off('unhandledRejection', on); srv.close(); }
 });

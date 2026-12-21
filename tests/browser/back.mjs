@@ -28,6 +28,20 @@ async function start(viewport, touch) {
   return { ctx, p, box, ask, idle, users, depth, settled };
 }
 
+/** U-taplost: a page opened in the moment a sheet's history entry is being taken away must not be undone. */
+async function tapAfterClose() {
+  const { p, settled, ctx } = await start({ width: 390, height: 844 }, true);
+  for (let k = 0; k < 3; k++) {
+    await p.locator('header .badge').click(); await p.locator('.sheet[role=dialog]').waitFor(); await settled(1);
+    await p.evaluate(() => { const go = history.go.bind(history); history.go = (n) => { history.go = go; go(n); location.hash = '#/verify'; }; });
+    await p.keyboard.press('Escape');
+    await p.locator('textarea.paste').waitFor({ state: 'attached', timeout: 5000 }); await p.waitForTimeout(300);
+    assert.equal(await p.evaluate(() => location.hash), '#/verify');
+    await p.evaluate(() => { location.hash = '#/'; }); await p.locator('header .badge').waitFor();
+  }
+  await ctx.close();
+}
+
 async function phoneBack() {
   const { p, ask, idle, settled, ctx } = await start({ width: 390, height: 844 }, true);
   if (!noSend) { await ask('show formatting please'); await idle(); }
@@ -109,7 +123,7 @@ async function pageKeeps() {
   await ctx.close();
 }
 
-await Promise.all(noSend ? [phoneBack()] : [phoneBack(), pageKeeps()]);
+await Promise.all(noSend ? [phoneBack(), tapAfterClose()] : [phoneBack(), tapAfterClose(), pageKeeps()]);
 await b.close();
 // production, new profile: this server's free credits for the day may be used up (429 on the claim)
 assert.deepEqual(noSend ? errors.filter((e) => !/status of 429/.test(e)) : errors, []);

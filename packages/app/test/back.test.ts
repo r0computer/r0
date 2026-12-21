@@ -11,6 +11,8 @@ function tab() {
     get state() { return entries[at].state; },
     pushState(state: any) { entries.splice(at + 1); entries.push({ state, page: entries[at].page }); at++; },
     go(n: number) { later(() => { at += n; b.onPop(); }, 5); },
+    href: () => entries[at].page,
+    visit(page: string) { entries.splice(at + 1); entries.push({ state: null, page }); at++; later(() => b.onPop(), 1); },
   };
   const b = new BackLayers(hist, later, (id) => { const i = jobs.findIndex((j) => j.id === id); if (i >= 0) jobs.splice(i, 1); });
   const run = (ms = 200) => { const end = t + ms; for (;;) { jobs.sort((x, y) => x.at - y.at || x.id - y.id); if (!jobs.length || jobs[0].at > end) break; const j = jobs.shift()!; t = j.at; j.f(); } t = end; };
@@ -45,6 +47,12 @@ describe('Back closes what is open (U-back)', () => {
     expect(t.where()).toBe('how');
     t.back(); expect(t.where()).toBe('r0'); expect(t.depth()).toBe(0); // the menu's old entry is passed over
     t.back(); expect(t.where()).toBe('other site');
+  });
+  it('a page opened just after a sheet closed, while its entry is still being taken away, stays open', () => {
+    const t = tab(); const off = t.sheet([], 'a'); t.run(); off(); t.run(2); // go(-1) is on its way
+    t.link('how'); t.run(2000);
+    expect(t.where()).toBe('how'); expect(t.depth()).toBe(0);
+    t.back(); expect(t.where()).toBe('r0'); t.back(); expect(t.where()).toBe('other site');
   });
   it('opening and closing again and again never leaves the page by itself', () => {
     const t = tab();

@@ -163,8 +163,9 @@ export async function runMcp(o: McpOptions, input: NodeJS.ReadableStream = proce
     const p = handle(msg).then((r) => { if (r) write(JSON.stringify(r) + '\n'); }).finally(() => pending.delete(p));
     pending.add(p);
   };
+  const dec = new TextDecoder(); // a character can be split between two chunks
   for await (const chunk of input as AsyncIterable<Buffer | string>) {
-    buf += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    buf += typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true });
     if (buf.length > MAX_LINE && !buf.includes('\n')) { buf = ''; write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'message too large' } }) + '\n'); continue; }
     let i;
     while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); one(line); }

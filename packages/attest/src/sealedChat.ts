@@ -4,7 +4,7 @@
 import { reasoningDelta } from './client.ts';
 import { sealRequest } from './ehbp.ts';
 import { KEM_XWING, KEM_DHKEM_X25519 } from './hpke.ts';
-import { ohttpFetch, collect, relayView, type OhttpClientOpts, type ChatMessage, type ChatFinish } from './client.ts';
+import { ohttpFetch, collect, relayView, type OhttpClientOpts, type ChatMessage, type ChatFinish, type Sampling } from './client.ts';
 import { enc, dec, hexToBytes, bytesToHex } from './bytes.ts';
 import { SearchReader, SEARCH_FIELDS, type SearchUse } from './searchEvents.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -22,10 +22,11 @@ export interface SealedChatParams {
   search?: boolean;
   /** U-effort: how much the model thinks first; only inside the sealed body, the gateway is not told. */
   effort?: 'none' | 'low';
+  sampling?: Sampling;
 }
 
 export async function* sealedChat(o: OhttpClientOpts, p: SealedChatParams): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish; search?: SearchUse }> {
-  const plain = enc.encode(JSON.stringify({ model: p.providerModel, messages: p.messages, stream: true, max_tokens: p.maxTokens, stream_options: { include_usage: true }, ...(p.cacheSecret ? { user_cache_secret: p.cacheSecret } : {}), ...(p.search ? SEARCH_FIELDS : {}), ...(p.effort ? { reasoning_effort: p.effort } : {}) }));
+  const plain = enc.encode(JSON.stringify({ model: p.providerModel, messages: p.messages, stream: true, max_tokens: p.maxTokens, stream_options: { include_usage: true }, ...p.sampling, ...(p.cacheSecret ? { user_cache_secret: p.cacheSecret } : {}), ...(p.search ? SEARCH_FIELDS : {}), ...(p.effort ? { reasoning_effort: p.effort } : {}) }));
   const s = sealRequest(p.kem === 'xwing' ? KEM_XWING : KEM_DHKEM_X25519, hexToBytes(p.e2eeKey), plain);
   const credits = typeof p.credits === 'function' ? await p.credits(s.body.length) : p.credits;
   const headers: [string, string][] = [['x-r0-model', p.model], ['x-r0-credits', credits.join(',')], ['ehbp-encapsulated-key', s.encHex], ['x-r0-enclave-host', p.host],

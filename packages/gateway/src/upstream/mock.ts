@@ -190,6 +190,8 @@ export class MockUpstream implements Upstream {
     const body = { text: e.text, signature: bytesToHex(sig), signing_address: bytesToHex(ed25519.getPublicKey(this.enclave)), signing_algo: 'ed25519', signature_kind: 'provider_tee' };
     return { status: 200, contentType: 'application/json', body: enc.encode(JSON.stringify(body)) };
   }
+  /** Tests: the opened request, as the enclave sees it. */
+  opened?: (payload: any) => void;
   async chat(model: string, headers: Record<string, string>, envelope: Uint8Array) {
     let srv;
     try { srv = decryptRequest(this.enclave, headers, JSON.parse(dec.decode(envelope)), '/v1/chat/completions'); }
@@ -197,6 +199,7 @@ export class MockUpstream implements Upstream {
     // Demo only: a message containing "#outage" makes this simulated provider fail, so failover can be tried.
     if (JSON.stringify(srv.payload?.messages ?? []).includes('#outage')) return { status: 503, contentType: 'application/json', stream: (async function* () { yield enc.encode('{"error":{"message":"simulated outage"}}'); })() };
     if (lateSystem(srv.payload)) return { status: 400, contentType: 'application/json', stream: (async function* () { yield enc.encode(`{"error":{"message":"${LATE_SYSTEM}"}}`); })() };
+    this.opened?.(srv.payload);
     const answer = demoAnswer(srv.payload);
     const delay = this.delayMs;
     const id = 'chatcmpl-demo-' + bytesToHex(randomBytes(6));

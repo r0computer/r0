@@ -180,7 +180,8 @@ export class NearUpstream implements Upstream {
     const reader = r.body?.getReader();
     async function* gen() {
       if (!reader) return;
-      for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) yield value; }
+      // Left early (Stop): the provider is told, so it does not go on with an answer nobody reads.
+      try { for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) yield value; } } finally { reader.cancel().catch(() => {}); }
     }
     return { status: r.status, contentType: r.headers.get('content-type') ?? 'application/octet-stream', stream: gen() };
   }

@@ -5,9 +5,10 @@
 // agent's own wallet key, in the smallest pack, and spent per call; r0 signs the credits without seeing them, so a
 // payment cannot be linked to the calls it pays for.
 // Nothing here signs or sends transactions other than the agent's own x402 USDC authorization for a credit pack.
-import type { ChatMessage } from '../../attest/src/client.ts';
+import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import { checkPaymentRequest, PACK_PRICES } from '../../attest/src/payCheck.ts';
 import { chat, sendable, config, relayOpts, verifyKeyLog, DEFAULT_API, type Options } from './sdk.ts';
+import { ohttpJson } from '../../attest/src/client.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
 import { buyCall } from '../../attest/src/buyCall.ts';
 import type { SavedPending } from '../../attest/src/credits.ts';
@@ -137,7 +138,9 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
     // credits later, so it must be in the public key log, like for a message, before anything is paid.
     const cfg: any = await config(o), kl = await verifyKeyLog({ api: o.api, fetchImpl: o.fetchImpl, relayUrl: o.relayUrl, plainOhttp: o.plainOhttp, tlsProbe: o.tlsProbe, savedConfig: o.savedConfig, config: cfg });
     if (!kl.ok) throw new Error('nothing was paid: the key that signs credits did not pass the check against r0\'s public key log');
-    const packs: any = await (await f(api + '/credits/packs')).json();
+    // Through the relay as well: a direct request just before the purchase would show r0 the address that is about to buy.
+    const pl = await ohttpJson(relayOpts(o, cfg), 'GET', '/credits/packs'), packs: any = pl.data;
+    if (pl.status !== 200 || !Array.isArray(packs?.packs)) throw new Error(`nothing was paid: r0's price list did not load (status ${pl.status})`);
     if (packs.network !== NETWORK) throw new Error(`r0 offers payment on ${packs.network}; this client pays on Base Sepolia (${NETWORK}) only`);
     const pack = packs.packs.find((x: any) => x.id === (o.pack ?? 'p100'));
     if (!pack || pack.credits !== PACK_PRICES[pack.id]?.credits) throw new Error(`no credit pack ${o.pack ?? 'p100'} as this client knows it`);
@@ -170,6 +173,38 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
       throw new Error('not enough credits after buying a pack');
     },
   };
+}
+
+/** Settings that go to the model as they are, and the ones that would change the answer's form and are not there yet:
+ *  those are refused, because a program that asked for them would misread the answer. */
+function sampling(b: Record<string, unknown>): Sampling | string {
+  const out: Record<string, unknown> = {};
+  for (const [k, lo, hi] of [['temperature', 0, 2], ['top_p', 0, 1], ['presence_penalty', -2, 2], ['frequency_penalty', -2, 2]] as const) {
+    const v = b[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'number' || !(v >= lo && v <= hi)) return `${k} must be a number from ${lo} to ${hi}`;
+    out[k] = v;
+  }
+  if (b.seed !== undefined && b.seed !== null) { if (!Number.isSafeInteger(b.seed)) return 'seed must be a whole number'; out.seed = b.seed; }
+  if (b.stop !== undefined && b.stop !== null) {
+    const l = Array.isArray(b.stop) ? b.stop : [b.stop];
+    if (l.length > 4 || !l.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 200)) return 'stop must be a text or up to 4 texts';
+    if (l.length) out.stop = b.stop;
+  }
+  const some = (x: unknown) => x !== undefined && x !== null && x !== false && !(Array.isArray(x) && !x.length);
+  if (some(b.tools) || some(b.functions)) return 'tool calls are not supported yet';
+  if (some(b.response_format) && (b.response_format as any)?.type !== 'text') return 'response_format is not supported yet: ask for JSON in the message, and check what comes back';
+  if (some(b.logprobs)) return 'logprobs are not supported yet';
+  return out as Sampling;
+}
+
+/** `r0 serve` spends the owner's credits, and any website can send a form-like request to 127.0.0.1 without asking the
+ *  browser first. So without --token-file a request that a web page made, or that came under another host name (DNS rebinding), is refused. */
+export function fromWebPage(h: Record<string, string | string[] | undefined>): boolean {
+  const local = (name: string) => ['127.0.0.1', 'localhost', '[::1]'].includes(name);
+  try { if (h.host !== undefined && !local(new URL('http://' + h.host).hostname)) return true; } catch { return true; }
+  if (h.origin === undefined) return h['sec-fetch-site'] === 'cross-site';
+  try { return !local(new URL(String(h.origin)).hostname); } catch { return true; }
 }
 
 type Json = Record<string, unknown>;
@@ -220,14 +255,15 @@ export function agentHandler(o: ServeOptions) {
     const messages = cleanMessages(b.messages);
     if (typeof messages === 'string') return err(400, messages);
     if (b.n !== undefined && b.n !== 1) return err(400, 'n must be 1');
-    if (b.tools !== undefined || b.functions !== undefined) return err(400, 'tool calls are not supported yet');
+    const how = sampling(b);
+    if (typeof how === 'string') return err(400, how);
     const maxTokens = typeof b.max_tokens === 'number' ? b.max_tokens : typeof b.max_completion_tokens === 'number' ? b.max_completion_tokens : undefined;
     const stream = b.stream === true;
     const id = 'chatcmpl-r0-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
     const created = Math.floor(Date.now() / 1000);
     const t0 = Date.now();
 
-    const run = (onDelta?: (t: string) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, strict: o.strict, onDelta, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
+    const run = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, sampling: how, strict: o.strict, onDelta, onReasoning, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
     const r0Of = (res: Awaited<ReturnType<typeof chat>>) => ({
       verification: { state: res.verification.state, provider: res.verification.provider, measurement: res.verification.identity?.measurement },
       ...(res.sent && res.receipt ? { receipt: res.receipt } : {}),
@@ -256,14 +292,13 @@ export function agentHandler(o: ServeOptions) {
         const send = (x: unknown) => ctl.enqueue(enc.encode(`data: ${JSON.stringify(x)}\n\n`));
         let first = true, model = typeof b.model === 'string' ? b.model : '';
         try {
-          const res = await run((t) => {
-            send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: first ? { role: 'assistant', content: t } : { content: t }, finish_reason: null }] });
-            first = false;
-          });
+          const part = (d: object) => { send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: first ? { role: 'assistant', ...d } : d, finish_reason: null }] }); first = false; };
+          const res = await run((t) => part({ content: t }), (t) => part({ reasoning_content: t }));
           model = res.model;
           if (!res.sent) { const r = refused(res); send(await r.json()); log(`refused model=${res.model}`); }
           else {
             send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: res.cut ? 'length' : 'stop' }], r0: r0Of(res) });
+            if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
         } catch (e: any) { send({ error: { message: e.message ?? 'failed', type: 'r0_error' } }); log(`error ${e.message}`); }
@@ -282,6 +317,7 @@ export async function serve(o: ServeOptions & { port: number; host?: string }) {
   const http = await import('node:http');
   const handle = agentHandler(o);
   const server = http.createServer(async (req, res) => { try {
+    if (!o.token && fromWebPage(req.headers)) { req.resume(); res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'this endpoint is for programs on this machine, not for web pages (a website could spend your credits)', type: 'authentication_error' } })); return; }
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     const chunks: Buffer[] = []; let size = 0;

@@ -49,7 +49,9 @@ Whoever can read them can spend them.
 
 ## API
 
-- `r0.chat.completions.create({ model?, messages, max_tokens?, stream? }, { signal? })`
+- `r0.chat.completions.create({ model?, messages, max_tokens?, stream? }, { signal? })`, and `temperature`, `top_p`,
+  `presence_penalty`, `frequency_penalty`, `seed`, `stop`. Settings r0 does not support yet (`tools`, `response_format`,
+  `logprobs`) are an error, not ignored.
 - `r0.models.list()`: the models r0 lists now, with their price in credits.
 - `r0.models.verify(id)`: a fresh check of that model's enclave. Sends no text and costs nothing.
 - `r0.receipts.verify(receipt)`: signatures, conversation and the record on Base Sepolia.

@@ -104,6 +104,52 @@ describe('third-party relay', () => {
   });
 });
 
+describe('U-relaystop: a relay that stays up and passes Stop on', () => {
+  const start = async (o: Partial<Parameters<typeof createRelay>[0]>, gw = 'http://127.0.0.1:9') => {
+    const relay = createRelay({ gateway: gw, ...o }), s = http.createServer((q, r) => { relay.handle(q, r); });
+    await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+    return { s, at: `http://127.0.0.1:${(s.address() as AddressInfo).port}` };
+  };
+  it('ends the request to the gateway when the user stops, but always finishes a purchase', async () => {
+    const ends: string[] = [];
+    const gw = http.createServer((q, s) => {
+      q.resume(); let n = 0;
+      s.writeHead(200, { 'content-type': 'message/ohttp-chunked-res' }); s.write('first');
+      const t = setInterval(() => { s.write('more'); if (++n > 20) s.end(); }, 20);
+      s.on('close', () => { clearInterval(t); ends.push(`${q.url} ${s.writableFinished ? 'finished' : 'stopped'}`); });
+    });
+    await new Promise<void>((r) => gw.listen(0, '127.0.0.1', r));
+    const { s, at } = await start({}, `http://127.0.0.1:${(gw.address() as AddressInfo).port}`);
+    try {
+      for (const p of ['/api/relay', '/api/credits/buy']) {
+        const ac = new AbortController(), r = await fetch(at + p, { method: 'POST', body: 'x', signal: ac.signal });
+        await r.body!.getReader().read(); ac.abort();
+        const want = ends.length + 1;
+        for (let i = 0; i < 100 && ends.length < want; i++) await new Promise((r2) => setTimeout(r2, 20));
+      }
+      expect(ends).toEqual(['/gateway stopped', '/credits/buy finished']);
+    } finally { s.close(); gw.closeAllConnections(); gw.close(); }
+  });
+  it('an unreadable file and a broken address are answered, and the process goes on', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-relay-bad-'));
+    fs.writeFileSync(path.join(dir, 'index.html'), 'shell'); fs.writeFileSync(path.join(dir, 'locked.js'), 'x'); fs.chmodSync(path.join(dir, 'locked.js'), 0);
+    const { s, at } = await start({ appDir: dir });
+    try {
+      if (process.getuid?.() !== 0) expect((await fetch(at + '/locked.js')).status).toBe(404);
+      expect((await fetch(at + '/%zz')).status).toBe(400);
+      expect(await (await fetch(at + '/')).text()).toBe('shell');
+    } finally { s.close(); fs.rmSync(dir, { recursive: true }); }
+  });
+  it('behind a proxy, counts by the address the proxy added, not by one the client made up', async () => {
+    const { s, at } = await start({ trustProxy: true, limitPerMin: 2, fetchImpl: (async () => new Response('{}')) as any });
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 4; i++) codes.push((await fetch(at + '/api/health', { headers: { 'x-forwarded-for': `10.0.0.${i}, 198.51.100.7` } })).status);
+      expect(codes).toEqual([200, 200, 429, 429]);
+    } finally { s.close(); }
+  });
+});
+
 describe('mirror the app', async () => {
   const { mirrorApp } = await import('../src/relay.ts');
   const { createHash } = await import('node:crypto');

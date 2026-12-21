@@ -276,6 +276,8 @@ export function creditsFor(base: number, bodyBytes: number, per64k = 1): number 
 
 /** OpenAI-style content parts: text, or an image as a data URL (sent only inside the encrypted body). */
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+/** Settings of a request that go into the sealed body as they are (OpenAI names). r0 does not see them. */
+export interface Sampling { temperature?: number; top_p?: number; presence_penalty?: number; frequency_penalty?: number; seed?: number; stop?: string | string[] }
 export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string | ContentPart[] }
 
 /**
@@ -284,8 +286,8 @@ export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: s
  */
 export interface ChatFinish { usage?: any; chatId?: string; requestHash: string; responseHash: string; relay?: RelayView }
 
-export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; pace?: boolean }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
-  const sess = encryptRequest(p.e2eeKey, '/v1/chat/completions', { model: p.model, messages: p.messages, stream: true, max_tokens: p.maxTokens });
+export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; pace?: boolean; sampling?: Sampling }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
+  const sess = encryptRequest(p.e2eeKey, '/v1/chat/completions', { model: p.model, messages: p.messages, stream: true, max_tokens: p.maxTokens, ...p.sampling });
   const reqBytes = enc.encode(JSON.stringify(sess.body));
   const credits = typeof p.credits === 'function' ? await p.credits(reqBytes.length) : p.credits;
   const headers: [string, string][] = [['x-r0-model', p.model], ['x-r0-credits', credits.join(',')], ...(o.plain ? [] : [[PAD_HEADER, '1'], ...(p.pace === false ? [] : [[PACE_HEADER, '2']])] as [string, string][]), ...Object.entries(sess.headers)];

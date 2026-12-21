@@ -1,7 +1,7 @@
 // P6c: chat with a Chutes model instance. The device seals the request to the ML-KEM-768 key of the instance it just
 // checked, sends it through the r0 relay and gateway inside OHTTP, and opens the sealed stream here. r0 sees neither
 // the question nor the answer. Same event shape as privateChat and sealedChat.
-import { reasoningDelta, ohttpFetch, collect, relayView, type OhttpClientOpts, type ChatMessage, type ChatFinish } from './client.ts';
+import { reasoningDelta, ohttpFetch, collect, relayView, type OhttpClientOpts, type ChatMessage, type ChatFinish, type Sampling } from './client.ts';
 import { sealChutesRequest, ChutesStreamOpener } from './chutesE2e.ts';
 import { bytesToHex, dec } from './bytes.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -13,12 +13,12 @@ export interface ChutesChatParams {
   instanceId: string; e2eeKey: string;
   messages: ChatMessage[];
   credits: string[] | ((bodyBytes: number) => Promise<string[]>);
-  maxTokens?: number; signal?: AbortSignal;
+  maxTokens?: number; signal?: AbortSignal; sampling?: Sampling;
 }
 
 export async function* chutesChat(o: OhttpClientOpts, p: ChutesChatParams): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
   const providerModel = p.model.replace(/^chutes\//, '');
-  const s = await sealChutesRequest(p.e2eeKey, { model: providerModel, messages: p.messages, stream: true, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}) });
+  const s = await sealChutesRequest(p.e2eeKey, { model: providerModel, messages: p.messages, stream: true, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}), ...p.sampling });
   const credits = typeof p.credits === 'function' ? await p.credits(s.body.length) : p.credits;
   const outer = await ohttpFetch(o, 'POST', '/v1/chat', [['x-r0-model', p.model], ['x-r0-credits', credits.join(',')], ['x-r0-chutes-instance', p.instanceId]], s.body, false, p.signal);
   if (outer.status !== 200) {

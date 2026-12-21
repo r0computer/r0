@@ -20,7 +20,7 @@ export interface RelayOptions {
   /** OHTTP requests per client IP per minute. */
   limitPerMin?: number;
   maxBody?: number;
-  /** Take the client IP from X-Forwarded-For (only when this relay sits behind your own TLS proxy). */
+  /** Take the client IP from the last address in X-Forwarded-For, the one your proxy adds; earlier ones come from the client and can be made up (only when this relay sits behind your own TLS proxy). */
   trustProxy?: boolean;
   fetchImpl?: typeof fetch;
   log?: (o: Record<string, unknown>) => void;
@@ -72,31 +72,52 @@ export function createRelay(o: RelayOptions) {
   const counts = { relayed: 0, proxied: 0, refused: 0 };
   const appDir = o.appDir ? path.resolve(o.appDir) : undefined;
 
-  async function pipe(res: http.ServerResponse, up: Response) {
+  /** `stop`: end the request to the gateway when the reader leaves (a purchase is read to its end instead). */
+  async function pipe(res: http.ServerResponse, up: Response, stop = true) {
     const h: Record<string, string> = { ...SEC_HEADERS };
     for (const k of PASS_RES_HEADERS) { const v = up.headers.get(k); if (v) h[k] = v; }
     res.writeHead(up.status, h);
-    if (up.body) { const r = up.body.getReader(); for (;;) { const { value, done } = await r.read(); if (done) break; res.write(value); } }
+    if (up.body) {
+      const r = up.body.getReader();
+      const quit = () => { r.cancel().catch(() => {}); };
+      if (stop) { if (res.destroyed) quit(); else res.on('close', quit); }
+      for (;;) {
+        const { value, done } = await r.read();
+        if (done) break;
+        if (!res.destroyed && !res.write(value)) await new Promise<void>((ok) => { const go = () => { res.off('drain', go); res.off('close', go); ok(); }; res.on('drain', go); res.on('close', go); }); // a slow reader: wait, hold no more
+      }
+    }
     res.end();
+  }
+  /** The same while the gateway has not answered yet. The signal is let go once it has: aborting a fetch whose answer
+   *  is being read leaves a rejection nobody handles, which would end this process. */
+  async function whileHere(res: http.ServerResponse, ask: (signal: AbortSignal) => Promise<Response>): Promise<Response> {
+    const ac = new AbortController(), left = () => ac.abort();
+    if (res.destroyed) left(); else res.on('close', left);
+    try { return await ask(ac.signal); } finally { res.off('close', left); }
   }
 
   function serveStatic(p: string, res: http.ServerResponse) {
     if (!appDir) return send(res, 404, { error: 'not found' });
-    let rel = decodeURIComponent(p);
+    let rel: string;
+    try { rel = decodeURIComponent(p); } catch { return send(res, 400, { error: 'bad path' }); }
     if (rel.includes('\0')) return send(res, 400, { error: 'bad path' });
     let file = path.resolve(appDir, '.' + rel);
     if (file !== appDir && !file.startsWith(appDir + path.sep)) return send(res, 404, { error: 'not found' });
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(appDir, 'index.html'); // app routes use #, so this is the shell
     const ext = path.extname(file);
     const immutable = file.includes(path.sep + 'assets' + path.sep);
-    res.writeHead(200, { ...SEC_HEADERS, 'content-type': MIME[ext] ?? MIME[''], 'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache' });
-    fs.createReadStream(file).pipe(res);
+    // The file can be unreadable, or gone while `mirror` replaces the folder: a 404, never the end of the process.
+    const s = fs.createReadStream(file);
+    s.on('error', () => { if (!res.headersSent) send(res, 404, { error: 'not found' }); else res.destroy(); });
+    res.on('close', () => s.destroy());
+    s.on('open', () => { res.writeHead(200, { ...SEC_HEADERS, 'content-type': MIME[ext] ?? MIME[''], 'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache' }); s.pipe(res); });
   }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     let url: URL; // "//" is not a URL; an error thrown here would end the process
     try { url = new URL(req.url ?? '/', 'http://relay'); } catch { res.statusCode = 400; res.end(); req.resume(); return; }
-    const ip = (o.trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '') || req.socket.remoteAddress || '?';
+    const ip = (o.trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim() : '') || req.socket.remoteAddress || '?';
     try {
       // The OHTTP relay itself: opaque blob in, opaque stream out. Client IP and headers never leave this process.
       if (url.pathname === '/api/relay') {
@@ -106,9 +127,9 @@ export function createRelay(o: RelayOptions) {
         if (!body) { counts.refused++; return send(res, 413, { error: 'too large' }); }
         // Item 125: plain RFC 9458 (message/ohttp-req) passes as such; anything else goes on as the chunked draft.
         const plain = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() === 'message/ohttp-req';
-        const up = await f(`${gw}/gateway`, { method: 'POST', headers: { 'content-type': plain ? 'message/ohttp-req' : 'message/ohttp-chunked-req' }, body: body as any, redirect: 'error' });
+        const up = await whileHere(res, (signal) => f(`${gw}/gateway`, { method: 'POST', headers: { 'content-type': plain ? 'message/ohttp-req' : 'message/ohttp-chunked-req' }, body: body as any, redirect: 'error', signal }));
         counts.relayed++;
-        return pipe(res, up);
+        return await pipe(res, up);
       }
       if (url.pathname.startsWith('/api/')) {
         const p = url.pathname.slice(4);
@@ -120,13 +141,16 @@ export function createRelay(o: RelayOptions) {
         for (const k of PASS_REQ_HEADERS) { const v = req.headers[k]; if (typeof v === 'string') headers[k] = v; }
         const body = post ? await readBody(req, 64_000) : undefined;
         if (post && !body) return send(res, 413, { error: 'too large' });
-        const up = await f(`${gw}${p}${url.search}`, { method: req.method, headers, body: body as any, redirect: 'error' });
+        // a purchase is always finished, whoever leaves
+        const ask = (signal?: AbortSignal) => f(`${gw}${p}${url.search}`, { method: req.method, headers, body: body as any, redirect: 'error', signal });
+        const up = post ? await ask() : await whileHere(res, ask);
         counts.proxied++;
-        return pipe(res, up);
+        return await pipe(res, up, !post);
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
       return serveStatic(url.pathname, res);
     } catch (e: any) {
+      if (res.destroyed) return; // the user left
       log({ event: 'relay_error', reason: String(e?.name ?? 'error').slice(0, 40) });
       if (!res.headersSent) send(res, 502, { error: 'r0 gateway unreachable' }); else res.end();
     }

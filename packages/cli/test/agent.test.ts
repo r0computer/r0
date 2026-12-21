@@ -20,6 +20,7 @@ import { decodePaymentSignatureHeader } from '@x402/core/http';
 vi.setConfig({ testTimeout: 20_000 }); // a pack is 100 blind signatures: slow while the whole suite runs in parallel
 const API = 'http://gw/api';
 let f: typeof fetch, signer = '', pq = '';
+const opened: any[] = [], direct: string[] = [];
 const fac = {
   calls: [] as any[],
   async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} } as any; },
@@ -40,11 +41,13 @@ beforeAll(async () => {
   keylog.add('receipt-signer', book.signer);
   keylog.add('receipt-pq-key', book.pqKeyId);
   const pay = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
-  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
+  const upstream = await MockUpstream.create(0); upstream.opened = (p) => opened.push(p);
+  const app = createApp({ upstream, issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
     extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes,
       // U-buyrelay: purchases reach the gateway sealed, so they are recorded here and not on the way.
       'POST /credits/buy': async (r: any) => { if (r.via !== 'ohttp' || r.ip) throw new Error('a purchase must come through the relay'); const h = r.headers['payment-signature']; if (h) payHeaders.push(h); return pay.routes['POST /credits/buy'](r); } }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
-  f = inProcessFetch(app.handle, 'agent-machine');
+  const g = inProcessFetch(app.handle, 'agent-machine');
+  f = ((u: any, i: any) => { direct.push(String(u)); return g(u, i); }) as typeof fetch;
 });
 
 const key = ('0x' + bytesToHex(randomBytes(32))) as `0x${string}`;
@@ -115,7 +118,7 @@ describe('W6 agent API', () => {
     const remote = await post(h, { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }] }, auth);
     expect(remote.status).toBe(400);
     expect((await remote.json() as any).error.message).toMatch(/remote image/);
-    expect((await post(h, { messages: [{ role: 'user', content: 'x' }], tools: [] }, auth)).status).toBe(400);
+    expect((await post(h, { messages: [{ role: 'user', content: 'x' }], tools: [{}] }, auth)).status).toBe(400);
     expect((await post(h, { messages: [] }, auth)).status).toBe(400);
     expect((await post(h, { messages: [{ role: 'tool', content: 'x' }] }, auth)).status).toBe(400);
     expect((await h(new Request('http://127.0.0.1/v1/embeddings', { method: 'POST', headers: auth, body: '{}' }))).status).toBe(404);
@@ -172,5 +175,58 @@ describe('W6 agent API', () => {
     expect(await b.s.take(1)).toHaveLength(1);
     expect(settles() - before).toBe(1); expect(b.pool.left()).toBe(99); expect(b.pool.buying).toEqual([]);
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty('buying');
+  });
+});
+
+describe('U-devapi: settings, thinking, web pages', () => {
+  const h = () => agentHandler({ api: API, fetchImpl: f });
+  const ask = [{ role: 'user', content: 'Say hello' }];
+  const events = async (r: Response) => (await r.text()).split('\n\n').filter((l) => l.startsWith('data: {')).map((l) => JSON.parse(l.slice(6)));
+
+  it('passes sampling settings to the model inside the sealed body, and nothing it was not given', async () => {
+    const how = { temperature: 0, top_p: 0.5, presence_penalty: -1, frequency_penalty: 1, seed: 7, stop: ['END'] };
+    expect((await post(h(), { messages: ask, ...how, user: 'x', store: false })).status).toBe(200);
+    expect(opened.at(-1)).toMatchObject(how); expect(opened.at(-1)).not.toHaveProperty('user');
+    await post(h(), { messages: ask, temperature: null, tools: [], response_format: { type: 'text' } });
+    for (const k of Object.keys(how)) expect(opened.at(-1)).not.toHaveProperty(k);
+  });
+  it('refuses settings it cannot keep, before anything is sent', async () => {
+    const n = opened.length;
+    for (const [b, why] of [[{ temperature: 3 }, /temperature/], [{ top_p: '1' }, /top_p/], [{ seed: 1.5 }, /seed/], [{ stop: ['a', 'b', 'c', 'd', 'e'] }, /stop/], [{ stop: '' }, /stop/],
+      [{ response_format: { type: 'json_object' } }, /response_format/], [{ logprobs: true }, /logprobs/], [{ tools: [{}] }, /tool calls/]] as const) {
+      const r = await post(h(), { messages: ask, ...b }), j: any = await r.json();
+      expect(r.status).toBe(400); expect(j.error.message).toMatch(why);
+    }
+    expect(opened.length).toBe(n);
+  });
+  it('streams the thinking of a model apart from its answer, and the usage when asked', async () => {
+    const ev = await events(await post(h(), { messages: [{ role: 'user', content: '#reasoning hello' }], stream: true, stream_options: { include_usage: true } }));
+    expect(ev[0].choices[0].delta.role).toBe('assistant');
+    expect(ev.map((e) => e.choices[0]?.delta.reasoning_content ?? '').join('')).toMatch(/step by step/);
+    expect(ev.map((e) => e.choices[0]?.delta.content ?? '').join('')).not.toMatch(/step by step/);
+    expect(ev.at(-1).choices).toEqual([]); expect(ev.at(-1).usage.total_tokens).toBeGreaterThan(0);
+    expect((await events(await post(h(), { messages: ask, stream: true }))).at(-1).r0.receipt).toBeTruthy();
+  });
+  it('buys a pack without asking for the price list directly, which would show who is about to pay', async () => {
+    direct.length = 0;
+    const pool = new TokenPool(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-pl-')), 'c.json'), fs);
+    expect((await x402Credits({ api: API, fetchImpl: f, privateKey: key, pool }).take(1)).length).toBe(1);
+    expect([...new Set(direct.map((u) => new URL(u).pathname))].sort()).toEqual(['/api/config', '/api/relay']);
+  });
+  it('the local endpoint answers programs, not websites', async () => {
+    const s = await serve({ api: API, fetchImpl: f, port: 0 }), port = (s.address() as any).port, n = opened.length;
+    const locked = await serve({ api: API, fetchImpl: f, port: 0, token: 'secret' });
+    const http = await import('node:http');
+    const status = (p: number, headers: Record<string, string>) => new Promise<number>((ok) => { http.request({ host: '127.0.0.1', port: p, path: '/v1/chat/completions', method: 'POST', headers }, (r) => { r.resume(); r.on('end', () => ok(r.statusCode!)); }).end(JSON.stringify({ messages: ask })); });
+    try {
+      expect(await status(port, { origin: 'https://shop.example', 'content-type': 'text/plain' })).toBe(403);
+      expect(await status(port, { origin: 'null' })).toBe(403);
+      expect(await status(port, { 'sec-fetch-site': 'cross-site' })).toBe(403);
+      expect(await status(port, { host: `evil.example:${port}` })).toBe(403); // a name that was pointed at this machine
+      expect(opened.length).toBe(n);
+      expect(await status(port, {})).toBe(200);
+      expect(await status(port, { host: `localhost:${port}`, origin: 'http://localhost:3000' })).toBe(200);
+      expect(await status((locked.address() as any).port, { host: 'host.docker.internal', authorization: 'Bearer secret' })).toBe(200);
+    } finally { s.close(); locked.close(); }
   });
 });

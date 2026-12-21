@@ -9,7 +9,7 @@ to the model enclave, so neither the relay nor the gateway can read it.
 
 | Path | Behaviour |
 |---|---|
-| `POST /api/relay` | Forwards the request body to the r0 gateway (`/gateway`) with only `content-type: message/ohttp-chunked-req`. No client IP, no client headers. Streams the encrypted answer back. Rate limit per client IP. |
+| `POST /api/relay` | Forwards the request body to the r0 gateway (`/gateway`) with only `content-type: message/ohttp-chunked-req`. No client IP, no client headers. Streams the encrypted answer back, and ends the request when the user stops. Rate limit per client IP. |
 | `GET /api/config`, `/api/registry`, `/api/receipts/proof`, `/api/ohttp-keys`, `/api/ohttp-keys-ext`, `/api/health`, `/api/status` | Public, read-only data the app needs. Proxied without client IP or headers. |
 | `POST /api/credits/buy` | Paid credit purchase (x402 on Base Sepolia). Proxied with only the payment headers. |
 | `POST /api/credits/free` | Refused (403): free daily credits are limited per IP address at r0, so they cannot be given out through a relay. |
@@ -31,7 +31,8 @@ HOST=127.0.0.1 PORT=8080 R0_APP_DIR=./app node r0-relay.mjs
 ```
 
 Put it behind your own TLS reverse proxy (browsers need HTTPS). Then set `R0_TRUST_PROXY=1` so the rate limit uses the
-client IP from `X-Forwarded-For`; your proxy must set that header and strip any value the client sent.
+client IP from `X-Forwarded-For`. It takes the last address in that header, the one your proxy adds; earlier ones come from
+the client and can be made up.
 
 | Variable | Default | Meaning |
 |---|---|---|

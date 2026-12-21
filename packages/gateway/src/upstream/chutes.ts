@@ -264,7 +264,7 @@ export class ChutesUpstream implements Upstream {
       signal: AbortSignal.timeout(300_000),
     });
     const reader = r.body?.getReader();
-    async function* gen() { if (!reader) return; for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) yield value; } }
+    async function* gen() { if (!reader) return; try { for (;;) { const { value, done } = await reader.read(); if (done) return; if (value) yield value; } } finally { reader.cancel().catch(() => {}); } } // left early (Stop): the provider is told
     return { status: r.status, contentType: r.headers.get('content-type') ?? 'text/event-stream', stream: gen() };
   }
 }
