@@ -454,8 +454,19 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     void startup.current.then(settle).catch(() => {});
     const online = () => { void settle().catch(() => {}); };
     addEventListener('online', online);
-    const t = setInterval(async () => { void settle().catch(() => {}); setUnsaved((l) => (l.some(expired) ? l.filter((u) => !expired(u)) : l)); const n = await chats.sweep(); if (n) { await refresh(); setChat((c) => (c.expiresAt && Date.parse(c.expiresAt) <= Date.now() ? chats.newChat(c.model) : c)); } }, 60_000);
-    return () => { clearInterval(t); clearTimeout(rw); removeEventListener('online', online); };
+    // U-expireopen: the open chat closes at once when a phone wakes the tab, not up to a minute later, and also when
+    // another tab already deleted it (then this tab's sweep finds nothing to delete).
+    const expireOpen = async () => {
+      setUnsaved((l) => (l.some(expired) ? l.filter((u) => !expired(u)) : l));
+      const n = await chats.sweep();
+      const over = (c: chats.Chat) => !!c.expiresAt && Date.parse(c.expiresAt) <= Date.now();
+      if (n || listRef.current.some((i) => i.expiresAt && Date.parse(i.expiresAt) <= Date.now())) await refresh();
+      setChat((c) => (over(c) ? chats.newChat(c.model) : c));
+    };
+    const t = setInterval(() => { void settle().catch(() => {}); void expireOpen().catch(() => {}); }, 60_000);
+    const back = () => { if (document.visibilityState === 'visible') void expireOpen().catch(() => {}); };
+    document.addEventListener('visibilitychange', back); addEventListener('pageshow', back);
+    return () => { clearInterval(t); clearTimeout(rw); removeEventListener('online', online); document.removeEventListener('visibilitychange', back); removeEventListener('pageshow', back); };
   }, []);
   // Encrypted sync (if turned on): after local changes (debounced), every 2 minutes and when the tab comes back.
   const syncTimer = useRef<any>(undefined);
