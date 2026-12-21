@@ -23,8 +23,8 @@ export function PanicButton({ onPanic, armed, setArmed, big, item }: { onPanic: 
   );
 }
 
-export function AccountMenu({ credits, keys, onSheet, onPage, onPanic, panicArmed, setPanicArmed }: {
-  credits: number | string; keys: boolean; onSheet: (s: AcctSheet) => void; onPage: () => void;
+export function AccountMenu({ onLock, credits, keys, onSheet, onPage, onPanic, panicArmed, setPanicArmed }: {
+  /** absent when the vault opens by itself (device key) */ onLock?: () => void; credits: number | string; keys: boolean; onSheet: (s: AcctSheet) => void; onPage: () => void;
   onPanic: () => void; panicArmed: boolean; setPanicArmed: (b: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -59,6 +59,7 @@ export function AccountMenu({ credits, keys, onSheet, onPage, onPanic, panicArme
           <button role="menuitem" onClick={() => sheet('account')}>Account</button>
           <button role="menuitem" onClick={() => sheet('credits')}>Credits <span class="muted">{n}</span></button>
           <button role="menuitem" onClick={() => sheet('settings')}>Settings</button>
+          {onLock && <button role="menuitem" onClick={() => { setOpen(false); onLock(); }}>Lock now</button>}
           {keys && <button role="menuitem" class="desktop-only" onClick={() => sheet('keys')}>Keyboard shortcuts</button>}
           <div role="separator" class="sep" />
           {PAGES.map(([href, label]) => <a role="menuitem" href={href} {...(href[0] === '#' ? {} : { target: '_blank', rel: 'noopener noreferrer' })} onClick={() => { setOpen(false); onPage(); }}>{label}</a>)}

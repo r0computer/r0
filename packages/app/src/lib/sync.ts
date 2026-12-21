@@ -169,6 +169,8 @@ export async function enable(code?: string, cfg?: Config): Promise<string> {
   return c;
 }
 
+/** Said before a deletion while sync is on. */
+export const DELETES_TRAVEL = 'Sync is on, so they are deleted on your other devices too.';
 /** Turns sync off on this device; with removeRemote also deletes the encrypted copy on r0's server. */
 export async function disable(cfg: Config, removeRemote: boolean): Promise<void> {
   // U-syncoff: a round that is running (they start on their own) is stopped first. It would write its result, and with it

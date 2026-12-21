@@ -87,6 +87,7 @@ import type { Receipt } from '../../../attest/src/receipt.ts';
 import { anchorWords, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
 import { LinkSheet } from './LinkSheet.tsx';
 import { useFollow } from './follow.ts';
+import { LOCK_CHOICES, lockAfter, lockLabel, setLockAfter, watchIdle } from '../lib/autoLock.ts';
 import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
@@ -182,6 +183,7 @@ export function App() {
   const [phase, setPhase] = useState<'loading' | 'setup' | 'locked' | 'ready' | 'wiped'>('loading');
   const [wipe, setWipe] = useState<{ removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean }>();
   const [intro, setIntro] = useState(!isOnboarded());
+  const [why, setWhy] = useState(''); // said on the lock screen when r0 locked itself
   useEffect(() => {
     // U4: once the first screen is up, fetch the verifier code (then the credit token code) in the background, so the
     // check after unlock does not wait for the download. Nothing runs until a check starts.
@@ -229,9 +231,9 @@ export function App() {
   if (phase === 'loading' && !(intro && introRoute(hash))) return <div class="center"><Brand size={28} /></div>;
   if (phase === 'loading' || (phase === 'setup' && intro)) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => setIntro(false)} />;
   if (phase === 'setup') return <Setup cfg={cfg} onDone={() => setPhase('ready')} />;
-  if (phase === 'locked') return <Unlock onDone={() => setPhase('ready')} onReset={() => setPhase('setup')} />;
+  if (phase === 'locked') return <Unlock why={why} onDone={() => { setWhy(''); setPhase('ready'); }} onReset={() => setPhase('setup')} />;
   if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p role="status">{err || 'Connecting…'}</p>{err && <button class="btn ghost" onClick={() => { setErr(''); void loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : OFFLINE)); }}>Try again</button>}</div>;
-  return <Main cfg={cfg} onLock={() => { void disposeClip(); chats.dropSearchCache(); vault.lock(); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
+  return <Main cfg={cfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
   }
 }
 
@@ -271,15 +273,20 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
   );
 }
 
-function Unlock({ onDone, onReset }: { onDone: () => void; onReset: () => void }) {
-  const [e, setE] = useState(''); const [m, setM] = useState<string>();
+function Unlock({ why, onDone, onReset }: { why: string; onDone: () => void; onReset: () => void }) {
+  const [e, setE] = useState(''); const [m, setM] = useState<string>(); const [busy, setBusy] = useState(false);
+  const go = () => {
+    setBusy(true); setE('');
+    vault.unlock().then(onDone).catch((x) => { setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out, or this device does not have the passkey. Your history is unchanged: try again.' : x?.message ?? String(x)); setBusy(false); });
+  };
   useEffect(() => { vault.getMeta().then((x) => { setM(x?.method); if (x?.method === 'device') vault.unlock().then(onDone).catch((er) => setE(er.message)); }); }, []);
   return (
     <div class="onboard">
       <Brand as="h1" size={28} />
       <p>Your history is locked{m ? ` with a ${m === 'wallet' ? 'wallet signature' : m}` : ''}.</p>
-      <button class="btn block" onClick={() => vault.unlock().then(onDone).catch((x) => setE(x.message))}>Unlock</button>
-      {e && <p class="error">{e}</p>}
+      {why && <p class="small muted" role="status">{why}</p>}
+      <button class="btn block" disabled={busy} onClick={go}>{busy ? (m === 'wallet' ? 'Waiting for wallet…' : 'Waiting for passkey…') : 'Unlock'}</button>
+      {e && <p class="error" role="alert">{e}</p>}
       <button class="link danger" onClick={async () => { if (confirm('Delete all local chats, credits and receipts on this device? This cannot be undone.')) { await panicWipe(); onReset(); } }}>Forgot it? Erase this device's vault</button>
     </div>
   );
@@ -301,7 +308,7 @@ function rememberChat(c: chats.Chat) {
   try { if (c.incognito || !c.messages.length) sessionStorage.removeItem(OPEN_CHAT); else sessionStorage.setItem(OPEN_CHAT, c.id); } catch { /* storage blocked */ }
 }
 
-function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLock: () => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
+function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLock: (reason?: string) => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
   const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(models[0]?.id ?? ''));
@@ -541,8 +548,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   privateDraft.current = draftIsPrivate(privateDraft.current, draft, chat);
   const keep = privateDraft.current ? '' : draftToKeep(draft, chat, editing !== undefined);
   const kept = useRef('');
-  const flushDraft = useRef(() => {});
-  flushDraft.current = () => { if (!draftReady.current || kept.current === keep) return; kept.current = keep; keepDraft(keep).catch(() => {}); };
+  const flushDraft = useRef((): Promise<void> => Promise.resolve());
+  const writing = useRef<Promise<void>>(Promise.resolve());
+  flushDraft.current = () => { if (draftReady.current && kept.current !== keep) { kept.current = keep; writing.current = keepDraft(keep).catch(() => {}); } return writing.current; };
   useEffect(() => {
     loadDraft().then((t) => { kept.current = t; if (t) setDraft((d) => d || t); }).catch(() => {}).finally(() => { draftReady.current = true; flushDraft.current(); /* text typed while the stored one was read */ });
     const vis = () => { if (document.visibilityState === 'hidden') flushDraft.current(); };
@@ -550,7 +558,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     return () => document.removeEventListener('visibilitychange', vis);
   }, []);
   useEffect(() => {
-    if (!keep) { flushDraft.current(); return; } // sent, cleared or now incognito: gone at once
+    if (!keep) { void flushDraft.current(); return; } // sent, cleared or now incognito: gone at once
     const t = setTimeout(() => flushDraft.current(), 500);
     return () => clearTimeout(t);
   }, [keep]);
@@ -835,6 +843,19 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     return () => removeEventListener('keydown', k);
   });
 
+  // U-autolock. A device key opens by itself, so there is nothing to lock.
+  const [lockable, setLockable] = useState(false);
+  const autoLock = useRef(onLock); autoLock.current = onLock;
+  useEffect(() => { void vault.getMeta().then((x) => setLockable(!!x && x.method !== 'device')).catch(() => {}); }, [sheet]);
+  /** The unsent text is written first (at most a second): once locked, nothing can be. */
+  const lockAfterSave = async (reason?: string) => { await Promise.race([flushDraft.current(), new Promise((ok) => setTimeout(ok, 1000))]); autoLock.current(reason); };
+  const lockNow = () => {
+    if (unsaved.length ? confirm('Lock now? Messages that could not be saved will be gone.') : leaveOk()) void lockAfterSave();
+  };
+  useEffect(() => {
+    if (!lockable) return;
+    return watchIdle({ busy: () => streamingRef.current || unsavedRef.current.length > 0, lock: (n) => { void lockAfterSave(`Locked by itself: r0 was not used for ${n === 60 ? '1 hour' : `${n} minutes`}.`); } });
+  }, [lockable]);
   const leaveOk = () => !chat.incognito || chat.messages.length === 0 || confirm('Leave this incognito chat? It is not saved, so it will be gone.');
   async function open(id: string) { if (id === chat.id || !leaveOk()) return; const c = await chats.load(id); if (c) { const u = unsaved.find((x) => x.chat.id === id); setChat(live.current?.id === id ? { ...c, messages: live.current.messages } : u ? { ...c, messages: u.chat.messages } : c); setDrawer(false); } }
   /** A new chat keeps the persona choice, with the persona's current text (or none if it was deleted). */
@@ -937,7 +958,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           onDeleted={(id) => { setUnsaved((l) => l.filter((u) => u.chat.id !== id)); if (id === live.current?.id) abort.current?.abort(); if (id === chat.id) setChat(chats.newChat(chat.model)); }}
           onRenamed={(id, title) => setChat((c) => (c.id === id ? { ...c, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) } : c))} />
         <div class="drawer-foot">
-          <AccountMenu credits={bal} keys={!isPhone()} onPanic={onPanic} panicArmed={panicArmed} setPanicArmed={setPanicArmed}
+          <AccountMenu onLock={lockable ? lockNow : undefined} credits={bal} keys={!isPhone()} onPanic={onPanic} panicArmed={panicArmed} setPanicArmed={setPanicArmed}
             onSheet={(k) => { if (k !== 'keys') setDrawer(false); setSheet(k); }} onPage={() => setDrawer(false)} />
         </div>
       </aside>
@@ -1086,7 +1107,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
-      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={() => { if (!unsaved.length || confirm('Lock now? Messages that could not be saved will be gone.')) onLock(); }} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
       {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
       {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
         onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
@@ -1156,7 +1177,8 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onChanged, o
   return (
     <div>
       <p>History lock: <b>{m === 'wallet' ? 'wallet signature' : m}</b>. Stored on this device, encrypted (AES-256-GCM).</p>
-      {m !== 'device' && <button class="btn ghost" onClick={onLock}>Lock now</button>}
+      {m === 'device' ? <p class="small muted">A device key opens by itself. With a passkey (add one in Account) you can lock r0, and it can lock itself.</p>
+        : m && <><button class="btn ghost" onClick={onLock}>Lock now</button><AutoLock /></>}
       <h3>Text size</h3>
       <TextSize />
       <h3>Personas</h3>
@@ -1184,7 +1206,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onChanged, o
       <Backup onChanged={onChanged} />
       <ImportChats model={cfg?.models[0]?.id ?? ''} onChanged={onChanged} />
       <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
-      <button class="btn ghost danger" onClick={async () => { if (confirm('Delete all chats on this device?')) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
+      <button class="btn ghost danger" onClick={async () => { if (confirm(`Delete all chats on this device? This cannot be undone.${(await sync.info()) ? ` ${sync.DELETES_TRAVEL} To keep them there, turn sync off first.` : ''}`)) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
       <h3>Panic wipe</h3>
       <p class="small muted">Erases everything r0 keeps in this browser right away: chats, folders, credits, receipts, the vault key, the offline copy of the app and r0's settings, plus the synced copy on r0's server if sync is on. Unspent credits are lost. Shortcut: {display('Mod+Shift+X')} twice.</p>
       <PanicButton onPanic={onPanic} armed={armed} setArmed={setArmed} big />
@@ -1305,6 +1327,20 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
         <p class="small muted">Lost a device? With the sync code you can delete the synced copy from any computer: <code>node r0.mjs sync-delete -</code> (see the <a href="https://docs.r0.computer/cli.html#delete-the-synced-copy-from-another-computer" target="_blank" rel="noopener noreferrer">command line</a>).</p>
       </>}
       {err && <p class="error" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+/** U-autolock */
+function AutoLock() {
+  const [n, setN] = useState(lockAfter());
+  return (
+    <div class="default-ttl">
+      <p class="small" id="autolock">Lock by itself when not used for:</p>
+      <div class="row" role="group" aria-labelledby="autolock">
+        {LOCK_CHOICES.map((x) => <button key={x} class={`seg ${n === x ? 'on' : ''}`} aria-pressed={n === x} onClick={() => { setLockAfter(x); setN(x); }}>{lockLabel(x)}</button>)}
+      </div>
+      <p class="small muted">For this browser. An answer being written is finished first. An open incognito chat and files you attached but did not send are gone when r0 locks.</p>
     </div>
   );
 }

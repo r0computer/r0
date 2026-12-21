@@ -1,6 +1,7 @@
 // P6h: read an answer aloud. Each part of the text (at most ~600 characters) is sealed (EHBP, hybrid post-quantum key)
 // to the Tinfoil router enclave this device has just checked and sent through r0's OHTTP relay; the WAV comes back
 // sealed and is opened and played here. r0 sees sizes and timing only.
+import { inUse } from './autoLock.ts';
 import { sealRequest } from '../../../attest/src/ehbp.ts';
 import { KEM_XWING, KEM_DHKEM_X25519 } from '../../../attest/src/hpke.ts';
 import { ohttpFetch, collect } from '../../../attest/src/client.ts';
@@ -130,6 +131,7 @@ export class SpeechPlayer {
   stop() { if (this.stopped) return; this.stopped = true; this.o.onState?.({ part: 0, of: this.parts.length, phase: 'done' }); this.ctl.abort(); this.audio?.pause(); for (const u of this.urls) URL.revokeObjectURL(u); this.urls = []; }
   /** Plays one WAV; `started` runs once sound has begun (the next part is fetched only then). */
   private playUrl(url: string, started: () => void): Promise<void> {
+    inUse(); // listening counts as use (U-autolock)
     if (this.o.play) { started(); return this.o.play(url, this.ctl.signal); }
     return new Promise((resolve, reject) => {
       const a = this.audio ?? new Audio(); this.audio = a;

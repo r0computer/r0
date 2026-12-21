@@ -226,6 +226,8 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .picker-filters::-webkit-scrollbar { display: none; }
 .picker-filters .seg { flex: none; white-space: nowrap; min-height: 28px; }
 @media (pointer: coarse) { .picker-filters .seg { min-height: 36px; } }
+.default-ttl .row { gap: 6px; }
+@media (pointer: coarse) { .default-ttl .seg { min-height: 36px; padding-inline: 14px; } }
 .picker-none { list-style: none; padding: 16px 10px; } .picker-none .link { display: inline; padding: 0; }
 /* U-dismiss: a header with a visible close button; on phones the list is a bottom sheet over a scrim */
 .picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 6px 4px 14px; border-bottom: var(--bw) solid var(--line); position: relative; }

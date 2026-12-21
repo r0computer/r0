@@ -5,6 +5,7 @@ import { Fragment } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { useTextField } from './useTyping.ts';
 import * as chats from '../lib/chats.ts';
+import { info as syncInfo } from '../lib/sync.ts';
 import { search, type Hit } from '../lib/search.ts';
 import { dateHeads, sections, type Folder } from '../lib/organize.ts';
 import { Icon } from './icons.tsx';
@@ -152,7 +153,7 @@ export function History({ modelName, list, current, onOpen, onChanged, onDeleted
                             <button role="menuitem" onClick={() => { setMenu(undefined); setRenaming(i.id); }}><Icon name="edit" size={13} />Rename</button>
                             <button role="menuitem" title="A Markdown file made on this device. It is not encrypted." onClick={async () => { setMenu(undefined); await saveText(i.id, modelName); }}><Icon name="doc" size={13} />Save as text (not encrypted)</button>
                             <button role="menuitem" onClick={async () => { setMenu(undefined); await downloadAudit(i.id, i.title); }}><Icon name="check" size={13} />Download audit file</button>
-                            <button role="menuitem" class="danger" onClick={async () => { if (confirm(`Delete "${i.title}" from this device? This cannot be undone.`)) { await chats.remove(i.id); onDeleted(i.id); await done(); } }}><Icon name="cross" size={13} />Delete</button>
+                            <button role="menuitem" class="danger" onClick={async () => { if (confirm(`Delete "${i.title}" from this device? This cannot be undone.${!i.ttl && (await syncInfo()) ? ' Sync is on, so it is deleted on your other devices too.' : ''}`)) { await chats.remove(i.id); onDeleted(i.id); await done(); } }}><Icon name="cross" size={13} />Delete</button>
                           </>
                         )}
                       </RowMenu>
