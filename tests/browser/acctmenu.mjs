@@ -44,7 +44,7 @@ await p.keyboard.press('Enter');
 await p.locator('.acct-menu').waitFor();
 if ((await p.locator('.acct-row').getAttribute('aria-expanded')) !== 'true') bad.push('aria-expanded not true');
 const names = await p.locator('.acct-menu [role="menuitem"]').evaluateAll((els) => els.filter((e) => e.getClientRects().length).map((e) => e.getAttribute('aria-label') || e.textContent.replace(/\s+/g, ' ').trim()));
-const want = ['Account', /^Credits \d+ credits?$/, 'Settings', ...(phone ? [] : ['Keyboard shortcuts']), 'Path of a message', 'How it works', 'Verify a receipt', 'Verify this app', 'Status', 'Check the chain', 'Panic wipe', 'r0 on GitHub', 'r0 on X', 'r0 on Telegram', '$R0, coming soon', ...(phone ? ['Close'] : [])];
+const want = ['Account', /^Credits \d+ credits?$/, 'Settings', ...(phone ? [] : ['Keyboard shortcuts']), 'Path of a message', 'How it works', 'Verify a receipt', 'Verify this app', 'Status', 'Check the chain', 'Build with r0', 'Panic wipe', 'r0 on GitHub', 'r0 on X', 'r0 on Telegram', '$R0, coming soon', ...(phone ? ['Close'] : [])];
 if (names.length !== want.length || !want.every((w, i) => (w instanceof RegExp ? w.test(names[i]) : names[i] === w))) bad.push('items: ' + JSON.stringify(names));
 r.items = names.length;
 if ((await p.locator('.acct-menu [role="separator"]').count()) !== 3) bad.push('expected 3 separators');

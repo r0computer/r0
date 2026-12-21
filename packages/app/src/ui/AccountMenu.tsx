@@ -11,7 +11,7 @@ export type AcctSheet = 'account' | 'credits' | 'settings' | 'keys';
 export const SOCIAL: [string, string, 'github' | 'x' | 'telegram'][] = [['GitHub', 'https://github.com/r0computer', 'github'], ['X', 'https://x.com/r0computer', 'x'], ['Telegram', 'https://t.me/r0computer', 'telegram']];
 /** U-social-b: a plain text mark, no logo. The page says $R0 is not launched: no address, no price, nothing to buy. */
 const SOON = 'https://r0.computer/token';
-const PAGES: [string, string][] = [['#/intro', 'Path of a message'], ['#/how', 'How it works'], ['#/verify', 'Verify a receipt'], ['#/integrity', 'Verify this app'], ['#/status', 'Status'], ['https://proof.r0.computer', 'Check the chain']];
+const PAGES: [string, string][] = [['#/intro', 'Path of a message'], ['#/how', 'How it works'], ['#/verify', 'Verify a receipt'], ['#/integrity', 'Verify this app'], ['#/status', 'Status'], ['https://proof.r0.computer', 'Check the chain'], ['https://docs.r0.computer/build.html', 'Build with r0']];
 
 /** Two presses: the first arms it (and says so), the second erases. Disarms by itself after 4 s. */
 export function PanicButton({ onPanic, armed, setArmed, big, item }: { onPanic: () => void; armed: boolean; setArmed: (b: boolean) => void; big?: boolean; item?: boolean }) {
