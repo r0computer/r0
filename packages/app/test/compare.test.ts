@@ -23,7 +23,7 @@ describe('compare mode', () => {
     const m = (o: any) => ({ at: '', ...o });
     const w = (content: string) => toWire({ id: 'x', messages: [m({ role: 'user', content: 'q' }), m({ role: 'assistant', content, error: 'lost' }), m({ role: 'user', content: 'go on' })] } as any).map((x) => x.content);
     expect(w('half an ans')).toEqual(['q', 'half an ans', 'go on']);
-    expect(w('')).toEqual(['q', 'go on']);
+    expect(w('')).toEqual(['q\n\ngo on']);
   });
   it('sends only the main answer back to the model', () => {
     expect(toWire(c)).toEqual([{ role: 'user', content: 'q' }, { role: 'assistant', content: 'from m1' }]);

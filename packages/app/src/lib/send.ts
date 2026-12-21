@@ -30,6 +30,7 @@ import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import type { Chat, Msg, VerifySnap } from './chats.ts';
 
+const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'string' ? [{ type: 'text', text: c }] : c);
 /** The request messages. `salt` (item 147, review 149): a per-chat tag at the very start of the first system message
  *  (merged with the persona), so the enclave's shared prompt cache
  *  cannot match another user's request; one leading system message also suits templates that keep only the first.
@@ -51,6 +52,12 @@ export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<
         : [{ type: 'text', text: said ? `${said}\n\n${why}` : why }];
       out.push({ role: 'user', content: send ? parts : (parts[0] as { text: string }).text });
     } else if (said) out.push({ role: m.role, content: said });
+  }
+  // U-tworow: after a question that got no answer (an error, or Stop before the first word) the next one makes two user
+  // messages in a row. Several models refuse that ("roles must alternate"), so what follows each other becomes one.
+  for (let i = out.length - 1; i > 0; i--) if (out[i].role === out[i - 1].role) {
+    const [x, y] = [out[i - 1].content, out[i].content];
+    out.splice(i - 1, 2, { role: out[i].role, content: typeof x === 'string' && typeof y === 'string' ? `${x}\n\n${y}` : [...partsOf(x), ...partsOf(y)] });
   }
   const lead = [salt ? saltLine(salt) : '', now ? dateLine(now) : ''].filter(Boolean).join('\n\n');
   if (lead) {

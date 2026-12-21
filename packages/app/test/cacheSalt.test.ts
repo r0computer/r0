@@ -57,4 +57,15 @@ describe('per-chat prompt-cache salt (items 147, 149)', () => {
     setCacheSaltOn(false); expect(cacheSaltOn()).toBe(false); expect(store.get('r0-cache-salt')).toBe('0');
     setCacheSaltOn(true); expect(cacheSaltOn()).toBe(true);
   });
+  it('U-tworow: questions without an answer between them reach the model as one message', () => {
+    const u = (content: string, more = {}) => ({ role: 'user', content, ...more }) as any, a = (content: string, more = {}) => ({ role: 'assistant', content, ...more }) as any;
+    const w = (messages: any[], images = false) => toWire(chat({ messages }), undefined, images);
+    expect(w([u('one'), a('', { error: 'no' }), u('two', { doc }), a('', { stopped: true }), u('three'), a('ok'), u('four')]).map((m) => [m.role, m.content])).toEqual([
+      ['user', expect.stringMatching(/^one\n\nThe user attached a document[^]*DOC[^]*two\n\nthree$/)], ['assistant', 'ok'], ['user', 'four']]);
+    expect(w([u('q'), a('half', { error: 'broke off' }), u('go on')]).map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    const pic = { name: 'p.png', type: 'image/png', data: 'AAAA', size: 3 };
+    const m = w([u('look', { image: pic }), a('', { error: 'no' }), u('and now?')], true);
+    expect(m).toHaveLength(1);
+    expect((m[0].content as any[]).map((p) => p.type)).toEqual(['text', 'image_url', 'text']);
+  });
 });

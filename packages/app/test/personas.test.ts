@@ -8,7 +8,7 @@ vi.mock('../src/lib/vault.ts', () => ({
 }));
 const personas = await import('../src/lib/personas.ts');
 const { toWire } = await import('../src/lib/send.ts');
-const { demoAnswer, lateSystem } = await import('../../gateway/src/upstream/mock.ts');
+const { demoAnswer, templateError } = await import('../../gateway/src/upstream/mock.ts');
 
 describe('personas', () => {
   beforeEach(() => store.clear());
@@ -48,7 +48,7 @@ describe('personas', () => {
     const later = toWire({ ...chat, messages: [{ role: 'user', content: 'q1', at: '' }, { role: 'assistant', content: 'a1', at: '' }, { ...chat.messages[0], content: '' }] });
     expect(later.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
     expect(later[3].content).toMatch(/<\/document>$/);
-    expect(lateSystem({ messages: later })).toBe(false);
+    expect(!!templateError({ messages: later })).toBe(false);
   });
   it('the demo enclave reports persona instructions it received', () => {
     expect(demoAnswer({ messages: [{ role: 'system', content: 'Be brief.' }, { role: 'user', content: 'hi there' }] })).toContain('persona instructions (9 characters)');

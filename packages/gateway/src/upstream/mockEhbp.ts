@@ -5,7 +5,7 @@ import { xwing, KEM_XWING } from '../../../attest/src/hpke.ts';
 import { openRequest, responseSealer } from '../../../attest/src/ehbp.ts';
 import { makeMockEhbpReport, MOCK_EHBP_HOST } from '../../../attest/src/mock.ts';
 import { enc, dec, randomBytes, bytesToHex } from '../../../attest/src/bytes.ts';
-import { demoAnswer, lateSystem, LATE_SYSTEM, MOCK_MODELS } from './mock.ts';
+import { demoAnswer, templateError, MOCK_MODELS } from './mock.ts';
 import type { Upstream, ModelInfo, AudioModelInfo, UpstreamReply } from './types.ts';
 
 export const MOCK_B_PROVIDER = 'r0-demo-b';
@@ -75,7 +75,8 @@ export class MockEhbpUpstream implements Upstream {
     try { req = openRequest(KEM_XWING, this.key.sk, headers['ehbp-encapsulated-key'] ?? '', body); }
     catch { return { status: 400, contentType: 'application/json', stream: errStream('could not decrypt request') }; }
     const payload = JSON.parse(dec.decode(req.plaintext));
-    if (lateSystem(payload)) return { status: 400, contentType: 'application/json', stream: errStream(LATE_SYSTEM) };
+    const no = templateError(payload);
+    if (no) return { status: 400, contentType: 'application/json', stream: errStream(no) };
     const answer = demoAnswer(payload).replace('This is **demo mode**.', `This is **demo mode** (simulated provider B${payload.reasoning_effort ? `, thinking: ${payload.reasoning_effort}` : ''}).`);
     // U-websearch demo: canned search records in the real format, the first one cut across two pieces. Nothing is searched.
     const asked = String(payload.messages?.at(-1)?.content ?? '');

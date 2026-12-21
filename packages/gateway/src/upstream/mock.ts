@@ -59,9 +59,12 @@ const DEMO_DEPLOYS: { timestamp: string; action: string; commit: string; file: s
 const MAX_DEMO_DEPLOYS = 200;
 
 const textOf = (m: any): string => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p: any) => p.text ?? '').join(' ') : '');
-/** Like Qwen's chat template: only the first message may be a system message (U-docturn). */
-export const LATE_SYSTEM = 'System message must be at the beginning.';
-export const lateSystem = (body: any): boolean => Array.isArray(body?.messages) && body.messages.some((m: any, i: number) => i > 0 && m?.role === 'system');
+/** What strict chat templates refuse: a system message after the first one (Qwen, U-docturn), two questions in a row (U-tworow). */
+export const templateError = (body: any): string | undefined => {
+  const roles: unknown[] = Array.isArray(body?.messages) ? body.messages.map((m: any) => m?.role) : [];
+  if (roles.lastIndexOf('system') > 0) return 'System message must be at the beginning.';
+  return roles.some((r, i) => r === 'user' && roles[i - 1] === 'user') ? 'Conversation roles must alternate user/assistant.' : undefined;
+};
 export function demoAnswer(body: any): string {
   const msgs = Array.isArray(body?.messages) ? body.messages : [];
   const last = msgs.filter((m: any) => m.role === 'user').pop();
@@ -198,7 +201,8 @@ export class MockUpstream implements Upstream {
     catch { return { status: 400, contentType: 'application/json', stream: (async function* () { yield enc.encode('{"error":{"message":"could not decrypt request"}}'); })() }; }
     // Demo only: a message containing "#outage" makes this simulated provider fail, so failover can be tried.
     if (JSON.stringify(srv.payload?.messages ?? []).includes('#outage')) return { status: 503, contentType: 'application/json', stream: (async function* () { yield enc.encode('{"error":{"message":"simulated outage"}}'); })() };
-    if (lateSystem(srv.payload)) return { status: 400, contentType: 'application/json', stream: (async function* () { yield enc.encode(`{"error":{"message":"${LATE_SYSTEM}"}}`); })() };
+    const no = templateError(srv.payload);
+    if (no) return { status: 400, contentType: 'application/json', stream: (async function* () { yield enc.encode(`{"error":{"message":"${no}"}}`); })() };
     this.opened?.(srv.payload);
     const answer = demoAnswer(srv.payload);
     const delay = this.delayMs;
