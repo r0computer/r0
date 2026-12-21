@@ -41,7 +41,7 @@ async function run(width, height, path) {
   const file = (x, name = 'r.json') => page.setInputFiles('#rc-file', { name, mimeType: 'application/json', buffer: Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)) });
   const paste = async (x) => { await page.fill('#rc-text', JSON.stringify(x)); await page.getByRole('button', { name: 'Check on Base' }).click(); };
 
-  await file(good); assert.match(await title(/Anchored on Base/), /in batch 11, block 74,670,759[\s\S]*steps from the receipt/);
+  await file(good); assert.match(await title(/Anchored on Base/), /in batch 11, block 74,670,759[\s\S]*steps? from the receipt/); // 1 step when it is the odd leaf
   assert.match(await result.locator('a').getAttribute('href'), /basescan\.org\/tx\/0x0/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
   if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/check-${width}.png`, fullPage: path !== '' });

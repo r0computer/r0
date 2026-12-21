@@ -109,8 +109,14 @@ footer { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 16px; paddi
 .hero.small { padding-bottom: 16px; }
 .check { display: grid; gap: 8px; max-width: 640px; }
 .check label { font-size: 14px; color: var(--mut); }
-.check input[type=file], .check textarea { width: 100%; font: 400 16px var(--font-sans); color: var(--fg); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 12px; }
-.check input::file-selector-button { font: 500 14px var(--font-sans); color: var(--fg); background: transparent; border: 1px solid var(--line-strong); border-radius: 4px; padding: 6px 10px; margin-right: 12px; }
+.check textarea { width: 100%; font: 400 16px var(--font-sans); color: var(--fg); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 10px 12px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.filepick { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); font-size: 14px; color: var(--mut); }
+.filepick.over, .filepick:focus-within { border-color: var(--accent); }
+.filepick .pick { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; font: 500 14px var(--font-sans); color: var(--fg); border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; }
+.filepick .pick:hover { background: var(--surface-2); } .filepick :focus-visible + .pick { outline: 2px solid var(--accent); outline-offset: 3px; }
+.filepick .name { min-width: 0; overflow-wrap: anywhere; } .filepick .hint { display: none; margin-left: auto; }
+@media (hover: hover) and (pointer: fine) { .filepick .hint { display: inline; } }
 .check textarea { font-family: var(--font-mono); resize: vertical; }
 .check button { justify-self: start; margin-top: 4px; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .check button:hover:not(:disabled) { background: #38bd76; }

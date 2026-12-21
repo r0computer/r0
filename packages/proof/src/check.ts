@@ -19,11 +19,14 @@ export function receiptIn(text: string): Receipt {
 }
 
 export function mountCheck(box: HTMLElement, reader: Reader) {
-  const file = h('input', { type: 'file', id: 'rc-file', accept: 'application/json,.json' }) as HTMLInputElement;
+  // The browser's own file button speaks the device language, so the input is only visually hidden and the label is the button.
+  const file = h('input', { type: 'file', id: 'rc-file', class: 'sr-only', accept: 'application/json,.json', 'aria-describedby': 'rc-name' }) as HTMLInputElement;
+  const name = h('bdi', {}, 'No file chosen');
+  const pick = h('div', { class: 'filepick' }, file, h('label', { for: 'rc-file', class: 'pick' }, 'Choose receipt file'), h('span', { id: 'rc-name', class: 'name', role: 'status' }, name), h('span', { class: 'hint', 'aria-hidden': 'true' }, 'or drop it here'));
   const paste = h('textarea', { id: 'rc-text', rows: '4', spellcheck: 'false', autocomplete: 'off' }) as HTMLTextAreaElement;
   const go = h('button', { type: 'button' }, 'Check on Base') as HTMLButtonElement;
   const res = h('div', { class: 'result', role: 'status' });
-  box.append(h('label', { for: 'rc-file' }, 'Receipt file'), file, h('label', { for: 'rc-text' }, 'or paste its text'), paste, go, res);
+  box.append(pick, h('label', { for: 'rc-text' }, 'or paste its text'), paste, go, res);
 
   let run = 0;
   const show = (cls: string, ...kids: (Node | string)[]) => { res.className = 'result ' + cls; res.replaceChildren(...kids); };
@@ -52,10 +55,15 @@ export function mountCheck(box: HTMLElement, reader: Reader) {
   const take = async (f?: File) => {
     if (!f) return;
     if (f.size > MAX) { show('warn', h('h3', {}, 'Cannot read this file'), h('p', {}, 'It is larger than 20 MB, so it is not a receipt.')); return; }
-    paste.value = ''; await check(await f.text());
+    let text: string;
+    try { text = await f.text(); } catch { name.textContent = 'This file could not be read'; return; } // e.g. a dropped folder
+    name.textContent = f.name; paste.value = ''; await check(text);
   };
   file.addEventListener('change', () => { take(file.files?.[0]); file.value = ''; });
-  go.addEventListener('click', () => { if (paste.value.trim()) check(paste.value); else show('warn', h('p', {}, 'Choose a receipt file or paste its text first.')); });
-  box.addEventListener('dragover', (e) => e.preventDefault());
-  box.addEventListener('drop', (e) => { e.preventDefault(); take(e.dataTransfer?.files?.[0]); });
+  go.addEventListener('click', () => { if (paste.value.trim()) { name.textContent = 'No file chosen'; check(paste.value); } else show('warn', h('p', {}, 'Choose a receipt file or paste its text first.')); });
+  // text dragged into the text field stays the browser's business
+  const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+  box.addEventListener('dragover', (e) => { if (files(e)) { e.preventDefault(); pick.classList.add('over'); } });
+  box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget as Node | null)) pick.classList.remove('over'); });
+  box.addEventListener('drop', (e) => { if (files(e)) { e.preventDefault(); pick.classList.remove('over'); take(e.dataTransfer?.files?.[0]); } });
 }

@@ -19,7 +19,7 @@ for (const [vp, tag] of [[{ width: 1280, height: 900 }, 'desktop'], [{ width: 39
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url + '#/verify');
-  const input = p.getByLabel('Downloaded r0 file (.mjs)');
+  const input = p.getByLabel('Choose downloaded r0 file');
   await input.setInputFiles(good);
   await p.getByRole('heading', { name: 'r0.mjs is a file r0 published' }).waitFor({ timeout: 30000 });
   const ok = await p.locator('.download-result').innerText();

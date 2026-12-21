@@ -127,8 +127,13 @@ textarea:focus, select:focus { outline: var(--bw) solid var(--accent); outline-o
 .kv { display: grid; grid-template-columns: 1fr; gap: 2px; font-size: var(--fs-sm); } .kv dt { color: var(--mut); font-size: var(--fs-xs); margin-top: var(--sp-2); text-transform: uppercase; letter-spacing: .06em; } .kv dd { margin: 0; }
 .big { font: 500 2.125rem var(--font-mono); color: var(--fg-strong); margin: var(--sp-2) 0; } .packs { display: flex; flex-wrap: wrap; }
 .paste { width: 100%; min-height: 140px; margin-top: var(--sp-2); }
-input[type=file] { color: var(--mut); font: var(--fs-sm) var(--font-sans); }
-input[type=file]::file-selector-button { font: inherit; color: var(--fg); background: var(--surface); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 7px 12px; margin-right: 10px; cursor: pointer; }
+.filepick { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); border: var(--bw) dashed var(--line-strong); border-radius: var(--radius); }
+.filepick.over, .filepick:focus-within { border-color: var(--accent); }
+.filepick :focus-visible + .btn { outline: var(--bw) solid var(--accent); outline-offset: 2px; }
+.filepick .btn { min-height: 44px; margin: 0; }
+.filepick-status { color: var(--mut); font-size: var(--fs-sm); min-width: 0; overflow-wrap: anywhere; }
+.filepick-hint { display: none; color: var(--mut); font-size: var(--fs-sm); margin-left: auto; } @media (hover: hover) and (pointer: fine) { .filepick-hint { display: inline; } }
+label.icon { position: relative; } label.icon:has(:focus-visible) { outline: var(--bw) solid var(--accent); outline-offset: 2px; }
 details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .scrim { display: none; }
 

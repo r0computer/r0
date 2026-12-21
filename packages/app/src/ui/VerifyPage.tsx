@@ -1,5 +1,6 @@
 import { Mark } from './Brand.tsx';
 import { Icon } from './icons.tsx';
+import { FilePick } from './FilePick.tsx';
 import { useState } from 'preact/hooks';
 import { verifyReceipt } from '../lib/receiptVerify.ts';
 import { Checks } from './Badge.tsx';
@@ -46,12 +47,12 @@ export function VerifyPage() {
       <a href="#/" class="back"><Icon name="back" size={14} /><Mark size={16} />r0</a>
       <h1>Verify an answer receipt</h1>
       <p>Drop a receipt file from r0. Everything is checked in your browser: the r0 signature, the enclave signature, the conversation hash (if the file includes it), what your browser had checked before sending, and the Merkle proof against the root anchored onchain.</p>
-      <input type="file" aria-label="Receipt file (JSON)" accept="application/json,.json" onChange={async (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) check(await f.text()); }} />
+      <FilePick label="Choose receipt file" accept="application/json,.json" onFile={async (f) => check(await f.text())} />
       <details><summary class="small">or paste JSON</summary><textarea class="paste" aria-label="Receipt JSON" onChange={(e) => check((e.target as HTMLTextAreaElement).value)} /></details>
       <p class="small">You can also drop a chat's audit file (every answer of a chat, from the chat's menu), a full proof file (receipt and evidence, from an answer's receipt) or an attestation evidence file (from an answer's checks). Your browser then redoes that attestation check offline, as at the time of the answer, using only what is in the file.</p>
       <h2 id="download">Check a downloaded r0 file</h2>
       <p class="small">The command line (<code>r0.mjs</code>) and the relay (<code>r0-relay.mjs</code>) are listed by SHA-256 in r0's public key log. Choose the file you downloaded: your browser computes its hash, checks the log, and looks for the hash there. The file does not leave this device.</p>
-      <input type="file" aria-label="Downloaded r0 file (.mjs)" accept=".mjs,text/javascript,application/javascript" onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) checkFile(f); }} />
+      <FilePick label="Choose downloaded r0 file" accept=".mjs,text/javascript,application/javascript" onFile={checkFile} />
       {dl && (
         <div class="download-result">
           <h3>{dl.checks.every((c) => c.status !== 'fail') ? `${dl.name} is a file r0 published` : `${dl.name} is not a file r0 published: do not run it`}</h3>

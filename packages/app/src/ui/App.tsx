@@ -54,6 +54,7 @@ import { findInstructions } from '../lib/docInstructions.ts';
 import { Badge, VerifySheet, stateLabel, DocLink } from './Badge.tsx';
 import { HowKnowCard } from './HowKnowCard.tsx';
 import { Markdown } from './md.tsx';
+import { FilePick } from './FilePick.tsx';
 import { Icon } from './icons.tsx';
 // U-social: r0's public accounts (plain links, opened in a new tab; nothing is loaded from them).
 import { AccountMenu, PanicButton } from './AccountMenu.tsx';
@@ -982,7 +983,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           )}
           <div class="row">
             <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach a PDF, Word or Excel file (up to ${MAX_PDF_BYTES / 1e6} MB) or a text file (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? ', or an image' : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
-              <Icon name="attach" size={18} /><input type="file" accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} hidden />
+              <Icon name="attach" size={18} /><input type="file" accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
             <textarea ref={box} rows={1} {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
@@ -1312,9 +1313,8 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       </div>}
       {mode === 'restore' && <div class="backup-form">
         <p class="small">Choose an r0 backup file. Chats you do not have here are added; a chat on both keeps the newer copy. Nothing on this device is deleted.</p>
-        <input type="file" aria-label="Backup file" accept="application/json,.json" onChange={async (e) => {
-          const f = (e.target as HTMLInputElement).files?.[0]; setErr('');
-          if (!f) return;
+        <FilePick label="Choose backup file" accept="application/json,.json" onFile={async (f) => {
+          setErr('');
           if (f.size > 200_000_000) { setErr('This file is too large to be an r0 backup.'); return; }
           const text = await f.text(); const kind = backup.kindOf(text);
           if (!kind) { setErr('This is not an r0 backup file.'); setFile(undefined); return; }
