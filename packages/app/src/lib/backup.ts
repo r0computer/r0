@@ -120,6 +120,8 @@ export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Fold
 
 export interface MergeResult {
   index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[];
+  /** U-restorerace: only the folders and personas this restore adds (applyRestore writes just these) */
+  newFolders: Folder[]; newPersonas: Persona[];
   /** W5: the address book after the merge (undefined: unchanged) */
   addresses?: Entry[];
   /** credit tokens to add (not already on this device) */
@@ -141,24 +143,30 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
   const bIndex = new Map(b.index.map((i) => [i.id, i]));
   const write: Chat[] = [];
   const folderIds = new Set(cur.folders.map((f) => f.id));
-  const folders = [...cur.folders];
+  const folders = [...cur.folders], newFolders: Folder[] = [], newPersonas: Persona[] = [];
   const gone = { folders: new Set(cur.removed?.folders), personas: new Set(cur.removed?.personas), addresses: new Set(cur.removed?.addresses) };
-  for (const f of b.folders) { const id = nextId(f.id, gone.folders); if (!folderIds.has(id)) { folders.push({ ...f, id }); folderIds.add(id); r.folders++; } }
+  for (const f of b.folders) { const id = nextId(f.id, gone.folders); if (!folderIds.has(id)) { folders.push({ ...f, id }); newFolders.push({ ...f, id }); folderIds.add(id); r.folders++; } }
   for (const c of b.chats) {
     if (c.expiresAt && Date.parse(c.expiresAt) <= now) { r.expired++; continue; } // never bring back an expired chat
     const have = index.get(c.id);
     if (have && have.updatedAt >= c.updatedAt) { r.kept++; continue; }
+    // U-restoretimer: a disappearing timer set on this device stays, even when the backup's copy of the chat is newer
+    // (it was continued on another device that had no timer): a restore must never make a chat outlive its timer.
+    const timer = have?.ttl ? { ttl: have.ttl, expiresAt: have.expiresAt } : undefined;
+    if (timer && !(timer.expiresAt && Date.parse(timer.expiresAt) > now)) { r.expired++; continue; }
+    const ttl = timer?.ttl ?? c.ttl ?? null, expiresAt = timer ? timer.expiresAt : c.expiresAt;
     const bi = bIndex.get(c.id);
     const inFolder = bi?.folder && nextId(bi.folder, gone.folders);
     const folder = inFolder && folderIds.has(inFolder) ? inFolder : have?.folder;
-    index.set(c.id, { id: c.id, title: c.title, updatedAt: c.updatedAt, ttl: c.ttl ?? null, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(bi?.pinned || have?.pinned ? { pinned: true } : {}), ...(folder ? { folder } : {}),
+    index.set(c.id, { id: c.id, title: c.title, updatedAt: c.updatedAt, ttl, ...(expiresAt ? { expiresAt } : {}), ...(bi?.pinned || have?.pinned ? { pinned: true } : {}), ...(folder ? { folder } : {}),
       ...(have ? {} : { metaAt: new Date(now).toISOString() }) }); // newer than a deletion sync may know of, so the chat reaches the other devices too
-    write.push({ ...c, incognito: undefined } as Chat);
+    const { expiresAt: _drop, ...body } = c;
+    write.push({ ...body, ttl, ...(expiresAt ? { expiresAt } : {}), incognito: undefined } as Chat);
     if (have) r.updated++; else r.added++;
   }
   const pIds = new Set(cur.personas.map((p) => p.id));
   const personas = [...cur.personas];
-  for (const p of b.personas) { const id = nextId(p.id, gone.personas); if (!pIds.has(id)) { personas.push({ ...p, id }); pIds.add(id); r.personas++; } }
+  for (const p of b.personas) { const id = nextId(p.id, gone.personas); if (!pIds.has(id)) { personas.push({ ...p, id }); newPersonas.push({ ...p, id }); pIds.add(id); r.personas++; } }
   // W5: addresses this device does not have yet are added; an address here keeps its own label and note.
   let addresses: Entry[] | undefined;
   if (b.addresses?.length) {
@@ -176,7 +184,7 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
       for (const t of b.credits.tokens) if (!have.has(t)) { have.add(t); tokens.push(t); r.credits++; }
     }
   }
-  return { index: [...index.values()], write, folders, personas, addresses, tokens, report: r };
+  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, addresses, tokens, report: r };
 }
 
 export function describe(r: MergeResult['report']): string {

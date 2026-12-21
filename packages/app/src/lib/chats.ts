@@ -295,12 +295,38 @@ export async function backupSource(): Promise<{ index: ChatIndexItem[]; chats: C
   return { index: idx, chats: all, folders: await folders(), personas: (await vault.get<Persona[]>('personas')) ?? [] };
 }
 /** Writes a merged backup (see backup.ts merge). */
-export async function applyRestore(m: { index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[] }): Promise<void> {
+/** U-restorerace: the merge was worked out from a copy read seconds earlier (reading every chat, the passphrase). Other
+ *  tabs, sync or an answer finishing may have changed things since, so this writes only what the restore adds: a chat
+ *  only if the stored one is still older, its list entry only, and folders and personas this device still lacks. A
+ *  disappearing timer on the stored chat stays as it is (U-restoretimer). Returns the ids written. */
+export async function applyRestore(m: { index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[]; newFolders?: Folder[]; newPersonas?: Persona[] }): Promise<Set<string>> {
   dropSearchCache();
-  for (const c of m.write) { const { incognito, ...rest } = c; await vault.put('chat:' + c.id, rest); }
-  await putFolders(m.folders);
-  await vault.put('personas', m.personas);
-  await updateIndex(() => m.index);
+  const done = new Set<string>();
+  for (const c of m.write) {
+    const { incognito, ...rest } = c;
+    await vault.update<Chat>('chat:' + c.id, (old) => {
+      if (old && old.updatedAt >= rest.updatedAt) return undefined;
+      done.add(c.id);
+      if (!old?.ttl) return rest;
+      const { expiresAt, ...body } = rest;
+      return { ...body, createdAt: old.createdAt, ttl: old.ttl, ...(old.expiresAt ? { expiresAt: old.expiresAt } : {}) };
+    });
+  }
+  const entries = new Map(m.index.filter((i) => done.has(i.id)).map((i) => [i.id, i]));
+  if (entries.size) await updateIndex((l) => {
+    const out = l.map((x) => {
+      const e = entries.get(x.id); if (!e) return x;
+      entries.delete(x.id);
+      const y: ChatIndexItem = { ...x, ...e, ...(x.pinned || e.pinned ? { pinned: true } : {}), ...(e.folder ?? x.folder ? { folder: e.folder ?? x.folder } : {}) };
+      return x.ttl ? { ...y, ttl: x.ttl, ...(x.expiresAt ? { expiresAt: x.expiresAt } : {}) } : y;
+    });
+    return [...out, ...entries.values()];
+  });
+  const addNew = <T extends { id: string }>(old: T[] | undefined, add: T[]) => { const have = new Set((old ?? []).map((x) => x.id)); const n = add.filter((x) => !have.has(x.id)); return n.length ? [...(old ?? []), ...n] : undefined; };
+  await vault.update<Folder[]>('folders', (old) => addNew(old, m.newFolders ?? m.folders));
+  await vault.update<Persona[]>('personas', (old) => addNew(old, m.newPersonas ?? m.personas));
+  dropSearchCache();
+  return done;
 }
 
 /** U-import: adds chats from another app's export, all in one folder. A chat that is already here stays as it is. The
