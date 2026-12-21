@@ -17,13 +17,13 @@ const { CreditIssuer } = await import('../../gateway/src/credits.ts');
 const { loadOrCreateGatewayKey } = await import('../../gateway/src/ohttpLayer.ts');
 const { setLogSink } = await import('../../gateway/src/log.ts');
 const { inProcessFetch } = await import('../../gateway/test/helpers.ts');
-const { prepareToken, spentId } = await import('../../attest/src/credits.ts');
+const { prepareToken, finalizeSaved, spentId } = await import('../../attest/src/credits.ts');
 const { buyCall } = await import('../../attest/src/buyCall.ts');
 const { ohttpFetch, setRelayBusyWait } = await import('../../attest/src/client.ts');
 const { b64url, b64urlDecode } = await import('../../attest/src/bytes.ts');
 const { encodePaymentSignatureHeader, decodePaymentRequiredHeader } = await import('@x402/core/http');
 
-let real: typeof fetch, gateway: typeof fetch, cfg: any, issuer: any;
+let real: typeof fetch, gateway: typeof fetch, handle: any, cfg: any, issuer: any;
 /** What the gateway answers on /credits/buy, reached only through the relay. */
 let till: (r: any) => any, buyVia: string[] = [];
 const mode = { net: 'ok' as 'ok' | 'down' | 'lost' | 'busy' | 'hang' };
@@ -53,7 +53,8 @@ beforeAll(async () => {
   issuer = await CreditIssuer.create();
   const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 20, relayLimitPerMin: 10000, maxBody: 1_500_000,
     extraRoutes: { 'POST /credits/buy': async (r: any) => { buyVia.push(`${r.via} ${r.ip ?? '-'}`); return till(r); }, 'POST /v1/test-spend': async (r: any) => { await issuer.redeem(r.headers['x-r0-credits'].split(',')); return { status: 200, headers: {}, body: { ok: true } }; } } } as any);
-  real = gateway = inProcessFetch(app.handle);
+  handle = app.handle;
+  real = gateway = inProcessFetch(handle);
   cfg = await (await real('/api/config')).json();
   vi.stubGlobal('fetch', net);
 });
@@ -225,3 +226,62 @@ describe('U-payresume', () => {
   });
 });
 void b64urlDecode;
+
+describe('U-freeclaim: free credits survive a lost answer', () => {
+  let ip = 0;
+  /** Every test comes from an address of its own; `sent` keeps what reached the gateway. */
+  const from = async (f: () => Promise<void>) => {
+    const sent: string[] = [], there = inProcessFetch(handle, `10.9.0.${++ip}`);
+    real = (async (u: any, i?: any) => { if (String(u).endsWith('/credits/free')) sent.push(i.body); return there(u, i); }) as typeof fetch;
+    try { await f(); } finally { real = gateway; }
+    return sent;
+  };
+  it('asks again with the same blinded requests and gets the credits once', async () => {
+    const sent = await from(async () => {
+      mode.net = 'lost';
+      expect((await failure(() => credits.claimFree(cfg, 20))).message).toMatch(/asked for again on their own/);
+      expect(await credits.balance(cfg)).toBe(0);
+      expect(await credits.freeOpen()).toBe(true);
+      mode.net = 'ok';
+      expect(await credits.claimFree(cfg, 20)).toBe(20); // the day's allowance was already counted: without the fix this is refused
+      expect(await credits.balance(cfg)).toBe(20);
+      expect(await credits.freeOpen()).toBe(false);
+      expect(usage().filter((x) => x.kind === 'free')).toMatchObject([{ credits: 20 }]);
+      await spend(await credits.take(cfg, 2)); // they are good credits
+      expect((await failure(() => credits.claimFree(cfg, 20))).message).toMatch(/used up/); // a new claim is still counted
+      expect(await credits.freeOpen()).toBe(false);
+    });
+    expect(sent).toHaveLength(3); expect(sent[1]).toBe(sent[0]); expect(sent[2]).not.toBe(sent[0]);
+  });
+  it('the same claim never gives a second credit, and is answered a few times only', async () => {
+    await from(async () => {
+      const pend = await Promise.all(Array.from({ length: 20 }, () => prepareToken(issuer.publicKeyBytes)));
+      const saved = pend[0].save(), unblind = async (g: string[]) => (await finalizeSaved(issuer.publicKeyBytes, [saved], [b64urlDecode(g[0])]))[0];
+      const ask = () => real('/api/credits/free', { method: 'POST', body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }) });
+      const got: string[][] = [], codes: number[] = [];
+      for (let i = 0; i < 7; i++) { const r = await ask(), j: any = await r.json(); codes.push(r.status); if (r.ok) got.push(j.responses); }
+      expect(codes).toEqual([200, 200, 200, 200, 200, 200, 429]);
+      for (const g of got) expect(g).toEqual(got[0]); // byte for byte the same signatures
+      expect((await issuer.redeem([await unblind(got[0])])).ok).toBe(true);
+      expect(await issuer.redeem([await unblind(got[1])])).toMatchObject({ ok: false, reason: 'token already spent' }); // the same credit
+    });
+  });
+  it('a crash after the credits were added does not add them again', async () => {
+    await from(async () => {
+      mode.net = 'lost'; await failure(() => credits.claimFree(cfg, 20)); mode.net = 'ok';
+      const open = store.get('credits-free')!;
+      await credits.claimFree(cfg, 20); await credits.take(cfg, 20); // added and spent
+      store.set('credits-free', open);
+      await failure(() => credits.claimFree(cfg, 20));
+      expect(await credits.balance(cfg)).toBe(0);
+    });
+  });
+  it('a claim that never reached r0, or belongs to an old issuer key, costs nothing', async () => {
+    const sent = await from(async () => {
+      mode.net = 'down'; await failure(() => credits.claimFree(cfg, 20)); mode.net = 'ok';
+      const p = JSON.parse(store.get('credits-free')!); store.set('credits-free', JSON.stringify({ ...p, issuerKey: 'old' }));
+      expect(await credits.claimFree(cfg, 20)).toBe(20);
+    });
+    expect(sent).toHaveLength(1);
+  });
+});

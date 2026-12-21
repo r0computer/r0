@@ -8,7 +8,7 @@ import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../../a
 import { append, USAGE_KEY, type UsageEntry, type UsageKind } from './usage.ts';
 import { getWallet, connectWallet, x402Signer, SMART_PAY_OFF } from './wallet.ts';
 
-interface Wallet { issuerKey: string; tokens: string[] }
+interface Wallet { issuerKey: string; tokens: string[]; /** the last free claim that was added (U-freeclaim) */ free?: string }
 
 async function load(c: Config): Promise<Wallet> {
   const w = (await vault.get<Wallet>('credits')) ?? { issuerKey: c.issuerKey, tokens: [] };
@@ -116,13 +116,43 @@ async function prepare(c: Config, n: number, onProgress?: (i: number) => void) {
   return out;
 }
 
-export async function claimFree(c: Config, n: number): Promise<number> {
-  const pend = await prepare(c, n);
-  const r = await fetch(API + '/credits/free', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }) });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error ?? 'could not get free credits');
-  await addTokens(c, await Promise.all(pend.map((p, i) => p.finalize(b64urlDecode(j.responses[i])))), 'free');
-  return n;
+// U-freeclaim: the gateway counts a claim before its answer arrives. The blinded requests are in the vault before they are
+// sent, so after a reload or a lost answer the same ones are sent again; the gateway signs an identical claim without
+// counting it twice, and the same blinded request can only ever give the same credit.
+interface FreeClaim { id: string; issuerKey: string; body: string; saved: import('../../../attest/src/credits.ts').SavedPending[] }
+const FREE_KEY = 'credits-free';
+/** A claim was sent (or was about to be) and its credits never arrived. */
+export async function freeOpen(): Promise<boolean> { return !!(await vault.get<FreeClaim>(FREE_KEY)); }
+export function claimFree(c: Config, n: number): Promise<number> {
+  return oneAtATime('credits-claim', async () => {
+    let p = await vault.get<FreeClaim>(FREE_KEY);
+    if (p && (p.issuerKey !== c.issuerKey || (await load(c)).free === p.id)) p = undefined; // void, or added just before a crash
+    if (!p) {
+      const pend = await prepare(c, n);
+      const requests = pend.map((x) => b64url(x.request));
+      p = { id: requests[0], issuerKey: c.issuerKey, body: JSON.stringify({ requests }), saved: pend.map((x) => x.save()) };
+      await vault.put(FREE_KEY, p);
+    }
+    const claim = p;
+    let r: Response, j: any;
+    try {
+      r = await fetch(API + '/credits/free', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: claim.body });
+      j = await r.json();
+    } catch { throw new Error('No complete answer from r0. Your free credits are asked for again on their own.'); }
+    if (!r.ok) {
+      if (r.status < 500) await vault.del(FREE_KEY); // refused: nothing of this claim is waiting
+      throw new Error(j?.error ?? 'could not get free credits');
+    }
+    const { finalizeSaved } = await import('../../../attest/src/credits.ts');
+    const tokens = await finalizeSaved(b64urlDecode(claim.issuerKey), claim.saved, j.responses.map((x: string) => b64urlDecode(x)))
+      .catch(async (e) => { await vault.del(FREE_KEY); throw e; }); // a wrong signature does not get better by asking again
+    await locked(async () => {
+      const w = await load(c);
+      if (w.free !== claim.id) { w.tokens.push(...tokens); w.free = claim.id; await vault.put('credits', w); await log('free', tokens.length); }
+      await vault.del(FREE_KEY);
+    });
+    return tokens.length;
+  });
 }
 
 /** Buys a pack with USDC on Base Sepolia via x402. The payment wallet (lib/wallet.ts) signs an EIP-3009 authorization. */

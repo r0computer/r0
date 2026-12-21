@@ -135,7 +135,8 @@ export function composeServices(yaml: string): { name: string; body: string; lin
     if (!line.trim()) { cur?.lines.push(line); continue; }
     if (indentOf(line) === 0) {
       flush();
-      const k = /^["']?([^"':]+)["']?\s*:/.exec(line);
+      // (?=(x+))\1 takes the whole name and never gives a part back, so a line of blanks costs one pass (U-ticks).
+      const k = /^["']?(?=([^"':]+))\1["']?\s*:/.exec(line);
       inServices = !!k && k[1].trim() === 'services';
       if (k) out.top!.push(k[1].trim());
       if (inServices && /:\s*\S/.test(line) && !/:\s*(&\S+\s*)?$/.test(line)) out.push({ name: '(services)', body: line, lines: [line], unreadable: 'services written on one line' });
@@ -145,7 +146,7 @@ export function composeServices(yaml: string): { name: string; body: string; lin
     if (!inServices) continue;
     const ind = indentOf(line);
     if (indent < 0 || ind === indent) {
-      const m = /^[ \t]+(["']?)([^"':]+)\1\s*:(.*)$/.exec(line);
+      const m = /^[ \t]+(?![ \t])(["']?)(?=([^"':]*))\2\1\s*:(.*)$/.exec(line);
       if (m) {
         flush();
         indent = ind;

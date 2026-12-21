@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { composeServices, resolveVars, auditCompose, auditAppConfig, composeAuditCheck, COMPOSE_LABEL, envValues } from '../src/composeAudit.ts';
+import { enginesInCompose } from '../src/enginePolicy.ts';
 
 const D = 'a'.repeat(64);
 const yaml = `
@@ -163,5 +164,12 @@ describe('who can push updates after boot (items 143, 146)', () => {
   it('reads only the environment section, as a list or a map, quoted or not, block scalars too', () => {
     const lines = ['    image: x', '    labels:', '      - LABEL_KEY=no', '    environment:', '      - A=1', '      B: "two"', "      - 'C=3'", '      lower: x', '      D: ${X:-y}', "      - E=it's'", '      F: >', '        multi', '    ports:', '      - P=no'];
     expect(envValues(lines)).toEqual(new Map([['A', '1'], ['B', 'two'], ['C', '3'], ['D', '${X:-y}'], ['E', "it's'"], ['F', 'multi']]));
+  });
+  it('U-ticks: long runs of blanks cost one pass; a service with an empty name is still reported', () => {
+    const t0 = performance.now();
+    for (const x of [' '.repeat(100_000) + '|x', 'a' + '\t'.repeat(100_000) + 'x', 'services:\n  ' + 'a '.repeat(50_000) + '\n', '\n'.repeat(100_000)]) { composeServices(x); composeServices('services:\n  a:\n' + x); enginesInCompose(x); }
+    expect(performance.now() - t0).toBeLessThan(1000);
+    for (const k of [' ', '""', "''"]) expect(auditCompose(`services:\n  ${k}: {image: x}\n`).map((c) => c.pinned)).toEqual([false]);
+    expect(enginesInCompose(`services:\n  a:\n\n\n    image: "vllm/vllm-openai:v0.6.0"\n`).map((e) => e.image)).toEqual(['vllm/vllm-openai:v0.6.0']);
   });
 });

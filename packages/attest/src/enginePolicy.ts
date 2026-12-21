@@ -69,7 +69,7 @@ export function kindOfService(service: string): EngineKind | undefined {
 export function enginesInCompose(compose: string): Engine[] {
   const out: Engine[] = [];
   const seen = new Set<string>();
-  for (const m of compose.matchAll(/^\s*image:\s*["']?([^\s"'#]+)/gm)) {
+  for (const m of compose.matchAll(/^[^\S\r\n\u2028\u2029]*image:\s*["']?([^\s"'#]+)/gm)) {
     const image = m[1];
     if (image.includes('${') || seen.has(image)) continue;
     const kind = kindOfImage(image);

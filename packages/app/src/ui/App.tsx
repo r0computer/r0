@@ -427,14 +427,15 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
 
   const refresh = async () => { setList(await chats.index()); setBal(await credits.balance(cfg)); };
   useEffect(() => {
+    const claimToday = async () => { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); localStorage.setItem('r0-free-' + new Date().toISOString().slice(0, 10), '1'); return n; };
     startup.current = (async () => {
       const n = await chats.sweep();
       if (n) setNote(`${n} disappearing chat${n > 1 ? 's' : ''} deleted.`);
       await refresh();
       loadPersonas().catch(() => {});
       loadSpeeds().then(setSpeeds).catch(() => {});
-      if ((await credits.balance(cfg)) === 0 && !localStorage.getItem('r0-free-' + new Date().toISOString().slice(0, 10))) {
-        try { await credits.claimFree(cfg, cfg.freeCreditsPerDay); localStorage.setItem('r0-free-' + new Date().toISOString().slice(0, 10), '1'); setBal(await credits.balance(cfg)); } catch { /* limit reached */ }
+      if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + new Date().toISOString().slice(0, 10))) {
+        try { await claimToday(); setBal(await credits.balance(cfg)); } catch { /* limit reached, or no answer: settle() asks again */ }
       }
     })().catch(() => {}).finally(() => setBooted(true));
     // P3e: only the current model's row is checked at start; the others when the picker or Compare is opened (checkRest).
@@ -444,9 +445,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     // U-refund, U-payresume: credits of a request that never arrived come back; an interrupted purchase is finished.
     const settle = async () => {
       const bought = await credits.resumeBuy(cfg).catch((e) => { if (e.dropped) setNote(`An earlier purchase of credits did not go through, and nothing was paid for it (${e.message}).`); return undefined; }), n = await credits.checkDoubt(cfg).catch(() => 0);
-      if (!bought && !n) return;
+      const free = await credits.freeOpen() ? await claimToday().catch(() => 0) : 0; // U-freeclaim: the answer to a claim was lost
+      if (!bought && !n && !free) return;
       await refresh();
-      setNote(bought ? `Your interrupted purchase is complete: ${bought.credits} credits added.` : `${n} credit${n > 1 ? 's' : ''} returned: they had not been used.`);
+      setNote(free && !bought ? `Your ${free} free credits for today are here.` : bought ? `Your interrupted purchase is complete: ${bought.credits} credits added.` : `${n} credit${n > 1 ? 's' : ''} returned: they had not been used.`);
     };
     void startup.current.then(settle).catch(() => {});
     const online = () => { void settle().catch(() => {}); };

@@ -83,8 +83,26 @@ export function gzipAttestation(req: Req, res: Res): Res {
   return { ...res, headers: { ...(res.headers ?? {}), 'content-encoding': 'gzip' }, body: new Uint8Array(gzipSync(bytes, { level: 6 })) };
 }
 
+/** U-freeclaim: free claims already counted and signed, by the hash of their blinded requests. A device whose answer got
+ *  lost sends the same ones again and is not counted twice: signing the same blinded request again gives the same credit,
+ *  never a new one. Memory only, no address kept with it, at most a day and 5 answers each. */
+export class AnsweredClaims {
+  private m = new Map<string, { at: number; n: number }>();
+  constructor(private max = 50_000, private keepMs = 24 * 3600_000, private tries = 5) {}
+  again(id: string, now = Date.now()): boolean {
+    const e = this.m.get(id);
+    return !!e && now - e.at < this.keepMs && ++e.n <= this.tries;
+  }
+  add(id: string, now = Date.now()): void {
+    if (this.m.has(id)) return;
+    for (const [k, e] of this.m) { if (this.m.size < this.max && now - e.at < this.keepMs) break; this.m.delete(k); } // oldest first
+    this.m.set(id, { at: now, n: 0 });
+  }
+}
+
 export function createApp(d: AppDeps) {
   const free = new RateLimiter(d.freeCreditsPerDay, 24 * 3600 * 1000);
+  const answered = new AnsweredClaims();
   const relayLimit = new RateLimiter(d.relayLimitPerMin, 60 * 1000);
   const gatewayLimit = new RateLimiter(d.gatewayLimitPerMin ?? 1200, 60 * 1000);
   // Direct (not relayed) writes that grow files on disk: receipts and witness cosignatures.
@@ -136,10 +154,12 @@ export function createApp(d: AppDeps) {
       let reqs: string[];
       try { reqs = JSON.parse(new TextDecoder().decode(r.body)).requests; } catch { return json(400, { error: 'bad json' }); }
       if (!Array.isArray(reqs) || reqs.length < 1 || reqs.length > d.freeCreditsPerDay) return json(400, { error: 'bad request count' });
-      const left = free.hit(r.ip, reqs.length);
+      const claim = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(reqs))));
+      const left = answered.again(claim) ? Math.max(0, free.remaining(r.ip)) : free.hit(r.ip, reqs.length);
       if (left < 0) return json(429, { error: 'free credits for today are used up', remaining: free.remaining(r.ip) });
       try {
         const resps = await d.issuer.issue(reqs.map(b64urlDecode));
+        answered.add(claim);
         log({ event: 'credits_free', count: reqs.length });
         return json(200, { responses: resps.map(b64url), remaining: left });
       } catch { return json(400, { error: 'invalid token request' }); }
