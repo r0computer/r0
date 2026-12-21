@@ -5,6 +5,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const [U = 'http://127.0.0.1:14173/', OUT = '/tmp/r0-land'] = process.argv.slice(2); fs.mkdirSync(OUT, { recursive: true });
 const b = await chromium.launch(), out = {};
+/** With notices above the message box (out of credits, an attached document) the box keeps its width and the pills stay beside it. */
+async function notices(width, height) {
+  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true }), p = await ctx.newPage();
+  await p.route('**/api/credits/free*', (r) => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"no more today"}' }));
+  await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('You are out of credits.').waitFor({ timeout: 30000 });
+  await p.locator('label.icon input[type=file]').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }); await p.getByText('a.txt').first().waitFor();
+  if (browserName === 'chromium') await p.screenshot({ path: `${OUT}/notices-${width}.png`, caret: 'initial' });
+  const m = await p.evaluate(() => { const c = document.querySelector('.composer'), r = (s) => c.querySelector(s).getBoundingClientRect(), row = r(':scope > .row'), t = r('textarea'), o = r('.opts-wrap');
+    return { box: t.width / innerWidth, t: t.height, row: row.height, beside: o.left >= row.right && Math.abs(o.bottom - row.bottom) < 12, above: [...c.children].filter((e) => !e.matches('.row, .opts-wrap, .sr-only, .to-end') && e.getBoundingClientRect().height > 4).map((e) => [e.className, Math.round(e.getBoundingClientRect().width / innerWidth * 100), e.getBoundingClientRect().bottom <= row.top + 1]) }; });
+  out['notices' + width] = m; assert.ok(m.box > 0.3 && m.row < 60 && m.beside, 'the message box is squeezed: ' + JSON.stringify(m));
+  assert.ok(m.above.length >= 2 && m.above.every((x) => x[2]), 'notices sit above the box: ' + JSON.stringify(m)); await ctx.close();
+}
 async function run(width, height, min) {
   const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.7.${1 + Math.floor(Math.random() * 254)}` } });
   const p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e)));
@@ -30,4 +43,4 @@ async function run(width, height, min) {
   const d = await p.getByRole('dialog').first().evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= -1 && r.bottom <= innerHeight + 1; }); assert.ok(d, 'the sheet does not fit');
   assert.deepEqual(errors, []); await ctx.close();
 }
-try { await Promise.all([run(844, 390, 0.6), run(667, 375, 0.58)]); console.log('landscape: ok', browserName, JSON.stringify(out)); } catch (e) { console.log(JSON.stringify(out)); throw e; } finally { await b.close(); }
+try { await Promise.all([run(844, 390, 0.6), run(667, 375, 0.58), notices(844, 390), notices(667, 375)]); console.log('landscape: ok', browserName, JSON.stringify(out)); } catch (e) { console.log(JSON.stringify(out)); throw e; } finally { await b.close(); }
