@@ -3,7 +3,7 @@
 // in this tab until they are removed, so closing the tool or making another one does not lose one that was paid for.
 import { plainEnter } from '../lib/shortcuts.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { providerName, type Config } from '../lib/api.ts';
+import { nCredits, providerName, type Config } from '../lib/api.ts';
 import { imageModel, generateImage, MAX_PROMPT } from '../lib/imagegen.ts';
 import { Select } from './Select.tsx';
 import { Icon } from './icons.tsx';
@@ -62,7 +62,7 @@ export function ImagePanel({ cfg, chat, incognito, disabled, onSpent, onClose }:
   return (
     <div class="chip doc-chip image-gen" role="group" aria-label="Generate an image">
       <span class="image-gen-body">
-        <span class="small muted">{m.name} at {providerName(cfg, m.provider)}, {m.credits} credits per image. {demo
+        <span class="small muted">{m.name} at {providerName(cfg, m.provider)}, {nCredits(m.credits)} per image. {demo
           ? 'Demo mode: a simulator on r0\'s server draws a colour pattern and could read the prompt. Do not use real prompts.'
           : 'The prompt is encrypted on this device to the model\'s checked enclave; r0 cannot read it or see the image. Images are not saved in the chat: they stay in this tab until you close or lock r0, so download the ones you want to keep.'}</span>
         <textarea ref={box} class="image-prompt" rows={2} maxLength={MAX_PROMPT} value={prompt} placeholder="Describe the image" aria-label="Image description" disabled={busy}

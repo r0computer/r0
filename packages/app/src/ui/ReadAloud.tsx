@@ -1,7 +1,7 @@
 // P6h: "Read aloud" on an answer. Shows the cost first (in the button), then reads part by part; Stop ends it.
 // Only one answer is read at a time.
 import { useEffect, useState } from 'preact/hooks';
-import type { Config } from '../lib/api.ts';
+import { nCredits, type Config } from '../lib/api.ts';
 import { speakModel, speechPlan, SpeechPlayer } from '../lib/speak.ts';
 import { Icon } from './icons.tsx';
 
@@ -33,5 +33,5 @@ export function ReadAloud({ cfg, text, incognito, onSpent, onNote }: { cfg: Conf
   const label = busy ? (st?.phase === 'fetching' ? 'Preparing…' : `Reading${st && st.of > 1 ? ` ${st.part}/${st.of}` : ''}`) : 'Read aloud';
   return busy
     ? <button class="act read-aloud on" onClick={stop} aria-label="Stop reading aloud" aria-live="polite"><Icon name="stop" size={13} />{label} · Stop</button>
-    : <button class="act read-aloud" onClick={start} aria-label={`Read this answer aloud (${plan.credits} credits)`} title={demo ? `Demo mode: a simulator on r0's server plays a tone for each part (${m.credits} credit${m.credits === 1 ? '' : 's'} each) and could read the text.` : `${m.name} at Tinfoil reads it, ${m.credits} credit${m.credits === 1 ? '' : 's'} per part of up to ${m.maxChars ?? 600} characters. The text is encrypted on this device to the checked enclave; r0 cannot read or hear it.`}><Icon name="speaker" size={13} />Read aloud · {plan.credits} cr</button>;
+    : <button class="act read-aloud" onClick={start} aria-label={`Read this answer aloud (${nCredits(plan.credits)})`} title={demo ? `Demo mode: a simulator on r0's server plays a tone for each part (${m.credits} credit${m.credits === 1 ? '' : 's'} each) and could read the text.` : `${m.name} at Tinfoil reads it, ${m.credits} credit${m.credits === 1 ? '' : 's'} per part of up to ${m.maxChars ?? 600} characters. The text is encrypted on this device to the checked enclave; r0 cannot read or hear it.`}><Icon name="speaker" size={13} />Read aloud · {plan.credits} cr</button>;
 }

@@ -2,7 +2,7 @@
 import { Icon } from './icons.tsx';
 import { askToOpen, visible } from '../lib/linkCheck.ts';
 import type { Msg } from '../lib/chats.ts';
-import { providerName, type Config, type Model } from '../lib/api.ts';
+import { nCredits, providerName, type Config, type Model } from '../lib/api.ts';
 import { pickable, type Verified } from '../lib/verify.ts';
 
 const host = (u: string) => { try { return new URL(u).host; } catch { return u.slice(0, 60); } };
@@ -13,7 +13,7 @@ export function SearchNotice({ model, balance, onOff }: { model: Model; balance:
   return (
     <div class="chip notice low search-on" role="status">
       <span><Icon name="search" size={14} /><span>
-        Your next message can search the web (+{model.webSearch} credits). Inside the enclave the model writes the search words from your chat; those words then leave it and go to a search company, Exa, without your account or network address. r0 does not see them. Leave it off if the words alone could give you away.
+        Your next message can search the web (+{nCredits(model.webSearch ?? 0)}). Inside the enclave the model writes the search words from your chat; those words then leave it and go to a search company, Exa, without your account or network address. r0 does not see them. Leave it off if the words alone could give you away.
         {balance < need && <strong> This needs at least {need} credits; you have {balance}.</strong>}
       </span></span>
       <button class="link" onClick={onOff}>Turn off</button>
@@ -29,7 +29,7 @@ export function SearchElsewhere({ cfg, to, same, v, busy, name, onSwitch, onClos
     <div class="chip notice low search-else" role="status">
       <span><Icon name="search" size={14} /><span>
         {!to ? 'No model has web search right now.'
-          : <>{same ? <>{name} has no web search at the provider in use. {where} runs the same model with web search</> : <>{name} has no web search. {to.name} at {where} has it</>} ({to.credits} credits a message, +{to.webSearch} with search).</>}
+          : <>{same ? <>{name} has no web search at the provider in use. {where} runs the same model with web search</> : <>{name} has no web search. {to.name} at {where} has it</>} ({nCredits(to.credits)} a message, +{to.webSearch} with search).</>}
         {to && !ok && (busy ? ' Checking its enclave…' : ' Its enclave could not be verified, so it cannot be used now.')}
         {ok && v!.state === 'degraded' && ' Its enclave is partly verified; the badge says why.'}
       </span></span>

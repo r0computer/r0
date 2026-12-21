@@ -6,7 +6,7 @@ import { padLast30, formatBytes } from '../lib/padUsage.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CHECK_MAX_AGE_MS } from '../lib/freshness.ts';
 import type { ComponentChildren } from 'preact';
-import { loadConfig, cachedConfig, providerName, type Config } from '../lib/api.ts';
+import { loadConfig, cachedConfig, nCredits, providerName, type Config } from '../lib/api.ts';
 import * as vault from '../lib/vault.ts';
 import * as chats from '../lib/chats.ts';
 import { recheckDue, revokedCount } from '../lib/revocation.ts';
@@ -755,7 +755,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     }
     await refresh();
     // the model did not search: the gateway released those credits; they are asked about once the wait is over
-    if (search && !ans.search?.queries.some((q) => q.ok)) setTimeout(() => { void credits.checkDoubt(cfg).then((n) => { if (n) { void credits.balance(cfg).then(setBal); setNote(`${n} credits returned: the model did not search the web.`); } }).catch(() => {}); }, DOUBT_WAIT_MS + 1000);
+    if (search && !ans.search?.queries.some((q) => q.ok)) setTimeout(() => { void credits.checkDoubt(cfg).then((n) => { if (n) { void credits.balance(cfg).then(setBal); setNote(`${nCredits(n)} returned: the model did not search the web.`); } }).catch(() => {}); }, DOUBT_WAIT_MS + 1000);
     setTimeout(() => loadSpeeds().then(setSpeeds).catch(() => {}), 500); // the sample is written just after the answer
   }
 
@@ -1123,7 +1123,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {audio && (() => { const am = audioModel(cfg); return (
             <div class="chip doc-chip audio-chip">
               <span><Icon name="mic" size={14} /><span><b>{audio.name}</b> <span class="muted">· {sizeText(audio.bytes.length)}</span><br />
-                <span class="small muted">Turns speech into text in the message box, where you can read and edit it before sending. {am ? `${am.name} at ${providerName(cfg, am.provider)}, ${am.credits} credits. ` : ''}{am?.provider.startsWith('r0-demo') ? 'Demo mode: a simulator on r0\'s server answers with a canned text and could read the file. Do not use real recordings.' : 'The file is encrypted on this device to the provider\'s checked enclave; r0 cannot hear it.'}</span></span></span>
+                <span class="small muted">Turns speech into text in the message box, where you can read and edit it before sending. {am ? `${am.name} at ${providerName(cfg, am.provider)}, ${nCredits(am.credits)}. ` : ''}{am?.provider.startsWith('r0-demo') ? 'Demo mode: a simulator on r0\'s server answers with a canned text and could read the file. Do not use real recordings.' : 'The file is encrypted on this device to the provider\'s checked enclave; r0 cannot hear it.'}</span></span></span>
               <button class="btn small" disabled={!am || audio.busy || streaming} onClick={async () => {
                 if (!am) return;
                 setAudio({ ...audio, busy: true }); setNote('');
@@ -1446,7 +1446,7 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       const { skipped, ...body } = data;
       const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
       download(`r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, new Blob([JSON.stringify(f)], { type: 'application/json' }));
-      setMsg(`Backup saved: ${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${body.credits.tokens.length} credits` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}. Keep the passphrase: without it nobody, including r0, can open the file.`);
+      setMsg(`Backup saved: ${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}. Keep the passphrase: without it nobody, including r0, can open the file.`);
       reset(); setMode('');
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
   }

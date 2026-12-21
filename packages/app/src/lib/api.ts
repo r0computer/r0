@@ -67,3 +67,6 @@ export function providerName(c: Config | undefined, id: string | undefined): str
   if (!id) return '';
   return c?.providers?.find((p) => p.id === id)?.name ?? ({ 'near-ai': 'NEAR AI', tinfoil: 'Tinfoil', 'r0-demo': 'Demo provider', 'r0-demo-b': 'Demo provider B' } as Record<string, string>)[id] ?? id;
 }
+
+/** "1 credit", "2 credits". */
+export const nCredits = (n: number): string => `${n} credit${n === 1 ? '' : 's'}`;

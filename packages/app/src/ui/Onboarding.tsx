@@ -27,6 +27,7 @@ export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolea
   const focus = HOPS.filter((h) => step.focus.includes(h.id));
   return (
     <div class="onboard intro">
+      <div class="intro-main">
       <div class="intro-top">
         <Brand size={24} />
         <button class="link muted" onClick={finish}>Skip intro</button>
@@ -55,11 +56,12 @@ export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolea
       </div>
       {step.note && <p class="small muted intro-note">{step.note}</p>}
       {last && demo && <p class="callout small">r0 is in demo mode right now: the enclave is simulated on r0's server, so demo chats are not private.</p>}
+      </div>
       <div class="intro-nav">
         {i > 0 ? <button class="btn ghost" onClick={() => go(i - 1)}><Icon name="back" />Back</button> : <span />}
+        <div class="dots" aria-hidden="true">{STEPS.map((_, n) => <span key={n} class={n === i ? 'on' : ''} />)}</div>
         {last ? <button class="btn" onClick={finish}>Set up this device</button> : <button class="btn" onClick={() => go(i + 1)}>Next<Icon name="next" /></button>}
       </div>
-      <div class="dots" aria-hidden="true">{STEPS.map((_, n) => <span key={n} class={n === i ? 'on' : ''} />)}</div>
     </div>
   );
 }

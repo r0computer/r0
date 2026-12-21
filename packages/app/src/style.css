@@ -172,8 +172,12 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .sees li .ico { margin-top: 3px; }
 .sees .yes .ico { color: var(--accent); } .sees .no .ico { color: var(--mut); } .sees .no { color: var(--mut); }
 .intro-note { margin-top: var(--sp-4); }
-.intro-nav { display: flex; justify-content: space-between; margin-top: var(--sp-5); position: sticky; bottom: 0; background: var(--bg); padding: var(--sp-2) 0 max(var(--sp-2), env(safe-area-inset-bottom)); border-top: var(--bw) solid var(--line); }
-.dots { display: flex; gap: 6px; justify-content: center; margin-top: var(--sp-4); }
+.intro-nav { display: flex; justify-content: space-between; align-items: center; margin-top: var(--sp-5); position: sticky; bottom: 0; background: var(--bg); padding: var(--sp-2) 0 max(var(--sp-2), env(safe-area-inset-bottom)); border-top: var(--bw) solid var(--line); }
+.intro-nav .btn { margin-right: 0; flex: none; max-width: 100%; }
+/* phones: the buttons stay in one place, at the bottom, whatever the length of the step */
+@media (max-width: 760px) { .intro { min-height: 100dvh; padding-bottom: 0; display: flex; flex-direction: column; } .intro-nav { margin-top: auto; } .intro-main { flex: none; padding-bottom: var(--sp-5); } }
+.dots { display: flex; gap: 6px; justify-content: center; }
+@media (max-width: 379px) { .dots { display: none; } } /* no room beside the buttons; "Step 1 of 3" says the same */
 .dots span { width: 18px; height: 2px; background: var(--line-strong); }
 .dots span.on { background: var(--accent); }
 
@@ -304,6 +308,11 @@ kbd { font: 500 var(--fs-xs) var(--font-mono); border: var(--bw) solid var(--lin
 .starter:hover { border-color: var(--accent); color: var(--fg-strong); }
 .chip.notice { border-color: var(--warn); color: var(--fg); }
 .chip.notice .link { display: inline; padding: 0; }
+/* the text keeps a readable width; links that do not fit beside it go below it */
+.chip.notice { flex-wrap: wrap; } .chip.notice > span:first-child { flex: 1 1 14rem; min-width: 0; } .chip.notice > span:first-child > span { min-width: 0; }
+.chip.notice > span:not(:first-child) { gap: 14px; }
+@media (max-width: 760px) { .chip.hidden-text > span:first-child { flex-basis: 100%; } .chip.hidden-text { justify-content: flex-start; column-gap: 18px; } }
+@media (pointer: coarse) { .chip.notice > .link, .chip.notice > span:not(:first-child) .link { padding: 10px 4px; } }
 .chip.unsaved > span { display: block; }
 
 /* history: search, sections, row menus */
