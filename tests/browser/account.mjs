@@ -1,6 +1,7 @@
 // P4 (demo stack): Account screen. Create a payment wallet in the browser (no wallet extension present), see it is
 // not backed up, show its key under Advanced (it matches the address), remove it, import a key under Advanced, and buy
-// credits with it: the gateway's own x402 route (with a fake facilitator that records the payment instead of settling)
+// credits with it: the gateway's own x402 route (with a fake facilitator on 127.0.0.1:18547 that records the payment instead of settling: start the stack with
+// R0_X402_FACILITATOR=http://127.0.0.1:18547 R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545)
 // gets an EIP-3009 authorization that verifies for the wallet's address. Nothing reaches a real facilitator or chain.
 // usage: node tests/browser/account.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
@@ -8,7 +9,7 @@ import { mkdirSync } from 'node:fs';
 import { privateKeyToAccount, mnemonicToAccount } from 'viem/accounts';
 import { verifyTypedData } from 'viem';
 import { decodePaymentSignatureHeader } from '@x402/core/http';
-import { createPayments } from '../../packages/gateway/src/x402.ts';
+import { createServer } from 'node:http';
 import { acctItem } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-account'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
@@ -19,8 +20,10 @@ const fac = {
   async verify(payload) { captured.push(payload); return { isValid: false, invalidReason: 'r0 test: payment captured, not settled' }; },
   async settle() { return { success: false }; },
 };
-const PAY_TO = '0x' + '11'.repeat(20);
-const pay = createPayments({ issue: async () => { throw new Error('not in this test'); } }, { payTo: PAY_TO, network: 'eip155:84532', facilitator: fac });
+// U-buyrelay: the purchase is sealed, so the test cannot stand in for the gateway; it stands in for the facilitator.
+const facServer = createServer((q, s) => { let d = ''; q.on('data', (c) => (d += c)); q.on('end', async () => {
+  const b = d ? JSON.parse(d) : {}, a = q.url.endsWith('/supported') ? await fac.getSupported() : q.url.endsWith('/verify') ? await fac.verify(b.paymentPayload) : await fac.settle();
+  s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(a)); }); }).listen(18547, '127.0.0.1');
 
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
@@ -28,12 +31,8 @@ const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); process.exit(1); };
 const outside = [];
 p.on('request', (r) => { const u = new URL(r.url()); if (u.hostname !== '127.0.0.1') outside.push(u.origin); });
-await p.route('**/api/credits/buy*', async (route) => {
-  const rq = route.request(), u = new URL(rq.url());
-  const res = await pay.routes['POST /credits/buy']({ query: u.searchParams, body: rq.postDataBuffer() ?? Buffer.alloc(0), headers: await rq.allHeaders() });
-  const body = res.body instanceof Uint8Array ? Buffer.from(res.body) : JSON.stringify(res.body);
-  await route.fulfill({ status: res.status, headers: res.headers ?? { 'content-type': 'application/json' }, body });
-});
+const directBuys = []; p.on('request', (r) => { if (r.url().includes('/credits/buy')) directBuys.push(r.url()); });
+const PAY_TO = (await (await fetch(new URL('/api/config', url))).json()).payTo;
 // The public RPC is never needed to sign; block it so the test stays offline (and notice if it is called).
 const rpc = [];
 await p.route('https://sepolia.base.org/**', (route) => { rpc.push(route.request().postData()); route.abort(); });
@@ -141,6 +140,7 @@ await p.screenshot({ path: `${out}/credits-pays-from-mobile.png`, caret: 'initia
 await p.locator('.packs button').first().click();
 await p.getByText(/payment captured, not settled/).waitFor({ timeout: 120000 });
 if (captured.length !== 1) await fail('captured ' + captured.length);
+if (directBuys.length) await fail('the purchase went to the gateway directly: ' + directBuys);
 const auth = captured[0].payload.authorization, sig = captured[0].payload.signature;
 const req = captured[0].accepted;
 const okSig = await verifyTypedData({
@@ -149,9 +149,9 @@ const okSig = await verifyTypedData({
   types: { TransferWithAuthorization: [{ name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' }] },
   message: { from: auth.from, to: auth.to, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore), nonce: auth.nonce },
 });
-if (!okSig || auth.from.toLowerCase() !== IMPORT_ADDR.toLowerCase() || auth.to.toLowerCase() !== PAY_TO) await fail('authorization ' + JSON.stringify(auth));
+if (!okSig || auth.from.toLowerCase() !== IMPORT_ADDR.toLowerCase() || auth.to.toLowerCase() !== PAY_TO.toLowerCase()) await fail('authorization ' + JSON.stringify(auth));
 r.signature = 'verifies';
-node.close();
+node.close(); facServer.close();
 r.rpcCalls = rpc.length;
 r.outsideOrigins = [...new Set(outside)];
 if (r.outsideOrigins.length) await fail('unexpected origins ' + r.outsideOrigins); // W3: no RPC origin either

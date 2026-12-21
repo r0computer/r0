@@ -22,7 +22,7 @@ export const HOPS: HopInfo[] = [
     cannotSee: ['Your words or the answers', 'Your IP address on chat requests', 'Which payment bought the credits'],
   },
   {
-    id: 'enclave', name: 'Sealed enclave', runBy: 'the model provider, on Intel TDX and NVIDIA confidential GPUs',
+    id: 'enclave', name: 'Sealed enclave', runBy: 'the model provider, on Intel TDX or AMD SEV-SNP machines with NVIDIA confidential GPUs',
     sees: ['Your words, only inside encrypted hardware memory', 'The answer it writes'],
     cannotSee: ['Your IP address', 'Who you are (there is no account)'],
   },

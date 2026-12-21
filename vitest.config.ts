@@ -14,5 +14,6 @@ export default defineConfig({
       return this.resolve(source, from, { skipSelf: true });
     },
   }],
-  test: { maxWorkers: 4, server: { deps: { inline: [/[\\/]forks[\\/]r0-/] } } },
+  // Test files make folders under os.tmpdir(); each run gets its own TMPDIR, removed at the end (tests/tmpdir.ts).
+  test: { globalSetup: ['tests/tmpdir.ts'], maxWorkers: 4, server: { deps: { inline: [/[\\/]forks[\\/]r0-/] } } },
 });

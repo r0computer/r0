@@ -170,7 +170,7 @@ async function main() {
     ear: { publicKey: earKey, sign: (v, iat) => signEar(earFromVerification(v, { build: `r0-status-watch (app build ${appRoot})`, iat, ttlS: 3600 }), earSecret) },
   });
   const payTo = testnet.TESTNET_ADDRESS ?? '0x0000000000000000000000000000000000000000';
-  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), ...(pk ? { smart: pk } : {}) });
+  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), ...(pk ? { smart: pk } : {}) });
 
   const sync = new SyncStore(path.join(DATA, 'sync'));
   // Review 110: R0_SYNC_HOLD_MS (0 to 1 hour) shortens the delete hold for the demo stack's browser tests.

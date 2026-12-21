@@ -11,6 +11,7 @@ import { setLogSink } from '../../gateway/src/log.ts';
 import { ReceiptBook } from '../../gateway/src/receipts.ts';
 import { createPayments } from '../../gateway/src/x402.ts';
 import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
+import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from '@x402/core/http';
 import { inProcessFetch } from '../../gateway/test/helpers.ts';
 
 export const API = 'http://gw/api';
@@ -23,6 +24,8 @@ export async function paidGateway() {
     async settle() { this.calls.push(['settle']); return { success: true, transaction: '0xtx', network: 'eip155:84532' } as any; },
   };
   const payHeaders: string[] = [];
+  /** Changes the payment request (402) a gateway answers with, as a changed server would. */
+  const hooks: { ask?: (pr: any) => void } = {};
   setLogSink(() => {});
   const book = new ReceiptBook(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-book-')), ('0x' + bytesToHex(randomBytes(32))) as any, () => ({ writable: false } as any), bytesToHex(randomBytes(32)));
   const issuer = await CreditIssuer.create();
@@ -34,8 +37,16 @@ export async function paidGateway() {
   keylog.add('receipt-pq-key', book.pqKeyId);
   const pay = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
   const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
-    extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
-  const inner = inProcessFetch(app.handle, 'agent-machine');
-  const f = (async (u: any, init?: any) => { const h = init?.headers?.['payment-signature']; if (h) payHeaders.push(h); return inner(u, init); }) as typeof fetch;
-  return { f, fac, payHeaders };
+    extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes,
+      // U-buyrelay: purchases reach the gateway sealed, so they are recorded and changed here and not on the way.
+      'POST /credits/buy': async (r: any) => {
+        if (r.via !== 'ohttp' || r.ip) throw new Error('a purchase must come through the relay');
+        const h = r.headers['payment-signature']; if (h) payHeaders.push(h);
+        const a = await pay.routes['POST /credits/buy'](r) as any;
+        if (a.status !== 402 || !hooks.ask) return a;
+        const pr: any = decodePaymentRequiredHeader(a.headers['payment-required']); hooks.ask(pr);
+        return { ...a, headers: { ...a.headers, 'payment-required': encodePaymentRequiredHeader(pr) } };
+      } }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
+  const f = inProcessFetch(app.handle, 'agent-machine');
+  return { f, fac, payHeaders, hooks };
 }

@@ -13,7 +13,7 @@ const STATUS: Record<ProviderInfo['status'], string> = {
 };
 
 const ABOUT: Record<string, string> = {
-  'near-ai': 'Models run in Intel TDX confidential VMs with NVIDIA GPUs in confidential-computing mode. Messages are encrypted to a key inside the model enclave.',
+  'near-ai': 'Models run in Intel TDX or AMD SEV-SNP confidential VMs with NVIDIA GPUs in confidential-computing mode. Messages are encrypted to a key inside the model enclave.',
   chutes: 'Each model instance runs in its own Intel TDX confidential VM with NVIDIA GPUs in confidential-computing mode, on machines run by independent operators. Your device encrypts with post-quantum ML-KEM-768 straight to the instance it checked.',
   tinfoil: 'Requests go to an inference router in an AMD SEV-SNP or Intel TDX confidential VM whose code release is signed and logged publicly. Bodies are sealed with hybrid post-quantum encryption (X25519 + ML-KEM-768) to a key that VM attests; it forwards to the model enclaves behind it.',
 };

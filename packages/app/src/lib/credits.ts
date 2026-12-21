@@ -141,8 +141,10 @@ async function dropBuy(p: PendingBuy): Promise<boolean> {
  *  closed tab or a lost answer costs nothing: it is asked for again (the gateway answers a settled purchase again). */
 async function finishBuy(c: Config, p: PendingBuy, first = false): Promise<{ credits: number; tx?: string }> {
   const pending = (why: string) => new Error(`Your purchase is not confirmed yet (${why}). It is asked for again on its own; no new payment is made meanwhile.`);
-  const r = await fetch(`${API}/credits/buy?pack=${p.pack}`, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json', 'payment-signature': p.header }, body: p.body }).catch(() => { throw pending('no answer from r0'); });
-  const j = await r.json().catch(() => { throw pending('no complete answer from r0'); });
+  // U-buyrelay: through the relay, so r0's gateway sees the wallet that pays but not this device's address.
+  const { buyCall } = await import('../../../attest/src/buyCall.ts');
+  const r = await buyCall(ohttp(c), p.pack, p.body, p.header).catch(() => { throw pending('no complete answer from r0'); });
+  const j = r.json;
   if (!r.ok) {
     const why = String(j.error ?? 'payment failed');
     if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); throw Object.assign(new Error(why), { dropped: true }); }
@@ -181,9 +183,9 @@ export async function buy(c: Config, packId: string, onProgress?: (msg: string) 
   onProgress?.('Preparing blinded credits…');
   const pend = await prepare(c, pack.credits, (i) => onProgress?.(`Preparing blinded credits ${i}/${pack.credits}…`));
   const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
-  const url = `${API}/credits/buy?pack=${packId}`;
-  const r1 = await fetch(url, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body });
-  if (r1.status !== 402) throw new Error((await r1.json()).error ?? 'unexpected response');
+  const { buyCall } = await import('../../../attest/src/buyCall.ts');
+  const r1 = await buyCall(ohttp(c), packId, body);
+  if (r1.status !== 402) throw new Error(r1.json?.error ?? 'unexpected response');
   const { x402Client } = await import('@x402/core/client');
   const { decodePaymentRequiredHeader, encodePaymentSignatureHeader } = await import('@x402/core/http');
   const { ExactEvmScheme } = await import('@x402/evm/exact/client');
@@ -192,7 +194,7 @@ export async function buy(c: Config, packId: string, onProgress?: (msg: string) 
   const w = (await getWallet()) ?? (await connectWallet().catch(() => { throw new Error('Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC.'); }));
   const signer = await x402Signer(w);
   const client = new x402Client().register('eip155:84532', new ExactEvmScheme(signer as any));
-  const pr = decodePaymentRequiredHeader(r1.headers.get('payment-required')!);
+  const pr = decodePaymentRequiredHeader(r1.paymentRequired!);
   checkPaymentRequest(pr, packId, new URL(API, location.href).hostname);
   if (pack.credits !== PACK_PRICES[packId].credits) throw new Error('the pack does not hold the number of credits this app knows; nothing was signed');
   onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} test USDC with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} test USDC with your passkey…` : `Approve the payment of ${pack.price} test USDC in your wallet…`);

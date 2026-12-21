@@ -9,6 +9,7 @@ import type { ChatMessage } from '../../attest/src/client.ts';
 import { checkPaymentRequest, PACK_PRICES } from '../../attest/src/payCheck.ts';
 import { chat, sendable, config, relayOpts, verifyKeyLog, DEFAULT_API, type Options } from './sdk.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
+import { buyCall } from '../../attest/src/buyCall.ts';
 import type { SavedPending } from '../../attest/src/credits.ts';
 
 export const MAX_BODY = 2_000_000;
@@ -112,8 +113,9 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
   /** Sends the signed payment. The purchase stays in the pool file until its credits are there or it is surely unpaid. */
   async function finish(b: Buying, first: boolean): Promise<boolean> {
     const pending = (why: string) => new Error(`the purchase is not confirmed yet (${why}); it is asked for again with the next call, and no new payment is made meanwhile`);
-    const r = await f(`${api}/credits/buy?pack=${b.pack}`, { method: 'POST', headers: { 'content-type': 'application/json', 'payment-signature': b.header }, body: b.body }).catch(() => { throw pending('no answer from r0'); });
-    const j: any = await r.json().catch(() => { throw pending('no complete answer from r0'); });
+    // Through the relay (U-buyrelay): r0's gateway sees the wallet that pays but not this computer's address.
+    const r = await config(o).then((c) => buyCall(relayOpts(o, c), b.pack, b.body, b.header)).catch(() => { throw pending('no complete answer from r0'); });
+    const j = r.json;
     if (!r.ok) {
       const why = String(j.error ?? r.status);
       if (!purchaseOver(r.status, why, first, b.at)) throw pending(why);
@@ -141,10 +143,9 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
     if (!pack || pack.credits !== PACK_PRICES[pack.id]?.credits) throw new Error(`no credit pack ${o.pack ?? 'p100'} as this client knows it`);
     const pend = await Promise.all(Array.from({ length: pack.credits }, () => prepareToken(b64urlDecode(cfg.issuerKey))));
     const body = JSON.stringify({ requests: pend.map((t) => b64url(t.request)) });
-    const url = `${api}/credits/buy?pack=${pack.id}`;
-    const r1 = await f(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    const r1 = await buyCall(relayOpts(o, cfg), pack.id, body);
     if (r1.status !== 402) throw new Error(`expected a payment request, got ${r1.status}`);
-    const pr = http.decodePaymentRequiredHeader(r1.headers.get('payment-required')!);
+    const pr = http.decodePaymentRequiredHeader(r1.paymentRequired!);
     checkPaymentRequest(pr, pack.id, new URL(api, 'http://local').hostname);
     const account: Payer = o.wallet ?? privateKeyToAccount(o.privateKey!);
     const pub = viem.createPublicClient({ chain: baseSepolia, transport: viem.http(o.rpc ?? 'https://sepolia.base.org') });

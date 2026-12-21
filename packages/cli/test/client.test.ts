@@ -43,9 +43,10 @@ beforeAll(async () => {
   keylog.add('receipt-pq-key', book.pqKeyId);
   const pay = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
   const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
-    extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
-  const inner = inProcessFetch(app.handle, 'agent-machine');
-  f = (async (u: any, init?: any) => { const h = init?.headers?.['payment-signature']; if (h) payHeaders.push(h); return inner(u, init); }) as typeof fetch;
+    extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes,
+      // U-buyrelay: purchases reach the gateway sealed, so they are recorded here and not on the way.
+      'POST /credits/buy': async (r: any) => { if (r.via !== 'ohttp' || r.ip) throw new Error('a purchase must come through the relay'); const h = r.headers['payment-signature']; if (h) payHeaders.push(h); return pay.routes['POST /credits/buy'](r); } }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
+  f = inProcessFetch(app.handle, 'agent-machine');
 });
 
 const key = ('0x' + bytesToHex(randomBytes(32))) as `0x${string}`;
