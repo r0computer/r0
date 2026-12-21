@@ -913,8 +913,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   }
   async function setTtl(t: chats.Ttl) {
     const id = chat.id;
+    // U-ttlpast: the timer counts from the chat's start, so a short timer on an older chat ends at once; that deletes the
+    // whole chat at the next check. Ask first, in words.
+    const ends = !!t && !!chat.messages.length && Date.parse(chats.expiryOf(chat.createdAt, t)) <= Date.now() + 60_000;
+    if (ends && !confirm(`This chat started ${ago(chat.createdAt)}. A timer of ${TTL_WORDS[t!]} counts from its start, so it ends now and the whole chat will be deleted. Delete it?`)) return;
     setChat((c) => (c.id === id ? { ...c, ttl: t, expiresAt: t && c.messages.length ? chats.expiryOf(c.createdAt, t) : undefined } : c));
     if (chat.messages.length) { await chats.setTimer(id, t); await refresh(); }
+    if (ends) { setUnsaved((l) => l.filter((u) => u.chat.id !== id)); if (id === live.current?.id) abort.current?.abort(); await chats.remove(id); setChat((c) => (c.id === id ? chats.newChat(c.model) : c)); await refresh(); setNote('Chat deleted: its timer had ended.'); }
   }
   /** A message holds up to MAX_DOCS documents, MAX_IMAGES images and one audio file; what does not fit is named. */
   /** U-searchjump: opens a search result at the message that matched. */
@@ -1211,6 +1216,13 @@ const STARTERS = [
   'Rewrite this email to sound friendlier: ',
 ];
 
+const TTL_WORDS: Record<Exclude<chats.Ttl, null>, string> = { '1h': '1 hour', '1d': '1 day', '1w': '1 week' };
+/** "3 hours ago", "2 days ago" */
+function ago(iso: string) {
+  const h = Math.max(0, Date.now() - Date.parse(iso)) / 3600_000;
+  const [n, u] = h >= 48 ? [Math.floor(h / 24), 'day'] : h >= 1 ? [Math.floor(h), 'hour'] : [Math.max(1, Math.floor(h * 60)), 'minute'];
+  return `${n} ${u}${n === 1 ? '' : 's'} ago`;
+}
 function timeLeft(iso: string) {
   const ms = Date.parse(iso) - Date.now();
   if (ms <= 0) return 'now';
