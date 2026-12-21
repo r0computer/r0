@@ -58,13 +58,15 @@ async function run(name, viewport) {
   const day = await p.evaluate(() => { const d = new Date(); return `${d.toLocaleDateString('en-GB', { weekday: 'long' })}, ${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'long' })} ${d.getFullYear()}`; });
   await p.locator('.msg.assistant').nth(1).getByText(`The request says: Today is ${day}.`).waitFor({ timeout: 40000 });
 
-  // several files at once: the first is attached, the others are named
+  // several files at once: five documents are attached, the others are named (more in manyfiles.mjs)
   await p.evaluate(() => {
-    const d = new DataTransfer(); for (const n of ['one.txt', 'two.txt', 'three.md']) d.items.add(new File([`text of ${n}`], n, { type: 'text/plain' }));
+    const d = new DataTransfer(); for (const n of ['one.txt', 'two.txt', 'three.md', 'four.txt', 'five.txt', 'six.txt', 'seven.md']) d.items.add(new File([`text of ${n}`], n, { type: 'text/plain' }));
     document.querySelector('.composer').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }));
   });
-  await p.locator('.doc-chip', { hasText: 'one.txt' }).waitFor();
-  assert.match(await p.locator('.toast').innerText(), /Not attached: two\.txt, three\.md\./);
+  await p.locator('.doc-chip', { hasText: 'five.txt' }).waitFor();
+  await p.locator('.toast').waitFor();
+  assert.match(await p.locator('.toast').innerText(), /Not attached: six\.txt, seven\.md\./);
+  for (const n of ['two.txt', 'three.md', 'four.txt', 'five.txt']) await p.getByRole('button', { name: `Remove document ${n}` }).click();
   // U-docturn: a document with a later message reaches a model that refuses system messages after the first
   await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 });
   await box.fill('about this file'); await box.press('Enter');

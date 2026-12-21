@@ -129,5 +129,12 @@ export function docSummary(d: { pages?: number; sheets?: number; text: string; t
  *  one after the start of a chat (Qwen: "System message must be at the beginning") or skip it, and text from a file should not
  *  carry the weight of one. */
 export function docMessage(name: string, text: string, truncated = false): string {
-  return `The user attached a document. Answer using it when relevant.${truncated ? ' It is only the first part of a longer file; say so if the answer may depend on the rest.' : ''}\n<document name="${name.replace(/"/g, "'")}">\n${text}\n</document>`;
+  return `The user attached a document. Answer using it when relevant.${truncated ? ' It is only the first part of a longer file; say so if the answer may depend on the rest.' : ''}\n${tagged(name, text)}`;
+}
+const tagged = (name: string, text: string) => `<document name="${name.replace(/"/g, "'")}">\n${text}\n</document>`;
+/** U-manyfiles: all documents of one message, in the order they were attached. */
+export function docsMessage(list: { name: string; text: string; truncated?: boolean }[]): string {
+  if (list.length < 2) return list[0] ? docMessage(list[0].name, list[0].text, list[0].truncated) : '';
+  const cut = list.filter((d) => d.truncated).map((d) => `"${d.name.replace(/"/g, "'")}"`);
+  return `The user attached ${list.length} documents. Answer using them when relevant, and say which one an answer comes from.${cut.length ? ` Only the first part of ${cut.join(', ')} is here; say so if the answer may depend on the rest.` : ''}\n${list.map((d) => tagged(d.name, d.text)).join('\n\n')}`;
 }

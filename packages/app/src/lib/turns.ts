@@ -2,6 +2,7 @@
 import type { Chat, Msg } from './chats.ts';
 import type { ImageAttachment } from './images.ts';
 import { sameModelKey } from './sameModel.ts';
+import { docFields, docsOf } from './msgDocs.ts';
 
 export type DocAttachment = { name: string; text: string; truncated?: boolean; pages?: number };
 
@@ -11,9 +12,9 @@ export function lastUserIndex(c: Chat): number {
 }
 
 /** Appends a user message. With editIndex (the last user message), that message and everything after it are replaced. */
-export function withUserMessage(c: Chat, text: string, doc?: DocAttachment, editIndex?: number, image?: ImageAttachment): Chat {
+export function withUserMessage(c: Chat, text: string, docs: DocAttachment[] = [], editIndex?: number, image?: ImageAttachment): Chat {
   const base = editIndex !== undefined && editIndex >= 0 && editIndex === lastUserIndex(c) ? c.messages.slice(0, editIndex) : c.messages;
-  const m: Msg = { role: 'user', content: text, at: new Date().toISOString(), doc: doc ? { name: doc.name, chars: doc.text.length, text: doc.text, pages: doc.pages, ...(doc.truncated ? { truncated: true } : {}) } : undefined, ...(image ? { image } : {}) };
+  const m: Msg = { role: 'user', content: text, at: new Date().toISOString(), ...docFields(docs), ...(image ? { image } : {}) };
   return { ...c, messages: [...base, m] };
 }
 
@@ -42,11 +43,11 @@ export function replacementFor<M extends { id: string }>(models: M[], gone: stri
 }
 
 /** What the composer is prefilled with when editing the last user message. */
-export function editDraft(c: Chat): { index: number; text: string; doc?: DocAttachment; image?: ImageAttachment } | undefined {
+export function editDraft(c: Chat): { index: number; text: string; docs: DocAttachment[]; image?: ImageAttachment } | undefined {
   const i = lastUserIndex(c);
   if (i < 0) return undefined;
   const m = c.messages[i];
-  return { index: i, text: m.content, doc: m.doc ? { name: m.doc.name, text: m.doc.text, pages: m.doc.pages, ...(m.doc.truncated ? { truncated: true } : {}) } : undefined, ...(m.image ? { image: m.image } : {}) };
+  return { index: i, text: m.content, docs: docsOf(m).map((d) => ({ name: d.name, text: d.text, ...(d.pages !== undefined ? { pages: d.pages } : {}), ...(d.truncated ? { truncated: true } : {}) })), ...(m.image ? { image: m.image } : {}) };
 }
 
 /** Compare mode: make the second answer of message i the one follow-ups build on (the two answers swap places). */

@@ -33,11 +33,14 @@ function cleanVerify(v: any): Msg['verify'] | undefined {
   } as Msg['verify'];
 }
 
+const isDoc = (x: unknown): boolean => isObj(x) && isStr(x.name, 1000) && isStr(x.text) && Number.isSafeInteger(x.chars) && (x.pages === undefined || Number.isSafeInteger(x.pages)) && (x.truncated === undefined || typeof x.truncated === 'boolean');
+
 function cleanMsg(m: any, now: number, depth = 0): Msg | undefined {
   if (!isObj(m) || (m.role !== 'user' && m.role !== 'assistant') || !isStr(m.content) || !okDate(m.at, now)) return undefined;
   const out: Msg = { role: m.role, content: m.content, at: m.at, ...pickTyped<Msg>(m, {
     model: (x) => isStr(x, 200), error: (x) => isStr(x, 4000), reasoning: (x) => isStr(x), stopped: (x) => typeof x === 'boolean', cut: (x) => typeof x === 'boolean', imagesLeft: (x) => Number.isSafeInteger(x) && x > 0,
-    doc: (x) => isObj(x) && isStr(x.name, 1000) && isStr(x.text) && Number.isSafeInteger(x.chars) && (x.pages === undefined || Number.isSafeInteger(x.pages)) && (x.truncated === undefined || typeof x.truncated === 'boolean'),
+    doc: isDoc,
+    docs: (x) => isDoc(m.doc) && Array.isArray(x) && x.length > 0 && x.length <= 20 && x.every(isDoc),
     image: validImage,
     receipt: (x) => isObj(x) && isObj(x.core) && isStr(x.receiptHash, 100) && isObj(x.r0) && isStr(x.r0.signer, 100) && isStr(x.r0.signature, 400),
     relay: (x) => isObj(x) && Number.isSafeInteger(x.requestBytes) && Number.isSafeInteger(x.responseBytes) && Number.isFinite(x.ms) && Array.isArray(x.pieces) && x.pieces.every((p: any) => isObj(p) && Number.isSafeInteger(p.size) && Number.isSafeInteger(p.count)),

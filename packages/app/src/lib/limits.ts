@@ -1,5 +1,6 @@
 // U-long: what fits into one message. The gateway takes at most 1.5 MB of encrypted body, and a model reads at most its
 // context size. Pure functions, no network: the app says what does not fit instead of leaving a chat that only fails.
+import { docsOf } from './msgDocs.ts';
 import type { Chat, Msg } from './chats.ts';
 
 export const MAX_BODY = 1_500_000;
@@ -13,7 +14,7 @@ export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
   const out = new Set<Msg>();
   const withImage = messages.filter((m) => m.role === 'user' && m.image && !m.error);
   if (!withImage.length) return out;
-  let used = messages.reduce((n, m) => n + (m.error && !m.content ? 0 : bytes(m.content) + (m.doc ? bytes(m.doc.text) + 200 : 0) + 100), 2000);
+  let used = messages.reduce((n, m) => n + (m.error && !m.content ? 0 : bytes(m.content) + docsOf(m).reduce((k, d) => k + bytes(d.text) + 200, 0) + 100), 2000);
   const last = [...messages].reverse().find((m) => m.role === 'user');
   let full = false;
   for (const m of withImage.reverse()) {
@@ -25,7 +26,7 @@ export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
 
 /** Rough number of tokens in what would be sent (about four characters each; pictures not counted). */
 export function roughTokens(c: Pick<Chat, 'messages' | 'persona'>, more = 0): number {
-  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : m.content.length + (m.doc?.text.length ?? 0)), (c.persona?.prompt.length ?? 0) + more);
+  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : m.content.length + docsOf(m).reduce((k, d) => k + d.text.length, 0)), (c.persona?.prompt.length ?? 0) + more);
   return Math.round(chars / 4);
 }
 

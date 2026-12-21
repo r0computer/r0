@@ -3,6 +3,7 @@
 // click would send it. This decodes the URL and flags words from the conversation found in it. Heuristic: text that is
 // re-encoded (base64, hex, ciphers) is not recognised; the sheet says so.
 
+import { docsOf } from './msgDocs.ts';
 import { showInvisible } from './hiddenText.ts';
 import { viewHost, hostToUnicode, type HostView } from './idn.ts';
 
@@ -46,10 +47,10 @@ export const visible = (s: string) => showInvisible(s);
 
 /** What the user put into this chat: messages, documents and the persona prompt. Answers are left out (review 130):
  *  their words are mostly the topic, and counting them made almost every relevant link look like a leak. */
-export function conversationTexts(messages: { role: string; content: string; doc?: { text: string } }[], persona?: { prompt?: string }): string[] {
+export function conversationTexts(messages: { role: string; content: string; doc?: { text: string }; docs?: { text: string }[] }[], persona?: { prompt?: string }): string[] {
   const out: string[] = [];
   if (persona?.prompt) out.push(persona.prompt);
-  for (const m of messages) if (m.role === 'user') { out.push(m.content); if (m.doc?.text) out.push(m.doc.text); }
+  for (const m of messages) if (m.role === 'user') { out.push(m.content); for (const d of docsOf(m)) if (d.text) out.push(d.text); }
   return out;
 }
 

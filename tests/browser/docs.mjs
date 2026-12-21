@@ -55,18 +55,18 @@ const files = [
 for (const f of files) {
   await p.keyboard.press('Control+Shift+O');
   await p.locator('input[type=file]').setInputFiles({ name: f.name, mimeType: f.mimeType, buffer: f.buffer });
-  await p.locator('.chip', { hasText: f.name }).waitFor({ timeout: 15000 });
-  if (f.name.endsWith('.pdf')) { assert.match(await p.locator('.chip', { hasText: f.name }).innerText(), /1 page/); await p.screenshot({ path: `${out}/15-doc-attached-desktop.png` }); }
+  await p.locator('.doc-chip', { hasText: f.name }).waitFor({ timeout: 15000 });
+  if (f.name.endsWith('.pdf')) { assert.match(await p.locator('.doc-chip', { hasText: f.name }).innerText(), /1 page/); await p.screenshot({ path: `${out}/15-doc-attached-desktop.png` }); }
   if (f.name.endsWith('.docx')) {
     assert.match(await p.locator('.composer').innerText(), /Removed \d+ hidden characters \([^)]*marked as hidden in Word/);
     await p.screenshot({ path: `${out}/17-docx-attached.png`, caret: 'initial' });
   }
   if (f.name.endsWith('.xlsx')) {
-    assert.match(await p.locator('.chip', { hasText: f.name }).innerText(), /1 sheet/);
+    assert.match(await p.locator('.doc-chip', { hasText: f.name }).innerText(), /1 sheet/);
     assert.match(await p.locator('.composer').innerText(), /Removed \d+ hidden characters \([^)]*white text/);
     await p.screenshot({ path: `${out}/18-xlsx-attached.png`, caret: 'initial' });
   }
-  if (f.name === 'excel.csv') assert.match(await p.locator('.chip', { hasText: f.name }).innerText(), /read as UTF-16/);
+  if (f.name === 'excel.csv') assert.match(await p.locator('.doc-chip', { hasText: f.name }).innerText(), /read as UTF-16/);
   await p.locator('textarea').fill('What does the file say?');
   await p.keyboard.press('Enter');
   await p.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 });
@@ -81,7 +81,7 @@ await p.keyboard.press('Control+Shift+O');
 const dt = await p.evaluateHandle(() => { const d = new DataTransfer(); d.items.add(new File(['dropped R0DROPMARKER4471 text'], 'dropped.txt', { type: 'text/plain' })); return d; });
 await p.locator('.composer').dispatchEvent('dragenter', { dataTransfer: dt });
 await p.locator('.composer').dispatchEvent('drop', { dataTransfer: dt });
-await p.locator('.chip', { hasText: 'dropped.txt' }).waitFor({ timeout: 5000 });
+await p.locator('.doc-chip', { hasText: 'dropped.txt' }).waitFor({ timeout: 5000 });
 files.push({ marker: 'R0DROPMARKER4471' });
 r.drop = 'ok';
 await p.getByRole('button', { name: 'Remove document' }).click();

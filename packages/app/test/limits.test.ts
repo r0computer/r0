@@ -73,9 +73,9 @@ describe('U-regenkeep, U-gonemodel, U-incogdraft, U-truncdoc', () => {
     expect(draftIsPrivate(false, 'x', { ttl: '1h' })).toBe(true);
   });
   it('a cut document stays marked in the chat, and the model is told', () => {
-    const c = withUserMessage(chat(), 'q', { name: 'a.txt', text: 'abc', truncated: true });
+    const c = withUserMessage(chat(), 'q', [{ name: 'a.txt', text: 'abc', truncated: true }]);
     expect(c.messages[0].doc!.truncated).toBe(true);
-    expect(editDraft(c)!.doc!.truncated).toBe(true);
+    expect(editDraft(c)!.docs[0].truncated).toBe(true);
     expect(toWire(c)[0].content).toContain('only the first part');
     expect(docMessage('a.txt', 'abc')).not.toContain('only the first part');
   });

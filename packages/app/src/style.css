@@ -349,6 +349,9 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 /* documents */
 .doc-chip > span { align-items: flex-start; }
 .doc-chip .ico { margin-top: 3px; }
+/* U-manyfiles: several documents scroll in their own box, so the message box stays in reach */
+.doc-chips.many { max-width: 780px; margin: 0 auto; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; }
+.doc-chips.many .doc-chip b { overflow-wrap: anywhere; }
 .composer { position: relative; }
 .composer.dragging { background: var(--accent-dim); }
 .drop-hint { position: absolute; inset: 4px 12px; border: var(--bw) dashed var(--accent); border-radius: var(--radius-lg); display: flex; align-items: center; justify-content: center; color: var(--fg-strong); background: var(--bg); z-index: 5; pointer-events: none; font-size: var(--fs-sm); }

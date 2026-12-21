@@ -65,12 +65,12 @@ export const lateSystem = (body: any): boolean => Array.isArray(body?.messages) 
 export function demoAnswer(body: any): string {
   const msgs = Array.isArray(body?.messages) ? body.messages : [];
   const last = msgs.filter((m: any) => m.role === 'user').pop();
-  const text = textOf(last).replace(/^The user attached a document\.[\s\S]*<\/document>\s*/, ''); // the question without the attached document
+  const text = textOf(last).replace(/^The user attached (?:a document|\d+ documents)\.[\s\S]*<\/document>\s*/, ''); // the question without the attached document
   const words = text.trim().split(/\s+/).filter(Boolean).length;
   // P2 (tests): images that reached the simulated model, by size and SHA-256 of the JPEG bytes.
   const imgs = msgs.flatMap((m: any) => Array.isArray(m.content) ? m.content.filter((p: any) => p?.type === 'image_url' && typeof p.image_url?.url === 'string') : []);
   const imageDemo = imgs.length ? `\n\nImages received: ${imgs.map((p: any) => { const b = Buffer.from(p.image_url.url.replace(/^data:[^,]*,/, ''), 'base64'); return `${b.length} bytes, sha256 ${bytesToHex(sha256(b))}`; }).join('; ')}.` : '';
-  const hasDoc = msgs.some((m: any) => textOf(m).includes('<document'));
+  const hasDoc = msgs.some((m: any) => textOf(m).includes('<document')), docCount = msgs.reduce((n: number, m: any) => n + textOf(m).split('<document name=').length - 1, 0);
   const sample = /formatting/i.test(text) ? DEMO_FORMATTING : '';
   // Item 128: "link test" makes the demo answer carry a link with the message's words in it, as a prompt-injected
   // document might. The .invalid domain never resolves (RFC 6761).
@@ -102,7 +102,7 @@ export function demoAnswer(body: any): string {
   return [
     `This is **demo mode**. No real model and no real enclave are connected right now, so this answer is canned.`,
     ``,
-    `Your message had ${words} word${words === 1 ? '' : 's'}${hasDoc ? ' and an attached document' : ''}${persona ? ` and persona instructions (${persona.content.length} characters)` : ''}. It reached this simulated enclave end-to-end encrypted and through the r0 relay, the same way it will reach a real attested enclave once r0 connects a confidential-inference provider. In demo mode the simulated enclave runs on the r0 server, so this chat is NOT private.`,
+    `Your message had ${words} word${words === 1 ? '' : 's'}${docCount > 1 ? ` and ${docCount} attached documents` : hasDoc ? ' and an attached document' : ''}${persona ? ` and persona instructions (${persona.content.length} characters)` : ''}. It reached this simulated enclave end-to-end encrypted and through the r0 relay, the same way it will reach a real attested enclave once r0 connects a confidential-inference provider. In demo mode the simulated enclave runs on the r0 server, so this chat is NOT private.`,
     ``,
     `What you can try: open the badge to see the verification details, download a receipt for this answer, or set a disappearing-chat timer.`,
   ].join('\n') + sample + essay + mathDemo + linkDemo + probeDemo + imageDemo + invisibleDemo + inbound + lookalikeDemo + cacheDemo + dateDemo;

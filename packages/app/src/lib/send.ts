@@ -23,7 +23,8 @@ import { pageRefusal, pageSnapshot, worsePage } from './pageWatch.ts';
 import { strictReason } from '../../../attest/src/strict.ts';
 /** Review 92a: the failover target was only partly verified, so nothing was sent there. */
 export const FAILOVER_PARTLY = 'The same model at the other provider is only partly verified, so r0 did not switch to it on its own. Pick that model yourself if you accept the warning';
-import { docMessage } from './docs.ts';
+import { docsMessage } from './docs.ts';
+import { docsOf } from './msgDocs.ts';
 import { MAX_BODY, TOO_BIG, imagesLeftOut, plainBudget, plainLimitError } from './limits.ts';
 import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
@@ -39,7 +40,7 @@ export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<
   if (persona) out.push({ role: 'system', content: persona });
   for (const m of chat.messages) {
     if (m.error && !m.content) continue; // U-dropped: what is on screen of an answer that broke off is sent, so "go on" makes sense
-    const said = [m.doc ? docMessage(m.doc.name, m.doc.text, m.doc.truncated) : '', m.content].filter(Boolean).join('\n\n');
+    const said = [docsMessage(docsOf(m)), m.content].filter(Boolean).join('\n\n');
     if (m.image && m.role === 'user') {
       // P2: models that read images get the picture as a content part (inside the encrypted body); others are told
       // an image was left out, so the conversation still makes sense after switching models.

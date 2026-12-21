@@ -47,10 +47,11 @@ import { GuardPanel } from './GuardPanel.tsx';
 import { ImagePanel } from './ImagePanel.tsx';
 import { ReadAloud } from './ReadAloud.tsx';
 import { readImage, isImageFile, dataUrl, imageCredits, IMAGE_TYPES, type ImageAttachment } from '../lib/images.ts';
-import { KIND_TEXT, stripInvisible, type HiddenReport } from '../lib/hiddenText.ts';
+import { stripInvisible } from '../lib/hiddenText.ts';
 import { visible as visibleChars } from '../lib/linkCheck.ts';
 import { cleanPaste, pasteNote } from '../lib/paste.ts';
-import { findInstructions } from '../lib/docInstructions.ts';
+import { DocChips, attached, type AttachedDoc } from './DocChips.tsx';
+import { docsOf, nameList, MAX_DOCS } from '../lib/msgDocs.ts';
 import { Badge, VerifySheet, stateLabel, DocLink } from './Badge.tsx';
 import { HowKnowCard } from './HowKnowCard.tsx';
 import { Markdown } from './md.tsx';
@@ -293,21 +294,6 @@ function InvisibleNote({ text }: { text: string }) {
   </details>;
 }
 
-/** Item 138: lines in the attached document that address an AI model, quoted; nothing removed. */
-function DocInstructions({ text }: { text: string }) {
-  const r = useMemo(() => findInstructions(stripInvisible(text).clean), [text]);
-  if (!r.total) return null;
-  return <details class="chip notice doc-instructions">
-    <summary>This document seems to have {r.total === 1 ? 'a line' : `${r.total} lines`} written to an AI model. The model may follow {r.total === 1 ? 'it' : 'them'}; read the answer with that in mind.</summary>
-    <ul class="small">{r.hits.map((h) => <li key={h.at} class="mono wrap">{visibleChars(h.line)}</li>)}</ul>
-    {r.total > r.hits.length && <p class="small muted">and {r.total - r.hits.length} more.</p>}
-    <p class="small muted">Nothing was removed. Found on this device by common English phrases, so an ordinary sentence can match now and then; other wording and other languages are not recognised.</p>
-  </details>;
-}
-
-/** Item 131: the visible text again after "Put back" (kept in visibleText when the document was read). */
-const stripHiddenAgain = (d: { visibleText?: string; text: string }) => d.visibleText ?? d.text;
-
 const OPEN_CHAT = 'r0-open-chat';
 const openChat = (): string => { try { const id = sessionStorage.getItem(OPEN_CHAT) ?? ''; return /^[0-9a-f]{16}$/.test(id) ? id : ''; } catch { return ''; } };
 function rememberChat(c: chats.Chat) {
@@ -346,9 +332,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   // P6f: an audio file waiting to be transcribed (never sent to the chat model itself)
   const [imgTool, setImgTool] = useState(false); // P6g: the "Image" tool panel is open
   const [audio, setAudio] = useState<{ name: string; type: string; bytes: Uint8Array; busy?: boolean }>();
-  const [doc, setDoc] = useState<{ name: string; text: string; truncated: boolean; pages?: number; sheets?: number; encoding?: string; hidden?: HiddenReport; fullText?: string; putBack?: boolean; visibleText?: string; /** W1: a wallet report made on this device */ wallet?: string }>();
-  const [showHidden, setShowHidden] = useState(false);
-  const [guard, setGuard] = useState<{ msg: Finding[]; doc: Finding[] }>();
+  const [docs, setDocs] = useState<AttachedDoc[]>([]);
+  const docsNow = useRef(docs); docsNow.current = docs;
+  const [reading, setReading] = useState<string[]>([]); // files being read on this device; Send waits for them
+  const readRound = useRef(0); // goes up when the user stops the reading: what was still being read is then dropped
+  const [guard, setGuard] = useState<{ msg: Finding[]; doc: Finding[]; /** the documents with findings */ from?: AttachedDoc[] }>();
   const [compare, setCompare] = useState(false);
   // U-websearch: on for the next message only, because each one costs extra and sends words out of the enclave.
   const [web, setWeb] = useState(false), [webElse, setWebElse] = useState(false);
@@ -655,20 +643,21 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   };
   async function send(force = false) {
     const text = draft.trim();
-    if ((!text && !doc && !img) || streaming) return;
+    if ((!text && !docs.length && !img) || streaming) return;
+    if (reading.length) { setNote(`Still reading ${nameList(reading)}. Send the message when it is attached.`); return; }
     if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
     if (!force && guardEnabled()) {
       // Local check only: nothing leaves the device until the user picks an option.
-      const msg = scan(draft), inDoc = doc && !doc.wallet ? scan(doc.text) : [];
-      if (msg.length || inDoc.length) { setGuard({ msg, doc: inDoc }); setAnnounce('Warning: this message looks like it contains ' + describeFindings([...msg, ...inDoc])); return; }
+      const msg = scan(draft), hits = docs.filter((d) => !d.wallet).map((d) => ({ d, f: scan(d.text) })).filter((x) => x.f.length), inDoc = hits.flatMap((x) => x.f);
+      if (msg.length || inDoc.length) { setGuard({ msg, doc: inDoc, from: hits.map((x) => x.d) }); setAnnounce('Warning: this message looks like it contains ' + describeFindings([...msg, ...inDoc])); return; }
     }
     setGuard(undefined);
     if (holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
-    const c = withUserMessage(chat, text, doc, editing, img);
+    const c = withUserMessage(chat, text, docs, editing, img);
     const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
-    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, doc, img } };
-    setDraft(''); setDoc(undefined); setImg(undefined); setEditing(undefined);
+    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs, img } };
+    setDraft(''); setDocs([]); setImg(undefined); setEditing(undefined);
     await turn(c, cmpModel, isNew, back);
   }
 
@@ -684,7 +673,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     return p;
   }
   const [checked, setChecked] = useState<{ main?: boolean; alt?: boolean }>({}); // U-thinking: whose enclave check is done, for the line shown before the first word
-  async function answerTurn(c: chats.Chat, altModel?: string, saveFirst = false, back?: { messages: chats.Msg[]; edit?: { index: number; text: string; doc: typeof doc; img: typeof img } }) {
+  async function answerTurn(c: chats.Chat, altModel?: string, saveFirst = false, back?: { messages: chats.Msg[]; edit?: { index: number; text: string; docs: typeof docs; img: typeof img } }) {
     setNoNew(undefined); setMoved(undefined);
     const search = webOn && !altModel; setWeb(false);
     setAnnounce(altModel ? 'Two models are answering…' : 'Answering…');
@@ -721,7 +710,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (back && keepEarlier(back.messages, ans, alt)) {
       put(back.messages); live.current = undefined; setStreaming(false);
       const e = back.edit, here = chatRef.current.id === c.id && !box.current?.value;
-      if (e && here) { editChat.current = c.id; setEditing(e.index); setDraft(e.text); setDoc(e.doc); setImg(e.img); }
+      if (e && here) { editChat.current = c.id; setEditing(e.index); setDraft(e.text); setDocs(e.docs); setImg(e.img); }
       setNoNew({ chat: c.id, error: ans.error, edit: !!e && here });
       setAnnounce(`${ans.error ? `No new answer: ${ans.error.replace(/[.\s]*$/, '.')}` : 'Stopped before any text arrived.'} Your earlier answer is kept.`);
       await refresh();
@@ -769,10 +758,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (streaming) return;
     const d = editDraft(chat);
     if (!d) return;
-    editChat.current = chat.id; setEditing(d.index); setDraft(d.text); setDoc(d.doc ? { ...d.doc, truncated: !!d.doc.truncated } : undefined); setImg(d.image);
+    editChat.current = chat.id; setEditing(d.index); setDraft(d.text); setDocs(d.docs.map(attached)); setImg(d.image);
     requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(d.text.length, d.text.length); });
   }
-  function cancelEdit() { setEditing(undefined); setDraft(''); setDoc(undefined); setImg(undefined); }
+  function cancelEdit() { setEditing(undefined); setDraft(''); setDocs([]); setImg(undefined); }
 
   /** Item 136: pasted text loses invisible Unicode (hidden instructions copied from a web page or a file), with a note. */
   function pasteClean(e: ClipboardEvent) {
@@ -860,33 +849,57 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setChat((c) => (c.id === id ? { ...c, ttl: t, expiresAt: t && c.messages.length ? chats.expiryOf(c.createdAt, t) : undefined } : c));
     if (chat.messages.length) { await chats.setTimer(id, t); await refresh(); }
   }
-  /** A message holds one document, one image and one audio file; of several files the first of each kind is taken, and the rest are named. */
+  /** A message holds up to MAX_DOCS documents, one image and one audio file; what does not fit is named. */
   async function attachAll(files: File[]) {
     setNote('');
     const kinds = new Set<string>(), left: string[] = [];
+    let room = MAX_DOCS - docsNow.current.length - reading.length;
+    const round = readRound.current;
     for (const f of files) {
+      if (round !== readRound.current) return;
       const k = isAudioFile(f) ? 'audio' : isImageFile(f) ? 'image' : 'document';
-      if (kinds.has(k)) { left.push(f.name); continue; }
+      if (k === 'document' ? room <= 0 : kinds.has(k)) { left.push(f.name); continue; }
       kinds.add(k);
-      await attach(f);
+      setReading((l) => [...l, f.name]);
+      const ok = await attach(f, files.length > 1).finally(() => round === readRound.current && setReading((l) => { const i = l.indexOf(f.name); return l.filter((_, n) => n !== i); }));
+      if (ok && k === 'document') room--;
     }
-    if (left.length) setNote((n) => `${n ? n + ' ' : ''}Not attached: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A message can hold one document and one image.`);
+    if (left.length) addNote(`Not attached: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A message can hold ${MAX_DOCS} documents and one image.`);
   }
-  async function attach(f: File) {
+  const stopReading = () => { readRound.current++; setReading([]); box.current?.focus(); };
+  const addNote = (t: string) => setNote((n) => (n ? `${n} ${t}` : t));
+  /** True when the file is attached. `named`: one of several, so an error says which. */
+  async function attach(f: File, named = false): Promise<boolean> {
+    const round = readRound.current, stopped = () => round !== readRound.current;
+    const fail = (why: string) => { if (!stopped()) addNote(named ? `${f.name}: ${why}` : why); return false; };
     if (isAudioFile(f)) {
       const am = audioModel(cfg);
-      if (!am) { setNote('Speech to text is not available right now.'); return; }
-      if (f.size > am.maxBytes) { setNote(`This audio file is ${sizeText(f.size)}; the limit is ${sizeText(am.maxBytes)} (about 6 minutes of a voice recording). Shorten it, or record a shorter clip.`); return; }
-      setAudio({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }); setAnnounce('Audio file ready to transcribe.');
-      return;
+      if (!am) return fail('Speech to text is not available right now.');
+      if (f.size > am.maxBytes) return fail(`This audio file is ${sizeText(f.size)}; the limit is ${sizeText(am.maxBytes)} (about 6 minutes of a voice recording). Shorten it, or record a shorter clip.`);
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      if (stopped()) return false;
+      setAudio({ name: f.name, type: f.type, bytes }); setAnnounce('Audio file ready to transcribe.');
+      return true;
     }
     if (isImageFile(f)) {
       // P2: only models that read images get one; the picture is re-drawn here (metadata dropped) and sent encrypted.
-      if (!curModel?.images) { setNote(`${curModel?.name ?? 'This model'} does not read images. Pick a model tagged "Reads images" in the model list.`); return; }
-      try { setImg(await readImage(f)); setAnnounce('Image attached.'); box.current?.focus(); } catch (x: any) { setNote(x.message); }
-      return;
+      if (!curModel?.images) return fail(`${curModel?.name ?? 'This model'} does not read images. Pick a model tagged "Reads images" in the model list.`);
+      try { const x = await readImage(f); if (stopped()) return false; setImg(x); setAnnounce('Image attached.'); box.current?.focus(); return true; } catch (x: any) { return fail(x.message); }
     }
-    try { const d = await readDocument(f); setShowHidden(false); setDoc({ ...d, visibleText: d.text }); box.current?.focus(); } catch (x: any) { setNote(x.message); }
+    try {
+      const d = attached(await readDocument(f));
+      if (stopped()) return false;
+      setDocs((l) => (l.length >= MAX_DOCS || l.some((x) => x.name === d.name && x.text === d.text) ? l : [...l, d])); // the same file twice is one
+      setAnnounce(`${d.name} attached.`); box.current?.focus();
+      return true;
+    } catch (x: any) { return fail(x.message); }
+  }
+  /** W1, W7: a report made on this device takes the place of an earlier one; the user's own documents stay. */
+  function attachReport(r: { name: string; text: string; summary: string }): boolean {
+    const own = docsNow.current.filter((d) => !d.wallet);
+    if (own.length >= MAX_DOCS) { setNote(`Not attached: a message can hold ${MAX_DOCS} documents. Remove one first.`); return false; }
+    setDocs([...own, attached({ name: r.name, text: r.text, truncated: false, wallet: r.summary })]);
+    return true;
   }
   async function pickFile(e: Event) {
     const f = [...((e.target as HTMLInputElement).files ?? [])];
@@ -895,8 +908,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   }
 
   const s = stateLabel(v);
-  const tokens = roughTokens(chat, draft.length + (doc?.text.length ?? 0));
-  const tooLong = !!curModel?.context && (!!draft.trim() || !!doc) && tokens > curModel.context - Math.min(curModel.maxOutput ?? 0, curModel.context / 2);
+  const tokens = roughTokens(chat, draft.length + docs.reduce((n, d) => n + d.text.length, 0));
+  const tooLong = !!curModel?.context && (!!draft.trim() || !!docs.length) && tokens > curModel.context - Math.min(curModel.maxOutput ?? 0, curModel.context / 2);
   // Item 128: the link sheet compares a link with this chat. Review 130: set in an effect and cleared on unmount
   // (lock, panic), so no decrypted text stays reachable after the vault is closed.
   useEffect(() => { setLinkTexts(() => conversationTexts(chat.messages, chat.persona)); return () => setLinkTexts(() => []); }, [chat]);
@@ -956,7 +969,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           )}
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role}`}>
-              {m.doc && <div class="doc"><Icon name="doc" size={14} />{m.doc.name} <span class="small muted">({docSummary(m.doc)}, read on this device, sent encrypted)</span></div>}
+              {docsOf(m).map((d, k) => <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
               {m.image && <figure class="msg-image"><img src={dataUrl(m.image)} alt={`Attached image: ${m.image.name}`} width={m.image.w} height={m.image.h} loading="lazy" /><figcaption class="small muted">{m.image.name} · {m.image.w}×{m.image.h}, re-drawn on this device, sent encrypted</figcaption></figure>}
               {m.role === 'user' && m.content && <div class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
               {m.role === 'assistant' && !m.alt && answer(m, i)}
@@ -1004,9 +1017,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {webElse && !curModel?.webSearch && <SearchElsewhere cfg={cfg} to={webCand} same={!!webCand && !!curModel && sameModelKey(webCand) === sameModelKey(curModel)} v={webCand && vmap[webCand.id]} busy={webBusy} name={curModel?.name ?? 'This model'}
             onClose={() => setWebElse(false)} onSwitch={() => { setChat((x) => ({ ...x, model: webCand!.id })); setWebElse(false); setWeb(true); setCompare(false); }} />}
           {guard && <GuardPanel guard={guard} incognito={!!chat.incognito} demo={cfg.mode === 'demo'}
-            onRedact={() => { const t = redact(draft, guard.msg); setDraft(t); setGuard(guard.doc.length ? { msg: [], doc: guard.doc } : undefined); box.current?.focus(); setAnnounce('Removed from the message.'); }}
+            onRedact={() => { const t = redact(draft, guard.msg); setDraft(t); setGuard(guard.doc.length ? { ...guard, msg: [] } : undefined); box.current?.focus(); setAnnounce('Removed from the message.'); }}
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
-            onRemoveDoc={() => { setDoc(undefined); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
+            onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
           {img && (
             <div class="chip doc-chip img-chip">
@@ -1031,33 +1044,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
               }}>{audio.busy ? 'Transcribing…' : 'Transcribe'}</button>
               <button class="x" onClick={() => setAudio(undefined)} aria-label="Remove audio file" disabled={audio.busy}><Icon name="close" size={14} /></button>
             </div>); })()}
-          {doc && (
-            <div class="chip doc-chip">
-              <span><Icon name={doc.wallet ? 'wallet' : 'doc'} size={14} /><span><b>{doc.name}</b> <span class="muted">· {doc.wallet ?? docSummary(doc)}</span><br /><span class="small muted">{doc.wallet ? 'Public data read through r0\'s relay (read-only). ' : 'Read on this device. '}Sent only inside the encrypted message to the enclave; never stored by r0.</span></span></span>
-              <button class="x" onClick={() => setDoc(undefined)} aria-label="Remove document"><Icon name="close" size={14} /></button>
-            </div>
-          )}
-          {doc?.hidden && (
-            <div class="chip notice hidden-text" role="status">
-              <span>{doc.putBack
-                ? <>Hidden text put back: the model will read {doc.hidden.chars.toLocaleString('en')} characters you cannot see in this document.</>
-                : <>Removed {doc.hidden.chars.toLocaleString('en')} hidden character{doc.hidden.chars === 1 ? '' : 's'} ({doc.hidden.kinds.map((k) => KIND_TEXT[k]).join(', ')}). Hidden text is a known way to give a model instructions you do not see.</>}</span>
-              <button class="link" onClick={() => setShowHidden(true)}>Show</button>
-              {doc.putBack
-                ? <button class="link" onClick={() => setDoc({ ...doc, text: stripHiddenAgain(doc), putBack: false })}>Remove again</button>
-                : <button class="link" onClick={() => setDoc({ ...doc, text: doc.fullText ?? doc.text, putBack: true })}>Put back</button>}
-            </div>
-          )}
-          {doc && <DocInstructions text={doc.text} />}
-          {showHidden && doc?.hidden && (
-            <Sheet title="Hidden text in this document" onClose={() => setShowHidden(false)}>
-              <p class="small">Found on this device when the file was attached: {doc.hidden.kinds.map((k) => KIND_TEXT[k]).join(', ')}. Invisible Unicode tag characters are shown as the letters they encode.</p>
-              <pre class="mono hidden-dump">{visibleChars(doc.hidden.text) || '(only invisible formatting characters)'}</pre>
-            </Sheet>
-          )}
+          <DocChips docs={docs} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
           <div class="row">
-            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach a PDF, Word or Excel file (up to ${MAX_PDF_BYTES / 1e6} MB) or a text file (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? ', or an image' : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
-              <Icon name="attach" size={18} /><input type="file" accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
+            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word or Excel files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? ', or an image' : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
+              <Icon name="attach" size={18} /><input type="file" multiple accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
             <textarea ref={box} rows={1} {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
@@ -1065,7 +1055,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                 if (plainEnter(e)) { e.preventDefault(); send(); }
                 else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }
               }} />
-            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !doc && !img) || !!held} aria-label="Send"><Icon name="send" size={18} /></button>}
+            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !img) || !!held || reading.length > 0} aria-label="Send"><Icon name="send" size={18} /></button>}
           </div>
           <OptsRow>
             {(cmpAny || compare) && <>
@@ -1093,13 +1083,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
         onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
       {sheet === 'wallet' && <Sheet title="Wallet" onClose={() => setSheet('')}><WalletSheet cfg={cfg} onAttach={(r) => {
-        setDoc({ name: r.name, text: r.text, truncated: false, visibleText: r.text, wallet: r.summary });
+        if (!attachReport(r)) { setSheet(''); return; }
         if (!draft.trim()) setDraft(r.kind === 'tx' ? TX_QUESTION : WALLET_QUESTION);
         setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : 'Wallet report attached.');
         requestAnimationFrame(() => box.current?.focus()); // after the sheet gave focus back to the Wallet button
       }} /></Sheet>}
       {sheet === 'swap' && swapIntent && <Sheet title="Swap (test network)" onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} onExplain={(r) => {
-        setDoc({ name: r.name, text: r.text, truncated: false, visibleText: r.text, wallet: r.summary });
+        if (!attachReport(r)) { setSheet(''); return; }
         setDraft(TX_QUESTION); setSheet(''); setAnnounce('Swap check attached.');
         requestAnimationFrame(() => box.current?.focus());
       }} /></Sheet>}

@@ -1,4 +1,5 @@
 // Chat history: only in the encrypted local vault. Disappearing chats delete themselves locally.
+import type { MsgDoc } from './msgDocs.ts';
 import type { ImageAttachment } from './images.ts';
 import * as vault from './vault.ts';
 import type { RelayView } from '../../../attest/src/client.ts';
@@ -26,7 +27,7 @@ export interface Msg {
   role: 'user' | 'assistant';
   content: string;
   at: string;
-  doc?: { name: string; chars: number; text: string; pages?: number; /** only the first part of the file was read */ truncated?: boolean };
+  doc?: MsgDoc; /** U-manyfiles: the documents after the first (lib/msgDocs.ts) */ docs?: MsgDoc[];
   /** P2: an image attached to a user message (re-encoded on this device; kept only in the encrypted vault). */
   image?: ImageAttachment;
   model?: string;
