@@ -5,6 +5,7 @@
 //   verifyAppBuild({ origin, root })     every file of the served web app against its build manifest
 //   status()                             r0's own 30-minute attestation history
 import { strictReason } from '../../attest/src/strict.ts';
+import { ToolCallReader, receiptMessages, withCalls, type ToolCall, type ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import { ohttpJson, relayedNras, fetchReport, gatewayKeyFor, type OhttpClientOpts, type ChatMessage, type Sampling } from '../../attest/src/client.ts';
 import { verifyNearReport, newNonce } from '../../attest/src/near.ts';
 import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../attest/src/enginePolicy.ts';
@@ -340,7 +341,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   image?: string;
   /** W6: a whole conversation (OpenAI-style messages) instead of one question; system messages are kept and covered
    *  by the receipt. Image parts only for models that read images. */
-  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal; sampling?: Sampling; onReasoning?: (text: string) => void }) {
+  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal; sampling?: Sampling; onReasoning?: (text: string) => void; onToolCalls?: (d: ToolCallDelta[]) => void }) {
   if (!p.messages?.length && !p.question) throw new Error('nothing to send');
   const c = await config(p);
   const models: any[] = c.models ?? [];
@@ -376,6 +377,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   const wire: ChatMessage[] = [...(lead ? [{ role: 'system' as const, content: lead }] : []), ...convo.slice(k)];
   const sent: ChatMessage[] = p.image ? wire.map((x) => x.role === 'user' && typeof x.content === 'string' ? { role: 'user', content: [{ type: 'text', text: x.content }, { type: 'image_url', image_url: { url: p.image! } }] } : x) : wire;
   let text = '', reasoning = '', fin: any, cut = false;
+  const called = new ToolCallReader();
   const maxTokens = p.maxTokens ? Math.min(p.maxTokens, m.maxOutput) : m.maxOutput;
   let held: string[] | undefined; // tokens the gateway released again (the retry below spends the same ones)
   const credits = async (bytes: number) => {
@@ -404,6 +406,8 @@ export async function chat(p: Options & { question?: string; model?: string; rec
       for await (const ev of stream()) {
         if (ev.delta) { text += ev.delta; p.onDelta?.(ev.delta); }
         if (ev.reasoning) { reasoning += ev.reasoning; p.onReasoning?.(ev.reasoning); }
+        const calls = called.push(ev.raw?.choices?.[0]?.delta?.tool_calls);
+        if (calls.length) p.onToolCalls?.(calls);
         if (ev.raw?.choices?.[0]?.finish_reason === 'length') cut = true;
         if (ev.finish) fin = ev.finish;
       }
@@ -411,17 +415,18 @@ export async function chat(p: Options & { question?: string; model?: string; rec
     } catch (e: any) {
       // The provider moved the checked instance away before anything was sent to it: check the model again (a new
       // instance and key) and try once more, under the same rules as the first check.
-      if (!again || e?.code !== 'chutes-instance-gone' || text) { if (p.tokens && held?.length) p.onUnanswered?.(held, text || reasoning ? { started: true } : e); throw e; }
+      if (!again || e?.code !== 'chutes-instance-gone' || text || called.calls().length) { if (p.tokens && held?.length) p.onUnanswered?.(held, text || reasoning || called.calls().length ? { started: true } : e); throw e; }
       v = await verifyEnclave({ ...p, model: m.id });
       checks = checksOf(v);
       strictWhy = p.strict ? strictReason({ state: v.state, checks }) : undefined;
       if (v.state === 'failed' || !v.identity?.e2eeKey || strictWhy) { if (p.tokens && held?.length) p.onUnanswered?.(held, { notSent: true }); return { sent: false as const, model: m.id, verification: v, checks, keyLog: kl, ...(strictWhy ? { strict: strictWhy } : {}) }; }
     }
   }
+  const toolCalls: ToolCall[] = called.calls();
   // Receipts record text messages; a message with an image gets none from the command line (the app records the image's hash).
   // The receipt covers the conversation as the caller sent it (its own system messages too), not the cache tag.
-  const receipt = fin && p.receipt !== false && !p.image && !hasImage ? await makeReceipt(o, { ...v, keyLogHead: kl.head }, convo as any, text, fin, reasoning || undefined) : undefined;
-  return { sent: true as const, model: m.id, verification: v, checks, keyLog: kl, answer: text, reasoning, receipt, relay: fin?.relay, usage: fin?.usage, /** the model stopped at its length limit */ cut };
+  const receipt = fin && p.receipt !== false && !p.image && !hasImage ? await makeReceipt(o, { ...v, keyLogHead: kl.head }, receiptMessages(convo, p.sampling?.tools), withCalls(text, toolCalls), fin, reasoning || undefined) : undefined;
+  return { sent: true as const, model: m.id, verification: v, checks, keyLog: kl, answer: text, toolCalls, reasoning, receipt, relay: fin?.relay, usage: fin?.usage, /** the model stopped at its length limit */ cut };
 }
 
 /**

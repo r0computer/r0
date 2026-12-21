@@ -276,9 +276,12 @@ export function creditsFor(base: number, bodyBytes: number, per64k = 1): number 
 
 /** OpenAI-style content parts: text, or an image as a data URL (sent only inside the encrypted body). */
 export type ContentPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+import type { Tool, ToolCall, ToolChoice } from './toolCalls.ts';
 /** Settings of a request that go into the sealed body as they are (OpenAI names). r0 does not see them. */
-export interface Sampling { temperature?: number; top_p?: number; presence_penalty?: number; frequency_penalty?: number; seed?: number; stop?: string | string[] }
-export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string | ContentPart[] }
+export interface Sampling { temperature?: number; top_p?: number; presence_penalty?: number; frequency_penalty?: number; seed?: number; stop?: string | string[];
+  tools?: Tool[]; tool_choice?: ToolChoice; parallel_tool_calls?: boolean;
+  /** the answer's form; `json_schema` as in OpenAI's API */ response_format?: { type: 'text' | 'json_object' } | { type: 'json_schema'; json_schema: Record<string, unknown> } }
+export interface ChatMessage { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | ContentPart[]; /** calls the model made in this answer */ tool_calls?: ToolCall[]; /** role tool: the call this is the result of */ tool_call_id?: string }
 
 /**
  * Sends a chat completion end-to-end encrypted to the attested enclave key (NEAR E2EE v4) through the relay and

@@ -219,7 +219,10 @@ export class MockUpstream implements Upstream {
       const asked = JSON.stringify(srv!.payload?.messages ?? []);
       const think: string[] = /#reasoning/.test(asked) ? 'The user asks a short question. I will think about it step by step before I answer.'.match(/\S+\s*/g)! : [];
       if (/#reasoning-long/.test(asked)) for (let k = 0; k < 3; k++) think.push(...think); // U-thinking (tests)
-      const parts = /#reasoning-only/.test(asked) ? [] : answer.match(/\S+\s*|\s+/g) ?? [];
+      // Demo of tool calls (U-tools): calls the first tool with the question as `q`; given a result, it repeats it.
+      const pl = srv!.payload ?? {}, back = pl.messages?.at(-1);
+      const call = Array.isArray(pl.tools) && pl.tools.length && pl.tool_choice !== 'none' && back?.role === 'user' ? pl.tools[0].function.name : undefined;
+      const parts = call ? [] : back?.role === 'tool' ? ['The tool said: ', String(back.content)] : pl.response_format?.type === 'json_object' && !/#notjson/.test(asked) ? ['{"demo"', ': true}'] : /#reasoning-only/.test(asked) ? [] : answer.match(/\S+\s*|\s+/g) ?? [];
       let seq = 0;
       for (const r of think) {
         const ev = { id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta: { reasoning_content: r }, finish_reason: null }] };
@@ -232,6 +235,11 @@ export class MockUpstream implements Upstream {
         const ev = { id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta: { content: p }, finish_reason: null }] };
         yield* emit(enc.encode(`data: ${JSON.stringify({ id, encrypted_event: srv!.seal(ev, KIND_EVENT, seq++, false) })}\n\n`));
         if (delay) await sleep(/essay test/i.test(asked) ? 4 : delay); // long answers at a fast model's pace
+      }
+      if (call) {
+        const args = JSON.stringify({ q: textOf(back) }), half = args.length >> 1;
+        for (const d of [{ index: 0, id: 'call_demo1', type: 'function', function: { name: call, arguments: '' } }, { index: 0, function: { arguments: args.slice(0, half) } }, { index: 0, function: { arguments: args.slice(half) } }, undefined])
+          yield* emit(enc.encode(`data: ${JSON.stringify({ id, encrypted_event: srv!.seal({ id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta: d ? { tool_calls: [d] } : {}, finish_reason: d ? null : 'tool_calls' }] }, KIND_EVENT, seq++, false) })}\n\n`));
       }
       if (/#cut/.test(asked)) { // Demo: the model stops at its length limit
         yield* emit(enc.encode(`data: ${JSON.stringify({ id, encrypted_event: srv!.seal({ id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta: {}, finish_reason: 'length' }] }, KIND_EVENT, seq++, false) })}\n\n`));

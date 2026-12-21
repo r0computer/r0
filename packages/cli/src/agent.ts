@@ -9,6 +9,7 @@ import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import { checkPaymentRequest, PACK_PRICES } from '../../attest/src/payCheck.ts';
 import { chat, sendable, config, relayOpts, verifyKeyLog, DEFAULT_API, type Options } from './sdk.ts';
 import { ohttpJson } from '../../attest/src/client.ts';
+import { readTools, readToolChoice, readToolCalls } from '../../attest/src/toolCalls.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
 import { buyCall } from '../../attest/src/buyCall.ts';
 import type { SavedPending } from '../../attest/src/credits.ts';
@@ -192,11 +193,25 @@ function sampling(b: Record<string, unknown>): Sampling | string {
     if (l.length) out.stop = b.stop;
   }
   const some = (x: unknown) => x !== undefined && x !== null && x !== false && !(Array.isArray(x) && !x.length);
-  if (some(b.tools) || some(b.functions)) return 'tool calls are not supported yet';
-  if (some(b.response_format) && (b.response_format as any)?.type !== 'text') return 'response_format is not supported yet: ask for JSON in the message, and check what comes back';
+  if (some(b.functions) || some(b.function_call)) return 'functions is the old form of tool calls: use tools and tool_choice';
+  if (some(b.tools)) {
+    const t = readTools(b.tools);
+    if (typeof t === 'string') return t;
+    out.tools = t;
+    if (some(b.tool_choice)) { const c = readToolChoice(b.tool_choice, t); if (!c) return 'tool_choice must be none, auto, required or one of the tools'; out.tool_choice = c; }
+    if (typeof b.parallel_tool_calls === 'boolean') out.parallel_tool_calls = b.parallel_tool_calls;
+  } else if (some(b.tool_choice) && b.tool_choice !== 'none' && b.tool_choice !== 'auto') return 'tool_choice needs tools';
+  if (some(b.response_format)) {
+    const r = b.response_format as any;
+    if (r.type === 'json_object') out.response_format = { type: 'json_object' };
+    else if (r.type === 'json_schema' && r.json_schema && typeof r.json_schema === 'object' && r.json_schema.schema) out.response_format = { type: 'json_schema', json_schema: r.json_schema };
+    else if (r.type !== 'text') return 'response_format must be text, json_object or json_schema with a schema';
+  }
   if (some(b.logprobs)) return 'logprobs are not supported yet';
   return out as Sampling;
 }
+
+const isJson = (t: string): boolean => { try { JSON.parse(t); return true; } catch { return false; } };
 
 /** `r0 serve` spends the owner's credits, and any website can send a form-like request to 127.0.0.1 without asking the
  *  browser first. So without --token-file a request that a web page made, or that came under another host name (DNS rebinding), is refused. */
@@ -215,7 +230,17 @@ function cleanMessages(x: unknown): ChatMessage[] | string {
   if (x.length > MAX_MESSAGES) return `at most ${MAX_MESSAGES} messages`;
   const out: ChatMessage[] = [];
   for (const m of x as any[]) {
-    if (!m || !['system', 'user', 'assistant', 'developer'].includes(m.role)) return 'each message needs role system, user or assistant';
+    if (!m || !['system', 'user', 'assistant', 'developer', 'tool'].includes(m.role)) return 'each message needs role system, user, assistant or tool';
+    if (m.role === 'tool') {
+      const t = typeof m.content === 'string' ? m.content : Array.isArray(m.content) && m.content.every((p: any) => p?.type === 'text' && typeof p.text === 'string') ? m.content.map((p: any) => p.text).join('\n') : undefined;
+      if (typeof m.tool_call_id !== 'string' || !m.tool_call_id || t === undefined) return 'a tool message needs tool_call_id and its result as text';
+      out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: t }); continue;
+    }
+    if (m.role === 'assistant' && m.tool_calls !== undefined && m.tool_calls !== null && !(Array.isArray(m.tool_calls) && !m.tool_calls.length)) {
+      const calls = readToolCalls(m.tool_calls);
+      if (!calls || (m.content !== undefined && m.content !== null && typeof m.content !== 'string')) return 'tool_calls must be the calls of an earlier answer, as it returned them';
+      out.push({ role: 'assistant', content: m.content ?? '', tool_calls: calls }); continue;
+    }
     const role = m.role === 'developer' ? 'system' : m.role;
     if (typeof m.content === 'string') { out.push({ role, content: m.content }); continue; }
     if (!Array.isArray(m.content)) return 'message content must be a string or an array of parts';
@@ -263,12 +288,15 @@ export function agentHandler(o: ServeOptions) {
     const created = Math.floor(Date.now() / 1000);
     const t0 = Date.now();
 
-    const run = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, sampling: how, strict: o.strict, onDelta, onReasoning, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
+    const run = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void, onToolCalls?: (d: unknown[]) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, sampling: how, strict: o.strict, onDelta, onReasoning, onToolCalls, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
     const r0Of = (res: Awaited<ReturnType<typeof chat>>) => ({
       verification: { state: res.verification.state, provider: res.verification.provider, measurement: res.verification.identity?.measurement },
       ...(res.sent && res.receipt ? { receipt: res.receipt } : {}),
+      // Some models take a wish for JSON only as advice, so the client says whether it came true.
+      ...(res.sent && how.response_format && how.response_format.type !== 'text' && !res.toolCalls.length ? { valid_json: isJson(res.answer) } : {}),
       ...(res.sent && !res.receipt ? { receipt_note: 'no receipt for messages with images' } : {}),
     });
+    const ended = (res: { cut: boolean; toolCalls: unknown[] }) => (res.cut ? 'length' : res.toolCalls.length ? 'tool_calls' : 'stop');
     const refused = (res: Awaited<ReturnType<typeof chat>>) => {
       const failed = res.checks.filter((c) => c.status === 'fail').map((c) => c.label);
       return err(503, `not sent: ${(res as any).strict ?? (failed.length ? 'failed checks: ' + failed.join('; ') : 'verification did not pass')}`, 'r0_verification_failed');
@@ -280,7 +308,7 @@ export function agentHandler(o: ServeOptions) {
         if (!res.sent) { log(`refused model=${res.model}`); return refused(res); }
         log(`answered model=${res.model} ms=${Date.now() - t0} credits_left=${o.tokens?.left() ?? 'free'}`);
         return Response.json({ id, object: 'chat.completion', created, model: res.model,
-          choices: [{ index: 0, message: { role: 'assistant', content: res.answer, ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: res.cut ? 'length' : 'stop' }],
+          choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: ended(res) }],
           usage: res.usage, r0: r0Of(res) }, { headers: res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {} });
       } catch (e: any) { log(`error ${e.message}`); return err(502, e.message ?? 'failed', 'r0_error'); }
     }
@@ -293,11 +321,11 @@ export function agentHandler(o: ServeOptions) {
         let first = true, model = typeof b.model === 'string' ? b.model : '';
         try {
           const part = (d: object) => { send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: first ? { role: 'assistant', ...d } : d, finish_reason: null }] }); first = false; };
-          const res = await run((t) => part({ content: t }), (t) => part({ reasoning_content: t }));
+          const res = await run((t) => part({ content: t }), (t) => part({ reasoning_content: t }), (d) => part({ tool_calls: d }));
           model = res.model;
           if (!res.sent) { const r = refused(res); send(await r.json()); log(`refused model=${res.model}`); }
           else {
-            send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: res.cut ? 'length' : 'stop' }], r0: r0Of(res) });
+            send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: ended(res) }], r0: r0Of(res) });
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }

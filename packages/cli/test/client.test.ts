@@ -58,7 +58,7 @@ describe('X3 client', () => {
     const file = tmp(), r0 = new R0({ privateKey: key, api: API, fetchImpl: f, creditsFile: file });
     const res = await r0.chat.completions.create({ messages: ask });
     expect(res).toMatchObject({ object: 'chat.completion', choices: [{ message: { role: 'assistant' }, finish_reason: 'stop' }], r0: { verification: { state: 'demo' } } });
-    expect(res.choices[0].message.content.length).toBeGreaterThan(5);
+    expect(res.choices[0].message.content!.length).toBeGreaterThan(5);
     const c = await verifyReceiptLocal(res.r0.receipt!, signer, pq);
     expect(c.filter((x) => x.status === 'fail')).toEqual([]);
     expect(res.r0.receipt!.content!.messages).toEqual(ask);

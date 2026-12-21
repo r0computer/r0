@@ -1,5 +1,8 @@
 // Types of @r0computer/sdk. test/sdkTypes.test.ts checks them against the source.
-export interface ChatMessage { role: 'system' | 'developer' | 'user' | 'assistant'; content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[] }
+export interface ToolCall { id: string; type: 'function'; function: { name: string; /** JSON text as the model wrote it: check it before use. */ arguments: string } }
+export interface Tool { type: 'function'; function: { name: string; description?: string; parameters?: Record<string, unknown>; strict?: boolean } }
+export type ChatMessage = TextMessage | { role: 'assistant'; content?: string | null; tool_calls: ToolCall[] } | { role: 'tool'; tool_call_id: string; content: string };
+export interface TextMessage { role: 'system' | 'developer' | 'user' | 'assistant'; content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[] }
 /** Where unspent credits are written down, as one text. Whoever can read it can spend them. */
 export interface CreditsStore { load(): string | null | undefined; save(text: string): void }
 /** A wallet that signs itself (a viem account fits). Asked once per pack of credits. */
@@ -23,11 +26,13 @@ export interface Verification { state: 'verified' | 'degraded' | 'failed' | 'dem
 /** Holds the conversation: keep it private. */
 export interface Receipt { core: Record<string, any>; receiptHash: string; r0: { signer: string; signature: string }; r0pq?: any; format?: 2; anchor?: any; salt?: string; content?: { messages: { role: string; content: string }[]; answer: string; reasoning?: string } }
 /** Settings of a request. They travel inside the encrypted request; r0 does not see them. */
-export interface Sampling { temperature?: number; top_p?: number; presence_penalty?: number; frequency_penalty?: number; seed?: number; stop?: string | string[] }
+export interface Sampling { temperature?: number; top_p?: number; presence_penalty?: number; frequency_penalty?: number; seed?: number; stop?: string | string[];
+  tools?: Tool[]; tool_choice?: 'none' | 'auto' | 'required' | { type: 'function'; function: { name: string } }; parallel_tool_calls?: boolean;
+  response_format?: { type: 'text' | 'json_object' } | { type: 'json_schema'; json_schema: Record<string, unknown> } }
 export interface CompletionParams extends Sampling { /** The cheapest model if left out. */ model?: string; messages: ChatMessage[]; max_tokens?: number; max_completion_tokens?: number; stream?: boolean; stream_options?: { include_usage?: boolean } }
-export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string }
-export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; content: string; reasoning_content?: string }; finish_reason: 'stop' | 'length' }[]; usage?: Record<string, number>; r0: R0Extra }
-export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** The model's thinking, when it sends any. */ reasoning_content?: string }; finish_reason: null | 'stop' | 'length' }[]; /** In a last chunk without choices, with stream_options.include_usage. */ usage?: Record<string, number> | null; r0?: R0Extra }
+export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string; /** With response_format json_object or json_schema: whether the answer parses as JSON. */ valid_json?: boolean }
+export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; /** null when the model only called tools. */ content: string | null; tool_calls?: ToolCall[]; reasoning_content?: string }; finish_reason: 'stop' | 'length' | 'tool_calls' }[]; usage?: Record<string, number>; r0: R0Extra }
+export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** The model's thinking, when it sends any. */ reasoning_content?: string; /** Pieces of tool calls; `index` says which call. */ tool_calls?: { index: number; id?: string; type?: 'function'; function?: { name?: string; arguments?: string } }[] }; finish_reason: null | 'stop' | 'length' | 'tool_calls' }[]; /** In a last chunk without choices, with stream_options.include_usage. */ usage?: Record<string, number> | null; r0?: R0Extra }
 export interface Model { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }
 export declare class R0Error extends Error {
   readonly type: string; readonly status?: number;

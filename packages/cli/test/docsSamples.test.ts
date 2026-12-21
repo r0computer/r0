@@ -76,6 +76,9 @@ describe.skipIf(!fs.existsSync(PAGE))('X3-docs: the samples of the Build with r0
     expect(models).toMatch(/ \d+ credits/); expect(models).toMatch(/pass /);
     expect(await run(quick, find(/instanceof R0Error/))).toMatch(/invalid_request_error messages must be a non-empty array\n$/);
   });
+  it('a tool call and its result', async () => {
+    expect(await run(quick, find(/tool_call_id/))).toMatch(/The tool said: Order Where is order 7\?: shipped on Monday\n$/); // the simulated model passes the question on as q
+  });
   it('the agent makes a wallet, buys one pack and answers every mail', async () => {
     const wallet = find(/generatePrivateKey\(\)/), address = await run(wallet);
     expect(address).toMatch(/^0x[0-9a-fA-F]{40}\n$/); expect(fs.statSync(path.join(dir, 'wallet.key')).mode & 0o777).toBe(0o600);
@@ -85,7 +88,7 @@ describe.skipIf(!fs.existsSync(PAGE))('X3-docs: the samples of the Build with r0
     expect(fs.readFileSync(path.join(dir, 'receipts.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).receiptHash)).toHaveLength(2);
   });
   it('no sample is left out', () => {
-    const run = [/free: true/, /receipts\.verify/, /stream: true/, /models\.list/, /instanceof R0Error/, /generatePrivateKey\(\)/, /readFileSync\('wallet\.key'/];
+    const run = [/free: true/, /tool_call_id/, /receipts\.verify/, /stream: true/, /models\.list/, /instanceof R0Error/, /generatePrivateKey\(\)/, /readFileSync\('wallet\.key'/];
     const web = /creditsStore/; // the web page sample: tests/browser/webclient.mjs
     expect(all.filter((b) => !web.test(b) && !run.some((re) => re.test(b)))).toEqual([]);
   });

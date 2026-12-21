@@ -20,7 +20,7 @@ const r0 = new R0({ free: true, api: 'http://127.0.0.1:9' });
 export async function ask(q: string): Promise<{ text: string; receipt?: Receipt }> {
   const res: Completion = await r0.chat.completions.create({ messages: [{ role: 'user', content: q }] });
   for await (const c of await r0.chat.completions.create({ messages: [], stream: true })) c.choices[0].delta.content;
-  return { text: res.choices[0].message.content, receipt: res.r0.receipt };
+  return { text: res.choices[0].message.content ?? '', receipt: res.r0.receipt };
 }
 // @ts-expect-error a wrong option is refused
 new R0({ fre: true });

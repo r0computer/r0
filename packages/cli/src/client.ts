@@ -7,6 +7,7 @@
 import { agentHandler, TokenPool, x402Credits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
 import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
+import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import { isReceipt } from '../../attest/src/receiptCheck.ts';
 
@@ -20,10 +21,10 @@ export interface R0Options extends Options {
   /** Refuse when a check only warns, too. */ strict?: boolean;
   /** Base Sepolia node for reading token details when a pack is bought. */ rpc?: string;
 }
-export interface CompletionParams extends Sampling { model?: string; messages: ChatMessage[] | { role: string; content: unknown }[]; max_tokens?: number; max_completion_tokens?: number; stream?: boolean; stream_options?: { include_usage?: boolean } }
-export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string }
-export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; content: string; reasoning_content?: string }; finish_reason: 'stop' | 'length' }[]; usage?: Record<string, number>; r0: R0Extra }
-export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** the model's thinking, when it sends any */ reasoning_content?: string }; finish_reason: null | 'stop' | 'length' }[]; /** in a last chunk without choices, with stream_options.include_usage */ usage?: Record<string, number> | null; r0?: R0Extra }
+export interface CompletionParams extends Sampling { model?: string; messages: ChatMessage[] | { role: string; content?: unknown }[]; max_tokens?: number; max_completion_tokens?: number; stream?: boolean; stream_options?: { include_usage?: boolean } }
+export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
+export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; /** null when the model only called tools */ content: string | null; tool_calls?: ToolCall[]; reasoning_content?: string }; finish_reason: 'stop' | 'length' | 'tool_calls' }[]; usage?: Record<string, number>; r0: R0Extra }
+export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** the model's thinking, when it sends any */ reasoning_content?: string; tool_calls?: ToolCallDelta[] }; finish_reason: null | 'stop' | 'length' | 'tool_calls' }[]; /** in a last chunk without choices, with stream_options.include_usage */ usage?: Record<string, number> | null; r0?: R0Extra }
 
 /** `type`: invalid_request_error, r0_verification_failed (a check failed and nothing was sent) or r0_error. */
 export class R0Error extends Error {

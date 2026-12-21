@@ -178,6 +178,7 @@ describe('W6 agent API', () => {
   });
 });
 
+const TOOL = { type: 'function', function: { name: 'find_order', description: 'Looks up an order', parameters: { type: 'object', properties: { q: { type: 'string' } } } } };
 describe('U-devapi: settings, thinking, web pages', () => {
   const h = () => agentHandler({ api: API, fetchImpl: f });
   const ask = [{ role: 'user', content: 'Say hello' }];
@@ -193,7 +194,8 @@ describe('U-devapi: settings, thinking, web pages', () => {
   it('refuses settings it cannot keep, before anything is sent', async () => {
     const n = opened.length;
     for (const [b, why] of [[{ temperature: 3 }, /temperature/], [{ top_p: '1' }, /top_p/], [{ seed: 1.5 }, /seed/], [{ stop: ['a', 'b', 'c', 'd', 'e'] }, /stop/], [{ stop: '' }, /stop/],
-      [{ response_format: { type: 'json_object' } }, /response_format/], [{ logprobs: true }, /logprobs/], [{ tools: [{}] }, /tool calls/]] as const) {
+      [{ response_format: { type: 'xml' } }, /response_format/], [{ response_format: { type: 'json_schema' } }, /response_format/], [{ logprobs: true }, /logprobs/],
+      [{ tools: [{}] }, /each tool/], [{ tools: [TOOL, TOOL] }, /two tools/], [{ tools: [TOOL], tool_choice: { type: 'function', function: { name: 'other' } } }, /tool_choice/], [{ tool_choice: 'required' }, /needs tools/], [{ functions: [{}] }, /old form/]] as const) {
       const r = await post(h(), { messages: ask, ...b }), j: any = await r.json();
       expect(r.status).toBe(400); expect(j.error.message).toMatch(why);
     }
@@ -228,5 +230,50 @@ describe('U-devapi: settings, thinking, web pages', () => {
       expect(await status(port, { host: `localhost:${port}`, origin: 'http://localhost:3000' })).toBe(200);
       expect(await status((locked.address() as any).port, { host: 'host.docker.internal', authorization: 'Bearer secret' })).toBe(200);
     } finally { s.close(); locked.close(); }
+  });
+});
+
+describe('U-tools: tool calls and JSON answers', () => {
+  const h = () => agentHandler({ api: API, fetchImpl: f });
+  const user = { role: 'user', content: 'Where is order 7?' };
+  const good = async (r: any) => { expect((await verifyReceiptLocal(r, signer, pq)).filter((c) => c.status === 'fail')).toEqual([]); return r.content; };
+
+  it('returns the call, takes the result back, and the receipts cover tools, call and result', async () => {
+    const a: any = await (await post(h(), { messages: [user], tools: [TOOL], tool_choice: 'auto', parallel_tool_calls: false })).json();
+    expect(opened.at(-1)).toMatchObject({ tools: [TOOL], tool_choice: 'auto', parallel_tool_calls: false });
+    const m = a.choices[0].message;
+    expect(a.choices[0].finish_reason).toBe('tool_calls'); expect(m.content).toBeNull();
+    expect(m.tool_calls).toEqual([{ id: 'call_demo1', type: 'function', function: { name: 'find_order', arguments: '{"q":"Where is order 7?"}' } }]);
+    const c1 = await good(a.r0.receipt);
+    expect(c1.messages[0].content).toContain('[tools]'); expect(c1.messages[0].content).toContain('Looks up an order'); expect(c1.answer).toMatch(/^\[tool calls\] .*find_order/);
+
+    const b: any = await (await post(h(), { messages: [user, m, { role: 'tool', tool_call_id: 'call_demo1', content: 'Shipped on Monday' }], tools: [TOOL] })).json();
+    expect(opened.at(-1).messages.slice(-2)).toEqual([{ role: 'assistant', content: '', tool_calls: m.tool_calls }, { role: 'tool', tool_call_id: 'call_demo1', content: 'Shipped on Monday' }]);
+    expect(b.choices[0]).toMatchObject({ finish_reason: 'stop', message: { content: 'The tool said: Shipped on Monday' } });
+    expect((await good(b.r0.receipt)).messages.map((x: any) => x.content).join('\n')).toContain('[tool result call_demo1] Shipped on Monday');
+  });
+  it('streams a call in pieces that fit together', async () => {
+    const r = await post(h(), { messages: [user], tools: [TOOL], stream: true });
+    const ev = (await r.text()).split('\n\n').filter((l) => l.startsWith('data: {')).map((l) => JSON.parse(l.slice(6)));
+    const d = ev.flatMap((e) => e.choices[0].delta.tool_calls ?? []);
+    expect(d[0]).toMatchObject({ index: 0, id: 'call_demo1', type: 'function', function: { name: 'find_order' } });
+    expect(d.slice(1).every((x) => x.id === undefined && x.function.name === undefined)).toBe(true);
+    expect(JSON.parse(d.map((x) => x.function.arguments).join(''))).toEqual({ q: 'Where is order 7?' });
+    expect(ev.at(-1).choices[0].finish_reason).toBe('tool_calls');
+  });
+  it('refuses broken tool messages', async () => {
+    const n = opened.length;
+    for (const m of [{ role: 'tool', content: 'x' }, { role: 'tool', tool_call_id: 'a' }, { role: 'assistant', tool_calls: [{ id: 'a' }] }, { role: 'assistant', tool_calls: 'x' }]) expect((await post(h(), { messages: [user, m] })).status).toBe(400);
+    expect(opened.length).toBe(n);
+  });
+  it('asks for JSON inside the sealed body and says whether JSON came', async () => {
+    const ask = async (content: string, o: any = {}) => (await (await post(h(), { messages: [{ role: 'user', content }], ...o })).json() as any);
+    const response_format = { type: 'json_object' };
+    const j = await ask('JSON please', { response_format });
+    expect(opened.at(-1).response_format).toEqual(response_format); expect(j.r0.valid_json).toBe(true); expect(JSON.parse(j.choices[0].message.content)).toEqual({ demo: true });
+    expect((await ask('#notjson', { response_format })).r0.valid_json).toBe(false);
+    expect((await ask('hello')).r0).not.toHaveProperty('valid_json');
+    const s = { type: 'json_schema', json_schema: { name: 'x', schema: { type: 'object' } } };
+    await ask('hello', { response_format: s }); expect(opened.at(-1).response_format).toEqual(s);
   });
 });

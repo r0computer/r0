@@ -18,7 +18,7 @@ export function receiptKey(k: string): string {
   return h;
 }
 
-export async function makeReceipt(o: OhttpClientOpts, v: VerificationResult & { keyLogHead?: any }, wire: { role: 'system' | 'user' | 'assistant'; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string): Promise<Receipt | undefined> {
+export async function makeReceipt(o: OhttpClientOpts, v: VerificationResult & { keyLogHead?: any }, wire: { role: string; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string): Promise<Receipt | undefined> {
   const salt = newSalt();
   const core: ReceiptCore = {
     v: 1, kind: 'r0-answer-receipt', provider: v.provider, model: v.model, measurement: v.identity!.measurement,
