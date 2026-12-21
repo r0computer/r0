@@ -12,7 +12,7 @@ import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../
 import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts';
 import { pccsFetcher, relayedFetcher, perPlatform } from '../../attest/src/dcap.ts';
 import { relayedAmdFetcher, directAmdFetcher } from '../../attest/src/dstackSnp.ts';
-import { verifyNrasResponse, nrasAnswer, freshNrasKeys } from '../../attest/src/nvidia.ts';
+import { verifyNrasResponse, nrasAnswer, freshNrasKeys, nrasNotChecked, NRAS_REFUSED } from '../../attest/src/nvidia.ts';
 import { verifyReceipt, isReceipt } from '../../attest/src/receiptCheck.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import type { Check, VerificationResult } from '../../attest/src/types.ts';
@@ -90,9 +90,9 @@ export const relayOpts = (o: Options, c: any, retry = true): OhttpClientOpts => 
 });
 const relabel = (v: VerificationResult): VerificationResult => ({ ...v, checks: v.checks.map((c) => ({ ...c, by: c.by.replace(/your browser/g, ME) })) });
 
-export async function verifyReceiptFile(r: Receipt, o: Options & { rpc?: string } = {}) {
+export async function verifyReceiptFile(r: Receipt, o: Options & { rpc?: string; rpcBase?: string } = {}) {
   if (!isReceipt(r)) throw new Error('this is not an r0 receipt');
-  return verifyReceipt(r, { api: o.api ?? DEFAULT_API, me: ME, fetchImpl: o.fetchImpl, rpc: o.rpc });
+  return verifyReceipt(r, { api: o.api ?? DEFAULT_API, me: ME, fetchImpl: o.fetchImpl, rpc: o.rpc, rpcBase: o.rpcBase });
 }
 
 /**
@@ -145,7 +145,7 @@ export async function verifyEnclave(p: Options & { model?: string; provider?: st
       if (p.direct || !o) {
         const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload }), f(NRAS_JWKS)]);
         const response = await r.json().catch(() => undefined);
-        const answer = nrasAnswer(r.status, response, () => new Error("NVIDIA's attestation service now requires an API key, so --direct cannot check the GPUs without one"));
+        const answer = nrasAnswer(r.status, response, () => new Error(`${NRAS_REFUSED}: it now asks for an API key, which --direct does not send, so the GPUs are not checked yet`));
         return { response: answer, jwks: await freshNrasKeys(answer, await k.json(), () => f(NRAS_JWKS).then((x) => x.json())) };
       }
       const r = await relayedNras(o, payload);
@@ -154,6 +154,7 @@ export async function verifyEnclave(p: Options & { model?: string; provider?: st
     verify: (response, jwks, n) => verifyNrasResponse(response, jwks, n),
   }, p.direct || !o ? directAmdFetcher(f) : relayedAmdFetcher((path) => ohttpJson(o, 'GET', path)));
   const v = relabel(await verifyNearReport(data, { nonce, model, engineBlocks, fetchCollateral: rec.fetchCollateral, verifyGpu: rec.verifyGpu, fetchAmd: rec.fetchAmd }));
+  nrasNotChecked(v); // U-nraskey: NVIDIA refused r0, so the GPUs are not checked: nothing is sent
   return withEvidence(v, 'near', rec.captured());
 }
 

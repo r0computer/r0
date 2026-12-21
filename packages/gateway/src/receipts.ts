@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Hex } from 'viem';
 import { json, type Handler } from './types.ts';
-import { buildTree, ANCHOR_CONTRACT, type AnchorList } from '../../attest/src/anchorCheck.ts';
+import { buildTree, ANCHOR_CHAINS, BASE_MAINNET, BASE_SEPOLIA, type AnchorList } from '../../attest/src/anchorCheck.ts';
 import { leafOf, receiptHash, receiptCoreError, type ReceiptCore } from '../../attest/src/receipt.ts';
 import type { Chain } from './chain.ts';
 import { pqKeypair, pqSign, pqKeyId } from '../../attest/src/pqsig.ts';
@@ -14,11 +14,16 @@ export interface Batch { batch: number; root: string; leaves: string[]; createdA
 
 export { buildTree };
 
+/** Networks whose anchoring is final: a batch anchored there is never sent again (MAIN1: Base Sepolia is history). */
+export const PUBLIC_NETWORKS: Record<string, number> = { base: BASE_MAINNET, 'base-sepolia': BASE_SEPOLIA };
+const networkOf = (chainId: number) => Object.keys(PUBLIC_NETWORKS).find((n) => PUBLIC_NETWORKS[n] === chainId);
+
 export class ReceiptBook {
   private pending: string[] = [];
   private known = new Set<string>(); // every leaf, pending or in a batch
   private batches: Batch[] = [];
-  private upTo = 0; // every receipt signed up to then is anchored on Base Sepolia
+  /** Per public network: every receipt signed up to then is anchored (on that network or an earlier one). */
+  private upTo: Record<string, number> = {};
   /** Set by the server: when the next anchoring round is due. */
   nextAt: () => number = () => Date.now() + 3600_000;
   private account;
@@ -29,7 +34,11 @@ export class ReceiptBook {
     this.pq = pqKeypair(pqSeedHex ? hexToBytes(pqSeedHex) : randomBytes(32));
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const p = `${dir}/receipts.json`;
-    if (fs.existsSync(p)) { const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.upTo = j.upTo ?? 0; }
+    if (fs.existsSync(p)) {
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? [];
+      // Files from before MAIN1 hold one number: the Base Sepolia one.
+      this.upTo = j.upToBy ?? (typeof j.upTo === 'number' ? { 'base-sepolia': j.upTo } : {});
+    }
     for (const l of [...this.pending, ...this.batches.flatMap((b) => b.leaves)]) this.known.add(l);
   }
   get signer() { return this.account.address; }
@@ -37,7 +46,7 @@ export class ReceiptBook {
   signText(message: string): Promise<string> { return this.account.signMessage({ message }); }
   get pqKeyId() { return pqKeyId(this.pq.publicKey); }
   /** Replaced in one step: a stop in the middle of writing must not leave half a file. */
-  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, batches: this.batches, upTo: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
+  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
 
   async sign(core: ReceiptCore) {
     const rh = receiptHash(core) as Hex;
@@ -59,8 +68,7 @@ export class ReceiptBook {
     const c = this.chain();
     if (!c.writable) return;
     for (const b of this.batches) {
-      if (b.anchored && (b.anchored.network === c.info.network)) continue;
-      if (b.anchored && b.anchored.network === 'base-sepolia') continue;
+      if (b.anchored && (b.anchored.network === c.info.network || PUBLIC_NETWORKS[b.anchored.network])) continue;
       try {
         // A restart between sending and the answer must not send the same root twice: the contract refuses that, and
         // the refused batch would hold back every later one.
@@ -72,7 +80,7 @@ export class ReceiptBook {
       } catch (e: any) { log({ event: 'anchor_error', reason: String(e?.shortMessage ?? e?.message ?? e).slice(0, 80) }); return; }
     }
     await this.locate();
-    if (c.info.network === 'base-sepolia') this.upTo = closed;
+    if (PUBLIC_NETWORKS[c.info.network]) this.upTo[c.info.network] = closed;
     this.save();
   }
 
@@ -81,7 +89,7 @@ export class ReceiptBook {
   async locate(): Promise<void> {
     const c = this.chain();
     let found = false;
-    for (const b of this.batches) if (b.anchored?.network === 'base-sepolia' && b.anchored.block === undefined) {
+    for (const b of this.batches) if (b.anchored?.network === c.info.network && PUBLIC_NETWORKS[c.info.network] && b.anchored.block === undefined) {
       try { const at = await c.anchoredWhere(b.anchored.txHash as Hex, b.root as Hex); if (at) { Object.assign(b.anchored, at); found = true; } } catch { /* next round */ }
     }
     if (found) this.save();
@@ -89,9 +97,14 @@ export class ReceiptBook {
 
   /** X2: every anchored batch with all its leaves: the same answer for everyone, so asking for it says nothing about
    *  which receipt is being checked. A leaf is a double hash of a receipt that holds salted hashes only. */
-  list(): AnchorList {
-    return { v: 1, chainId: 84532, contract: ANCHOR_CONTRACT, upTo: this.upTo, nextAt: this.nextAt(),
-      batches: this.batches.filter((b) => b.anchored?.network === 'base-sepolia').map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}) })) };
+  /** One list per chain. The Base Sepolia list is the default (copies of the app and r0.mjs from before MAIN1 ask
+   *  for it without naming a chain); its upTo stays where it was when anchoring moved to Base mainnet. The mainnet
+   *  list's upTo is never earlier than the Sepolia one: every receipt up to then is in one of the two lists. */
+  list(chainId: number = BASE_SEPOLIA): AnchorList {
+    const network = networkOf(chainId) ?? 'base-sepolia';
+    const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
+    return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.nextAt(),
+      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}) })) };
   }
 
   proof(leaf: string) {
@@ -114,7 +127,11 @@ export class ReceiptBook {
         if (err) return json(400, { error: err });
         return json(200, await this.sign(core));
       },
-      'GET /receipts/batches': async () => json(200, this.list(), { 'cache-control': 'max-age=60', 'access-control-allow-origin': '*' }),
+      'GET /receipts/batches': async (r) => {
+        const c = r.query.get('chain');
+        if (c !== null && !networkOf(Number(c))) return json(400, { error: 'chain must be 8453 (Base) or 84532 (Base Sepolia)' });
+        return json(200, this.list(c === null ? BASE_SEPOLIA : Number(c)), { 'cache-control': 'max-age=60', 'access-control-allow-origin': '*' });
+      },
       // For copies of r0.mjs from before X2.
       'GET /receipts/proof': async (r) => {
         const leaf = r.query.get('leaf') ?? '';

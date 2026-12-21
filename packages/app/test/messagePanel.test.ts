@@ -64,9 +64,14 @@ describe('per-answer verification panel', () => {
     expect(a().status).toBe('skip');
     expect(a().sentence).toMatch(/Not checked yet\. Receipt hashes are anchored in batches on Base Sepolia/);
     const tx = '0x' + '5'.repeat(64), root = '0x' + '6'.repeat(64);
-    const ok = a(anchorResult({ state: 'anchored', time: 1797851000, batch: 12, block: 74670759, proof: { v: 1, chainId: 84532, contract: '0x', root, proof: [], tx } }));
+    const ok = a(anchorResult({ state: 'anchored', chainId: 84532, time: 1797851000, batch: 12, block: 74670759, proof: { v: 1, chainId: 84532, contract: '0x', root, proof: [], tx } }));
     expect(ok).toMatchObject({ status: 'pass', href: `https://sepolia.basescan.org/tx/${tx}`, hrefText: 'Anchoring transaction on Basescan', detail: `root ${root}` });
-    expect(ok.sentence).toMatch(/Anchored on Base in batch 12, block 74,670,759/);
+    expect(ok.sentence).toMatch(/Anchored on Base Sepolia in batch 12, block 74,670,759.*stored on Base Sepolia \(a test network\)/);
+    // MAIN1: batches since 2026-12-21 are on Base mainnet.
+    const main = a(anchorResult({ state: 'anchored', chainId: 8453, time: 1797900000, batch: 0, block: 73516400, proof: { v: 1, chainId: 8453, contract: '0x', root, proof: [], tx } }));
+    expect(main).toMatchObject({ status: 'pass', href: `https://basescan.org/tx/${tx}` });
+    expect(main.sentence).toMatch(/Anchored on Base in batch 0, block 73,516,400\. The fingerprint of this receipt is part of a batch stored on Base on /);
+    expect(main.sentence).not.toMatch(/test network/);
     expect(a(anchorResult({ state: 'pending', minutes: 7 }))).toMatchObject({ status: 'warn', sentence: expect.stringMatching(/Not anchored yet \(next batch in about 7 min\)/) });
     const bad = a(anchorResult({ state: 'mismatch', why: 'no batch contains it' }));
     expect(bad).toMatchObject({ status: 'fail', sentence: expect.stringMatching(/Does not match the chain/) }); expect(bad.href).toBeUndefined();

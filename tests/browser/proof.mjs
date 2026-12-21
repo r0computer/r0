@@ -1,11 +1,17 @@
 // X1: the Proof Explorer with simulated public nodes (no live chain): totals, failover, a batch that lands while the page
-// is open, a click on a tree, replay, a second visit, nodes that fail, reduced motion. Usage: proof.mjs <url> [out dir]
+// is open, a click on a tree, replay, a second visit, nodes that fail, reduced motion.
+// Usage: proof.mjs <url> [out dir] [base|sepolia]   (MAIN1: base = the default page, sepolia = the history at ?net=sepolia)
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-const [U = 'http://127.0.0.1:14190/', OUT = '/tmp/pf'] = process.argv.slice(2);
+const [U0 = 'http://127.0.0.1:14190/', OUT = '/tmp/pf', NET = 'base'] = process.argv.slice(2);
 fs.mkdirSync(OUT, { recursive: true });
-const A = '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', T = '0xe3a84efc575d00cb7416d7846cd945a021d9ea50abadeebe3ca430471eaf5694', DEPLOY = 74406676;
+const N = {
+  base: { A: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55', DEPLOY: 73516344, hosts: ['mainnet.base.org', 'base-rpc.publicnode.com', 'base.gateway.tenderly.co'], explorer: /^https:\/\/basescan\.org\/tx\/0x/, other: '/?net=sepolia', switch: /Earlier batches stay on Base Sepolia/ },
+  sepolia: { A: '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', DEPLOY: 74406676, hosts: ['sepolia.base.org', 'base-sepolia-rpc.publicnode.com', 'base-sepolia.gateway.tenderly.co'], explorer: /^https:\/\/sepolia\.basescan\.org\/tx\/0x/, other: '/', switch: /history on Base Sepolia, a test network/ },
+}[NET];
+const U = NET === 'sepolia' ? new URL('?net=sepolia', U0).href : U0, UO = new URL(U0).origin;
+const { A, DEPLOY } = N, T = '0xe3a84efc575d00cb7416d7846cd945a021d9ea50abadeebe3ca430471eaf5694';
 const w = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
 const root = (i) => '0x' + (0xa1b2c3d4 + i * 7777).toString(16).repeat(8);
 
@@ -32,9 +38,9 @@ async function open(b, c, o = {}) {
   const page = await ctx.newPage(), errors = [], other = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|access control/i.test(m.text())) errors.push(m.text()); });
-  await page.route((u) => u.origin !== new URL(U).origin, async (r) => {
+  await page.route((u) => u.origin !== UO, async (r) => {
     const h = new URL(r.request().url()).hostname;
-    if (!/^(sepolia\.base\.org|base-sepolia-rpc\.publicnode\.com|base-sepolia\.gateway\.tenderly\.co)$/.test(h)) { other.push(h); return r.abort(); }
+    if (!N.hosts.includes(h)) { other.push(h); return r.abort(); }
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
     if (c.down.has(h)) return r.fulfill({ status: 429, headers: cors, body: 'busy' });
@@ -63,7 +69,9 @@ try {
     assert.equal(await text(page, '#s-receipts'), '58'); assert.match(await text(page, '#picked h3'), /Batch 6/);
     await page.locator('.tree[data-id="2"]').press('Enter');
     assert.match(await text(page, '#picked'), /Batch 2.*Receipts40/s);
-    assert.match(await page.locator('#picked a').getAttribute('href'), /sepolia\.basescan\.org\/tx\/0x/);
+    assert.match(await page.locator('#picked a').getAttribute('href'), N.explorer);
+    assert.match(await text(page, '#net-switch'), N.switch); assert.equal(await page.locator('#net-switch a').getAttribute('href'), N.other);
+    assert.match(await page.locator('#contracts').innerText(), new RegExp(A));
     c.block += 300; await page.clock.runFor(66_000);
     assert.match(await text(page, '#picked h3'), /Batch 2/, 'a refresh keeps the chosen batch');
     await page.click('#replay'); assert.equal(await text(page, '#replay'), 'Stop');
@@ -71,7 +79,7 @@ try {
     await page.clock.runFor(9000);
     assert.equal(await page.locator('.tree.wait').count(), 0); assert.equal(await text(page, '#replay'), 'Replay 24 h');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
-    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390.png`, fullPage: true });
+    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}.png`, fullPage: true });
     c.seen.length = 0; await page.close();
     const again = await open(b, c, { ctx }); await status(again.page, /^Complete/);
     assert.equal(await text(again.page, '#s-receipts'), '58');
@@ -79,10 +87,10 @@ try {
     assert.deepEqual([errors, other, again.errors, again.other], [[], [], [], []]); await ctx.close();
   }
   { // one node down: the others are used; then all down: the numbers stay, the page says so
-    const c = chain(); c.down.add('sepolia.base.org').add('base-sepolia-rpc.publicnode.com');
+    const c = chain(); c.down.add(N.hosts[0]).add(N.hosts[1]);
     const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
     assert.equal(await text(page, '#s-receipts'), '51'); assert.match(await text(page, '#nodes'), /tenderly/);
-    c.down.add('base-sepolia.gateway.tenderly.co');
+    c.down.add(N.hosts[2]);
     await page.clock.runFor(70_000); await status(page, /last refresh failed/);
     assert.equal(await text(page, '#s-receipts'), '51'); assert.equal(await text(page, '#live-text'), 'No connection');
     c.down.clear(); await page.clock.runFor(66_000); await status(page, /^Complete/); assert.equal(await text(page, '#live-text'), 'Live');
@@ -95,5 +103,5 @@ try {
     await page.click('#replay'); assert.equal(await page.locator('line.play').count(), 0); await page.clock.runFor(4000); assert.equal(await page.locator('.tree.wait').count(), 0);
     await ctx.close();
   }
-  console.log('proof: ok', browserName);
+  console.log('proof: ok', browserName, NET);
 } finally { await b.close(); }

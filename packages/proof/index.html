@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="referrer" content="no-referrer" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.gateway.tenderly.co; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://mainnet.base.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.gateway.tenderly.co; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
   <title>r0 proof: check the chain yourself</title>
-  <meta name="description" content="Every receipt batch and enclave r0 recorded on Base Sepolia, read from the chain by your own device." />
-  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="Don't trust us. Check the chain." /><meta property="og:description" content="Every receipt batch and enclave r0 recorded on Base Sepolia, read from the chain by your own device." /><meta property="og:url" content="https://proof.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
+  <meta name="description" content="Every receipt batch and enclave r0 recorded on Base, read from the chain by your own device." />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="Don't trust us. Check the chain." /><meta property="og:description" content="Every receipt batch and enclave r0 recorded on Base, read from the chain by your own device." /><meta property="og:url" content="https://proof.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
   <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/src/style.css" />
@@ -22,7 +22,8 @@
   <main id="main">
     <section class="hero">
       <h1>Don't trust us. Check the chain.</h1>
-      <p class="lead">r0 stores fingerprints of its receipts, and a record of enclaves it verified, on Base Sepolia, a public test network. Your device reads them here straight from public nodes. No r0 server is asked for the data.</p>
+      <p class="lead">r0 stores fingerprints of its receipts, and a record of enclaves it verified, on <span id="net-name">Base</span>. Your device reads them here straight from public nodes. No r0 server is asked for the data.</p>
+      <p class="about" id="net-switch"></p>
     </section>
 
     <section class="chain" aria-labelledby="h-roots">
@@ -46,7 +47,7 @@
         <div><dt>Last batch</dt><dd id="s-last">…</dd></div>
         <div><dt>Enclaves recorded</dt><dd id="s-enclaves">…</dd></div>
       </dl>
-      <p id="status" class="status" role="status">Reading Base Sepolia…</p>
+      <p id="status" class="status" role="status">Reading the chain…</p>
     </section>
 
     <section aria-labelledby="h-check">
@@ -69,13 +70,13 @@
 
     <section aria-labelledby="h-contracts">
       <h2 id="h-contracts">The two contracts</h2>
-      <p class="about">Sourcify shows the source code and that it matches what runs on the chain. Base Sepolia is a test network: its coins have no value, and it can be reset by its operators.</p>
+      <p class="about">Sourcify shows the source code and that it matches what runs on the chain. <span id="net-about"></span></p>
       <div id="contracts" class="rows"></div>
     </section>
 
     <section aria-labelledby="h-how">
       <h2 id="h-how">What this page trusts</h2>
-      <p class="about">The page's code comes from r0, like any website. The data comes from public nodes run by others: <span id="nodes">Base, PublicNode and Tenderly</span>. Those nodes see your IP address and that you looked at r0's contracts. Every time shown for a batch is read a second time from the contract's own storage. The receipt checker also loads one file from this site: the list of all anchored receipt fingerprints, the same for every visitor. To check without this page, open the contracts on Basescan and read the same events.</p>
+      <p class="about">The page's code comes from r0, like any website. The data comes from public nodes run by others: <span id="nodes">Base, PublicNode and Tenderly</span>. Those nodes see your IP address and that you looked at r0's contracts. Every time shown for a batch is read a second time from the contract's own storage. The receipt checker also loads two files from this site: the lists of all anchored receipt fingerprints on Base and on Base Sepolia, the same for every visitor. To check without this page, open the contracts on Basescan and read the same events.</p>
     </section>
   </main>
   <footer><a href="https://r0.computer">r0.computer</a><a href="https://docs.r0.computer">Docs</a><a href="https://github.com/r0computer" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://x.com/r0computer" target="_blank" rel="noopener noreferrer">X</a><a href="https://t.me/r0computer" target="_blank" rel="noopener noreferrer">Telegram</a></footer>

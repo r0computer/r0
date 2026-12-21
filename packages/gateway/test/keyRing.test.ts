@@ -84,7 +84,7 @@ describe('rotating relay keys', () => {
     for (let i = 0; i < 150; i++) { t += 10; await ring.rotate(); const ids = ring.accepted().map((k) => k.keyId); expect(new Set(ids).size).toBe(ids.length); seen.push(ids); }
     expect(Math.min(...seen.flat())).toBe(16);
     expect(Math.max(...seen.flat())).toBe(255);
-  });
+  }, 20_000); // 150 key generations: about 5 s on a busy 4-core machine
 
   it('a client with an expired key gets the RFC 9458 problem, reloads the configuration and retries once', async () => {
     let t = Date.parse('2026-12-19T00:00:00Z');

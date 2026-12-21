@@ -18,8 +18,74 @@ contract R0Test is Test {
 
     function setUp() public {
         dcap = new FakeDcap();
-        reg = new R0AttestationRegistry(address(dcap));
-        anc = new R0ReceiptAnchor();
+        reg = new R0AttestationRegistry(address(this), address(this), address(dcap));
+        anc = new R0ReceiptAnchor(address(this), address(this));
+    }
+
+    address constant OWNER = address(0x638F);
+    address constant HOT = address(0x2AED);
+
+    /// MAIN1 roles: owner set in the constructor, the operator may only record/anchor, the deployer holds nothing.
+    function testRolesFromConstructor() public {
+        R0AttestationRegistry r = new R0AttestationRegistry(OWNER, HOT, address(0));
+        R0ReceiptAnchor a = new R0ReceiptAnchor(OWNER, HOT);
+        assertEq(r.owner(), OWNER);
+        assertEq(a.owner(), OWNER);
+        assertTrue(r.attesters(HOT));
+        assertTrue(a.anchorers(HOT));
+        assertFalse(r.attesters(address(this)));
+        assertFalse(a.anchorers(address(this)));
+
+        vm.startPrank(HOT);
+        r.recordOffchain(bytes32(uint256(1)), bytes32(0), bytes32(0), new bytes(48), "p", "m", 1);
+        a.anchor(bytes32(uint256(9)), 1);
+        vm.expectRevert(R0AttestationRegistry.NotOwner.selector);
+        r.setAttester(HOT, false);
+        vm.expectRevert(R0AttestationRegistry.NotOwner.selector);
+        r.setAttester(address(0xBAD), true);
+        vm.expectRevert(R0AttestationRegistry.NotOwner.selector);
+        r.setDcapVerifier(address(0xBAD));
+        vm.expectRevert(R0AttestationRegistry.NotOwner.selector);
+        r.transferOwnership(HOT);
+        vm.expectRevert(R0ReceiptAnchor.NotOwner.selector);
+        a.setAnchorer(address(0xBAD), true);
+        vm.expectRevert(R0ReceiptAnchor.NotOwner.selector);
+        a.transferOwnership(HOT);
+        // No onchain quote check until the owner names a verifier.
+        vm.expectRevert(R0AttestationRegistry.NoVerifier.selector);
+        r.recordWithOnchainDcap(new bytes(700), bytes32(0), bytes32(0), "p", "m");
+        vm.stopPrank();
+
+        // The deployer (any other key) can do nothing.
+        vm.expectRevert(R0AttestationRegistry.NotAttester.selector);
+        r.recordOffchain(bytes32(0), bytes32(0), bytes32(0), new bytes(48), "p", "m", 1);
+        vm.expectRevert(R0ReceiptAnchor.NotAnchorer.selector);
+        a.anchor(bytes32(uint256(10)), 1);
+        vm.expectRevert(R0ReceiptAnchor.NotOwner.selector);
+        a.setAnchorer(address(this), true);
+
+        // The owner can remove the operator and hand ownership on.
+        vm.startPrank(OWNER);
+        a.setAnchorer(HOT, false);
+        r.setAttester(HOT, false);
+        a.transferOwnership(address(0xCAFE));
+        vm.expectRevert(R0ReceiptAnchor.ZeroAddress.selector);
+        r.transferOwnership(address(0));
+        vm.stopPrank();
+        assertEq(a.owner(), address(0xCAFE));
+        vm.prank(HOT);
+        vm.expectRevert(R0ReceiptAnchor.NotAnchorer.selector);
+        a.anchor(bytes32(uint256(11)), 1);
+        vm.prank(HOT);
+        vm.expectRevert(R0AttestationRegistry.NotAttester.selector);
+        r.recordOffchain(bytes32(0), bytes32(0), bytes32(0), new bytes(48), "p", "m", 1);
+    }
+
+    function testZeroAddressRefused() public {
+        vm.expectRevert(R0ReceiptAnchor.ZeroAddress.selector);
+        new R0ReceiptAnchor(address(0), HOT);
+        vm.expectRevert(R0AttestationRegistry.ZeroAddress.selector);
+        new R0AttestationRegistry(OWNER, address(0), address(0));
     }
 
     function testOffchainRecord() public {

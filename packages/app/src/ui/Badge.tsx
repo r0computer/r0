@@ -19,8 +19,10 @@ export function DocLink({ href, what }: { href?: string; what: string }) {
   return <a class="small doclink" href={href} target="_blank" rel="noopener noreferrer" aria-label={`What this means: ${what} (opens the docs)`}>What this means</a>;
 }
 
-export function stateLabel(v?: { state: string; unreached?: boolean; checks?: { id: string; label?: string; status: any; detail?: string }[] }) {
+export function stateLabel(v?: { state: string; unreached?: boolean; summary?: string; checks?: { id: string; label?: string; status: any; detail?: string }[] }) {
   if (!v) return { cls: 'idle', text: 'Not verified yet', short: 'Not checked' };
+  // U-nraskey: NVIDIA's service refused r0 (it wants an API key): no check failed, the GPUs are just not checked yet
+  if (v.unreached && v.summary?.startsWith("Not checked yet: NVIDIA")) return { cls: 'warn', text: 'Not checked: NVIDIA refused the GPU check', short: 'Not checked' };
   if (v.unreached) return { cls: 'warn', text: 'Not checked: r0 could not be reached', short: 'Not checked' }; // U-offline: no check failed
   switch (v.state) {
     case 'verified': return { cls: 'ok', text: 'Verified: sealed enclave', short: 'Verified' };
@@ -191,12 +193,12 @@ export function VerifySheet({ v, cfg, onReverify, busy, same = 1, pick }: { v?: 
           <dt>Verified</dt><dd>{new Date(v!.verifiedAt).toLocaleString()} by your browser, fresh nonce {v!.nonce.slice(0, 12)}…</dd>
           <dt>Onchain record</dt>
           <dd>
-            {v!.registry?.explorer ? <a href={v!.registry.explorer} target="_blank" rel="noopener noreferrer">Registry record #{v!.registry.recordId} on Base Sepolia</a>
+            {v!.registry?.explorer ? <a href={v!.registry.explorer} target="_blank" rel="noopener noreferrer">Registry record #{v!.registry.recordId} on {v!.registry.network === 'base' ? 'Base' : 'Base Sepolia (testnet)'}</a>
               : v!.registry?.network === 'anvil-fork' ? `Recorded on a local anvil fork only (tx ${v!.registry.txHash?.slice(0, 12)}…), not public yet`
               : chain.note}
             {chain.registry && chain.explorer && <div class="small"><a href={`${chain.explorer}/address/${chain.registry}`} target="_blank" rel="noopener noreferrer">Registry contract</a>
               {chain.anchor && <> · <a href={`${chain.explorer}/address/${chain.anchor}`} target="_blank" rel="noopener noreferrer">Receipt anchor contract</a></>}
-              {chain.network === 'base-sepolia' && <> · <a href={`https://repo.sourcify.dev/84532/${chain.registry}`} target="_blank" rel="noopener noreferrer">Source code (exact match)</a></>}</div>}
+              {(chain.network === 'base' || chain.network === 'base-sepolia') && <> · <a href={`https://repo.sourcify.dev/${chain.chainId}/${chain.registry}`} target="_blank" rel="noopener noreferrer">Source code (exact match)</a></>}</div>}
           </dd>
         </dl>
         </details>

@@ -1,8 +1,12 @@
-// Onchain side: attestation registry records + receipt Merkle anchoring. Base Sepolia (84532) only.
-// Until the testnet key is funded, the gateway uses a local anvil fork if one is reachable, else queues batches.
-import { createPublicClient, createWalletClient, http, type Hex, type Address, parseAbi, defineChain } from 'viem';
+// Onchain side: attestation registry records + receipt Merkle anchoring.
+// MAIN1 (owner decision i): Base mainnet (8453) when its deployment and the hot key exist; every mainnet transaction
+// is priced first and must fit the daily spend limit (spendGuard.ts). Otherwise Base Sepolia (84532), then a local
+// anvil fork if one is reachable, else batches are queued.
+import { createPublicClient, createWalletClient, http, type Hex, type Address, parseAbi, defineChain, encodeFunctionData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { baseSepolia } from 'viem/chains';
+import { base as baseMainnet, baseSepolia } from 'viem/chains';
+import { estimateL1Fee } from 'viem/op-stack';
+import { costOf, ethText, ownerNote, type SpendGuard } from './spendGuard.ts';
 import fs from 'node:fs';
 import { log } from './log.ts';
 import { inTurn } from './sendQueue.ts';
@@ -20,7 +24,7 @@ export const ANCHOR_ABI = parseAbi([
 ]);
 
 export interface ChainInfo {
-  network: 'base-sepolia' | 'anvil-fork' | 'none';
+  network: 'base' | 'base-sepolia' | 'anvil-fork' | 'none';
   chainId: number;
   rpc?: string;
   explorer?: string;
@@ -29,7 +33,7 @@ export interface ChainInfo {
   note: string;
 }
 
-export interface Deployment { chainId: number; registry: Address; anchor: Address; deployer: Address; network: string; blockNumber?: number; txs?: Record<string, string> }
+export interface Deployment { chainId: number; registry: Address; anchor: Address; deployer: Address; network: string; blockNumber?: number; txs?: Record<string, string>; owner?: Address; operator?: Address }
 
 function gweiToWei(v: string | undefined, dflt: bigint): bigint {
   if (v === undefined || !/^\d{1,6}(\.\d{1,9})?$/.test(v)) return dflt;
@@ -41,10 +45,17 @@ export class Chain {
   info: ChainInfo;
   private wallet?: any;
   pub?: any;
-  constructor(info: ChainInfo, privateKey?: Hex) {
+  /** Mainnet only: the daily limit, and where to tell the owner when it stops a transaction. */
+  private guard?: SpendGuard;
+  private ownerTodo?: string;
+  constructor(info: ChainInfo, privateKey?: Hex, spend?: { guard: SpendGuard; ownerTodo?: string }) {
     this.info = info;
+    this.guard = spend?.guard;
+    this.ownerTodo = spend?.ownerTodo;
     if (info.network === 'none' || !info.rpc) return;
-    const chain = info.network === 'base-sepolia' ? baseSepolia : defineChain({ ...baseSepolia, id: 84532, name: 'anvil fork of Base Sepolia', rpcUrls: { default: { http: [info.rpc] } } });
+    if (info.network === 'base' && !this.guard) throw new Error('Base mainnet needs the daily spend guard');
+    const chain = info.network === 'base' ? defineChain({ ...baseMainnet, rpcUrls: { default: { http: [info.rpc] } } })
+      : info.network === 'base-sepolia' ? baseSepolia : defineChain({ ...baseSepolia, id: 84532, name: 'anvil fork of Base Sepolia', rpcUrls: { default: { http: [info.rpc] } } });
     this.pub = createPublicClient({ chain, transport: http(info.rpc) });
     if (privateKey) this.wallet = createWalletClient({ chain, transport: http(info.rpc), account: privateKeyToAccount(privateKey) });
   }
@@ -73,9 +84,9 @@ export class Chain {
     if (!this.wallet || !this.info.anchor) throw new Error('chain not writable');
     const gas: bigint = (await this.pub!.getBlock({ blockTag: 'latest' })).baseFeePerGas ?? 0n;
     if (gas > this.maxGasWei) { log({ event: 'anchor_wait', reason: 'gas price above cap', chain: this.info.network }); throw new Error('gas price above cap; retry next round'); }
-    const hash = await this.wallet.writeContract({ address: this.info.anchor, abi: ANCHOR_ABI, functionName: 'anchor', args: [root, leaves], chain: undefined, account: this.wallet.account! });
+    const hash = await this.send(this.info.anchor, ANCHOR_ABI, 'anchor', [root, leaves], 'anchor');
     onSent?.(hash);
-    const rc = await this.pub!.waitForTransactionReceipt({ hash, timeout: 120_000 });
+    const rc = await this.settle(hash, 'anchor');
     if (rc?.status === 'reverted') throw new Error('the anchoring transaction was reverted');
     // The library also returns the result of a transaction that replaced this one: only the event with this root counts.
     if (rc?.transactionHash && !rc.logs?.some((x: any) => x.address.toLowerCase() === this.info.anchor!.toLowerCase() && String(x.topics[2]).toLowerCase() === root.toLowerCase())) throw new Error('the anchoring transaction was replaced by another one');
@@ -86,10 +97,40 @@ export class Chain {
   recordAttestation(a: Parameters<Chain['sendRecord']>[0]): Promise<Hex> { return inTurn(() => this.sendRecord(a)); }
   private async sendRecord(a: { measurement: Hex; quoteHash: Hex; composeHash: Hex; mrtd: Hex; provider: string; model: string; verifiedAt: number }): Promise<Hex> {
     if (!this.wallet || !this.info.registry) throw new Error('chain not writable');
-    const hash = await this.wallet.writeContract({ address: this.info.registry, abi: REGISTRY_ABI, functionName: 'recordOffchain', args: [a.measurement, a.quoteHash, a.composeHash, a.mrtd, a.provider, a.model, BigInt(a.verifiedAt)], chain: undefined, account: this.wallet.account! });
-    await this.pub!.waitForTransactionReceipt({ hash, timeout: 120_000 });
+    const hash = await this.send(this.info.registry, REGISTRY_ABI, 'recordOffchain', [a.measurement, a.quoteHash, a.composeHash, a.mrtd, a.provider, a.model, BigInt(a.verifiedAt)], 'record');
+    const rc = await this.settle(hash, 'record');
+    if (rc?.status === 'reverted') throw new Error('the record transaction was reverted');
     log({ event: 'registry_record', model: a.model, chain: this.info.network });
     return hash;
+  }
+
+  /** Sends one call to r0's own contract. On mainnet it is priced first (execution at the max fee + L1 data fee) and
+   *  refused when today's limit would be passed; the owner gets a note and the work waits for the next round. */
+  private async send(address: Address, abi: any, functionName: string, args: unknown[], what: string): Promise<Hex> {
+    if (this.info.network !== 'base') return this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account! });
+    const account = this.wallet.account!;
+    const data = encodeFunctionData({ abi, functionName, args } as any);
+    const [gas, fees]: [bigint, { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }] = await Promise.all([this.pub.estimateGas({ account, to: address, data }), this.pub.estimateFeesPerGas()]);
+    const l1: bigint = await estimateL1Fee(this.pub, { account, to: address, data, chain: this.pub.chain } as any).catch(() => 10_000_000_000_000n);
+    const est = gas * (fees.maxFeePerGas ?? 0n) + l1;
+    if (!this.guard!.allows(est)) {
+      if (this.ownerTodo) ownerNote(this.ownerTodo, 'mainnet-limit', `Base mainnet: the daily limit stopped a transaction`
+        + `\n\nThe ${what} transaction (about ${ethText(est)} ETH) would take today's spending past ${ethText(this.guard!.limitWei)} ETH`
+        + ` (spent so far: ${ethText(this.guard!.spentToday())} ETH). Nothing was sent; receipts stay queued and go out after midnight UTC.`
+        + ` If this happens often, the limit needs a new owner decision.`);
+      log({ event: 'anchor_wait', reason: 'daily spend limit', chain: 'base' });
+      throw new Error('daily spend limit reached; retry tomorrow');
+    }
+    const hash = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account, gas: gas + gas / 5n, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
+    this.guard!.reserve(hash, est);
+    return hash;
+  }
+
+  /** Waits for the transaction; on mainnet its real cost replaces the reservation. */
+  private async settle(hash: Hex, what: string) {
+    const rc = await this.pub!.waitForTransactionReceipt({ hash, timeout: 120_000 });
+    if (this.info.network === 'base' && rc) this.guard!.record(hash, costOf(rc), what);
+    return rc;
   }
 
   async lookup(measurement: Hex) {
@@ -100,8 +141,21 @@ export class Chain {
 }
 
 /** Picks Base Sepolia if a deployment + funded key exist, else an anvil fork if reachable, else none. */
-export async function detectChain(opts: { privateKey?: Hex; deploymentsDir: string; anvilRpc?: string; baseRpc?: string }): Promise<Chain> {
+export async function detectChain(opts: { privateKey?: Hex; deploymentsDir: string; anvilRpc?: string; baseRpc?: string;
+  /** MAIN1: the hot key, its node and the daily limit; with all three and base.json, anchoring goes to Base mainnet. */
+  mainnet?: { privateKey?: Hex; rpc?: string; guard: SpendGuard; ownerTodo?: string } }): Promise<Chain> {
   const read = (n: string): Deployment | undefined => { const p = `${opts.deploymentsDir}/${n}.json`; return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : undefined; };
+  const main = read('base');
+  if (main && opts.mainnet?.privateKey) {
+    const rpc = opts.mainnet.rpc ?? 'https://mainnet.base.org';
+    try {
+      const pub = createPublicClient({ chain: baseMainnet, transport: http(rpc) });
+      const me = privateKeyToAccount(opts.mainnet.privateKey).address;
+      if ((await pub.getChainId()) === 8453 && (await pub.getBytecode({ address: main.anchor })) && (!main.operator || main.operator.toLowerCase() === me.toLowerCase())) {
+        return new Chain({ network: 'base', chainId: 8453, rpc, explorer: 'https://basescan.org', registry: main.registry, anchor: main.anchor, note: 'Base mainnet (public)' }, opts.mainnet.privateKey, opts.mainnet);
+      }
+    } catch { /* fall through */ }
+  }
   const base = read('base-sepolia');
   const baseRpc = opts.baseRpc ?? 'https://sepolia.base.org';
   if (base && opts.privateKey) {

@@ -70,10 +70,10 @@ export class NearUpstream implements Upstream {
   /** U-restart: where the checked list is kept between starts. */
   private file?: string;
   constructor(private apiKey: string, private fetchImpl: typeof fetch = fetch, private base = NEAR_BASE,
-    opts: { verify?: ReportVerifier; engineBlocks?: () => any[]; listAmd?: boolean; amdKds?: KdsFetcher; file?: string } = {}) {
+    opts: { verify?: ReportVerifier; engineBlocks?: () => any[]; listAmd?: boolean; amdKds?: KdsFetcher; file?: string; nrasApiKey?: () => string | undefined } = {}) {
     this.file = opts.file;
     for (const m of loadList<any>(this.file, Date.now(), () => true)) (m.kind === 'image' ? this.availableImages : this.available).push(m.info);
-    this.verify = opts.verify ?? fullCheck({ fetchImpl, engineBlocks: opts.engineBlocks, amdKds: opts.amdKds });
+    this.verify = opts.verify ?? fullCheck({ fetchImpl, engineBlocks: opts.engineBlocks, amdKds: opts.amdKds, nrasApiKey: opts.nrasApiKey });
     this.listAmd = opts.listAmd ?? false;
   }
   /** Models on AMD SEV-SNP are listed only after an end-to-end encrypted message to one has been seen to work. */

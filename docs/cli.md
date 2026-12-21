@@ -56,7 +56,7 @@ This checks:
 - Your conversation against the salted hash, when you downloaded the copy with the conversation.
 - What the browser had checked before sending, and that the key log head it recorded is still part of r0's
   public key log today (newer receipts only).
-- That the receipt hash is in a batch r0 anchored on Base Sepolia: the CLI calls the anchor contract itself and
+- That the receipt hash is in a batch r0 anchored on Base (Base Sepolia until 2026-12-21): the CLI calls the anchor contract itself and
   prints the anchoring transaction on Basescan. A receipt from the last hour may still be queued (a warning).
 
 The exit code is 1 if any check fails, so you can use it in scripts. Add `--json` for machine-readable output.

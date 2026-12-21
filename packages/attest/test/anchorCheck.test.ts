@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ANCHOR_CONTRACT, ANCHORED_AT, ROOT_ANCHORED, anchorWords, buildTree, checkAnchor, type AnchorList } from '../src/anchorCheck.ts';
+import { ANCHOR_CHAINS, ANCHORED_AT, ROOT_ANCHORED, anchorWords, buildTree, checkAnchor, type AnchorList } from '../src/anchorCheck.ts';
 import { contentHash, leafOf, newSalt, reasoningHash, receiptHash, verifyProof, type Receipt } from '../src/receipt.ts';
 import { verifyReceiptLocal } from '../src/receiptCheck.ts';
 import { bytesToHex } from '../src/bytes.ts';
@@ -12,21 +12,24 @@ function receipt(i: number, answeredAt = '2026-12-21T12:10:00.000Z', extra: Part
   return { format: 2, core, receiptHash: receiptHash(core), r0: { signer: '0x', signature: '0x' }, salt: bytesToHex(salt), content: { messages, answer, reasoning }, ...extra };
 }
 const leaf = (r: Receipt) => leafOf(receiptHash(r.core));
-/** A chain that holds the given batches, and r0's list of them. */
-function world(batches: Receipt[][]) {
+/** A chain that holds the given batches, and r0's list of them; the other chain r0 uses has an empty list (MAIN1). */
+function world(batches: Receipt[][], chainId = 84532) {
   const sets = batches.map((b) => b.map(leaf)), asked: string[] = [];
-  const list: AnchorList = { v: 1, chainId: 84532, contract: ANCHOR_CONTRACT, upTo: UPTO, nextAt: Date.parse('2026-12-21T14:00:00Z'), batches: sets.map((leaves, i) => ({ leaves, tx: w(500 + i), block: 7000 + i })) };
+  const CONTRACT = ANCHOR_CHAINS[chainId].contract, other = chainId === 84532 ? 8453 : 84532;
+  const list: AnchorList = { v: 1, chainId, contract: CONTRACT, upTo: UPTO, nextAt: Date.parse('2026-12-21T14:00:00Z'), batches: sets.map((leaves, i) => ({ leaves, tx: w(500 + i), block: 7000 + i })) };
+  const empty: AnchorList = { v: 1, chainId: other, contract: ANCHOR_CHAINS[other].contract, upTo: UPTO, nextAt: list.nextAt, batches: [] };
   const roots = sets.map((s) => buildTree(s).root);
   const s = {
-    now: () => NOW, asked, listed: 0, l: list as unknown,
-    list: async () => { s.listed++; return s.l; },
-    rpc: async (method: string, params: any[]) => {
+    now: () => NOW, asked, listed: 0, l: list as unknown, e: empty as unknown,
+    list: async (id: number) => { s.listed++; return id === chainId ? s.l : s.e; },
+    rpc: async (method: string, params: any[], id: number) => {
       asked.push(JSON.stringify([method, params]));
       const to = String(params[0].to ?? params[0].address).toLowerCase();
-      if (to !== ANCHOR_CONTRACT) throw new Error('another contract was asked');
+      if (id !== chainId) throw new Error('the other chain was asked');
+      if (to !== CONTRACT) throw new Error('another contract was asked');
       if (method === 'eth_call') { expect(params[0].data.slice(0, 10)).toBe(ANCHORED_AT); return w(roots.includes('0x' + params[0].data.slice(10)) ? 1797851000 : 0); }
       const i = roots.indexOf(params[0].topics[2]);
-      return i >= 0 && Number(params[0].fromBlock) === 7000 + i ? [{ address: ANCHOR_CONTRACT, topics: [ROOT_ANCHORED, w(i), roots[i]], blockNumber: w(7000 + i), transactionHash: w(500 + i) }] : [];
+      return i >= 0 && Number(params[0].fromBlock) === 7000 + i ? [{ address: CONTRACT, topics: [ROOT_ANCHORED, w(i), roots[i]], blockNumber: w(7000 + i), transactionHash: w(500 + i) }] : [];
     },
   };
   return s;
@@ -43,7 +46,7 @@ describe('receipt against the chain (X2)', () => {
       expect(verifyProof(leaf(r), o.proof.proof, o.proof.root)).toBe(true);
       const y = s(), again = await checkAnchor(JSON.parse(JSON.stringify({ ...r, anchor: o.proof, salt: undefined, content: undefined })), y);
       expect(again).toMatchObject({ state: 'anchored', batch: o.batch }); expect(y.listed).toBe(0);
-      expect(anchorWords(o).title).toBe(`Anchored on Base in batch ${o.batch}, block ${i < 3 ? '7,000' : '7,001'}`);
+      expect(anchorWords(o).title).toBe(`Anchored on Base Sepolia in batch ${o.batch}, block ${i < 3 ? '7,000' : '7,001'}`);
     }
   });
   it('no request says which receipt is checked', async () => {
@@ -94,7 +97,7 @@ describe('receipt against the chain (X2)', () => {
   it('a new receipt is pending, with the minutes to the next round', async () => {
     const o = await checkAnchor(receipt(50, '2026-12-21T13:15:00.000Z'), s());
     expect(o).toEqual({ state: 'pending', minutes: 40 }); expect(anchorWords(o).title).toBe('Not anchored yet (next batch in about 40 min)');
-    const late = s(); (late.l as AnchorList).nextAt = NOW - 5000; // a round is due right now
+    const late = s(); (late.l as AnchorList).nextAt = (late.e as AnchorList).nextAt = NOW - 5000; // a round is due right now
     expect(await checkAnchor(receipt(51, '2026-12-21T13:15:00.000Z'), late)).toEqual({ state: 'pending', minutes: 1 });
     expect(await checkAnchor(receipt(52, '2026-12-21T12:55:00.000Z'), s())).toMatchObject({ state: 'pending' }); // clock a little off
   });
@@ -105,9 +108,32 @@ describe('receipt against the chain (X2)', () => {
     expect(anchorWords(await checkAnchor(old, none)).title).toBe('Issued before proofs');
     expect((await checkAnchor(old, s())).state).toBe('anchored'); // the list covers old receipts as well
     expect((await checkAnchor(all[1], { ...s(), rpc: async () => { throw new Error('429'); } })).state).toBe('unknown');
-    const x = s(), rpc = x.rpc; x.rpc = async (m, p) => { if (m === 'eth_getLogs') throw new Error('busy'); return rpc(m, p); };
-    const o = await checkAnchor(all[1], x); expect(o.state).toBe('anchored'); expect(anchorWords(o).title).toBe('Anchored on Base');
+    const x = s(), rpc = x.rpc; x.rpc = async (m, p, id) => { if (m === 'eth_getLogs') throw new Error('busy'); return rpc(m, p, id); };
+    const o = await checkAnchor(all[1], x); expect(o.state).toBe('anchored'); expect(anchorWords(o).title).toBe('Anchored on Base Sepolia');
     for (const bad of [null, {}, { v: 2 }, { v: 1, upTo: 1, nextAt: 1, batches: [{ leaves: ['x'], tx: w(1) }] }]) expect((await checkAnchor(all[1], { ...s(), list: async () => bad })).state).toBe('unknown');
     await expect(checkAnchor({} as any, s())).rejects.toThrow(/not an r0 receipt/);
+  });
+  it('MAIN1: receipts on Base mainnet and on Base Sepolia are both found; each is read on its own chain only', async () => {
+    const main = Array.from({ length: 5 }, (_, i) => receipt(200 + i));
+    for (const r of main) {
+      const x = world([main.slice(0, 2), main.slice(2)], 8453), o = await checkAnchor(r, x);
+      expect(o).toMatchObject({ state: 'anchored', chainId: 8453, proof: { chainId: 8453, contract: ANCHOR_CHAINS[8453].contract } });
+      expect(anchorWords(o).title).toMatch(/^Anchored on Base in batch/);
+      expect(anchorWords(o).text).toMatch(/stored on Base on /);
+      // the saved proof needs no list and goes to the mainnet contract
+      const y = world([main.slice(0, 2), main.slice(2)], 8453);
+      expect(await checkAnchor({ ...r, anchor: (o as any).proof }, y)).toMatchObject({ state: 'anchored', chainId: 8453 }); expect(y.listed).toBe(0);
+      // a mainnet proof is not accepted by the Sepolia contract
+      expect((await checkAnchor({ ...r, anchor: { ...(o as any).proof, chainId: 84532 } }, world([main], 84532))).state).toBe('mismatch');
+    }
+    // A chain r0 never used is refused as damaged.
+    const o = await checkAnchor(main[0], world([main], 8453));
+    expect(await checkAnchor({ ...main[0], anchor: { ...(o as any).proof, chainId: 1 } }, world([main], 8453))).toMatchObject({ state: 'mismatch', why: expect.stringMatching(/damaged/) });
+    // Both lists are always read, so asking reveals nothing about which chain holds it.
+    const x = world([main], 8453); await checkAnchor(main[0], x); expect(x.listed).toBe(2);
+    // One list missing: no verdict about absence.
+    const half = world([main], 8453); half.e = null;
+    expect((await checkAnchor(receipt(300, '2026-12-19T12:00:00.000Z'), half)).state).toBe('unknown');
+    expect((await checkAnchor(main[1], half)).state).toBe('anchored'); // found in the list that could be read
   });
 });

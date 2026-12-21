@@ -18,7 +18,8 @@ export interface R0Options {
   /** Default ~/.r0/sdk-credits.json; false: in memory only. */ creditsFile?: string | false;
   /** Instead of a file, for web pages. */ creditsStore?: CreditsStore;
   /** Someone else's relay. */ relayUrl?: string;
-  /** Base Sepolia node. */ rpc?: string;
+  /** Base Sepolia node (payments; receipts anchored until 2026-12-21). */ rpc?: string;
+  /** Base mainnet node (receipts anchored since 2026-12-21). */ rpcBase?: string;
   api?: string;
   fetchImpl?: typeof fetch;
 }

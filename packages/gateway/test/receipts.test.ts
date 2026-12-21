@@ -47,5 +47,41 @@ it('X2: the public list holds anchored batches only, with their place on the cha
   const upTo = book.list().upTo; expect(upTo).toBeGreaterThanOrEqual(t);
   c.fail = true; const b = await book.sign(core('b')); await book.anchor();
   expect(JSON.stringify(book.list())).not.toContain(b.leaf); expect(book.list().upTo).toBe(upTo); // still open, not promised
-  const res: any = await book.routes()['GET /receipts/batches']({} as any); expect(res.status).toBe(200);
+  const q = (x: string) => ({ query: new URLSearchParams(x) }) as any;
+  const res: any = await book.routes()['GET /receipts/batches'](q('')); expect(res.status).toBe(200);
+  expect((await book.routes()['GET /receipts/batches'](q('chain=1'))).status).toBe(400);
+});
+
+it('MAIN1: Base Sepolia batches stay as history; queued and new batches go to Base mainnet; one list per chain', async () => {
+  const dir = fs.mkdtempSync(os.tmpdir() + '/r0m-');
+  const sent: string[] = [];
+  const mk = (network: string, chainId: number): any => ({ writable: true, info: { network, chainId, anchor: '0xaa' }, anchoredTx: async () => undefined,
+    anchorRoot: async (root: string) => { sent.push(`${network}:${root}`); return '0x' + (network === 'base' ? 'cd' : 'ab').repeat(32); }, anchoredWhere: async () => ({ block: network === 'base' ? 9 : 123, batch: 0 }) });
+  let c = mk('base-sepolia', 84532);
+  const key = generatePrivateKey();
+  const core = (chatId: string): any => ({ v: 1, kind: 'r0-answer-receipt', provider: 'p', model: 'm', measurement: 'aa', quoteHash: '', e2eeKey: '', verifiedAt: 't', answeredAt: 't', chatId, contentHash: 'c', requestHash: '', responseHash: '', demo: false });
+  let book = new ReceiptBook(dir, key, () => c);
+  const a = await book.sign(core('a')); await book.anchor();
+  const sepoliaUpTo = book.list().upTo;
+  // A file written before MAIN1 holds one upTo number; it is read as the Base Sepolia one.
+  const f = `${dir}/receipts.json`, j = JSON.parse(fs.readFileSync(f, 'utf8'));
+  fs.writeFileSync(f, JSON.stringify({ pending: j.pending, batches: j.batches, upTo: j.upToBy['base-sepolia'] }));
+  c = mk('base', 8453);
+  book = new ReceiptBook(dir, key, () => c);
+  expect(book.list(84532).upTo).toBe(sepoliaUpTo);
+  const b = await book.sign(core('b'));
+  c.writable = false; await book.anchor(); c.writable = true;           // queued while mainnet is not writable
+  const d = await book.sign(core('d')); await book.anchor();
+  expect(sent.filter((x) => x.startsWith('base:'))).toHaveLength(2);    // the queued batch and the new one, nothing from Sepolia again
+  expect(sent.filter((x) => x.startsWith('base-sepolia:'))).toHaveLength(1);
+  const old = book.list(84532), cur = book.list(8453), dflt = book.list();
+  expect(old).toMatchObject({ chainId: 84532, contract: '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', upTo: sepoliaUpTo });
+  expect(old.batches.flatMap((x) => x.leaves)).toEqual([a.leaf]);
+  expect(dflt).toEqual(old);                                            // copies from before MAIN1 ask without a chain
+  expect(cur).toMatchObject({ chainId: 8453, contract: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55' });
+  expect(cur.batches.flatMap((x) => x.leaves).sort()).toEqual([b.leaf, d.leaf].sort());
+  expect(cur.batches.every((x) => x.tx === '0x' + 'cd'.repeat(32) && x.block === 9)).toBe(true);
+  expect(cur.upTo).toBeGreaterThan(sepoliaUpTo);
+  const res: any = await book.routes()['GET /receipts/batches']({ query: new URLSearchParams('chain=8453') } as any);
+  expect(res.body.chainId).toBe(8453);
 });

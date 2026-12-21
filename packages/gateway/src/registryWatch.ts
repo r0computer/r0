@@ -9,7 +9,9 @@ import { log } from './log.ts';
 import { fullCheck, type ReportVerifier } from './fullCheck.ts';
 import fs from 'node:fs';
 
-export interface RegistryEntry { model: string; provider: string; measurement: string; quoteHash: string; verifiedAt: string; state: string; network?: string; txHash?: string; recordId?: number; explorer?: string }
+export interface RegistryEntry { model: string; provider: string; measurement: string; quoteHash: string; verifiedAt: string; state: string; network?: string; txHash?: string; recordId?: number; explorer?: string;
+  /** Records of the same enclave on chains used before (Base Sepolia before MAIN1). */ earlier?: { network: string; txHash: string; recordId?: number; explorer?: string }[] }
+const RANK: Record<string, number> = { none: 0, 'anvil-fork': 1, 'base-sepolia': 2, base: 3 };
 
 export class RegistryWatch {
   entries: RegistryEntry[] = [];
@@ -33,7 +35,9 @@ export class RegistryWatch {
         let e = this.entries.find((x) => x.measurement === id.measurement && x.model === m.id);
         if (!e) { e = { model: m.id, provider: id.provider, measurement: id.measurement, quoteHash: id.quoteHash!, verifiedAt: v.verifiedAt, state: 'verified-offchain' }; this.entries.push(e); }
         e.verifiedAt = v.verifiedAt;
-        if (c.writable && e.network !== c.info.network && e.network !== 'base-sepolia') {
+        // A record moves forward only: fork -> Base Sepolia -> Base mainnet (MAIN1 re-records each verified enclave once).
+        if (c.writable && RANK[c.info.network] > RANK[e.network ?? 'none']) {
+          if (e.network && e.txHash && RANK[e.network] >= RANK['base-sepolia']) e.earlier = [...(e.earlier ?? []), { network: e.network, txHash: e.txHash, recordId: e.recordId, explorer: e.explorer }];
           const tx = await c.recordAttestation({ measurement: ('0x' + id.measurement) as Hex, quoteHash: ('0x' + id.quoteHash) as Hex, composeHash: ('0x' + (id.composeHash || '00'.repeat(32))) as Hex, mrtd: ('0x' + id.mrTd) as Hex, provider: id.provider, model: m.id, verifiedAt: Math.floor(Date.now() / 1000) });
           const rec = await c.lookup(('0x' + id.measurement) as Hex);
           Object.assign(e, { network: c.info.network, txHash: tx, recordId: rec?.id, explorer: c.info.explorer ? `${c.info.explorer}/tx/${tx}` : undefined, state: 'anchored' });

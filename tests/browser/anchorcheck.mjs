@@ -28,7 +28,7 @@ if (!/Not checked yet/.test(await row.innerText())) fail('anchor line should sta
 await p.waitForTimeout(500);
 if (proofReqs.length) fail('opening the checks asked for a proof without a tap: ' + proofReqs[0]);
 await row.getByRole('button', { name: 'Check on Base' }).click();
-await p.waitForFunction(() => { const li = [...document.querySelectorAll('.vrows li')].find((x) => x.textContent.includes('Onchain anchor')); return li && !/Not checked yet|Checking Base Sepolia/.test(li.textContent); }, null, { timeout: 60000 });
+await p.waitForFunction(() => { const li = [...document.querySelectorAll('.vrows li')].find((x) => x.textContent.includes('Onchain anchor')); return li && !/Not checked yet|Checking Base/.test(li.textContent); }, null, { timeout: 60000 });
 const t = await row.innerText();
 const cls = await row.getAttribute('class');
 const link = await row.locator('a', { hasText: 'Basescan' }).count();
@@ -38,7 +38,7 @@ if (cls === 'skip') fail('anchor line still grey after the check: ' + t);
 await row.scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${out}/anchor-line.png`, fullPage: false, caret: 'initial' });
 // X2: r0 is asked for the list that is the same for everyone, never for this receipt; the receipt sheet has the button too.
-if (!proofReqs.length || proofReqs.some((u) => !/\/receipts\/batches$/.test(u))) fail('requests: ' + proofReqs.join(' '));
+if (!proofReqs.length || proofReqs.some((u) => !/\/receipts\/batches\?chain=(8453|84532)$/.test(u))) fail('requests: ' + proofReqs.join(' '));
 await p.locator('.meta button.link', { hasText: 'Receipt' }).last().click();
 const sheet = p.getByRole('dialog', { name: 'Answer receipt' });
 await sheet.getByRole('button', { name: 'Check on Base' }).click();

@@ -1,13 +1,41 @@
-// X1 Proof Explorer: reads r0's two contracts on Base Sepolia from the visitor's device. Nothing here asks an r0 server.
+// X1 Proof Explorer: reads r0's two contracts from the visitor's device. Nothing here asks an r0 server.
 // Public nodes disagree about what they serve (range limits, old history), so every read has a second node.
+// MAIN1: Base mainnet since 2026-12-21 (the default); ?net=sepolia shows the Base Sepolia history before it.
 
-import { ANCHOR_CONTRACT, ANCHORED_AT, ROOT_ANCHORED } from '../../attest/src/anchorCheck.ts';
+import { ANCHOR_CHAINS, ANCHORED_AT, ROOT_ANCHORED, BASE_MAINNET, BASE_SEPOLIA } from '../../attest/src/anchorCheck.ts';
 
-export const ANCHOR = ANCHOR_CONTRACT;
-export const REGISTRY = '0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef';
-export const DEPLOY_BLOCK = 74_406_676;
-export const EXPLORER = 'https://sepolia.basescan.org';
-export const SOURCES = 'https://repo.sourcify.dev/84532';
+export interface Node { name: string; url: string; /** blocks per log query; 0: not used for logs */ span: number; /** log queries per request */ group: number }
+export interface Net {
+  key: 'base' | 'sepolia'; id: number; name: string; test: boolean; since: string;
+  anchor: string; registry: string; deployBlock: number; explorer: string; sources: string; nodes: Node[];
+  /** where the receipt checker's list of batches is on this site */ batchesFile: string; storageKey: string;
+}
+export const NETS: Record<'base' | 'sepolia', Net> = {
+  base: {
+    key: 'base', id: BASE_MAINNET, name: 'Base', test: false, since: '2026-12-21',
+    anchor: ANCHOR_CHAINS[BASE_MAINNET].contract, registry: '0x3c3d12edac23316012b639f14998db8c6f891880', deployBlock: 73_516_344,
+    explorer: 'https://basescan.org', sources: 'https://repo.sourcify.dev/8453', batchesFile: '/batches-8453.json', storageKey: 'r0-proof-8453-v1',
+    nodes: [
+      { name: 'mainnet.base.org', url: 'https://mainnet.base.org', span: 0, group: 0 },
+      { name: 'publicnode.com', url: 'https://base-rpc.publicnode.com', span: 50_000, group: 20 },
+      { name: 'tenderly.co', url: 'https://base.gateway.tenderly.co', span: 10_000, group: 3 },
+    ],
+  },
+  sepolia: {
+    key: 'sepolia', id: BASE_SEPOLIA, name: 'Base Sepolia', test: true, since: '2026-12-20',
+    anchor: ANCHOR_CHAINS[BASE_SEPOLIA].contract, registry: '0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef', deployBlock: 74_406_676,
+    explorer: 'https://sepolia.basescan.org', sources: 'https://repo.sourcify.dev/84532', batchesFile: '/batches.json', storageKey: 'r0-proof-v1',
+    nodes: [
+      { name: 'sepolia.base.org', url: 'https://sepolia.base.org', span: 0, group: 0 },
+      { name: 'publicnode.com', url: 'https://base-sepolia-rpc.publicnode.com', span: 50_000, group: 20 },
+      { name: 'tenderly.co', url: 'https://base-sepolia.gateway.tenderly.co', span: 90_000, group: 3 },
+    ],
+  },
+};
+export const netFrom = (search: string): Net => /(?:^|[?&])net=sepolia(?:&|$)/.test(search) ? NETS.sepolia : NETS.base;
+/** The chain this page shows. */
+export const NET = netFrom(typeof location === 'undefined' ? '' : location.search);
+export const netOf = (chainId: number): Net => (chainId === BASE_SEPOLIA ? NETS.sepolia : NETS.base);
 
 // Function selectors and event topics (checked against the contract's ABI in test/chain.test.ts).
 export const SEL = { batches: '0xcfdf677e', count: '0x06661abd', get: '0x9507d39a', anchoredAt: ANCHORED_AT };
@@ -19,12 +47,6 @@ export const TOPIC = {
  *  74406795) was sent before that rule and carries the log's size instead, so it is named here. */
 export const FIRST_KEY_LOG_HEAD = '0xf4a461741bbcaddedfc644ce402854ba70289d72e4efce4fdca5c75c3bf5d83b';
 
-export interface Node { name: string; url: string; /** blocks per log query; 0: not used for logs */ span: number; /** log queries per request */ group: number }
-export const NODES: Node[] = [
-  { name: 'sepolia.base.org', url: 'https://sepolia.base.org', span: 0, group: 0 },
-  { name: 'publicnode.com', url: 'https://base-sepolia-rpc.publicnode.com', span: 50_000, group: 20 },
-  { name: 'tenderly.co', url: 'https://base-sepolia.gateway.tenderly.co', span: 90_000, group: 3 },
-];
 
 export interface Batch { batch: number; root: string; receipts: number; keyLog: boolean; block: number; tx: string; /** unix seconds from the contract's own storage; 0: not confirmed yet */ time: number }
 export interface Enclave { id: number; measurement: string; mrtd: string; provider: string; model: string; time: number; method: number; tx?: string }
@@ -59,7 +81,8 @@ async function ask(node: Node, calls: Call[], f: typeof fetch): Promise<unknown[
 export class Reader {
   /** The node that answered last, per kind of read, for the page to name. */
   used = { state: '', logs: '' };
-  constructor(private f: typeof fetch = (...a) => fetch(...a), private nodes: Node[] = NODES, private wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) {}
+  private nodes: Node[];
+  constructor(readonly net: Net = NET, private f: typeof fetch = (...a) => fetch(...a), nodes?: Node[], private wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) { this.nodes = nodes ?? net.nodes; }
 
   private async first<T>(kind: 'state' | 'logs', nodes: Node[], run: (n: Node) => Promise<T>): Promise<T> {
     let err: unknown;
@@ -81,7 +104,7 @@ export class Reader {
 
   /** Newest block (number, time) and both counters. */
   async head(): Promise<{ block: number; time: number; batches: number; enclaves: number }> {
-    const [b, n, e] = await this.state([{ method: 'eth_getBlockByNumber', params: ['latest', false] }, this.call(ANCHOR, SEL.batches), this.call(REGISTRY, SEL.count)]);
+    const [b, n, e] = await this.state([{ method: 'eth_getBlockByNumber', params: ['latest', false] }, this.call(this.net.anchor, SEL.batches), this.call(this.net.registry, SEL.count)]);
     const blk = b as { number?: unknown; timestamp?: unknown };
     return { block: toNum(blk.number), time: toNum(blk.timestamp), batches: toNum(n), enclaves: toNum(e) };
   }
@@ -89,7 +112,7 @@ export class Reader {
   /** The time the contract itself stores for each root (0 when it does not know the root). */
   async anchoredAt(roots: string[]): Promise<number[]> {
     const out: number[] = [];
-    for (let i = 0; i < roots.length; i += 50) out.push(...(await this.state(roots.slice(i, i + 50).map((r) => this.call(ANCHOR, SEL.anchoredAt + r.slice(2))))).map(toNum));
+    for (let i = 0; i < roots.length; i += 50) out.push(...(await this.state(roots.slice(i, i + 50).map((r) => this.call(this.net.anchor, SEL.anchoredAt + r.slice(2))))).map(toNum));
     return out;
   }
 
@@ -97,7 +120,7 @@ export class Reader {
     const out: Enclave[] = [];
     for (let i = 0; i < count; i += 50) {
       const ids = Array.from({ length: Math.min(50, count - i) }, (_, k) => i + k);
-      (await this.state(ids.map((id) => this.call(REGISTRY, SEL.get + id.toString(16).padStart(64, '0'))))).forEach((r, k) => out.push(decodeRecord(ids[k], r)));
+      (await this.state(ids.map((id) => this.call(this.net.registry, SEL.get + id.toString(16).padStart(64, '0'))))).forEach((r, k) => out.push(decodeRecord(ids[k], r)));
     }
     return out;
   }
@@ -112,9 +135,9 @@ export class Reader {
         let lo = end + 1;
         while (lo > from && calls.length < n.group) {
           const hi = lo - 1; lo = Math.max(from, hi - n.span + 1);
-          calls.push({ method: 'eth_getLogs', params: [{ address: [ANCHOR, REGISTRY], topics: [[TOPIC.anchored, TOPIC.recorded]], fromBlock: hex(lo), toBlock: hex(hi) }] });
+          calls.push({ method: 'eth_getLogs', params: [{ address: [this.net.anchor, this.net.registry], topics: [[TOPIC.anchored, TOPIC.recorded]], fromBlock: hex(lo), toBlock: hex(hi) }] });
         }
-        return { ...decodeLogs((await ask(n, calls, this.f)).flat(), lo, end), from: lo };
+        return { ...decodeLogs((await ask(n, calls, this.f)).flat(), lo, end, this.net), from: lo };
       });
       onPart(part);
       end = part.from - 1;
@@ -122,7 +145,8 @@ export class Reader {
   }
 }
 
-export function decodeLogs(logs: unknown[], from: number, to: number): { batches: Batch[]; records: { id: number; tx: string }[] } {
+export function decodeLogs(logs: unknown[], from: number, to: number, net: Net = NET): { batches: Batch[]; records: { id: number; tx: string }[] } {
+  const ANCHOR = net.anchor, REGISTRY = net.registry;
   const batches: Batch[] = [], records: { id: number; tx: string }[] = [];
   for (const l of logs as any[]) {
     if (!l || l.removed === true || !Array.isArray(l.topics)) continue;
@@ -131,7 +155,7 @@ export function decodeLogs(logs: unknown[], from: number, to: number): { batches
     if (addr === ANCHOR && l.topics[0] === TOPIC.anchored) {
       const root = String(l.topics[2]).toLowerCase(), n = toNum(l.data);
       if (!/^0x[0-9a-f]{64}$/.test(root)) throw new Error('malformed event');
-      const keyLog = n === 0 || root === FIRST_KEY_LOG_HEAD;
+      const keyLog = n === 0 || (net.key === 'sepolia' && root === FIRST_KEY_LOG_HEAD);
       batches.push({ batch: toNum(l.topics[1]), root, receipts: keyLog ? 0 : n, keyLog, block, tx, time: 0 });
     } else if (addr === REGISTRY && l.topics[0] === TOPIC.recorded) records.push({ id: toNum(l.topics[1]), tx });
   }
@@ -158,20 +182,20 @@ export function familyOf(model: string): string {
 
 // What a device already read stays true: anchored batches never change. Kept on the device so a second visit asks only
 // for newer blocks. Only blocks at least CONFIRMED old are kept, and only a complete read from the first block on.
-const KEY = 'r0-proof-v1', CONFIRMED = 1500;
+const CONFIRMED = 1500;
 export interface Saved { upTo: number; batches: Batch[]; records: { id: number; tx: string }[] }
-export function load(s: Pick<Storage, 'getItem'>): Saved | undefined {
+export function load(s: Pick<Storage, 'getItem'>, net: Net = NET): Saved | undefined {
   try {
-    const j = JSON.parse(s.getItem(KEY) ?? '');
-    const ok = Number.isSafeInteger(j.upTo) && j.upTo >= DEPLOY_BLOCK && Array.isArray(j.batches) && Array.isArray(j.records)
+    const j = JSON.parse(s.getItem(net.storageKey) ?? '');
+    const ok = Number.isSafeInteger(j.upTo) && j.upTo >= net.deployBlock && Array.isArray(j.batches) && Array.isArray(j.records)
       && j.batches.every((b: any) => Number.isSafeInteger(b.batch) && /^0x[0-9a-f]{64}$/.test(b.root) && Number.isSafeInteger(b.receipts) && typeof b.keyLog === 'boolean' && Number.isSafeInteger(b.block) && b.block <= j.upTo && /^0x[0-9a-f]{64}$/.test(b.tx) && b.time > 0)
       && j.records.every((r: any) => Number.isSafeInteger(r.id) && /^0x[0-9a-f]{64}$/.test(r.tx));
     return ok ? j : undefined;
   } catch { return undefined; }
 }
-export function save(s: Pick<Storage, 'setItem'>, head: number, batches: Batch[], records: { id: number; tx: string }[]): void {
+export function save(s: Pick<Storage, 'setItem'>, head: number, batches: Batch[], records: { id: number; tx: string }[], net: Net = NET): void {
   const upTo = head - CONFIRMED;
   const old = batches.filter((b) => b.block <= upTo);
-  if (upTo < DEPLOY_BLOCK || old.some((b) => !b.time)) return;
-  try { s.setItem(KEY, JSON.stringify({ upTo, batches: old, records })); } catch { /* private window or full: read again next time */ }
+  if (upTo < net.deployBlock || old.some((b) => !b.time)) return;
+  try { s.setItem(net.storageKey, JSON.stringify({ upTo, batches: old, records })); } catch { /* private window or full: read again next time */ }
 }

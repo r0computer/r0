@@ -3,16 +3,16 @@
 // Pure function of what is stored with the message plus local receipt checks, so it is testable and needs no network.
 import type { Check, CheckStatus } from '../../../attest/src/types.ts';
 import type { Msg } from './chats.ts';
-import { anchorWords, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
+import { anchorWords, explorerTx, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
 
 export interface Row { id: string; title: string; status: CheckStatus; sentence: string; detail?: string; href?: string; hrefText?: string }
 
-/** C1, X2: result of the on-demand check against the contract on Base Sepolia. */
+/** C1, X2: result of the on-demand check against r0's contract on Base (Base Sepolia for older receipts). */
 export interface AnchorResult { status: CheckStatus; sentence: string; detail?: string; explorer?: string }
 export function anchorResult(o: AnchorOutcome): AnchorResult {
   const w = anchorWords(o);
   return { status: o.state === 'anchored' ? 'pass' : o.state === 'mismatch' ? 'fail' : 'warn', sentence: `${w.title}. ${w.text}`,
-    ...(o.state === 'anchored' ? { detail: `root ${o.proof.root}`, explorer: o.proof.tx ? `https://sepolia.basescan.org/tx/${o.proof.tx}` : undefined } : {}) };
+    ...(o.state === 'anchored' ? { detail: `root ${o.proof.root}`, explorer: o.proof.tx ? explorerTx(o.chainId, o.proof.tx) : undefined } : {}) };
 }
 
 const short = (h?: string, n = 16) => (h ? (h.length > n + 2 ? h.slice(0, n) + '…' : h) : '');

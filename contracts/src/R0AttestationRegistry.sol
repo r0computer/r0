@@ -13,6 +13,8 @@ interface IAutomataDcapAttestation {
 ///           hash here. Trust note: you trust r0's verifier for this record (your browser re-verifies live anyway).
 ///         - OnchainDcap: the raw TDX quote was verified by the Automata DCAP verifier contract in this transaction.
 ///           MRTD and report data are then taken from the verified quote bytes.
+///         Roles (MAIN1): the owner is set in the constructor (no second transaction) and alone changes settings and
+///         roles; an attester can only add records. The deploying key holds no role unless it is named.
 contract R0AttestationRegistry {
     enum Method { None, OffchainVerified, OnchainDcap }
 
@@ -35,6 +37,7 @@ contract R0AttestationRegistry {
     Record[] internal _records;
     mapping(bytes32 => uint256[]) internal _byMeasurement; // measurement => record indexes (+1)
 
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
     event AttesterSet(address indexed attester, bool allowed);
     event DcapVerifierSet(address verifier);
     event AttestationRecorded(uint256 indexed id, bytes32 indexed measurement, bytes32 quoteHash, string provider, string model, Method method);
@@ -44,11 +47,17 @@ contract R0AttestationRegistry {
     error DcapFailed();
     error BadQuote();
     error NoVerifier();
+    error ZeroAddress();
 
-    constructor(address dcapVerifier) {
-        owner = msg.sender;
-        attesters[msg.sender] = true;
+    /// @param owner_ changes settings and roles; @param attester_ may only add records; @param dcapVerifier may be 0.
+    constructor(address owner_, address attester_, address dcapVerifier) {
+        if (owner_ == address(0) || attester_ == address(0)) revert ZeroAddress();
+        owner = owner_;
+        emit OwnershipTransferred(address(0), owner_);
+        attesters[attester_] = true;
+        emit AttesterSet(attester_, true);
         dcap = IAutomataDcapAttestation(dcapVerifier);
+        emit DcapVerifierSet(dcapVerifier);
     }
 
     modifier onlyOwner() { if (msg.sender != owner) revert NotOwner(); _; }
@@ -56,7 +65,11 @@ contract R0AttestationRegistry {
 
     function setAttester(address a, bool allowed) external onlyOwner { attesters[a] = allowed; emit AttesterSet(a, allowed); }
     function setDcapVerifier(address v) external onlyOwner { dcap = IAutomataDcapAttestation(v); emit DcapVerifierSet(v); }
-    function transferOwnership(address n) external onlyOwner { owner = n; }
+    function transferOwnership(address n) external onlyOwner {
+        if (n == address(0)) revert ZeroAddress();
+        emit OwnershipTransferred(owner, n);
+        owner = n;
+    }
 
     /// @notice Anchor an attestation verified offchain (labelled as such).
     function recordOffchain(

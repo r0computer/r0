@@ -74,7 +74,7 @@ export class StatusWatch {
   lastRun?: string;
   /** Latest signed attestation result (EAR JWT) per target; dropped when a round cannot reach the target. */
   ears: Record<string, string> = {};
-  constructor(private upstream: Upstream, private file?: string, private opts: { fetchImpl?: typeof fetch; now?: () => number; verifyTinfoil?: (data: any, nonce: string) => Promise<VerificationResult>; engineBlocks?: () => EngineBlock[]; ear?: { sign: (v: VerificationResult, iat: number) => string; publicKey: string }; publicBase?: string; amdKds?: KdsFetcher } = {}) {
+  constructor(private upstream: Upstream, private file?: string, private opts: { fetchImpl?: typeof fetch; now?: () => number; verifyTinfoil?: (data: any, nonce: string) => Promise<VerificationResult>; engineBlocks?: () => EngineBlock[]; ear?: { sign: (v: VerificationResult, iat: number) => string; publicKey: string }; publicBase?: string; amdKds?: KdsFetcher; nrasApiKey?: () => string | undefined } = {}) {
     if (file && fs.existsSync(file)) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); this.targets = j.targets ?? {}; this.lastRun = j.lastRun; this.ears = j.ears ?? {}; } catch { /* start fresh */ } }
   }
   private now() { return (this.opts.now ?? Date.now)(); }
@@ -84,7 +84,7 @@ export class StatusWatch {
   /** Verifies one report body (any provider format) the way the browser does. */
   private checker?: ReturnType<typeof fullCheck>;
   private verify(body: Uint8Array, nonce: string, model: string): Promise<VerificationResult> {
-    this.checker ??= fullCheck({ fetchImpl: this.opts.fetchImpl, engineBlocks: this.opts.engineBlocks, verifyTinfoil: this.opts.verifyTinfoil, amdKds: this.opts.amdKds });
+    this.checker ??= fullCheck({ fetchImpl: this.opts.fetchImpl, engineBlocks: this.opts.engineBlocks, verifyTinfoil: this.opts.verifyTinfoil, amdKds: this.opts.amdKds, nrasApiKey: this.opts.nrasApiKey });
     return this.checker(body, nonce, model);
   }
 

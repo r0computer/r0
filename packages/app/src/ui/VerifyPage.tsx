@@ -95,7 +95,7 @@ export function VerifyPage() {
               {r.core.checked.engine && <p class="small">Inference software: {r.core.checked.engine}</p>}
             </details>
           )}
-          {res.explorer && <p><a href={res.explorer} target="_blank" rel="noopener noreferrer">Anchoring transaction on Base Sepolia</a></p>}
+          {res.explorer && <p><a href={res.explorer} target="_blank" rel="noopener noreferrer">Anchoring transaction on {res.anchor?.state === 'anchored' && res.anchor.chainId === 84532 ? 'Base Sepolia (testnet)' : 'Base'}</a></p>}
           <p class="small mono">measurement {r.core.measurement}</p>
         </div>
       )}

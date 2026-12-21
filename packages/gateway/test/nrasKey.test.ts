@@ -38,7 +38,7 @@ describe('NRAS API key (item 73)', () => {
     expect(s.seen[0].headers.authorization).toBe('Bearer nvapi-SECRET-123');
     expect((await r.json()).code).toBe('nras-key-rejected');
     expect(s.logs.join('\n')).not.toContain('SECRET');
-    expect(nrasRefusal(503, { code: 'nras-key-rejected' })?.message).toMatch(/rejected r0's API key/);
+    expect(nrasRefusal(503, { code: 'nras-key-rejected' })?.message).toMatch(/refused r0: it did not accept r0's API key/);
   });
   it('other failures stay generic', () => {
     expect(nrasRefusal(500, { error: 'x' })).toBeUndefined();
@@ -61,5 +61,20 @@ describe('NRAS answers other than a key refusal (item 74a)', () => {
     const f = (async (u: string) => u.endsWith('jwks') ? new Response('{"keys":[]}') : new Response('{"error":"bad"}', { status: 400 })) as typeof fetch;
     const v = await nrasViaGateway('/api', f)('{}', 'ab'.repeat(32));
     expect(v.ok).toBe(false);
+  });
+});
+
+describe("the gateway's own GPU check (U-nraskey)", () => {
+  it('sends the key when one is set and turns a refusal into NVIDIA\'s reason; without a key it says none is set', async () => {
+    const { directNras } = await import('../src/fullCheck.ts');
+    const { NRAS_KEY_REJECTED } = await import('../../attest/src/nvidia.ts');
+    const seen: any[] = [];
+    const f = (status: number) => (async (url: any, init?: any) => { if (String(url).includes('/attest/gpu')) { seen.push(init); return new Response('{"message":"unauthorized"}', { status }); } return new Response('{"keys":[]}'); }) as typeof fetch;
+    await expect(directNras(f(401))('{}', 'ab'.repeat(32))).rejects.toThrow(NRAS_KEY_REQUIRED);
+    expect(seen[0].headers.authorization).toBeUndefined();
+    await expect(directNras(f(403), () => 'nvapi-SECRET-9')('{}', 'ab'.repeat(32))).rejects.toThrow(NRAS_KEY_REJECTED);
+    expect(seen[1].headers.authorization).toBe('Bearer nvapi-SECRET-9');
+    const down = await directNras(f(503), () => undefined)('{}', 'ab'.repeat(32)).then(() => 'answered', (e) => String(e.message));
+    expect(down).not.toMatch(/refused/); // NVIDIA down is not a refusal
   });
 });

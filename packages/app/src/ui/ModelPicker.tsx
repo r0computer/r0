@@ -4,7 +4,7 @@ import type { ComponentChildren } from 'preact';
 import { onlyNotes, notes } from '../lib/plainChecks.ts';
 import type { Model } from '../lib/api.ts';
 import { bestOf, oneRowPerModel, sameModelKey } from '../lib/sameModel.ts';
-import { pickable, pickerModels, groupByFamily, contextLabel, type Verified } from '../lib/verify.ts';
+import { pickable, pickerModels, groupByFamily, contextLabel, notCheckedWhy, type Verified } from '../lib/verify.ts';
 import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId } from '../lib/modelFilter.ts';
 import { Icon } from './icons.tsx';
 import { useTextField } from './useTyping.ts';
@@ -27,7 +27,7 @@ export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partl
   // U-notecount: the count is the one the sheet gives, on every verified row, so rows can be compared.
   if (v.state === 'verified' || (v.state === 'degraded' && onlyNotes(v))) { const n = notes(v).length; return { cls: 'ok', text: n ? `Verified · ${n} note${n === 1 ? '' : 's'}` : 'Verified' }; }
   if (v.state === 'degraded') return { cls: 'warn', text: 'Partly verified' };
-  if (v.unreached) return { cls: 'idle', text: 'Not checked yet', why: 'The check could not run just now (busy or offline). It is tried again before anything is sent' };
+  if (v.unreached) return { cls: 'idle', text: 'Not checked yet', why: notCheckedWhy(v) ? `${notCheckedWhy(v)}. It is tried again before anything is sent` : 'The check could not run just now (busy or offline). It is tried again before anything is sent' };
   if (v.state === 'demo') return { cls: 'demo', text: 'Demo: not in hardware' };
   return { cls: 'bad', text: 'Not verified' };
 }
@@ -201,7 +201,8 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
               : checking
                 ? "Only open models in sealed hardware are listed. Your browser is still checking some of them. A message is sent only after its model passes this browser's check."
                 : "Only open models in sealed hardware are listed. Your device checked each one's attestation."}
-            {shown.some((m) => vmap[m.id]?.unreached) && ' Some checks could not run just now (busy or offline); they are tried again.'}
+            {shown.some((m) => vmap[m.id]?.unreached && !notCheckedWhy(vmap[m.id])) && ' Some checks could not run just now (busy or offline); they are tried again.'}
+            {shown.some((m) => notCheckedWhy(vmap[m.id])) && " NVIDIA's check service refused r0, so models on NVIDIA GPUs are not checked yet and nothing is sent to them; they are tried again."}
             {hidden > 0 && ` ${hidden} model${hidden > 1 ? 's are' : ' is'} hidden because ${hidden > 1 ? 'their' : 'its'} attestation did not verify.`}
             {' '}When several providers run the same model, r0 uses the one with the best check result, then the fastest; the verification sheet names it. Closed models served through proxies are never offered.
             </p>

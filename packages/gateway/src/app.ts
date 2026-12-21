@@ -1,5 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
-import { NRAS_KEY_REQUIRED, NRAS_KID } from '../../attest/src/nvidia.ts';
+import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src/nvidia.ts';
 import type { Handler, Req, Res } from './types.ts';
 import { json } from './types.ts';
 import type { Upstream } from './upstream/types.ts';
@@ -199,7 +199,7 @@ export function createApp(d: AppDeps) {
         if (!up) return json(502, { error: 'GPU attestation service unreachable' });
         if (up.status === 401 || up.status === 403) {
           log({ event: 'nras_refused', status: up.status, reason: key ? 'key rejected' : 'no key' });
-          return json(503, { error: key ? "NVIDIA's attestation service rejected r0's API key" : NRAS_KEY_REQUIRED, code: key ? 'nras-key-rejected' : 'nras-key-required' });
+          return json(503, { error: key ? NRAS_KEY_REJECTED : NRAS_KEY_REQUIRED, code: key ? 'nras-key-rejected' : 'nras-key-required' });
         }
         return { status: up.status, headers: { 'content-type': 'application/json' }, body: new Uint8Array(await up.arrayBuffer()) };
       }, busy);

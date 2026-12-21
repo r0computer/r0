@@ -21,6 +21,7 @@ export interface R0Options extends Options {
   /** Credits from somewhere else. */ tokens?: TokenSource;
   /** Refuse when a check only warns, too. */ strict?: boolean;
   /** Base Sepolia node for reading token details when a pack is bought. */ rpc?: string;
+  /** Base mainnet node for receipt anchors (since 2026-12-21). */ rpcBase?: string;
 }
 export interface CompletionParams extends Sampling { model?: string; messages: ChatMessage[] | { role: string; content?: unknown }[]; max_tokens?: number; max_completion_tokens?: number; stream?: boolean; stream_options?: { include_usage?: boolean } }
 export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
@@ -67,7 +68,7 @@ export class R0 {
   }
   private handle(r: Request): Promise<Response> {
     this.handler ??= this.tokens().then((tokens) => {
-      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, tokens: _t, ...rest } = this.o;
+      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, ...rest } = this.o;
       return agentHandler({ ...rest, tokens });
     });
     return this.handler.then((h) => h(r));
@@ -99,10 +100,10 @@ export class R0 {
     verify: (model: string) => wrap(verifyEnclave({ ...this.base(), model })),
   };
   readonly receipts = {
-    /** Signatures, conversation and the record on Base Sepolia. */
+    /** Signatures, conversation and the record on Base (Base Sepolia for receipts anchored until 2026-12-21). */
     verify: async (r: Receipt) => {
       if (!isReceipt(r)) throw new R0Error('this is not an r0 receipt', 'invalid_request_error');
-      return wrap(verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc }));
+      return wrap(verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase }));
     },
   };
   private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe }; }

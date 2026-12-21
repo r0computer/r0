@@ -50,7 +50,7 @@ export const answerDoc = (id: string) => own(ANSWER_DOC, id);
  *  such as a provider's message, gets no link). First match wins. */
 const ERROR_DOC: [RegExp, string][] = [
   [/new relay key|public key log|key log was contradicted/i, 'security.html#key-consistency'],
-  [/NVIDIA's attestation service/, 'security.html#what-you-still-trust'],
+  [/NVIDIA's (attestation|check) service/, 'security.html#what-you-still-trust'],
   [/^Strict mode: something outside r0 changed this page/, 'security.html#browser-extensions'],
   [/^Strict mode:/, 'verify.html#the-badge'],
   [/^Enclave verification failed/, 'verify.html#what-the-browser-checks'],

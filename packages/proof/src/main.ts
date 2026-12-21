@@ -1,4 +1,4 @@
-import { ANCHOR, REGISTRY, DEPLOY_BLOCK, EXPLORER, SOURCES, Reader, familyOf, load, save, type Batch, type Enclave } from './chain.ts';
+import { NET, NETS, Reader, familyOf, load, save, type Batch, type Enclave } from './chain.ts';
 import { DAY } from './roots.ts';
 import { Timeline } from './timeline.ts';
 import { ago, utc, short } from './format.ts';
@@ -10,7 +10,16 @@ const n = (x: number) => x.toLocaleString('en-US');
 const receipts = (x: number) => `${n(x)} ${x === 1 ? 'receipt' : 'receipts'}`;
 const REFRESH = 60_000;
 
-const reader = new Reader();
+const { anchor: ANCHOR, registry: REGISTRY, deployBlock: DEPLOY_BLOCK, explorer: EXPLORER, sources: SOURCES } = NET;
+const reader = new Reader(NET);
+// MAIN1: which chain this page shows, and the way to the other one.
+const other = NET.key === 'base' ? NETS.sepolia : NETS.base;
+$('net-name').textContent = NET.test ? `${NET.name}, a public test network` : NET.name;
+$('net-switch').replaceChildren(...(NET.key === 'base'
+  ? [`Receipts are stored on Base since ${NET.since}. Earlier batches stay on Base Sepolia, a test network: `, h('a', { href: '/?net=sepolia' }, 'see the Base Sepolia history'), '.']
+  : [`This is the history on Base Sepolia, a test network, from ${NET.since} to ${other.since}. New batches are stored on Base: `, h('a', { href: '/' }, 'see Base'), '.']));
+$('net-about').textContent = NET.test ? 'Base Sepolia is a test network: its coins have no value, and it can be reset by its operators. r0 stopped writing to it on 2026-12-21.'
+  : 'Base is a public network. Only r0\'s hot wallet may add batches and enclave records; it cannot change the contracts or their roles. The owner of both contracts is a separate wallet.';
 const batches = new Map<number, Batch>();
 const records = new Map<number, string>();
 let enclaves: Enclave[] = [];
@@ -75,7 +84,7 @@ function paint() {
   const st = $('status');
   st.classList.toggle('bad', !!failed);
   st.textContent = failed ? (head ? `The last refresh failed (${failed}). The numbers above are from ${ago(t - head.time)}. Trying again every minute.` : `No public node answered (${failed}). Trying again every minute.`)
-    : !head ? 'Reading Base Sepolia…'
+    : !head ? `Reading ${NET.name}…`
     : complete() ? `Complete: all ${n(head.batches)} entries of the contract read up to block ${n(head.block)} (${n(known().length - list.length)} of them key log heads). Refreshed every minute.`
     : from <= DEPLOY_BLOCK ? `Found ${n(known().length)} of the ${n(head.batches)} entries the contract counts. The totals stay empty until all are read.`
     : `Reading older blocks: ${n(known().length)} of ${n(head.batches)} entries so far.`;
@@ -109,7 +118,7 @@ async function refresh() {
     const hd = await reader.head();
     if (head && hd.block < head.block) return; // a node that is behind: keep what we have
     if (!readTo) {
-      const old = (() => { try { return load(localStorage); } catch { return undefined; } })();
+      const old = (() => { try { return load(localStorage, NET); } catch { return undefined; } })();
       if (old && old.upTo < hd.block) { old.batches.forEach((b) => batches.set(b.batch, b)); old.records.forEach((r) => records.set(r.id, r.tx)); from = DEPLOY_BLOCK; readTo = old.upTo; }
       else { readTo = hd.block; from = hd.block + 1; }
     }
@@ -120,7 +129,7 @@ async function refresh() {
     if (readTo < hd.block) { await read(Math.max(DEPLOY_BLOCK, readTo - 100), hd.block, false); readTo = hd.block; }
     if (from > DEPLOY_BLOCK) await read(DEPLOY_BLOCK, from - 1, true);
     await confirm();
-    try { if (complete()) save(localStorage, hd.block, [...batches.values()], [...records].map(([id, tx]) => ({ id, tx }))); } catch { /* storage switched off */ }
+    try { if (complete()) save(localStorage, hd.block, [...batches.values()], [...records].map(([id, tx]) => ({ id, tx })), NET); } catch { /* storage switched off */ }
   } catch (e: any) { failed = String(e?.name === 'TimeoutError' ? 'timeout' : e?.message ?? e).slice(0, 90); }
   finally { busy = false; paint(); }
 }
@@ -129,7 +138,7 @@ $('contracts').replaceChildren(...([['Receipts', 'R0ReceiptAnchor', ANCHOR], ['E
   h('div', {}, h('b', {}, what), h('div', { class: 'sub' }, name)), h('div', { class: 'mono' }, a),
   h('div', { class: 'links' }, out(`${SOURCES}/${a}`, 'Source on Sourcify'), out(`${EXPLORER}/address/${a}`, 'Basescan')))));
 
-mountCheck($('check'), reader);
+mountCheck($('check'), { [NETS.base.id]: NET.key === 'base' ? reader : new Reader(NETS.base), [NETS.sepolia.id]: NET.key === 'sepolia' ? reader : new Reader(NETS.sepolia) });
 paint();
 refresh();
 let lastRun = performance.now();

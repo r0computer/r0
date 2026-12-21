@@ -16,7 +16,7 @@ export function HowPage() {
           : <>(On app.r0.computer r0 runs both parts. We say so because it matters: you are trusting that r0 doesn't combine the two logs, and neither part logs IPs or content. Anyone can run the relay instead: see <a href="https://docs.r0.computer/relay.html" target="_blank" rel="noopener noreferrer">Run a relay</a>.)</>}</li>
         <li><b>Credits that can't be traced.</b> Credits are blind-signed tokens. r0 can't link a token you spend to the payment that bought it.</li>
         <li><b>History stays on your device</b>, encrypted with a key from your passkey or wallet. r0 has no readable copy: if you turn on sync, r0 stores only ciphertext that your devices alone can open.</li>
-        <li><b>Receipts.</b> Each answer gets a signed receipt with the model, the enclave measurement and a salted hash of the conversation. Batches of receipt hashes are anchored on Base Sepolia (testnet) about once an hour; "Check on Base" on an answer, or the verify page, confirms it with the contract.</li>
+        <li><b>Receipts.</b> Each answer gets a signed receipt with the model, the enclave measurement and a salted hash of the conversation. Batches of receipt hashes are anchored on Base about once an hour (on Base Sepolia, a test network, until 2026-12-21); "Check on Base" on an answer, or the verify page, confirms it with the contract.</li>
       </ol>
       <Providers />
       <h2>Limits, honestly</h2>

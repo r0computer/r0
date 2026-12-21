@@ -101,12 +101,32 @@ export function firmwareSummary(fw: GpuFirmware[]): string {
 
 /** Item 73: NVIDIA has announced that its attestation service will require an API key. When it refuses for that
  *  reason, say exactly that instead of a generic error. */
-export const NRAS_KEY_REQUIRED = "NVIDIA's attestation service now requires an API key, and r0 has none configured, so the GPUs could not be checked";
+/** U-nraskey: every refusal by NVIDIA's service starts with this, so the app and the SDK can tell it from a failed
+ *  enclave: the model is "not checked yet" and nothing is sent until NVIDIA checks the GPUs again. */
+export const NRAS_REFUSED = "NVIDIA's check service refused r0";
+export const NRAS_KEY_REQUIRED = `${NRAS_REFUSED}: it now asks for an API key and r0 has none set, so the GPUs are not checked yet`;
+export const NRAS_KEY_REJECTED = `${NRAS_REFUSED}: it did not accept r0's API key, so the GPUs are not checked yet`;
 export function nrasRefusal(status: number, body: unknown): Error | undefined {
   const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
-  if (code === 'nras-key-rejected') return new Error("NVIDIA's attestation service rejected r0's API key, so the GPUs could not be checked");
+  if (code === 'nras-key-rejected') return new Error(NRAS_KEY_REJECTED);
   if (code === 'nras-key-required' || status === 401 || status === 403) return new Error(NRAS_KEY_REQUIRED);
   return undefined;
+}
+/** For callers that reach NVIDIA themselves (gateway, CLI --direct) and know whether they sent a key. */
+export function nrasRefusalFor(status: number, sentKey: boolean): Error | undefined {
+  return status === 401 || status === 403 ? new Error(sentKey ? NRAS_KEY_REJECTED : NRAS_KEY_REQUIRED) : undefined;
+}
+
+/** U-nraskey: a GPU check that only warned because NVIDIA refused r0 is "not checked", never "partly verified":
+ *  turns such a result into a failed one that says why (nothing is sent), and returns that reason. A result with any
+ *  real failure is left as it is (it already says "not verified"). Never applies to a GPU check that passed or failed. */
+export function nrasNotChecked(v: { state: string; summary: string; checks: { id: string; status: string; detail?: string }[] }): string | undefined {
+  const gpu = v.checks.find((c) => c.id === 'gpu' && c.status === 'warn' && (c.detail ?? '').includes(NRAS_REFUSED));
+  if (!gpu || v.state === 'failed' || v.state === 'demo') return undefined;
+  const why = (gpu.detail ?? '').slice((gpu.detail ?? '').indexOf(NRAS_REFUSED));
+  v.state = 'failed';
+  v.summary = `Not checked yet: ${why}`;
+  return why;
 }
 
 /** Item 74a: what to hand the NRAS verifier for an HTTP answer. "Could not check" (thrown, so the GPU check is a

@@ -51,7 +51,7 @@ export const TOOLS = [
   {
     name: 'r0_verify_receipt',
     title: 'Check an r0 receipt',
-    description: "Checks an r0 answer receipt: r0's signature (classic and post-quantum), the conversation hash, the key log entry and, when anchored, the onchain record on Base Sepolia.",
+    description: "Checks an r0 answer receipt: r0's signature (classic and post-quantum), the conversation hash, the key log entry and, when anchored, the onchain record on Base (Base Sepolia for receipts anchored until 2026-12-21).",
     inputSchema: { type: 'object', properties: { receipt: { description: 'The receipt object (or its JSON text) from r0_chat or the app.' } }, required: ['receipt'] },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },

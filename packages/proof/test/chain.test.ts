@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { encodeFunctionResult, parseAbi, toEventSelector, toFunctionSelector } from 'viem';
-import { ANCHOR, REGISTRY, DEPLOY_BLOCK, SEL, TOPIC, NODES, FIRST_KEY_LOG_HEAD, Reader, decodeLogs, decodeRecord, load, save, type Node } from '../src/chain.ts';
+import { NET, NETS, netFrom, SEL, TOPIC, FIRST_KEY_LOG_HEAD, Reader, decodeLogs, decodeRecord, load, save, type Node } from '../src/chain.ts';
+import { ANCHOR_CHAINS } from '../../attest/src/anchorCheck.ts';
+
+const { anchor: ANCHOR, deployBlock: DEPLOY_BLOCK } = NET;
 
 const root = (n: number) => '0x' + n.toString(16).padStart(64, '0');
 const log = (batch: number, leaves: number, block: number, r = root(batch + 1)) => ({ address: ANCHOR, topics: [TOPIC.anchored, root(batch), r], data: root(leaves), blockNumber: '0x' + block.toString(16), transactionHash: root(1000 + batch) });
@@ -11,20 +14,27 @@ const quick = async () => {};
 
 describe('addresses and selectors', () => {
   it('match the deployment and the contracts', () => {
-    const d = JSON.parse(fs.readFileSync(new URL('../../../contracts/deployments/base-sepolia.json', import.meta.url), 'utf8'));
-    expect([ANCHOR, REGISTRY, DEPLOY_BLOCK]).toEqual([d.anchor, d.registry, d.blockNumber]);
+    const dep = (f: string) => JSON.parse(fs.readFileSync(new URL(`../../../contracts/deployments/${f}.json`, import.meta.url), 'utf8'));
+    const s = dep('base-sepolia'), m = dep('base');
+    expect([NETS.sepolia.anchor, NETS.sepolia.registry, NETS.sepolia.deployBlock, NETS.sepolia.id]).toEqual([s.anchor, s.registry, s.blockNumber, s.chainId]);
+    expect([NETS.base.anchor, NETS.base.registry, NETS.base.deployBlock, NETS.base.id]).toEqual([m.anchor, m.registry, Math.min(m.registryBlock, m.anchorBlock), m.chainId]);
+    for (const n of [NETS.base, NETS.sepolia]) expect(ANCHOR_CHAINS[n.id].contract).toBe(n.anchor);
+    expect(NET).toBe(NETS.base); // MAIN1: mainnet unless the address asks for the history
+    expect(netFrom('?net=sepolia')).toBe(NETS.sepolia); expect(netFrom('?x=1&net=sepolia')).toBe(NETS.sepolia); expect(netFrom('?net=sepoliax')).toBe(NETS.base);
     expect(SEL).toEqual({ batches: toFunctionSelector('batches()'), count: toFunctionSelector('count()'), get: toFunctionSelector('get(uint256)'), anchoredAt: toFunctionSelector('anchoredAt(bytes32)') });
     expect(TOPIC).toEqual({ anchored: toEventSelector('RootAnchored(uint256,bytes32,uint32)'), recorded: toEventSelector('AttestationRecorded(uint256,bytes32,bytes32,string,string,uint8)') });
   });
-  it('the page may contact exactly the nodes it uses, and no r0 server', () => {
-    const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-    expect(/connect-src ([^;]+);/.exec(html)![1].split(' ').sort()).toEqual(["'self'", ...NODES.map((n) => n.url)].sort());
+  it('the pages may contact exactly the nodes they use, and no r0 server', () => {
+    for (const f of ['../index.html', '../check/index.html']) {
+      const html = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+      expect(/connect-src ([^;]+);/.exec(html)![1].split(' ').sort()).toEqual(["'self'", ...[...NETS.base.nodes, ...NETS.sepolia.nodes].map((n) => n.url)].sort());
+    }
   });
 });
 
 describe('records', () => {
   const abi = parseAbi(['struct R { bytes32 measurement; bytes32 quoteHash; bytes32 composeHash; bytes mrtd; string provider; string model; uint64 verifiedAt; uint8 method; address submitter; }', 'function get(uint256) view returns (R)']);
-  const data = (model: string) => encodeFunctionResult({ abi, functionName: 'get', result: { measurement: root(7) as any, quoteHash: root(8) as any, composeHash: root(9) as any, mrtd: ('0x' + 'ab'.repeat(48)) as any, provider: 'near-ai', model, verifiedAt: 1766267000n, method: 1, submitter: ANCHOR } });
+  const data = (model: string) => encodeFunctionResult({ abi, functionName: 'get', result: { measurement: root(7) as any, quoteHash: root(8) as any, composeHash: root(9) as any, mrtd: ('0x' + 'ab'.repeat(48)) as any, provider: 'near-ai', model, verifiedAt: 1766267000n, method: 1, submitter: ANCHOR as `0x${string}` } });
   it('decodes what the contract returns', () => {
     expect(decodeRecord(3, data('Qwen/Qwen3-VL-30B-A3B-Instruct'))).toEqual({ id: 3, measurement: root(7).slice(2), mrtd: 'ab'.repeat(48), provider: 'near-ai', model: 'Qwen/Qwen3-VL-30B-A3B-Instruct', time: 1766267000, method: 1 });
   });
@@ -37,8 +47,13 @@ describe('records', () => {
 
 describe('events', () => {
   it('key log heads are not receipts', () => {
-    const { batches } = decodeLogs([log(0, 3, 10), log(1, 0, 11), log(2, 181, 12, FIRST_KEY_LOG_HEAD)], 1, 20);
+    const sl = (b: number, l: number, k: number, r?: string) => ({ ...log(b, l, k, r), address: NETS.sepolia.anchor });
+    const { batches } = decodeLogs([sl(0, 3, 10), sl(1, 0, 11), sl(2, 181, 12, FIRST_KEY_LOG_HEAD)], 1, 20, NETS.sepolia);
     expect(batches.map((b) => [b.batch, b.receipts, b.keyLog])).toEqual([[0, 3, false], [1, 0, true], [2, 0, true]]);
+    // On Base mainnet every key log head has 0 leaves; the old Sepolia exception does not apply.
+    expect(decodeLogs([log(0, 0, 10), log(1, 5, 11, FIRST_KEY_LOG_HEAD)], 1, 20).batches.map((b) => b.keyLog)).toEqual([true, false]);
+    // A Sepolia event is not a mainnet batch.
+    expect(decodeLogs([sl(0, 3, 10)], 1, 20, NETS.base).batches).toEqual([]);
   });
   it('ignores other contracts and removed events, refuses blocks outside the question', () => {
     expect(decodeLogs([{ ...log(0, 3, 10), address: '0x' + '22'.repeat(20) }, { ...log(1, 3, 10), removed: true }], 1, 20).batches).toEqual([]);
@@ -52,14 +67,14 @@ describe('events', () => {
       body.forEach((c: any) => asked.push([Number(c.params[0].fromBlock), Number(c.params[0].toBlock)]));
       return reply(body.map((c: any) => ({ id: c.id, result: [] })).reverse()); // answers may come in any order
     };
-    await new Reader(f as any, nodes, quick).events(1, 777, () => {});
+    await new Reader(NET, f as any, nodes, quick).events(1, 777, () => {});
     let next = 777;
     for (const [lo, hi] of asked) { expect(hi).toBe(next); next = lo - 1; }
     expect(next).toBe(0);
   });
   it('an error for one part is never taken for "no events"', async () => {
     const f = async (_: any, o: any) => reply(JSON.parse(o.body).map((c: any, i: number) => (i ? { id: c.id, error: { message: 'pruned history unavailable' } } : { id: c.id, result: [] })));
-    await expect(new Reader(f as any, nodes, quick).events(1, 500, () => {})).rejects.toThrow(/pruned/);
+    await expect(new Reader(NET, f as any, nodes, quick).events(1, 500, () => {})).rejects.toThrow(/pruned/);
   });
 });
 
@@ -75,6 +90,13 @@ describe('what the device keeps', () => {
   });
   it('a damaged copy is read again from the chain', () => {
     const s = store();
-    for (const bad of ['', '{', 'null', '{"upTo":1}', JSON.stringify({ upTo: DEPLOY_BLOCK + 9, batches: [{ batch: 1, root: 'x' }], records: [] })]) { s.m.set('r0-proof-v1', bad); expect(load(s)).toBeUndefined(); }
+    for (const bad of ['', '{', 'null', '{"upTo":1}', JSON.stringify({ upTo: DEPLOY_BLOCK + 9, batches: [{ batch: 1, root: 'x' }], records: [] })]) { s.m.set('r0-proof-8453-v1', bad); expect(load(s)).toBeUndefined(); }
+  });
+  it('each chain keeps its own copy', () => {
+    const s = store(), head = NETS.sepolia.deployBlock + 10_000;
+    save(s, head, [batch(0, NETS.sepolia.deployBlock + 5)], [], NETS.sepolia);
+    expect([...s.m.keys()]).toEqual(['r0-proof-v1']);
+    expect(load(s, NETS.sepolia)).toMatchObject({ batches: [{ batch: 0 }] });
+    expect(load(s, NETS.base)).toBeUndefined();
   });
 });

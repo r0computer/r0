@@ -37,14 +37,14 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
   // C1, X2: on demand only. r0 is asked for the public list of all batches (the same for everyone) and, through the
-  // relay, Base Sepolia for the root of its batch. r0 can see which batch is asked for, not from whom.
+  // relay, Base (or Base Sepolia for receipts anchored until 2026-12-21) for the root of its batch. r0 can see which batch is asked for, not from whom.
   const checkAnchor = () => {
     if (!m.receipt) return;
     setAnchor('busy');
     checkOnBase(m.receipt).then((o) => setAnchor(anchorResult(o))).catch((e) => setAnchor(anchorResult({ state: 'unknown', why: String(e?.message ?? e).slice(0, 80) })));
   };
   const s = stateLabel(m.verify);
-  const rows = messageRows(m, m.receipt ? rc : undefined, cfg.chain?.network === 'base-sepolia' ? 'Base Sepolia (testnet)' : undefined, later, anchor === 'busy' ? undefined : anchor);
+  const rows = messageRows(m, m.receipt ? rc : undefined, cfg.chain?.network === 'base' ? 'Base' : cfg.chain?.network === 'base-sepolia' ? 'Base Sepolia (testnet)' : undefined, later, anchor === 'busy' ? undefined : anchor);
   const all = overall(rows);
   const id = `vp-${idx}`;
   return (
@@ -69,7 +69,7 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
                   {r.detail && <div class={`mono small muted ${r.id === 'memory' ? 'pre-line' : ''}`}>{r.detail}</div>}
                   {r.href && <div class="small"><a href={r.href} target="_blank" rel="noopener noreferrer">{r.hrefText ?? 'Open'}</a></div>}
                   {r.id === 'anchor' && m.receipt && (!anchor || (anchor !== 'busy' && anchor.status !== 'pass')) && <button class="link small" onClick={checkAnchor}>Check on Base</button>}
-                  {r.id === 'anchor' && anchor === 'busy' && <div class="small muted" role="status">Checking Base Sepolia…</div>}
+                  {r.id === 'anchor' && anchor === 'busy' && <div class="small muted" role="status">Checking Base…</div>}
                   <DocLink href={answerDoc(r.id)} what={r.title} />
                 </div>
               </li>

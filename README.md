@@ -4,7 +4,7 @@ r0 is verifiable privacy for AI. You chat with open models that run inside seale
 computing on the CPU and GPU). Before your device sends anything, it checks the enclave's hardware report itself and
 encrypts the message to a key that only that enclave holds. r0's servers relay ciphertext; they cannot read your
 messages or the answers. Every answer comes with a receipt you can check later, and receipt batches are anchored on
-Base Sepolia (testnet).
+Base.
 
 The app runs at [app.r0.computer](https://app.r0.computer). Documentation: [docs.r0.computer](https://docs.r0.computer).
 
@@ -76,14 +76,20 @@ sha256sum r0.mjs r0-browser.mjs node.mjs r0-relay.mjs
 Each SHA-256 is in r0's public key log (`node r0.mjs verify-download <file>`). The commit named in the log is r0's own
 numbering, not a commit of this repository.
 
-## Contracts (Base Sepolia, chain id 84532)
+## Contracts (Base, chain id 8453, since 2026-12-21)
 
 | Contract | Address |
 |---|---|
-| R0AttestationRegistry | [0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef](https://sepolia.basescan.org/address/0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef) |
-| R0ReceiptAnchor | [0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023](https://sepolia.basescan.org/address/0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023) |
+| R0AttestationRegistry | [0x3c3d12edac23316012b639f14998db8c6f891880](https://basescan.org/address/0x3c3d12edac23316012b639f14998db8c6f891880) |
+| R0ReceiptAnchor | [0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55](https://basescan.org/address/0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55) |
 
-Both sources are verified as an exact match on Sourcify. Testnet only; r0 has no mainnet contracts.
+Owner (set in the constructor): 0x638F3ddC0D44Eb30CBc999de1700D96Fe40195B7. The gateway's key 0x2AEd70aA992a9652eE0A5B32F2073c32403e9555
+may only add enclave records and anchor batches. Both sources are verified as an exact match on Sourcify.
+
+History, Base Sepolia (chain id 84532), 2026-12-20 to 2026-12-21: registry
+[0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef](https://sepolia.basescan.org/address/0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef), anchor
+[0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023](https://sepolia.basescan.org/address/0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023). They were compiled from the
+contract source before constructor roles were added; Sourcify holds that source. Payments and credits stay on Base Sepolia (test USDC).
 
 ## Licence
 

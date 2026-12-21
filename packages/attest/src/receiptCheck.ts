@@ -1,6 +1,6 @@
 // Public receipt verification: anyone can check a receipt file. Shared by the web app (in the browser) and the r0 CLI.
 import { receiptHash, verifyEnclaveSig, contentHash, reasoningHash, validChecked, parseCheckedList, type Receipt, type CheckedState } from './receipt.ts';
-import { anchorWords, checkAnchor, directRpc, type AnchorOutcome } from './anchorCheck.ts';
+import { anchorWords, checkAnchor, directRpc, explorerTx, ANCHOR_CHAINS, BASE_MAINNET, type AnchorOutcome } from './anchorCheck.ts';
 import { verifyConsistency, headMessage } from './tlog.ts';
 import { hexToBytes } from './bytes.ts';
 
@@ -74,7 +74,7 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
   return checks;
 }
 
-export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; fetchImpl?: typeof fetch; rpc?: string; /** W3: a chain read (the app reads through r0's relay) */ read?: (method: string, params: unknown[]) => Promise<unknown> }): Promise<{ checks: Check[]; ok: boolean; explorer?: string; anchor?: AnchorOutcome }> {
+export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; fetchImpl?: typeof fetch; /** Base Sepolia node */ rpc?: string; /** Base mainnet node */ rpcBase?: string; /** W3: a chain read (the app reads through r0's relay) */ read?: (method: string, params: unknown[], chainId: number) => Promise<unknown> }): Promise<{ checks: Check[]; ok: boolean; explorer?: string; anchor?: AnchorOutcome }> {
   const me = o.me ?? 'your browser', f = o.fetchImpl ?? fetch, API = o.api;
   let cfg: any;
   try { cfg = await (await f(API + '/config', { credentials: 'omit' })).json(); } catch { /* offline */ }
@@ -116,16 +116,17 @@ export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; f
   }
   // inclusion (X2): worked out here from the public list or the proof in the file; the root is read from the contract.
   let explorer: string | undefined, anchor: AnchorOutcome | undefined;
-  const LABEL = 'Receipt hash is anchored onchain (Base Sepolia)';
+  const LABEL = 'Receipt hash is anchored onchain (Base)';
   try {
+    const sepolia = directRpc(o.rpc ?? 'https://sepolia.base.org', f), mainnet = directRpc(o.rpcBase ?? 'https://mainnet.base.org', f);
     anchor = await checkAnchor(r, {
-      rpc: o.read ?? directRpc(o.rpc ?? 'https://sepolia.base.org', f),
-      list: async () => { const res = await f(`${API}/receipts/batches`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
+      rpc: o.read ?? ((m, p, id) => (id === BASE_MAINNET ? mainnet : sepolia)(m, p)),
+      list: async (id) => { const res = await f(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
     });
     const w = anchorWords(anchor);
     if (anchor.state === 'anchored') {
-      if (anchor.proof.tx) explorer = `https://sepolia.basescan.org/tx/${anchor.proof.tx}`;
-      add('anchor', LABEL, 'pass', `${w.title}; root ${anchor.proof.root.slice(0, 18)}… read from the contract`, `${me} + Base Sepolia`);
+      if (anchor.proof.tx) explorer = explorerTx(anchor.chainId, anchor.proof.tx);
+      add('anchor', LABEL, 'pass', `${w.title}; root ${anchor.proof.root.slice(0, 18)}… read from the contract`, `${me} + ${ANCHOR_CHAINS[anchor.chainId].name}`);
     } else add('anchor', LABEL, anchor.state === 'mismatch' ? 'fail' : 'warn', `${w.title}${anchor.state === 'pending' ? '' : `: ${w.text}`}`);
   } catch (e: any) { add('anchor', LABEL, 'warn', 'could not be checked: ' + String(e?.message ?? e).slice(0, 120)); }
   return { checks, ok: !checks.some((c) => c.status === 'fail'), explorer, anchor };

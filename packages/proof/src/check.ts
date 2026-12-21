@@ -1,8 +1,8 @@
-// X2: the receipt checker. The file is read and checked here; requests go to public nodes, and to this site for one
-// file that is the same for everyone (/batches.json).
-import { checkAnchor, anchorWords, type AnchorOutcome } from '../../attest/src/anchorCheck.ts';
+// X2: the receipt checker. The file is read and checked here; requests go to public nodes, and to this site for two
+// files that are the same for everyone (/batches-8453.json for Base, /batches.json for the Base Sepolia history).
+import { checkAnchor, anchorWords, explorerTx, type AnchorOutcome } from '../../attest/src/anchorCheck.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
-import { EXPLORER, type Reader } from './chain.ts';
+import { netOf, type Reader } from './chain.ts';
 import { h, out } from './dom.ts';
 import { utc } from './format.ts';
 
@@ -18,7 +18,8 @@ export function receiptIn(text: string): Receipt {
   return j;
 }
 
-export function mountCheck(box: HTMLElement, reader: Reader) {
+/** readers: one per chain id (8453 Base, 84532 Base Sepolia). */
+export function mountCheck(box: HTMLElement, readers: Record<number, Reader>) {
   // The browser's own file button speaks the device language, so the input is only visually hidden and the label is the button.
   const file = h('input', { type: 'file', id: 'rc-file', class: 'sr-only', accept: 'application/json,.json', 'aria-describedby': 'rc-name' }) as HTMLInputElement;
   const name = h('bdi', {}, 'No file chosen');
@@ -34,11 +35,11 @@ export function mountCheck(box: HTMLElement, reader: Reader) {
     const me = ++run;
     let r: Receipt;
     try { r = receiptIn(text); } catch (e: any) { show('warn', h('h3', {}, 'Cannot read this file'), h('p', {}, e.message)); return; }
-    show('', h('p', {}, 'Checking Base Sepolia…'));
+    show('', h('p', {}, 'Checking Base…'));
     let o: AnchorOutcome;
     try {
-      o = await checkAnchor(r, { rpc: (m, p) => reader.rpc(m, p), list: async () => {
-        const f = await fetch('/batches.json', { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
+      o = await checkAnchor(r, { rpc: (m, p, id) => readers[id].rpc(m, p), list: async (id) => {
+        const f = await fetch(netOf(id).batchesFile, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
         if (!f.ok) throw new Error(`status ${f.status}`);
         return f.json();
       } });
@@ -50,7 +51,7 @@ export function mountCheck(box: HTMLElement, reader: Reader) {
       h('dt', {}, 'Stored'), h('dd', {}, utc(o.time)),
       h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, o.proof.root),
       h('dt', {}, 'Proof'), h('dd', {}, o.proof.proof.length ? `${o.proof.proof.length} ${o.proof.proof.length === 1 ? 'step' : 'steps'} from the receipt to the root` : 'the only receipt in its batch'),
-      ...(o.proof.tx ? [h('dt', {}, 'Transaction'), h('dd', {}, out(`${EXPLORER}/tx/${o.proof.tx}`, 'Open on Basescan'))] : []))] : []));
+      ...(o.proof.tx ? [h('dt', {}, 'Transaction'), h('dd', {}, out(explorerTx(o.chainId, o.proof.tx)!, 'Open on Basescan'))] : []))] : []));
   };
   const take = async (f?: File) => {
     if (!f) return;

@@ -4,9 +4,11 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createPublicClient, createWalletClient, http, type Hex, type Address } from 'viem';
+import { createPublicClient, createWalletClient, http, encodeDeployData, parseAbi, type Hex, type Address } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { autoDeploy, describeDeploy } from '../src/testnetDeploy.ts';
+import { autoDeploy, describeDeploy, MAINNET_OWNER } from '../src/testnetDeploy.ts';
+import { SpendGuard } from '../src/spendGuard.ts';
+import { R0ReceiptAnchor_V1_RUNTIME, R0AttestationRegistry_V1_RUNTIME } from '../src/contractCodeV1.ts';
 import { detectChain, ANCHOR_ABI } from '../src/chain.ts';
 import { R0AttestationRegistry_RUNTIME, R0ReceiptAnchor_BYTECODE } from '../src/contractCode.ts';
 
@@ -83,7 +85,8 @@ describe.skipIf(!ANVIL)('testnet auto-deploy', () => {
     await fund(account.address, 10n ** 18n);
     // A run that crashed after sending the anchor deployment: its tx hash is in the pending file.
     const wallet = createWalletClient({ transport: http(rpc), account });
-    const tx = await wallet.sendTransaction({ data: R0ReceiptAnchor_BYTECODE as Hex, to: null, chain: null } as any);
+    const data = encodeDeployData({ abi: parseAbi(['constructor(address owner_, address anchorer_)']), bytecode: R0ReceiptAnchor_BYTECODE as Hex, args: [account.address, account.address] });
+    const tx = await wallet.sendTransaction({ data, to: null, chain: null } as any);
     fs.writeFileSync(path.join(dir, 'base-sepolia.pending.json'), JSON.stringify({ deployer: account.address, anchorTx: tx }));
     const d = await autoDeploy({ privateKey: pk, deploymentsDir: dir, rpc, dcapVerifier: DCAP });
     expect(d.state).toBe('deployed');
@@ -125,6 +128,73 @@ describe.skipIf(!ANVIL)('testnet auto-deploy', () => {
     fs.writeFileSync(path.join(stale, 'base-sepolia.json'), JSON.stringify({ network: 'base-sepolia', chainId: 84532, registry: '0x' + '22'.repeat(20), anchor: '0x' + '33'.repeat(20) }));
     expect((await autoDeploy({ privateKey: pk, deploymentsDir: stale, rpc })).state).toBe('refused');
     expect(await pub().getTransactionCount({ address: me })).toBe(0);
+  }, 60_000);
+
+  it('recognises the Base Sepolia contracts of 2026-12-20 (before MAIN1 roles) as deployed', async () => {
+    const dir = tmp();
+    const pk = generatePrivateKey();
+    const reg = '0x' + '44'.repeat(20), anc = '0x' + '55'.repeat(20);
+    await rpcCall('anvil_setCode', [reg, R0AttestationRegistry_V1_RUNTIME]);
+    await rpcCall('anvil_setCode', [anc, R0ReceiptAnchor_V1_RUNTIME]);
+    fs.writeFileSync(path.join(dir, 'base-sepolia.json'), JSON.stringify({ network: 'base-sepolia', chainId: 84532, registry: reg, anchor: anc }));
+    expect((await autoDeploy({ privateKey: pk, deploymentsDir: dir, rpc })).state).toBe('already');
+  });
+
+  it('Base mainnet: only by hand, owner from the constructor, operator = the key, within the daily limit', async () => {
+    const main = `http://127.0.0.1:${port + 1}`; // the anvil that claims 8453
+    const mpub = createPublicClient({ transport: http(main) });
+    const pk = generatePrivateKey();
+    const me = privateKeyToAccount(pk).address;
+    await fetch(main, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'anvil_setBalance', params: [me, '0xde0b6b3a7640000'] }) });
+    const dir = tmp();
+    const guard = new SpendGuard(path.join(dir, 'spend.json'));
+    const base = { privateKey: pk, deploymentsDir: dir, rpc: main, network: 'base' as const };
+    expect(await autoDeploy(base)).toMatchObject({ state: 'refused', reason: expect.stringContaining('by hand') });
+    expect(await autoDeploy({ ...base, mainnet: true, owner: MAINNET_OWNER, operator: me })).toMatchObject({ state: 'refused', reason: expect.stringContaining('spend guard') });
+    expect(await autoDeploy({ ...base, mainnet: true, owner: MAINNET_OWNER, operator: MAINNET_OWNER, guard })).toMatchObject({ state: 'refused', reason: expect.stringContaining('operator') });
+    // On Base Sepolia's chain it refuses the mainnet network.
+    expect((await autoDeploy({ ...base, rpc, mainnet: true, owner: MAINNET_OWNER, operator: me, guard })).state).toBe('refused');
+    // A day already spent: nothing is sent.
+    const full = new SpendGuard(path.join(dir, 'full.json'));
+    full.record('0xold', 2_000_000_000_000_000n, 'anchor');
+    expect(await autoDeploy({ ...base, mainnet: true, owner: MAINNET_OWNER, operator: me, guard: full })).toMatchObject({ state: 'refused', reason: expect.stringContaining('limit') });
+    expect(await mpub.getTransactionCount({ address: me })).toBe(0);
+
+    const d = await autoDeploy({ ...base, mainnet: true, owner: MAINNET_OWNER, operator: me, guard });
+    expect(d.state).toBe('deployed');
+    if (d.state !== 'deployed') return;
+    expect(fs.existsSync(path.join(dir, 'base.json'))).toBe(true);
+    expect(d.deployment).toMatchObject({ network: 'base', chainId: 8453, owner: MAINNET_OWNER, operator: me });
+    const roles = parseAbi(['function owner() view returns (address)', 'function anchorers(address) view returns (bool)', 'function attesters(address) view returns (bool)', 'function dcap() view returns (address)']);
+    expect(await mpub.readContract({ address: d.deployment.anchor, abi: roles, functionName: 'owner' })).toBe(MAINNET_OWNER);
+    expect(await mpub.readContract({ address: d.deployment.registry, abi: roles, functionName: 'owner' })).toBe(MAINNET_OWNER);
+    expect(await mpub.readContract({ address: d.deployment.anchor, abi: roles, functionName: 'anchorers', args: [me] })).toBe(true);
+    expect(await mpub.readContract({ address: d.deployment.registry, abi: roles, functionName: 'dcap' })).toBe('0x0000000000000000000000000000000000000000');
+    expect(guard.entries().map((e) => e.what)).toEqual(['deploy registry', 'deploy anchor']);
+    expect(guard.spentToday()).toBeGreaterThan(0n);
+    expect((await autoDeploy({ ...base, mainnet: true, owner: MAINNET_OWNER, operator: me, guard })).state).toBe('already');
+    expect(await mpub.getTransactionCount({ address: me })).toBe(2);
+
+    // The gateway's chain: picks Base mainnet when base.json, the hot key and the guard are there; prices each send.
+    const todo = path.join(dir, 'OWNER_TODO.md');
+    const chain = await detectChain({ deploymentsDir: dir, mainnet: { privateKey: pk, rpc: main, guard, ownerTodo: todo } });
+    expect(chain.info).toMatchObject({ network: 'base', chainId: 8453, anchor: d.deployment.anchor });
+    expect(await detectChain({ deploymentsDir: dir, mainnet: { privateKey: generatePrivateKey(), rpc: main, guard } })).toMatchObject({ info: { network: 'none' } }); // not the operator in base.json
+    const before = guard.spentToday();
+    const root = ('0x' + '77'.repeat(32)) as Hex;
+    await chain.anchorRoot(root, 3);
+    expect(await mpub.readContract({ address: d.deployment.anchor, abi: ANCHOR_ABI, functionName: 'anchoredAt', args: [root] })).toBeGreaterThan(0n);
+    expect(guard.entries().at(-1)).toMatchObject({ what: 'anchor' });
+    expect(guard.spentToday()).toBeGreaterThan(before);
+    // A day at the limit: nothing is sent, the owner gets one note, the batch can go later.
+    const tight = new SpendGuard(path.join(dir, 'tight.json'));
+    tight.record('0xearlier', tight.limitWei - 1000n, 'anchor');
+    const capped = await detectChain({ deploymentsDir: dir, mainnet: { privateKey: pk, rpc: main, guard: tight, ownerTodo: todo } });
+    const n = await mpub.getTransactionCount({ address: me });
+    await expect(capped.anchorRoot(('0x' + '78'.repeat(32)) as Hex, 1)).rejects.toThrow(/daily spend limit/);
+    await expect(capped.anchorRoot(('0x' + '79'.repeat(32)) as Hex, 1)).rejects.toThrow(/daily spend limit/);
+    expect(await mpub.getTransactionCount({ address: me })).toBe(n);
+    expect(fs.readFileSync(todo, 'utf8').match(/the daily limit stopped a transaction/g)).toHaveLength(1);
   }, 60_000);
 
   it('the embedded bytecode matches the compiled contracts', () => {

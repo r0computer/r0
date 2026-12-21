@@ -14,7 +14,7 @@ Research inputs: `docs/research/{competitors,providers,licenses,near-attestation
 | D5 | **Credits = Privacy Pass type 2** (blind RSA-2048, RFC 9578/9474), using `@cloudflare/privacypass-ts`. Blind signing runs on native OpenSSL RSA in the gateway. | The purchase (x402 USDC payment or free tier by IP) cannot be linked to spending. Tests prove the server view at redemption shares no value with the issuance view, and that every token is consistent with every purchase. |
 | D6 | **Payments = x402 v2 "exact" scheme, USDC on Base Sepolia (eip155:84532)** via the public facilitator. Mainnet is refused unless `allowMainnet` is set (it stays off). | No account needed; the wallet signs an EIP-3009 authorization. |
 | D7 | **History only on the device**: AES-256-GCM in IndexedDB with a key from a passkey (WebAuthn PRF), a wallet signature, or a non-extractable device key. | Nothing to breach on the server. |
-| D8 | **Onchain**: `R0AttestationRegistry` (offchain-verified records, plus an onchain Automata DCAP path) and `R0ReceiptAnchor` (Merkle roots of receipt hashes). Base Sepolia only. | Public, timestamped record of which enclaves were verified, and anchoring for receipts. Deployed on Base Sepolia 2026-12-20 (registry 0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef, anchor 0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023, source exact match on Sourcify); receipt batches anchored hourly under a gas cap. |
+| D8 | **Onchain**: `R0AttestationRegistry` (offchain-verified records, plus an onchain Automata DCAP path) and `R0ReceiptAnchor` (Merkle roots of receipt hashes). Base mainnet since 2026-12-21 (owner set in the constructor, the server key may only record and anchor, at most 0.002 ETH a day); Base Sepolia before that, kept as history. | Public, timestamped record of which enclaves were verified, and anchoring for receipts. Deployed on Base Sepolia 2026-12-20 (registry 0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef, anchor 0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023, source exact match on Sourcify); receipt batches anchored hourly under a gas cap. |
 | D9 | **Gateway = plain `node:http`**, bundled with esbuild, run by pm2 on 127.0.0.1:8787 behind nginx `/api/`. | Small attack surface; no framework. Content-free logger (whitelisted keys only). |
 | D10 | **Own UI** (Preact + Vite, MIT). open-webui was rejected (branding clause), as were lobe-chat (licence) and nearai/private-chat (PolyForm Strict). | Licence rules. |
 
@@ -34,14 +34,14 @@ Research inputs: `docs/research/{competitors,providers,licenses,near-attestation
                                                                                                                        encrypts answer (per-chunk AEAD)
  6. ◄── chunked OHTTP stream ◄──── RELAY ◄──── GATEWAY ◄──── encrypted SSE ◄────────────────────────────────────────────┘
  7. decrypt, check sequence + end marker; receipt: OHTTP[ GET /v1/signature, POST /receipts{salted hash} ] ──► GATEWAY signs + Merkle batch
-                                                                                                                 └──► Base Sepolia: R0ReceiptAnchor.anchor(root)
+                                                                                                                 └──► Base: R0ReceiptAnchor.anchor(root)
  Credits:  POST /api/credits/free (direct, IP-limited) or /api/credits/buy (x402 USDC, Base Sepolia) ──► blind signatures
  History:  IndexedDB, AES-256-GCM, key from passkey PRF / wallet signature / device key (never leaves the device)
 ```
 
 ## Who can see what
 
-| Data | Browser / user | Relay (r0, v1) | Gateway (r0) | nginx access log (r0) | NEAR gateway TEE | NEAR model TEE | Intel PCCS / NVIDIA NRAS | Base Sepolia (public) |
+| Data | Browser / user | Relay (r0, v1) | Gateway (r0) | nginx access log (r0) | NEAR gateway TEE | NEAR model TEE | Intel PCCS / NVIDIA NRAS | Base (public) |
 |---|---|---|---|---|---|---|---|---|
 | Prompt, answer, document text | yes | no | **no** (ciphertext only) | no | no (ciphertext) | **yes (inside enclave)** | no | no |
 | User IP address | yes | **yes** | no | **yes** (IP + path `/api/relay`, time) | no (sees r0's IP) | no | PCCS: yes (collateral fetch, no content) | no |

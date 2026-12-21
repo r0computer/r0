@@ -4,7 +4,7 @@
 import type { EngineBlock } from '../../attest/src/enginePolicy.ts';
 import { verifyNearReport } from '../../attest/src/near.ts';
 import { pccsFetcher } from '../../attest/src/dcap.ts';
-import { verifyNrasResponse, freshNrasKeys } from '../../attest/src/nvidia.ts';
+import { verifyNrasResponse, freshNrasKeys, nrasRefusalFor } from '../../attest/src/nvidia.ts';
 import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts';
 import type { VerificationResult } from '../../attest/src/types.ts';
 import { kdsFetcher, type KdsFetcher } from './amdKds.ts';
@@ -18,6 +18,8 @@ export interface FullCheckOptions {
   verifyTinfoil?: (data: any, nonce: string) => Promise<VerificationResult>;
   /** AMD key service files for AMD SEV-SNP reports (default: straight from AMD, cached). */
   amdKds?: KdsFetcher;
+  /** U-nraskey: NVIDIA's API key, read from the secrets at each check (none set today; never logged). */
+  nrasApiKey?: () => string | undefined;
 }
 
 export type ReportVerifier = (body: Uint8Array, nonce: string, model: string) => Promise<VerificationResult>;
@@ -38,11 +40,22 @@ export function fullCheck(o: FullCheckOptions = {}): ReportVerifier {
     if (model === 'router' && data?.provider === 'chutes' && typeof data.model === 'string') model = data.model;
     return verifyNearReport(data, {
       nonce, model, fetchCollateral: pccsFetcher(), engineBlocks: o.engineBlocks?.() ?? [], fetchAmd: amd,
-      verifyGpu: async (payload, n) => {
-        const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload }), f(NRAS_JWKS)]);
-        const resp = await r.json();
-            return verifyNrasResponse(resp, await freshNrasKeys(resp, await k.json(), () => f(NRAS_JWKS).then((x) => x.json())), n);
-      },
+      verifyGpu: directNras(f, o.nrasApiKey),
     });
+  };
+}
+
+/** The gateway's own GPU check: posts the evidence to NVIDIA (with r0's API key when one is set) and verifies NVIDIA's
+ *  signed answer. U-nraskey: a refusal (401/403) throws NVIDIA's reason, so the GPU check says "not checked yet"
+ *  instead of a JSON error; the model stays listed and the app shows it as "Not checked yet". */
+export function directNras(f: typeof fetch, nrasApiKey?: () => string | undefined) {
+  return async (payload: string, n: string) => {
+    const key = nrasApiKey?.();
+    const headers: Record<string, string> = { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) };
+    const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers, body: payload }), f(NRAS_JWKS)]);
+    const refused = nrasRefusalFor(r.status, !!key);
+    if (refused) throw refused;
+    const resp = await r.json();
+    return verifyNrasResponse(resp, await freshNrasKeys(resp, await k.json(), () => f(NRAS_JWKS).then((x) => x.json())), n);
   };
 }

@@ -9,7 +9,7 @@ export interface Model { id: string; name: string; provider: string; credits: nu
   /** Takes images as input. */ images?: boolean; /** Family for grouping (publisher). */ family?: string;
   /** When the gateway's own full attestation check last passed (the browser still checks before sending). */ checkedAt?: string; /** P3c: it passed only partly */ checkedPartly?: boolean }
 export interface ProviderInfo { id: string; name: string; status: 'live' | 'demo' | 'attest-only'; models: number }
-export interface ChainInfo { network: 'base-sepolia' | 'anvil-fork' | 'none'; chainId: number; explorer?: string; registry?: string; anchor?: string; note: string }
+export interface ChainInfo { network: 'base' | 'base-sepolia' | 'anvil-fork' | 'none'; chainId: number; explorer?: string; registry?: string; anchor?: string; note: string }
 export interface Config {
   mode: 'demo' | 'live'; provider: string; models: Model[]; issuerKey: string; gatewayKeyConfig: string; gatewayKeyConfigs?: string; gatewayKeys?: { id: number; kem: string; notBefore: string; currentUntil: string; expires: string }[]; /** item 85: application/ohttp-keys-ext-00, hex */ gatewayKeysExt?: string; freeCreditsPerDay: number;
   chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];

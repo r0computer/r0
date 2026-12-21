@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { Hex } from 'viem';
-import { generatePrivateKey } from 'viem/accounts';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createApp } from './app.ts';
 import { kdsFetcher } from './amdKds.ts';
 import { startHttp } from './http.ts';
@@ -27,7 +27,7 @@ import { idleUpstream } from './upstream/idle.ts';
 import { TINFOIL_PROVIDER } from '../../attest/src/tinfoil.ts';
 import type { Upstream } from './upstream/types.ts';
 import { detectChain, type Chain } from './chain.ts';
-import { ReceiptBook } from './receipts.ts';
+import { ReceiptBook, PUBLIC_NETWORKS } from './receipts.ts';
 import { SyncStore } from './syncStore.ts';
 import { RegistryWatch } from './registryWatch.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
@@ -37,6 +37,7 @@ import { paidLookup } from './x402Paid.ts';
 import { AnchorSchedule } from './anchorSchedule.ts';
 import { log } from './log.ts';
 import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
+import { SpendGuard, ownerNote, ethText, MAINNET_LOW_BALANCE_WEI } from './spendGuard.ts';
 import { EngineBlocks } from './engineBlocks.ts';
 import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { encodeVkey, SIG_ED25519 } from '../../attest/src/note.ts';
@@ -62,6 +63,10 @@ function secretFile(name: string, make: () => string): string {
 }
 
 const testnet = readEnv(path.join(SECRETS, 'testnet.env'));
+// MAIN1 (owner decision i): the hot key that may record enclaves and anchor batches on Base mainnet, nothing else.
+// Only the production process uses it (demo stacks and tests have their own secrets folder and no NODE_ENV).
+const mainnetKey = process.env.NODE_ENV === 'production' ? readEnv(path.join(SECRETS, 'mainnet.env')).MAINNET_ANCHOR_KEY as Hex | undefined : undefined;
+const OWNER_TODO = process.env.R0_OWNER_TODO ?? path.join(HOME, 'work/OWNER_TODO.md');
 const MAX_BODY = 1_500_000;
 
 async function main() {
@@ -71,10 +76,11 @@ async function main() {
   const blocks = new EngineBlocks(path.join(DATA, 'engine-blocks.json'));
   // One AMD key service cache for the whole process (listing, status watch, the app's route), kept on disk.
   const amdKds = kdsFetcher(fetch, Date.now, path.join(DATA, 'amd-kds'));
+  const nrasApiKey = () => readEnv(path.join(SECRETS, 'provider.env')).NVIDIA_API_KEY; // U-nraskey: none set today
   const near = new SwitchingUpstream(
     await MockUpstream.create(),
     () => readEnv(path.join(SECRETS, 'provider.env')).NEAR_API_KEY,
-    (key) => new NearUpstream(key, fetch, undefined, { engineBlocks: () => blocks.get(), listAmd: process.env.R0_LIST_AMD === '1', amdKds, file: path.join(DATA, 'near-models.json') }),
+    (key) => new NearUpstream(key, fetch, undefined, { engineBlocks: () => blocks.get(), listAmd: process.env.R0_LIST_AMD === '1', amdKds, nrasApiKey, file: path.join(DATA, 'near-models.json') }),
   );
   // Second provider. Its attestation is public, so it is checkable before r0 has a key; answers need TINFOIL_API_KEY.
   const tinfoil = new SwitchingUpstream(
@@ -86,7 +92,7 @@ async function main() {
   const chutes = new SwitchingUpstream(
     idleUpstream('chutes'),
     () => readEnv(path.join(SECRETS, 'provider.env')).CHUTES_API_KEY,
-    (key) => new ChutesUpstream(key, fullCheck({ engineBlocks: () => blocks.get(), amdKds }), fetch, Date.now, undefined, path.join(DATA, 'chutes-models.json')),
+    (key) => new ChutesUpstream(key, fullCheck({ engineBlocks: () => blocks.get(), amdKds, nrasApiKey }), fetch, Date.now, undefined, path.join(DATA, 'chutes-models.json')),
   );
   // P6d: Chutes is checked model by model at the provider's evidence rate (about one a minute), so its first round
   // takes minutes; it runs in the background and its models appear when it finishes. Never wait for it here: the
@@ -104,7 +110,9 @@ async function main() {
 
   const issuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'issuer-key.json'), spent: new FileSpentStore(path.join(DATA, 'spent.txt')) });
   const pk = testnet.TESTNET_PRIVATE_KEY as Hex | undefined;
-  const chainOpts = { privateKey: pk, deploymentsDir: DEPLOY, anvilRpc: process.env.R0_ANVIL_RPC ?? 'http://127.0.0.1:18545', baseRpc: process.env.R0_BASE_RPC };
+  const spend = new SpendGuard(path.join(DATA, 'mainnet-spend.json'));
+  const chainOpts = { privateKey: pk, deploymentsDir: DEPLOY, anvilRpc: process.env.R0_ANVIL_RPC ?? 'http://127.0.0.1:18545', baseRpc: process.env.R0_BASE_RPC,
+    mainnet: { privateKey: mainnetKey && /^0x[0-9a-fA-F]{64}$/.test(mainnetKey) ? mainnetKey : undefined, rpc: process.env.R0_BASE_MAINNET_RPC, guard: spend, ownerTodo: OWNER_TODO } };
   let chain: Chain = await detectChain(chainOpts);
   const getChain = () => chain;
   setInterval(async () => { try { chain = await detectChain(chainOpts); } catch { /* keep */ } }, 600_000).unref();
@@ -143,7 +151,7 @@ async function main() {
   // Every block and every explicit unblock goes into the public key log, so the policy cannot change quietly.
   blocks.logTo(keylog);
   setInterval(() => blocks.logTo(keylog), 60_000).unref();
-  const registry = new RegistryWatch(upstream, getChain, path.join(DATA, 'registry.json'), fullCheck({ engineBlocks: () => blocks.get(), amdKds }));
+  const registry = new RegistryWatch(upstream, getChain, path.join(DATA, 'registry.json'), fullCheck({ engineBlocks: () => blocks.get(), amdKds, nrasApiKey }));
   // Signed attestation results (IETF RATS EAR, JWT EdDSA) from the status watcher; the key is in the public key log.
   const earSecret = secretFile('ear-key', () => bytesToHex(randomBytes(32)));
   const earKey = earPublicKey(earSecret);
@@ -165,7 +173,7 @@ async function main() {
   let appRoot = 'unknown';
   try { appRoot = JSON.parse(fs.readFileSync(process.env.R0_APP_MANIFEST ?? '/var/www/r0-app/build-manifest.json', 'utf8')).root?.slice(0, 16) ?? 'unknown'; } catch { /* no app here */ }
   const status = new StatusWatch(upstream, path.join(DATA, 'status.json'), {
-    amdKds,
+    amdKds, nrasApiKey,
     engineBlocks: () => blocks.get(),
     ear: { publicKey: earKey, sign: (v, iat) => signEar(earFromVerification(v, { build: `r0-status-watch (app build ${appRoot})`, iat, ttlS: 3600 }), earSecret) },
   });
@@ -181,7 +189,7 @@ async function main() {
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds,
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
-    nrasApiKey: () => readEnv(path.join(SECRETS, 'provider.env')).NVIDIA_API_KEY,
+    nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
@@ -202,7 +210,7 @@ async function main() {
     const r = await autoDeploy({ privateKey: pk, deploymentsDir: DEPLOY, rpc: process.env.R0_BASE_RPC });
     try { fs.writeFileSync(path.join(DATA, 'testnet.json'), JSON.stringify({ checkedAt: new Date().toISOString(), state: r.state, line: describeDeploy(r) }) + '\n'); } catch { /* status only */ }
     log({ event: 'testnet', status: r.state });
-    if ((r.state === 'deployed' || r.state === 'already') && chain.info.network !== 'base-sepolia') {
+    if ((r.state === 'deployed' || r.state === 'already') && (chain.info.network === 'none' || chain.info.network === 'anvil-fork')) {
       chain = await detectChain(chainOpts);
       await receipts.anchor().catch(() => {});
       await keylog.anchor(chain).catch(() => {});
@@ -217,13 +225,33 @@ async function main() {
   const anchorEvery = Number(process.env.R0_ANCHOR_MS ?? 60 * 60_000);
   const rounds = new AnchorSchedule(path.join(DATA, 'anchor-round.json'), anchorEvery);
   receipts.nextAt = () => rounds.nextAt();
-  // proof.r0.computer/batches.json: the list of anchored receipts as a file, for the receipt checker there.
+  // proof.r0.computer/batches.json (Base Sepolia, history) and batches-8453.json (Base mainnet, MAIN1): the lists of
+  // anchored receipts as files, for the receipt checker there.
   const publishList = () => {
     const dir = process.env.R0_PROOF_DIR;
-    if (!dir || chain.info.network !== 'base-sepolia') return;
-    try { fs.writeFileSync(path.join(dir, '.batches.new'), JSON.stringify(receipts.list()) + '\n', { mode: 0o644 }); fs.renameSync(path.join(dir, '.batches.new'), path.join(dir, 'batches.json')); }
-    catch (e: any) { log({ event: 'batch_list_error', reason: String(e?.code ?? 'write failed') }); }
+    if (!dir || !PUBLIC_NETWORKS[chain.info.network]) return;
+    for (const [id, name] of [[84532, 'batches.json'], [8453, 'batches-8453.json']] as const) {
+      try { fs.writeFileSync(path.join(dir, `.${name}.new`), JSON.stringify(receipts.list(id)) + '\n', { mode: 0o644 }); fs.renameSync(path.join(dir, `.${name}.new`), path.join(dir, name)); }
+      catch (e: any) { log({ event: 'batch_list_error', reason: String(e?.code ?? 'write failed') }); }
+    }
   };
+  // MAIN1 step 7: the hot wallet's balance, every hour. Under 0.001 ETH the owner gets a top-up note (once a day);
+  // anchoring goes on while it can, and batches it cannot pay for stay queued (never lost).
+  const checkBalance = async () => {
+    const c = chain;
+    if (c.info.network !== 'base' || !c.pub || !mainnetKey) return;
+    const me = privateKeyToAccount(mainnetKey).address;
+    const wei: bigint = await c.pub.getBalance({ address: me });
+    try { fs.writeFileSync(path.join(DATA, 'mainnet.json'), JSON.stringify({ checkedAt: new Date().toISOString(), address: me, balanceEth: ethText(wei), spentTodayEth: ethText(spend.spentToday()) }) + '\n'); } catch { /* status only */ }
+    if (wei < MAINNET_LOW_BALANCE_WEI) {
+      ownerNote(OWNER_TODO, 'mainnet-topup', `Top up the Base mainnet hot wallet`
+        + `\n\n${me} holds ${ethText(wei)} ETH on Base mainnet (under ${ethText(MAINNET_LOW_BALANCE_WEI)}). It pays for the hourly receipt anchors`
+        + ` and enclave records (about 0.00003 ETH a day at today's fees). Send Base mainnet ETH to that address. Until then receipts stay queued; none are lost.`);
+      log({ event: 'mainnet_low_balance', chain: 'base' });
+    }
+  };
+  setTimeout(() => checkBalance().catch(() => {}), 60_000).unref();
+  setInterval(() => checkBalance().catch(() => {}), 3600_000).unref();
   rounds.start(async () => {
     await receipts.anchor().catch(() => {});   // one after the other: both send from the same key (same nonce)
     publishList();

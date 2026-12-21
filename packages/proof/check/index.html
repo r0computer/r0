@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="referrer" content="no-referrer" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.gateway.tenderly.co; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://mainnet.base.org https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.gateway.tenderly.co; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
   <title>r0 proof: check a receipt</title>
-  <meta name="description" content="Check on your own device whether an r0 receipt is part of a batch stored on Base Sepolia." />
-  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="Is this receipt on the chain?" /><meta property="og:description" content="Check on your own device whether an r0 receipt is part of a batch stored on Base Sepolia." /><meta property="og:url" content="https://proof.r0.computer/check/" /><meta property="og:image" content="https://r0.computer/og.png" />
+  <meta name="description" content="Check on your own device whether an r0 receipt is part of a batch stored on Base." />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="Is this receipt on the chain?" /><meta property="og:description" content="Check on your own device whether an r0 receipt is part of a batch stored on Base." /><meta property="og:url" content="https://proof.r0.computer/check/" /><meta property="og:image" content="https://r0.computer/og.png" />
   <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/src/style.css" />
@@ -32,9 +32,9 @@
       <ol class="steps">
         <li>Your device hashes the receipt's fields again. If the file holds the conversation and its salt, it checks that they belong to the receipt.</li>
         <li>It follows the Merkle proof from that hash to the root of a batch. The proof is in the file, or comes from a list of all anchored fingerprints on this site. The list is the same for every visitor, so r0 does not learn which receipt you check.</li>
-        <li>It asks public Base Sepolia nodes, run by others, whether r0's contract holds that root and since when.</li>
+        <li>It asks public Base nodes, run by others, whether r0's contract holds that root and since when (Base Sepolia nodes for receipts anchored until 2026-12-21, when r0 used that test network).</li>
       </ol>
-      <p class="about">A match shows that this receipt existed at that time and has not changed since. It does not check the signatures or the enclave behind the answer: the <a href="https://app.r0.computer/#/verify">verify page of the app</a> does that. Base Sepolia is a test network.</p>
+      <p class="about">A match shows that this receipt existed at that time and has not changed since. It does not check the signatures or the enclave behind the answer: the <a href="https://app.r0.computer/#/verify">verify page of the app</a> does that.</p>
     </section>
   </main>
   <footer><a href="https://r0.computer">r0.computer</a><a href="https://docs.r0.computer">Docs</a><a href="https://github.com/r0computer" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://x.com/r0computer" target="_blank" rel="noopener noreferrer">X</a><a href="https://t.me/r0computer" target="_blank" rel="noopener noreferrer">Telegram</a></footer>

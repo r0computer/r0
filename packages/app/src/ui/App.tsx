@@ -86,7 +86,7 @@ import { keepQuietly, keptState, askToKeep, deletesUnused, type Kept } from '../
 import { VoiceButton, VoicePanel, VoiceSettings, useVoice } from './Voice.tsx';
 import { scan, redact, describe as describeFindings, guardEnabled, setGuardEnabled, type Finding } from '../lib/promptGuard.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
-import { anchorWords, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
+import { anchorWords, explorerTx, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
 import { LinkSheet } from './LinkSheet.tsx';
 import { useFollow } from './follow.ts';
 import { useFound } from './found.ts';
@@ -1370,8 +1370,8 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
         <dt>Enclave signature</dt><dd>{r.core.enclaveSig ? 'yes' : 'no'}</dd>
       </dl>
       <div class="on-base" role="status">
-        {words && base !== 'busy' && base && <p class={`callout ${base.state === 'anchored' ? 'ok' : base.state === 'mismatch' ? 'bad' : ''}`}><b>{words.title}</b><br />{words.text}{base.state === 'anchored' && base.proof.tx && <> <a href={`https://sepolia.basescan.org/tx/${base.proof.tx}`} target="_blank" rel="noopener noreferrer">Open on Basescan</a></>}</p>}
-        {base === 'busy' && <p class="small muted">Checking Base Sepolia…</p>}
+        {words && base !== 'busy' && base && <p class={`callout ${base.state === 'anchored' ? 'ok' : base.state === 'mismatch' ? 'bad' : ''}`}><b>{words.title}</b><br />{words.text}{base.state === 'anchored' && base.proof.tx && <> <a href={explorerTx(base.chainId, base.proof.tx)} target="_blank" rel="noopener noreferrer">Open on Basescan</a></>}</p>}
+        {base === 'busy' && <p class="small muted">Checking Base…</p>}
       </div>
       {(!base || (base !== 'busy' && base.state !== 'anchored')) && <button class="btn ghost" onClick={onBase}>{base ? 'Check again' : 'Check on Base'}</button>}
       <button class="btn" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}.json`, (x) => x, 2)}>Download with conversation (private)</button>

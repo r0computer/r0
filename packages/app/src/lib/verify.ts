@@ -84,6 +84,7 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
     cache.set(model, f); return f; // the last passing check stays remembered: this one says nothing about the enclave
   }
   let v: Verified;
+  let notChecked: ((v: Verified) => string | undefined) | undefined; // U-nraskey (NEAR reports only)
   const lost = new Set<string>(); // checks whose own data could not be fetched
   const fetching = (id: string, call: () => ReturnType<typeof ohttpJson>) => call().then((r) => { if (r.status === 429 || r.status >= 500) lost.add(id); return r; }, (e) => { lost.add(id); throw e; });
   // Everything checked here is kept as evidence, so the same check can be redone later, offline (r0 verify-evidence).
@@ -91,7 +92,8 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
   if (rep.data?.mock) { v = rep.data.kind === 'ehbp' ? verifyMockEhbpReport(rep.data, nonce, model) : verifyMockReport(rep.data, nonce, model); v.evidence = evidence(rep.data.kind === 'ehbp' ? 'mock-ehbp' : 'mock'); }
   else if (typeof rep.data?.document === 'string') { v = await verifyTinfoil(rep.data, nonce, model); v.evidence = evidence('tinfoil'); }
   else {
-    const [[{ verifyNearReport }, { relayedFetcher, perPlatform }, { verifyNrasResponse, nrasAnswer }, { relayedAmdFetcher }], entries, served, klFirst] = await Promise.all([verifierP, registryP, blocksP, klP]);
+    const [[{ verifyNearReport }, { relayedFetcher, perPlatform }, { verifyNrasResponse, nrasAnswer, nrasNotChecked }, { relayedAmdFetcher }], entries, served, klFirst] = await Promise.all([verifierP, registryP, blocksP, klP]);
+    notChecked = nrasNotChecked;
     // Blocks in r0's public key log apply even if r0's served list leaves them out (the log is checked by this browser).
     const logEntries = klFirst && klFirst.status !== 'fail' ? lastKeyLog()?.entries : undefined;
     const engineBlocks = logEntries ? mergeBlocks(served, keepLoggedBlocks(loggedBlocks(logEntries))) : mergeBlocks(served, keptLoggedBlocks(), true);
@@ -112,6 +114,9 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
   await traced(model + ' apply keylog', applyKeyLog(c, v));
   v.chainNote = c.chain.note;
   if (onlyUnreached(v, lost)) v.unreached = true;
+  // U-nraskey: NVIDIA refused r0 (its service now wants an API key): the GPUs are not checked, which is not a failed
+  // enclave. "Not checked yet", and nothing is sent until NVIDIA checks them again. Any real failure stays a failure.
+  if (notChecked?.(v)) v.unreached = true;
   cache.set(model, v);
   if (v.state !== 'demo' && !v.unreached) rememberCheck(model, v); // P3: labels the picker at the next start; never used to send
   return v;
@@ -199,6 +204,12 @@ export function checkRows<M extends { id: string; weights?: string; checkedAt?: 
 }
 
 /** Picker rule: only models whose attestation verified (or the labelled demo model) are offered. */
+/** U-nraskey: the reason a check that did not run gives, when it is a specific one (NVIDIA refused r0). */
+export const NOT_CHECKED = 'Not checked yet: ';
+export function notCheckedWhy(v?: Pick<Verified, 'unreached' | 'summary'>): string | undefined {
+  return v?.unreached && v.summary?.startsWith(NOT_CHECKED) ? v.summary.slice(NOT_CHECKED.length) : undefined;
+}
+
 export function pickable(v?: Verified): boolean { return !!v && (v.state === 'verified' || v.state === 'degraded' || v.state === 'demo'); }
 
 /** Which models the picker shows: verified (or demo) ones, ones still being checked, and the current one whatever its state.

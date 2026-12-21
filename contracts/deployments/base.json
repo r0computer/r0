@@ -1,0 +1,18 @@
+{
+ "network": "base",
+ "chainId": 8453,
+ "registry": "0x3c3d12edac23316012b639f14998db8c6f891880",
+ "anchor": "0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55",
+ "deployer": "0x2AEd70aA992a9652eE0A5B32F2073c32403e9555",
+ "blockNumber": 73516350,
+ "txs": {
+  "registry": "0xeba6856cded73de095a134103d3b2865a37d99420a0f8b6b37ea08511013e1ef",
+  "anchor": "0x9d011a0b8774f919b2dc0c4a5289a7f0feb3aea0268ded455ad95ecbe30e1ec8"
+ },
+ "owner": "0x638F3ddC0D44Eb30CBc999de1700D96Fe40195B7",
+ "operator": "0x2AEd70aA992a9652eE0A5B32F2073c32403e9555",
+ "registryBlock": 73516344,
+ "anchorBlock": 73516350,
+ "deployedAt": "2026-12-21T22:54:06.333Z",
+ "note": "Base mainnet (public); MAIN1, owner set in the constructor, the hot key may only record and anchor"
+}

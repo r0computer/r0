@@ -12,7 +12,7 @@ import { type Config, type Model, ohttp } from './api.ts';
 import { sealedChat } from '../../../attest/src/sealedChat.ts';
 import { chutesChat } from '../../../attest/src/chutesChat.ts';
 import { makeReceipt as makeReceiptWith } from '../../../attest/src/makeReceipt.ts';
-import { verifyModel, type Verified } from './verify.ts';
+import { verifyModel, notCheckedWhy, type Verified } from './verify.ts';
 import { refusedReason } from '../../../attest/src/modelPolicy.ts';
 import { sameModelKey } from './sameModel.ts';
 import * as credits from './credits.ts';
@@ -167,7 +167,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     ...(model.e2ee === 'ehbp' && v.identity?.e2eeKem ? { kem: v.identity.e2eeKem } : {}),
   };
   const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, verify: snap, page, ...(search ? { search: { queries: [], sources: [] } } : {}) };
-  if (v.state === 'failed' || !v.identity?.e2eeKey) return { msg: { ...base, error: v.unreached ? UNREACHED : 'Enclave verification failed, so nothing was sent. Open the badge for details.' }, retry: v.unreached ? 'its enclave could not be checked' : 'its enclave did not verify' };
+  if (v.state === 'failed' || !v.identity?.e2eeKey) return { msg: { ...base, error: v.unreached ? (notCheckedWhy(v) ? `${notCheckedWhy(v)}. Nothing was sent.` : UNREACHED) : 'Enclave verification failed, so nothing was sent. Open the badge for details.' }, retry: v.unreached ? 'its enclave could not be checked' : 'its enclave did not verify' };
   // Review 80a: the key log is served by the same gateway as the relay key. If it could not be loaded, the key this
   // device was given cannot be checked, and a gateway that wanted to tag one user could simply fail the log: stop.
   if (keyLogUnchecked(v)) return { msg: { ...base, error: KEYLOG_UNCHECKED } };
