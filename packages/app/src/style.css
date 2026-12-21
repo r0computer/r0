@@ -312,6 +312,7 @@ kbd { font: 500 var(--fs-xs) var(--font-mono); border: var(--bw) solid var(--lin
 .chip.notice .link { display: inline; padding: 0; }
 /* the text keeps a readable width; links that do not fit beside it go below it */
 .chip.notice { flex-wrap: wrap; } .chip.notice > span:first-child { flex: 1 1 14rem; min-width: 0; } .chip.notice > span:first-child > span { min-width: 0; }
+.chip.notice.short > span:first-child { flex-basis: auto; }
 .chip.notice > span:not(:first-child) { gap: 14px; }
 @media (max-width: 760px) { .chip.hidden-text > span:first-child { flex-basis: 100%; } .chip.hidden-text { justify-content: flex-start; column-gap: 18px; } }
 @media (pointer: coarse) { .chip.notice > .link, .chip.notice > span:not(:first-child) .link { padding: 10px 4px; } }

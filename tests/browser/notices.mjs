@@ -28,4 +28,14 @@ await Promise.all([320, 390, 1280].map(async (width) => {
   r[`${width} hidden`] = await look('.hidden-text'); check(r[`${width} hidden`]);
   await p.screenshot({ path: `${out}/hidden-${width}.png`, caret: 'initial' });
 }));
+// U-noticewidth: a short notice keeps its link beside the text (no free credits left: what many visitors see)
+{
+  const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage(); p.setDefaultTimeout(15000);
+  await p.route('**/credits/free', (x) => x.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"used up for today"}' }));
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  const n = p.locator('.chip.notice', { hasText: 'You are out of credits.' }); await n.waitFor();
+  const h = r['390 out of credits'] = await n.evaluate((e) => [Math.round(e.getBoundingClientRect().height), Math.round(e.querySelector('.link').getBoundingClientRect().left - e.querySelector('span').getBoundingClientRect().left)]);
+  await p.screenshot({ path: `${out}/credits-390.png`, caret: 'initial' });
+  assert.ok(h[0] <= 60 && h[1] > 100, `one row: ${h}`);
+}
 console.log(JSON.stringify(r, null, 1)); await b.close();
