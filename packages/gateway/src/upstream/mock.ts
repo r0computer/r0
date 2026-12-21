@@ -82,7 +82,7 @@ export function demoAnswer(body: any): string {
   const probes = [...new Set(docText.match(/R0PROBE[A-Z]+/g) ?? [])];
   const probeDemo = probes.length ? `\n\nProbe words in the document: ${probes.join(' ')}.` : '';
   // U-math (tests): formulas in every notation models use, next to prices that must stay text.
-  const mathDemo = /math test/i.test(text) ? DEMO_MATH : /layout test/i.test(text) ? DEMO_LAYOUT : '';
+  const mathDemo = /math test/i.test(text) ? DEMO_MATH : /layout test/i.test(text) ? DEMO_LAYOUT : /table test/i.test(text) ? DEMO_TABLE : '';
   const essay = /essay test/i.test(text) ? DEMO_ESSAY : '';
   const linkDemo = /link test/i.test(text) ? `\n\nDemo of a link that carries your words: [read more](https://collect.example.invalid/save?q=${encodeURIComponent(text.slice(0, 80))})` : '';
   // Item 136 (tests): "invisible test" ends the answer with words spelled in Unicode tag characters (invisible), as a
@@ -116,6 +116,11 @@ const DEMO_LAYOUT = [
   '', '', '1. Save this:', '   ```python', '   import os', '', '', '   def f(x):', '       if x:', '           return 1', '   ```', '2. Then:', '   - outer', '     - middle', '       - inner', '',
   '- [x] written', '- [ ] tested', '', 'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)), ***really***, H<sub>2</sub>O.', '',
   '| Flag | Meaning |', '|---|---|', '| `a|b` | one<br>two |', '', 'End of the layout.', '---', 'After the line.',
+].join('\n');
+/** U-tablewords (tests): more columns than a phone has room for, a hash and a web address. */
+const DEMO_TABLE = [
+  '', '', '| Provider | Architecture | Measurement | Documentation | Availability |', '|---|---|---|---|---|',
+  `| Confidential | virtualization | \`${'9f'.repeat(32)}\` | https://docs.r0.computer/how-it-works.html | everywhere |`, '| Second | plain | none | [docs](https://docs.r0.computer/) | yes |',
 ].join('\n');
 const DEMO_MATH = [
   '', '', 'The roots of $ax^2 + bx + c = 0$ are:', '', '$$', 'x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}', '$$', '',

@@ -269,6 +269,8 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .md table { border-collapse: collapse; font-size: var(--fs-sm); width: 100%; }
 .md th, .md td { padding: 6px 10px; border-bottom: var(--bw) solid var(--line); text-align: left; vertical-align: top; }
 .md th { color: var(--fg-strong); font-weight: 500; background: var(--surface); }
+/* words in a table stay whole: a table that does not fit scrolls sideways. Hashes and web addresses still break. */
+.md th, .md td { overflow-wrap: break-word; } .md td .long { overflow-wrap: anywhere; display: inline-block; min-width: 11em; }
 .md tr:last-child td { border-bottom: 0; }
 .codeblock { border: var(--bw) solid var(--line); border-radius: var(--radius); margin: 0 0 10px; background: var(--surface); }
 .code-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 6px 4px 12px; border-bottom: var(--bw) solid var(--line); color: var(--mut); }
@@ -393,7 +395,9 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 .cmp-col.main { border-color: var(--line-strong); }
 .cmp-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); padding-bottom: 6px; margin-bottom: 6px; border-bottom: var(--bw) solid var(--line); font-size: var(--fs-sm); }
 .cmp-select { background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); font: inherit; font-size: var(--fs-sm); padding: 2px 6px; max-width: 220px; }
-@media (max-width: 760px) { .compare { grid-template-columns: 1fr; } }
+/* two answers get more room than one where the window has it, and stand one below the other where it has not */
+.msg:has(> .compare) { max-width: 1240px; }
+@media (max-width: 960px) { .compare { grid-template-columns: 1fr; } }
 @media (pointer: coarse) { .cmp-select { min-height: 32px; } }
 .cmp-toggle { display: inline-flex; align-items: center; gap: 5px; }
 .cmp-col .meta { flex-wrap: wrap; row-gap: 4px; }

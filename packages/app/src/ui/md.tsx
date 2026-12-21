@@ -21,14 +21,14 @@ function Inl({ n }: { n: Inline[] }): any {
       case 'text': return x.v;
       case 'br': return <br key={i} />;
       case 'math': return <Formula key={i} tex={x.v} src={x.src} display={x.display} />;
-      case 'code': return <code key={i}>{x.v}</code>;
+      case 'code': return <code key={i} class={/\S{33}/.test(x.v) ? 'long' : undefined}>{x.v}</code>;
       case 'strong': return <strong key={i}><Inl n={x.c} /></strong>;
       case 'em': return <em key={i}><Inl n={x.c} /></em>;
       case 'del': return <del key={i}><Inl n={x.c} /></del>;
       case 'sub': return <sub key={i}><Inl n={x.c} /></sub>;
       case 'sup': return <sup key={i}><Inl n={x.c} /></sup>;
       // Item 128: a click asks first (LinkSheet); the href stays so the address can be read and copied.
-      case 'link': return <a key={i} href={x.href} target="_blank" rel="noopener noreferrer nofollow" title={x.href}
+      case 'link': return <a key={i} href={x.href} target="_blank" rel="noopener noreferrer nofollow" title={x.href} class={x.c[0]?.t === 'text' && /\S{33}/.test(x.c[0].v) ? 'long' : undefined}
         onClick={(e) => { e.preventDefault(); askToOpen(x.href); }} onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); askToOpen(x.href); } }}><Inl n={x.c} /></a>;
     }
   });

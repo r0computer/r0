@@ -7,8 +7,8 @@ import fs from 'node:fs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/', out = process.argv[3] ?? '/tmp/r0-notices';
 fs.mkdirSync(out, { recursive: true });
 const b = await chromium.launch(), r = {};
-await Promise.all([320, 390, 1280].map(async (width, i) => {
-  const p = await (await b.newContext({ viewport: { width, height: 844 }, hasTouch: width < 760, extraHTTPHeaders: { 'x-forwarded-for': `198.18.9.${10 + i}` } })).newPage();
+await Promise.all([320, 390, 1280].map(async (width) => {
+  const p = await (await b.newContext({ viewport: { width, height: 844 }, hasTouch: width < 760, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } })).newPage();
   p.setDefaultTimeout(10000);
   await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
   await p.locator('.badge').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });

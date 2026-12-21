@@ -19,6 +19,10 @@ await Promise.all([390, 1280].map(async (width) => {
     if (width === 390) samples += r.pre;
     if (await p.evaluate(() => !!navigator.clipboard)) assert.equal(r.copy, r.pre, `${page}: copy buttons`);
   }
+  if (width === 390) {
+    await p.goto(at('index.html')); // the first page stays an overview: everything else is on Features
+    const h = await p.evaluate(() => document.documentElement.scrollHeight); assert.ok(h < 5000, `the overview is ${h} px long on a phone`);
+  }
   assert.deepEqual(errs, []);
 }));
 assert.ok(samples >= 30, `only ${samples} code blocks`);
