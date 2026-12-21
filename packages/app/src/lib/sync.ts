@@ -21,7 +21,7 @@ import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
 
 const KEY = 'sync';
 export type SyncRound = SyncResult;
-export interface SyncInfo { code: string; state: SyncState; since: string; lastAt?: string; lastError?: string; last?: Omit<SyncResult, 'state'> }
+export interface SyncInfo { code: string; state: SyncState; since: string; lastAt?: string; lastError?: string; last?: Omit<SyncResult, 'state' | 'deletedNames'> }
 
 export async function info(): Promise<SyncInfo | undefined> { return vault.get<SyncInfo>(KEY); }
 
@@ -152,9 +152,18 @@ export const store: LocalStore = {
   },
 };
 
-/** Turns sync on: a new code (first device) or the code from another device. Returns the code to show. */
-export async function enable(code?: string): Promise<string> {
+/** U-synccode: said when a code from another device leads to no mailbox. */
+export const NO_COPY = 'No synced copy was found for this code. Check it for a typo. If it is right, press "Sync now" on your other device first, then try again.';
+/** Turns sync on: a new code (first device) or the code from another device. Returns the code to show. With `cfg`, a
+ *  code from another device is looked up first: one wrong letter would otherwise start a new, empty mailbox. */
+export async function enable(code?: string, cfg?: Config): Promise<string> {
   const c = code ? formatCode(parseCode(code)) : newSyncCode();
+  if (code && cfg) {
+    const k = syncKeys(c);
+    const r = await ohttpJson(ohttp(cfg), 'POST', '/sync/pull', { id: k.id, auth: k.auth, keys: [] });
+    if (r.status === 404 || r.status === 403) throw new Error(NO_COPY);
+    if (r.status !== 200) throw new Error(r.data?.error ?? `sync could not be reached (${r.status})`);
+  }
   halted = false;
   await vault.put(KEY, { code: c, state: { cursor: 0, sent: {} }, since: new Date().toISOString() } satisfies SyncInfo);
   return c;
@@ -162,6 +171,12 @@ export async function enable(code?: string): Promise<string> {
 
 /** Turns sync off on this device; with removeRemote also deletes the encrypted copy on r0's server. */
 export async function disable(cfg: Config, removeRemote: boolean): Promise<void> {
+  // U-syncoff: a round that is running (they start on their own) is stopped first. It would write its result, and with it
+  // the sync code, back after this, and upload everything again after the copy on the server was deleted.
+  stopping++;
+  try { await settled(10_000); await turnOff(cfg, removeRemote); } finally { stopping--; }
+}
+async function turnOff(cfg: Config, removeRemote: boolean): Promise<void> {
   const s = await info();
   if (s && removeRemote) await deleteRemote(cfg, s.code);
   else if (s) {
@@ -187,6 +202,8 @@ export async function deleteRemote(cfg: Config, code: string, retry = true): Pro
 let running: Promise<SyncResult | undefined> | undefined;
 // Review 105a: after a panic (here or in another tab) a round in flight makes no further server call.
 let halted = false;
+let stopping = 0;
+class Stopped extends Error { constructor() { super('sync was turned off'); } }
 export function halt() { halted = true; }
 /** Review 106: resolves when this tab's round in flight is over, or after `ms`. */
 export function settled(ms: number): Promise<void> {
@@ -197,21 +214,26 @@ export const WAITS = 'An answer is being written. Sync runs when it is complete.
 /** One round (pull, merge, push). Concurrent calls share the round in flight. */
 export function run(cfg: Config): Promise<SyncResult | undefined> {
   return (running ??= (async () => {
+    if (stopping) return undefined;
     const s = await info();
     if (!s) return undefined;
+    // also when another tab turned sync off, or changed the code, while this round runs
+    const save = (next: (now: SyncInfo) => SyncInfo) => vault.update<SyncInfo>(KEY, (now) => (now?.code === s.code ? next(now) : undefined));
     if (await chats.anyAnswering()) throw new Error(WAITS);
     kept = [];
     try {
-      const r = await syncOnce(syncKeys(s.code), s.state, store, (path, body) => {
+      const r = await syncOnce(syncKeys(s.code), s.state, store, async (path, body) => {
         if (halted) throw new Error('sync stopped: this browser was erased');
+        if (stopping || (await info())?.code !== s.code) throw new Stopped();
         return ohttpJson(ohttp(cfg), 'POST', path, body);
       });
       if (kept.length) r.kept = kept;
       const { state, deletedNames, ...last } = r;
-      await vault.put(KEY, { ...s, state, lastAt: new Date().toISOString(), lastError: undefined, last });
+      await save((now) => ({ ...now, state, lastAt: new Date().toISOString(), lastError: undefined, last }));
       return r;
     } catch (e: any) {
-      await vault.put(KEY, { ...s, lastError: String(e?.message ?? e).slice(0, 200), lastAt: new Date().toISOString() });
+      if (e instanceof Stopped) return undefined;
+      await save((now) => ({ ...now, lastError: String(e?.message ?? e).slice(0, 200), lastAt: new Date().toISOString() }));
       throw e;
     }
   })().finally(() => { running = undefined; }));

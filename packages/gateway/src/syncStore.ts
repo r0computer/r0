@@ -129,6 +129,19 @@ export class SyncStore {
       'POST /sync/pull': async (r) => {
         const { q, b, err } = open(r, false);
         if (err) return err;
+        // U-bigsync: `keys` asks for certain slots only (pieces of one chat that came in an earlier round).
+        if (q.keys !== undefined) {
+          if (!Array.isArray(q.keys) || q.keys.length > LIMITS.perPush || !q.keys.every((k: unknown) => typeof k === 'string' && KEY.test(k))) return json(400, { error: 'bad keys' });
+          const some: { k: string; v: string; ver: number }[] = [];
+          let n = 0;
+          for (const k of new Set<string>(q.keys)) {
+            const x = Object.hasOwn(b!.records, k) ? b!.records[k] : undefined;
+            if (!x) continue;
+            if (n + x.v.length > LIMITS.pullBytes && some.length) break;
+            some.push({ k, v: x.v, ver: x.ver }); n += x.v.length;
+          }
+          return json(200, { epoch: b!.epoch ?? 'legacy', records: some }, { 'cache-control': 'no-store' });
+        }
         const since = Number.isSafeInteger(q.since) && q.since >= 0 ? q.since : 0;
         const out: { k: string; v: string; ver: number }[] = [];
         let bytes = 0, more = false;

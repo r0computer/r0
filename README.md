@@ -97,3 +97,4 @@ projects keep their own licence file next to them.
 - Docs: https://docs.r0.computer
 - Site: https://r0.computer
 - Security model and threats: `docs/security.md`
+- Report a security problem: `SECURITY.md`

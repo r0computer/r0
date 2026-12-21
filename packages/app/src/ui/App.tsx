@@ -1283,11 +1283,12 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
         {mode === 'join' && <div class="backup-form">
           <label class="small" for="sync-code">Sync code from your other device (Settings, Sync, Show sync code)</label>
           <input id="sync-code" class="input mono" autocomplete="off" spellcheck={false} value={code} placeholder="r0sync-…" onInput={(e) => { setCode((e.target as HTMLInputElement).value); setErr(''); }} />
-          <button class="btn" disabled={!!busy || !code.trim()} onClick={() => go('Joining…', async () => { await sync.enable(code); setCode(''); setMode(''); const r = await sync.run(cfg); if (r) onSynced(r); })}>{busy || 'Join and sync'}</button>
+          <button class="btn" disabled={!!busy || !code.trim()} onClick={() => go('Joining…', async () => { await sync.enable(code, cfg); setCode(''); setMode(''); const r = await sync.run(cfg); if (r) onSynced(r); })}>{busy || 'Join and sync'}</button>
         </div>}
       </> : <>
         <p class="small" role="status">Sync is on{s.lastAt ? <>; last sync {new Date(s.lastAt).toLocaleTimeString()}{last ? ` (${last.applied} received, ${last.pushed} sent)` : ''}</> : ''}.{s.lastError ? <span class="error"> Last attempt failed: {s.lastError}</span> : ''}</p>
-        {last?.tooLarge.length ? <p class="small muted">{last.tooLarge.length} chat{last.tooLarge.length === 1 ? ' is' : 's are'} over 1 MB (large documents) and stay on this device only.</p> : null}
+        {last?.tooLarge.length ? <p class="small muted">{last.tooLarge.length} chat{last.tooLarge.length === 1 ? ' is' : 's are'} too large to sync and stay{last.tooLarge.length === 1 ? 's' : ''} on this device only.</p> : null}
+        {last?.noRoom?.length ? <p class="small warn-text" role="status">The synced copy is full (25 MB). {last.noRoom.length} chat{last.noRoom.length === 1 ? ' is' : 's are'} not up to date on your other devices. Deleting chats with pictures or documents makes room.</p> : null}
         <div class="row">
           <button class="btn ghost" disabled={!!busy} onClick={round}>{busy === 'Syncing…' ? busy : 'Sync now'}</button>
           <button class="btn ghost" aria-expanded={mode === 'show'} onClick={() => setMode(mode === 'show' ? '' : 'show')}>{mode === 'show' ? 'Hide sync code' : 'Show sync code'}</button>
