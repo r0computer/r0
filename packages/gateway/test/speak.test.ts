@@ -94,6 +94,7 @@ describe('P6h read aloud', () => {
     expect(parts.every((p) => p.length <= 120)).toBe(true);
     expect(parts.join(' ').replace(/\s+/g, ' ')).toBe(long);
     expect(parts.every((p) => p.endsWith('.'))).toBe(true);
+    expect(splitForSpeech('Use version 3.5 now. Then .NET 8.0!', 21)).toEqual(['Use version 3.5 now.', 'Then .NET 8.0!']); // a part never ends inside a number
     const word = 'x'.repeat(300);
     expect(splitForSpeech(word, 100).every((p) => p.length <= 100)).toBe(true);
     const plan = speechPlan('Hello there. '.repeat(2000), TTS as any);

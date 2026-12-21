@@ -7,7 +7,7 @@ import { visible as visibleChars } from '../lib/linkCheck.ts';
 import { Icon } from './icons.tsx';
 import { Sheet } from './App.tsx';
 
-export interface AttachedDoc { id: number; name: string; text: string; truncated?: boolean; pages?: number; sheets?: number; encoding?: string; hidden?: HiddenReport; fullText?: string; putBack?: boolean; /** the text without what was hidden, for "Remove again" */ visibleText?: string; /** W1: a wallet report made on this device */ wallet?: string }
+export interface AttachedDoc { id: number; name: string; text: string; truncated?: boolean; pages?: number; sheets?: number; slides?: number; notes?: number; encoding?: string; hidden?: HiddenReport; fullText?: string; putBack?: boolean; /** the text without what was hidden, for "Remove again" */ visibleText?: string; /** W1: a wallet report made on this device */ wallet?: string }
 let ids = 0;
 export const attached = (d: Omit<AttachedDoc, 'id'>): AttachedDoc => ({ visibleText: d.text, ...d, id: ++ids });
 

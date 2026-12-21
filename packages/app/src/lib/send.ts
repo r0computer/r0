@@ -183,8 +183,8 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     const w = search ? model.webSearch! : 0, quiet = !!chat.incognito;
     const r = await credits.afterFailure(c, w ? taken.slice(0, -w) : taken, e, model.id, quiet);
     if (!w || !taken.length) return;
-    if (r === 'back') await credits.afterFailure(c, taken.slice(-w), e, model.id, quiet);
-    else if (!base.search?.queries.some((q) => q.ok)) await credits.afterFailure(c, taken.slice(-w), r === 'later' ? e : {}, model.id, quiet, Date.now() + SEARCH_SETTLE_MS);
+    if (r === 'back') await credits.afterFailure(c, taken.slice(-w), e, model.id, quiet, undefined, true);
+    else if (!base.search?.queries.some((q) => q.ok)) await credits.afterFailure(c, taken.slice(-w), r === 'later' ? e : {}, model.id, quiet, Date.now() + SEARCH_SETTLE_MS, true);
   };
   const credit = async (n: number) => {
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { notSent: true });

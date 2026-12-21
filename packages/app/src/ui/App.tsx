@@ -40,7 +40,7 @@ import { panicWipe, listenForPanic, checkOnResume, erasedHere } from '../lib/pan
 import { runTurn } from '../lib/send.ts';
 import { DOUBT_WAIT_MS } from '../../../attest/src/creditSettle.ts';
 import { SearchNotice, SearchElsewhere, SearchRecord } from './WebSearch.tsx';
-import { readDocument, NoTextInPdf, docSummary, MAX_PDF_BYTES, MAX_TEXT_BYTES } from '../lib/docs.ts';
+import { readDocument, DOC_ACCEPT, NoTextInPdf, docSummary, MAX_PDF_BYTES, MAX_TEXT_BYTES } from '../lib/docs.ts';
 import { isAudioFile, audioModel, transcribe, sizeText } from '../lib/transcribe.ts';
 import { imageModel } from '../lib/imagegen.ts';
 import { GuardPanel } from './GuardPanel.tsx';
@@ -79,7 +79,7 @@ import { SwapChip, SwapSheet } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
 import { Usage } from './Usage.tsx';
-import { isLow } from '../lib/usage.ts';
+import { isLow, span } from '../lib/usage.ts';
 import { keepQuietly, keptState, askToKeep, deletesUnused, type Kept } from '../lib/keepStorage.ts';
 import { VoiceButton, VoicePanel, VoiceSettings, useVoice } from './Voice.tsx';
 import { scan, redact, describe as describeFindings, guardEnabled, setGuardEnabled, type Finding } from '../lib/promptGuard.ts';
@@ -1135,8 +1135,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             </div>); })()}
           <DocChips docs={docs} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
           <div class="row">
-            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word or Excel files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
-              <Icon name="attach" size={18} /><input type="file" multiple accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
+            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word, Excel or PowerPoint files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
+              <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
             <textarea ref={box} rows={1} {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
@@ -1213,7 +1213,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
   return (
     <div>
       <Usage bal={bal} modelName={modelName} />
-      <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {Math.min(...cfg.models.map((m) => m.credits))}–{Math.max(...cfg.models.map((m) => m.credits))} credits per message. Long chats, documents and images cost more: {Math.min(...cfg.models.map((m) => m.creditsPer64k ?? 1))}–{Math.max(...cfg.models.map((m) => m.creditsPer64k ?? 1))} credits for each further 64 KB, depending on the model.</p>
+      <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {span(cfg.models.map((m) => m.credits))} per message. Long chats, documents and images cost more: {span(cfg.models.map((m) => m.creditsPer64k ?? 1))} for each further 64 KB, depending on the model.</p>
       <h3>Free</h3>
       <p class="small">{cfg.freeCreditsPerDay} free credits per day per connection.</p>
       <button class="btn" disabled={busy} onClick={free}>Get today's free credits</button>

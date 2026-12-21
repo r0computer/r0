@@ -141,6 +141,13 @@ describe('U-refund', () => {
     expect(await credits.checkDoubt(cfg, 0)).toBe(1);
     expect(usage()).toEqual([]);
   });
+  it('a refunded web search is marked, at once and after asking, so the answer still counts in the history', async () => {
+    const t = await mint(2);
+    await credits.afterFailure(cfg, [t[0]], { noResponse: true }, 'm', false, undefined, true);
+    expect(await credits.checkDoubt(cfg, 0)).toBe(1);
+    await credits.afterFailure(cfg, [t[1]], { status: 503 }, 'm', false, undefined, true);
+    expect(usage()).toMatchObject([{ kind: 'refund', model: 'm', search: true }, { kind: 'refund', model: 'm', search: true }]);
+  });
   it('the check works only through the relay and only for well-formed ids', async () => {
     const [t] = await mint(1);
     expect((await real('/api/v1/credits/spent', { method: 'POST', body: JSON.stringify({ id: spentId(t) }) })).status).toBe(403);

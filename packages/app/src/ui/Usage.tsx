@@ -50,7 +50,7 @@ export function Usage({ bal, modelName }: { bal: number; modelName: (id?: string
         <details class="uhist small"><summary>Recent activity</summary>
           <ul>{list.slice(-30).reverse().map((e, i) => (
             <li key={i}><span>{new Date(e.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-              <span>{KIND[e.kind]}{e.model ? ` · ${modelName(e.model)}` : ''}</span>
+              <span>{KIND[e.kind]}{e.search ? ' (web search)' : ''}{e.model ? ` · ${modelName(e.model)}` : ''}</span>
               <span class="num">{e.kind === 'spend' ? '−' : '+'}{e.credits}</span></li>
           ))}</ul>
         </details>

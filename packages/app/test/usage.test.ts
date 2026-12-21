@@ -31,6 +31,14 @@ describe('usage maths', () => {
   it('per model: refunds cancel an answer', () => {
     expect(usage.perModel(list)).toEqual([{ model: 'a', spent: 9, answers: 3 }]);
   });
+  it('per model: a refunded web search takes its credits off, not the answer', () => {
+    const l: typeof list = [
+      { at: at(0), kind: 'spend', credits: 7, model: 'a' }, { at: at(0), kind: 'refund', credits: 5, model: 'a', search: true },
+      { at: at(0), kind: 'spend', credits: 7, model: 'b' }, { at: at(0), kind: 'refund', credits: 2, model: 'b' }, { at: at(0), kind: 'refund', credits: 5, model: 'b', search: true },
+    ];
+    expect(usage.perModel(l)).toEqual([{ model: 'a', spent: 2, answers: 1 }]); // b: nothing came, nothing counted
+  });
+  it('names a price range, or one price', () => { expect(usage.span([1, 3, 2])).toBe('1–3 credits'); expect(usage.span([1, 1])).toBe('1 credit'); expect(usage.span([2])).toBe('2 credits'); });
   it('keeps a bounded history', () => {
     let l: import('../src/lib/usage.ts').UsageEntry[] = [];
     for (let i = 0; i < usage.MAX_ENTRIES + 5; i++) l = usage.append(l, { at: at(0), kind: 'spend', credits: i });

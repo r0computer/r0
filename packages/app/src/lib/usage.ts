@@ -1,7 +1,7 @@
 // Local usage history: what credits came in and went out, kept only in the encrypted vault on this device.
 // r0's server cannot keep such a list: credits are unlinkable blind tokens, so it never knows whose they are.
 export type UsageKind = 'spend' | 'refund' | 'free' | 'buy';
-export interface UsageEntry { at: string; kind: UsageKind; credits: number; model?: string }
+export interface UsageEntry { at: string; kind: UsageKind; credits: number; model?: string; /** only the web search of a message was refunded: the answer still counts */ search?: true }
 
 export const USAGE_KEY = 'usage';
 export const MAX_ENTRIES = 2000;
@@ -34,10 +34,16 @@ export function perModel(list: UsageEntry[]): { model: string; spent: number; an
   for (const e of list) {
     if (!e.model || (e.kind !== 'spend' && e.kind !== 'refund')) continue;
     const x = m.get(e.model) ?? { spent: 0, answers: 0 };
-    if (e.kind === 'spend') { x.spent += e.credits; x.answers++; } else { x.spent -= e.credits; x.answers--; }
+    if (e.kind === 'spend') { x.spent += e.credits; x.answers++; } else { x.spent -= e.credits; if (!e.search) x.answers--; }
     m.set(e.model, x);
   }
   return [...m].map(([model, x]) => ({ model, ...x })).filter((x) => x.answers > 0 || x.spent > 0).sort((a, b) => b.spent - a.spent);
+}
+
+/** "1 to 3 credits", or "1 credit" when every price is the same. */
+export function span(prices: number[]): string {
+  const lo = Math.min(...prices), hi = Math.max(...prices);
+  return `${lo === hi ? lo : `${lo}–${hi}`} credit${hi === 1 ? '' : 's'}`;
 }
 
 export function spentToday(list: UsageEntry[], now = new Date()): number { return perDay(list, 1, now)[0].spent; }

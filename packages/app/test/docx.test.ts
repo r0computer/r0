@@ -86,7 +86,7 @@ describe('Word documents (U-docx)', () => {
     await expect(readDocument(new File(['x'], 'a.xls'))).rejects.toThrow(/CSV/);
     await expect(readDocument(new File(['x'], 'a.doc'))).rejects.toThrow(/\.docx or PDF/);
     expect(kindOf('x', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe('xlsx');
-    expect(kindOf('x', 'application/vnd.openxmlformats-officedocument.presentationml.presentation')).toBeUndefined();
+    expect(kindOf('x', 'application/vnd.openxmlformats-officedocument.presentationml.presentation')).toBe('pptx');
     expect(kindOf('x', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe('docx');
   });
 });

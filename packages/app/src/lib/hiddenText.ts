@@ -6,7 +6,7 @@ export type HiddenKind = 'tiny' | 'white' | 'invisible' | 'offpage' | 'layer' | 
 export const KIND_TEXT: Record<HiddenKind, string> = {
   tiny: 'text under 3 points', white: 'white text', invisible: 'text drawn invisibly', offpage: 'text outside the page',
   layer: 'text in switched-off layers', unicode: 'invisible Unicode characters',
-  comment: 'comments not shown when the file is displayed', hiddenHtml: 'HTML hidden by its style or attributes', marked: 'text marked as hidden in Word or Excel',
+  comment: 'comments not shown when the file is displayed', hiddenHtml: 'HTML hidden by its style or attributes', marked: 'text marked as hidden in Word, Excel or PowerPoint',
 };
 export interface HiddenReport { chars: number; kinds: HiddenKind[]; /** what was removed, readable (tag characters decoded) */ text: string }
 

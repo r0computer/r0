@@ -23,17 +23,17 @@ export async function balance(c: Config): Promise<number> { return (await load(c
 const locked = <T>(f: () => Promise<T>): Promise<T> => oneAtATime('credits', f);
 
 /** Usage history lives next to the wallet and is written under the same lock. */
-async function log(kind: UsageKind, n: number, model?: string) {
+async function log(kind: UsageKind, n: number, model?: string, search = false) {
   if (!n) return;
-  const e: UsageEntry = { at: new Date().toISOString(), kind, credits: n, ...(model ? { model } : {}) };
+  const e: UsageEntry = { at: new Date().toISOString(), kind, credits: n, ...(model ? { model } : {}), ...(search ? { search } : {}) };
   // The history is a convenience: when it cannot be written (full disk), the credits just taken or added must not be lost.
   try { await vault.put(USAGE_KEY, append((await vault.get<UsageEntry[]>(USAGE_KEY)) ?? [], e)); } catch { /* not logged */ }
 }
 export async function usage(): Promise<UsageEntry[]> { return (await vault.get<UsageEntry[]>(USAGE_KEY)) ?? []; }
 export function clearUsage(): Promise<void> { return locked(() => vault.put(USAGE_KEY, [])); }
 
-function addTokens(c: Config, t: string[], kind: UsageKind | undefined, model?: string) {
-  return locked(async () => { const w = await load(c); w.tokens.push(...t); await vault.put('credits', w); if (kind) await log(kind, t.length, model); });
+function addTokens(c: Config, t: string[], kind: UsageKind | undefined, model?: string, search = false) {
+  return locked(async () => { const w = await load(c); w.tokens.push(...t); await vault.put('credits', w); if (kind) await log(kind, t.length, model, search); });
 }
 
 /** Unspent tokens, for an encrypted backup. */
@@ -62,19 +62,19 @@ export function take(c: Config, n: number, model?: string, quiet = false): Promi
 }
 // U-refund: tokens of a request that got no answer. Whether the gateway received it is asked later, once per request,
 // naming one of its tokens only: a request spends all of its tokens or none.
-interface Doubt { tokens: string[]; quiet?: boolean; /** for the usage history; never for a quiet one */ model?: string; /** ask about every token: the gateway said one was used before */ each?: boolean; /** issuer key of the tokens: after a key change they are void */ key?: string; /** may still be released until then (ms): "spent" is not the last word before */ until?: number }
+interface Doubt { tokens: string[]; quiet?: boolean; /** for the usage history; never for a quiet one */ model?: string; /** the web search part of a message (usage history) */ search?: true; /** ask about every token: the gateway said one was used before */ each?: boolean; /** issuer key of the tokens: after a key change they are void */ key?: string; /** may still be released until then (ms): "spent" is not the last word before */ until?: number }
 const DOUBT_KEY = 'credits-doubt';
 const fresh = new Map<string, number>(); // first token -> time it became doubtful (in this page only)
 
 /** Settles the credits of a request that failed: back at once when the gateway surely did not spend them, checked later
  *  when that is unknown. An answer that started (status 200) has spent them. */
-export async function afterFailure(c: Config, tokens: string[], e: any, model?: string, quiet = false, until?: number): Promise<'back' | 'later' | 'spent'> {
+export async function afterFailure(c: Config, tokens: string[], e: any, model?: string, quiet = false, until?: number, search = false): Promise<'back' | 'later' | 'spent'> {
   if (!tokens.length) return 'back';
   const k = creditsAfter(e);
   if (k === 'spent') return k;
-  if (k === 'back') { await giveBack(c, tokens, model, quiet); return k; }
+  if (k === 'back') { await giveBack(c, tokens, model, quiet, search); return k; }
   fresh.set(tokens[0], Date.now());
-  await locked(async () => vault.put(DOUBT_KEY, [...((await vault.get<Doubt[]>(DOUBT_KEY)) ?? []), { tokens, key: c.issuerKey, ...(quiet ? { quiet } : model ? { model } : {}), ...(until ? { until } : {}), ...(e?.status === 402 ? { each: true } : {}) }].slice(-200)));
+  await locked(async () => vault.put(DOUBT_KEY, [...((await vault.get<Doubt[]>(DOUBT_KEY)) ?? []), { tokens, key: c.issuerKey, ...(quiet ? { quiet } : model ? { model, ...(search ? { search } : {}) } : {}), ...(until ? { until } : {}), ...(e?.status === 402 ? { each: true } : {}) }].slice(-200)));
   return 'later';
 }
 
@@ -97,7 +97,7 @@ export async function checkDoubt(c: Config, wait = DOUBT_WAIT_MS): Promise<numbe
       const rest = now.filter((x) => x.tokens[0] !== d.tokens[0]);
       if (rest.length === now.length) return false;
       const w = await load(c);
-      if (back.length) { w.tokens.push(...back); await vault.put('credits', w); if (!d.quiet) await log('refund', back.length, d.model); }
+      if (back.length) { w.tokens.push(...back); await vault.put('credits', w); if (!d.quiet) await log('refund', back.length, d.model, d.search); }
       await vault.put(DOUBT_KEY, rest);
       return true;
     });
@@ -106,7 +106,7 @@ export async function checkDoubt(c: Config, wait = DOUBT_WAIT_MS): Promise<numbe
   }
   return n;
 }
-export async function giveBack(c: Config, t: string[], model?: string, quiet = false) { await addTokens(c, t, quiet ? undefined : 'refund', model); }
+export async function giveBack(c: Config, t: string[], model?: string, quiet = false, search = false) { await addTokens(c, t, quiet ? undefined : 'refund', model, search); }
 
 async function prepare(c: Config, n: number, onProgress?: (i: number) => void) {
   const pk = b64urlDecode(c.issuerKey);

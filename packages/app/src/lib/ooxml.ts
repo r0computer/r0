@@ -1,4 +1,4 @@
-// The common parts of Office files (.docx, .xlsx): a zip of XML files. Reads the zip directory, inflates only the parts
+// The common parts of Office files (.docx, .xlsx, .pptx): a zip of XML files. Reads the zip directory, inflates only the parts
 // asked for with the browser's own DecompressionStream, and walks the XML as text (the page's Trusted Types policy
 // allows no parser, and nothing here is ever rendered). Nothing is fetched.
 
@@ -8,6 +8,7 @@ export const MAX_PART = 40_000_000;
 export interface What { a: string; name: string; ext: string; app: string }
 export const WORD: What = { a: 'a Word document', name: 'Word document', ext: '.docx', app: 'Word' };
 export const EXCEL: What = { a: 'an Excel spreadsheet', name: 'spreadsheet', ext: '.xlsx', app: 'Excel' };
+export const SLIDES: What = { a: 'a PowerPoint presentation', name: 'presentation', ext: '.pptx', app: 'PowerPoint' };
 export const notOne = (w: What) => `This is not ${w.a} (${w.ext}).`;
 
 export interface Entry { method: number; size: number; at: number; flags: number }
