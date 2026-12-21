@@ -16,7 +16,8 @@ export class RegistryWatch {
   constructor(private upstream: Upstream, private chain: () => Chain, private file: string, private verify: ReportVerifier = fullCheck()) {
     if (fs.existsSync(file)) this.entries = JSON.parse(fs.readFileSync(file, 'utf8'));
   }
-  private save() { fs.writeFileSync(this.file, JSON.stringify(this.entries), { mode: 0o600 }); }
+  /** Replaced in one step: half a file would stop the gateway from starting. */
+  private save() { const tmp = this.file + '.new'; fs.writeFileSync(tmp, JSON.stringify(this.entries), { mode: 0o600 }); fs.renameSync(tmp, this.file); }
 
   async runOnce(): Promise<void> {
     if (this.upstream.mode !== 'live') return;

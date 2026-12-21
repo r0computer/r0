@@ -143,12 +143,22 @@ describe('markdown: safety', () => {
     const inputs = ['*'.repeat(20000), '_'.repeat(20000), '['.repeat(20000), '**a'.repeat(7000), '`'.repeat(20000), '~~'.repeat(10000),
       '> '.repeat(5000), '- '.repeat(5000), '| '.repeat(8000) + '\n' + '|-'.repeat(8000), '1. '.repeat(5000), 'https://'.repeat(3000), '\\'.repeat(20000),
       '[a]('.repeat(5000), '[a](' + '(a)'.repeat(6000), '![a](<'.repeat(3000), '*a **b'.repeat(3000), '***a'.repeat(5000), '<br'.repeat(6000), '<sub>'.repeat(4000), '&'.repeat(20000), '<https://'.repeat(2500),
-      '- a' + '\n'.repeat(20000) + 'b', '- a\n' + '  - b\n\n'.repeat(3000), '1. ```\n' + '\n'.repeat(20000), '|a|\n|-|\n' + '|`$\\|'.repeat(5000), 'https://a.b/' + '('.repeat(20000), ('- ' + ' '.repeat(3000) + 'x\n').repeat(5)];
+      '- a' + '\n'.repeat(20000) + 'b', '- a\n' + '  - b\n\n'.repeat(3000), '1. ```\n' + '\n'.repeat(20000),
+      // U-ticks: found by a timing fuzz; the first three took from 13 seconds to minutes
+      'a ' + '`'.repeat(12000) + ' b', 'Result: ' + '``'.repeat(6000) + '~~x', Array.from({ length: 200 }, (_, i) => '`'.repeat(i + 1) + 'a').join(' '),
+      '**a '.repeat(10000), '__a '.repeat(10000), '~~a '.repeat(10000), 'https://a' + '!'.repeat(40000) + '@a.x', '|a|\n|-|\n' + '|`$\\|'.repeat(5000), 'https://a.b/' + '('.repeat(20000), ('- ' + ' '.repeat(3000) + 'x\n').repeat(5)];
     for (const s of inputs) {
       const t0 = performance.now();
       parseMarkdown(s);
       expect(performance.now() - t0, s.slice(0, 10)).toBeLessThan(250);
     }
+  });
+
+  it('U-ticks: a code span ends at a run of the same length; a run without one is text, and what follows is still read', () => {
+    expect(parseInline('`a` ``b ` c`` ``` d ``` `e')).toEqual([{ t: 'code', v: 'a' }, { t: 'text', v: ' ' }, { t: 'code', v: 'b ` c' }, { t: 'text', v: ' ' }, { t: 'code', v: 'd' }, { t: 'text', v: ' `e' }]);
+    expect(parseInline('``` **bold** `x`')).toEqual([{ t: 'text', v: '``` ' }, { t: 'strong', c: [{ t: 'text', v: 'bold' }] }, { t: 'text', v: ' ' }, { t: 'code', v: 'x' }]);
+    expect(parseInline('\\`a` b`')).toEqual([{ t: 'text', v: '`a' }, { t: 'code', v: ' b' }]);
+    expect(parseInline('** a **b** and __ c __d__ ~~ e ~~f~~').filter((x) => x.t !== 'text').map((x) => x.t)).toEqual(['strong', 'strong', 'del']);
   });
 
   it('never throws on random input', () => {

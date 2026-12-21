@@ -53,7 +53,7 @@ export function speechText(md: string): string {
 
 /** Splits text into parts of at most `max` characters, at sentence ends where possible, else at spaces. */
 export function splitForSpeech(text: string, max: number): string[] {
-  const sentences = text.match(/[^\n]+?(?:[.!?]+["')\]]*(?=\s|$)|[\u3002\uff01\uff1f]+|(?=\n|$))\s*|\n+/g)?.map((s) => s.replace(/\s+/g, ' ')).filter((s) => s.trim()) ?? [];
+  const sentences = text.match(/[^\n]+?(?:(?<![.!?])[.!?]+["')\]]*(?=\s|$)|[\u3002\uff01\uff1f]+|(?=\n|$))\s*|\n+/g)?.map((s) => s.replace(/\s+/g, ' ')).filter((s) => s.trim()) ?? [];
   const parts: string[] = [];
   let cur = '';
   const push = () => { if (cur.trim()) parts.push(cur.trim()); cur = ''; };

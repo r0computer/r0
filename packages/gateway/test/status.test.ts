@@ -44,8 +44,12 @@ describe('StatusWatch', () => {
     // restart: history is kept; old points age out after 7 days
     const w2 = new StatusWatch(up, file, { now: () => now, verifyTinfoil });
     expect(w2.targets['demo/llama-sim'].points).toHaveLength(1);
+    const before = fs.readFileSync(file, 'utf8');
+    fs.linkSync(file, file + '.old'); // the file is replaced, never written over
     now += 8 * 24 * 3600_000;
     await w2.runOnce();
+    expect(fs.readFileSync(file + '.old', 'utf8')).toBe(before);
+    expect(fs.readFileSync(file, 'utf8')).not.toBe(before);
     expect(w2.targets['demo/llama-sim'].points).toHaveLength(1);
     expect(w2.targets['demo/llama-sim'].points[0].t).toBe(new Date(now).toISOString());
   }, 30_000);

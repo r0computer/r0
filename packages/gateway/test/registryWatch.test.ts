@@ -20,6 +20,11 @@ describe('registry watcher', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-reg-'));
     const w = new RegistryWatch(upstream, () => ({ writable: false, info: {} }) as any, path.join(dir, 'r.json'), verify);
     await w.runOnce();
+    const file = path.join(dir, 'r.json'), before = fs.readFileSync(file, 'utf8');
+    fs.linkSync(file, path.join(dir, 'old')); // replaced, never written over: half a file would stop the next start
+    seen.length = 0; w.entries[0].quoteHash = 'cc'; await w.runOnce();
+    expect(fs.readFileSync(path.join(dir, 'old'), 'utf8')).toBe(before);
+    expect(fs.readFileSync(file, 'utf8')).toContain('"cc"');
     fs.rmSync(dir, { recursive: true });
     vi.restoreAllMocks();
     expect(seen).toEqual(['a/intel', 'b/amd']);

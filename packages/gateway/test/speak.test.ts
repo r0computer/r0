@@ -91,6 +91,10 @@ describe('P6h read aloud', () => {
     expect(speechText('1. Run\n   ```sh\n   ls\n   ```\n2. See [Foo](https://a.b/Foo_(bar)) or https://a.b/c.\n- [x] ***done***, H<sub>2</sub>O &amp; 2*3*4')).toBe('Run\n(code left out)\nSee Foo or a link.\ndone, H2O & 2*3*4');
     const long = Array.from({ length: 50 }, (_, i) => `Sentence number ${i} is here.`).join(' ');
     const parts = splitForSpeech(long, 120);
+    const t0 = performance.now();
+    for (const s of ['.', '!', '? ']) splitForSpeech(s.repeat(20000) + 'x', 120);
+    expect(performance.now() - t0).toBeLessThan(500); // U-ticks
+    expect(splitForSpeech('Really?! Yes... Go.', 12)).toEqual(['Really?!', 'Yes... Go.']);
     expect(parts.every((p) => p.length <= 120)).toBe(true);
     expect(parts.join(' ').replace(/\s+/g, ' ')).toBe(long);
     expect(parts.every((p) => p.endsWith('.'))).toBe(true);

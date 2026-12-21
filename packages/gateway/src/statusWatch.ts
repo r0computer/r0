@@ -78,7 +78,8 @@ export class StatusWatch {
     if (file && fs.existsSync(file)) { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); this.targets = j.targets ?? {}; this.lastRun = j.lastRun; this.ears = j.ears ?? {}; } catch { /* start fresh */ } }
   }
   private now() { return (this.opts.now ?? Date.now)(); }
-  private save() { if (this.file) fs.writeFileSync(this.file, JSON.stringify({ lastRun: this.lastRun, targets: this.targets, ears: this.ears }), { mode: 0o600 }); }
+  /** Replaced in one step: a stop in the middle of writing must not lose the week of history. */
+  private save() { if (!this.file) return; const tmp = this.file + '.new'; fs.writeFileSync(tmp, JSON.stringify({ lastRun: this.lastRun, targets: this.targets, ears: this.ears }), { mode: 0o600 }); fs.renameSync(tmp, this.file); }
 
   /** Verifies one report body (any provider format) the way the browser does. */
   private checker?: ReturnType<typeof fullCheck>;
