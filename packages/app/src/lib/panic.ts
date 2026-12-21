@@ -3,6 +3,7 @@
 // panic also asks r0 to delete the encrypted synced copy (review 97c). The local wipe does not wait for that request
 // (review 98a): it starts at once, and the screen afterwards says whether r0 confirmed the deletion within a few seconds.
 // What it cannot remove: the browser's own history entry for app.r0.computer, and anything the OS or browser keeps.
+import { dropAll } from './unfinished.ts';
 import * as vault from './vault.ts';
 import { dropSearchCache } from './chats.ts';
 import * as sync from './sync.ts';
@@ -60,7 +61,7 @@ export async function checkOnResume(hadVault: boolean, onErased: () => void): Pr
 /** Another tab erased the vault: stop, lock, clear r0's settings (now and once more a moment later, so nothing this
  *  tab was still doing writes them back), then show the erased screen. */
 export function erasedHere(onErased: () => void) {
-  sync.halt(); dropSearchCache(); vault.erasedElsewhere(); clearSettings(); setTimeout(clearSettings, 2000); onErased();
+  sync.halt(); dropSearchCache(); dropAll(); vault.erasedElsewhere(); clearSettings(); setTimeout(clearSettings, 2000); onErased();
 }
 let wiping = false;
 
@@ -74,7 +75,7 @@ async function wipe(cfg: Config | undefined, wait: number, removed: string[]): P
   sync.halt();
   try { const c = channel(); c?.postMessage({ t: 'panic', from: TAB }); c?.close(); } catch { /* no other tabs */ }
   const remote = cfg && code ? dropSynced(cfg, code, wait) : undefined;
-  dropSearchCache();
+  dropSearchCache(); dropAll();
   const d = await vault.destroy(); removed.push('encrypted vault');
   clearSettings();
   removed.push('local settings');

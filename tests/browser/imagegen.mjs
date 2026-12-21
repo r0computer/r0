@@ -52,6 +52,14 @@ for (const [tag, viewport] of [['desktop', { width: 1280, height: 860 }], ['mobi
   await p.screenshot({ path: `${out}/${tag}-image.png`, caret: 'initial' });
   await panel.getByRole('button', { name: 'Close image tool' }).click();
   if (await panel.count()) await fail('panel did not close');
+  // U-unfinished: the picture and the description are still there, also beside a second picture; another chat has none
+  await toggle.click();
+  if (await panel.locator('img.image-result').count() !== 1 || (await panel.locator('textarea').inputValue()) !== 'a red lighthouse at dusk') await fail('the picture was lost when the tool was closed');
+  await panel.getByRole('button', { name: 'Generate image' }).click();
+  await panel.locator('img.image-result').nth(1).waitFor({ timeout: 60000 }).catch(() => fail('the second picture replaced the first'));
+  if (!(await panel.locator('img.image-result').last().evaluate((i) => i.complete && i.naturalWidth > 0))) await fail('the first picture cannot be shown any more');
+  await panel.getByRole('button', { name: 'Remove' }).last().click();
+  if (await panel.locator('img.image-result').count() !== 1) await fail('Remove did not remove one picture');
   r[tag] = 'ok';
   await ctx.close();
 }

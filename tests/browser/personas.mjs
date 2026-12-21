@@ -47,7 +47,19 @@ await p.getByLabel('Instructions for the model').fill(PROMPT + ' My email is cap
 await p.getByText(/look like they contain an email address/).waitFor();
 await p.screenshot({ path: `${out}/32-persona-editor-desktop.png` });
 await p.getByLabel('Instructions for the model').fill(PROMPT);
+// U-unfinished: closing the sheet by accident does not lose the text, and nothing of it is written anywhere
+await p.keyboard.press('Escape');
+await p.getByRole('dialog', { name: 'Personas' }).waitFor({ state: 'detached' });
+assert.ok(!(await plainStorage(p)).includes(MARK), 'unfinished persona in plain local storage');
+await p.getByRole('button', { name: 'Manage personas' }).click();
+await p.getByText('This is the text you had not saved yet.').waitFor();
+assert.equal(await p.getByLabel('Name').inputValue(), 'Pirate');
+assert.equal(await p.getByLabel('Instructions for the model').inputValue(), PROMPT);
 await p.getByRole('button', { name: 'Save persona' }).click();
+await p.keyboard.press('Escape');
+await p.getByRole('dialog', { name: 'Personas' }).waitFor({ state: 'detached' });
+await p.getByRole('button', { name: 'Manage personas' }).click();
+assert.equal(await p.getByText('This is the text you had not saved yet.').count(), 0, 'a saved persona came back as unsaved');
 await p.getByRole('button', { name: 'Use Pirate in a new chat' }).click();
 await p.getByRole('dialog').waitFor({ state: 'detached' });
 assert.equal((await p.locator('#persona-sel').getAttribute('data-value')).startsWith('p-'), true);

@@ -347,6 +347,8 @@ kbd { font: 500 var(--fs-xs) var(--font-mono); border: var(--bw) solid var(--lin
 .hit { flex-direction: column; align-items: flex-start; gap: 2px; }
 .hit-title { font-weight: 500; color: var(--fg-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .hit-snip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+::highlight(r0-found) { background-color: var(--accent-dim); color: var(--fg-strong); }
+.msg.found { outline: var(--bw) solid var(--accent); outline-offset: 7px; border-radius: 2px; }
 mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2px; padding: 0 1px; }
 
 /* documents */

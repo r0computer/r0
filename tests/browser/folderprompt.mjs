@@ -22,6 +22,12 @@ const opt = async (name) => { await menu(); await p.getByRole('button', { name: 
 await opt('Instructions (none)');
 await p.getByLabel('Instructions for the model').fill(TEXT);
 await p.screenshot({ path: `${out}/folder-instructions-mobile.png`, caret: 'initial' });
+// U-unfinished: a tap above the sheet closes it; the text is still there
+await p.locator('.sheet-bg').click({ position: { x: 100, y: 10 } });
+await p.locator('.sheet').waitFor({ state: 'detached', timeout: 5000 });
+await opt('Instructions (none)');
+await p.getByText('This is the text you had not saved yet.').waitFor({ timeout: 5000 });
+assert.equal(await p.getByLabel('Instructions for the model').inputValue(), TEXT);
 await p.getByRole('button', { name: 'Save instructions' }).click();
 await p.getByText('Folder instructions saved.').waitFor({ timeout: 5000 });
 await opt('New chat in this folder');

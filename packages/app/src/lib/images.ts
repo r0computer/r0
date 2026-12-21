@@ -77,22 +77,25 @@ export async function readImage(f: File, cap = MAX_IMAGE_B64): Promise<ImageAtta
   if (f.size > MAX_IMAGE_INPUT_BYTES) throw new Error(`This image is too large (over ${MAX_IMAGE_INPUT_BYTES / 1e6} MB).`);
   let bmp: ImageBitmap;
   try { bmp = await createImageBitmap(f); } catch { throw new Error(isHeic(f) ? 'This browser cannot read HEIC photos. Save the photo as JPEG and attach that, or open r0 in Safari.' : 'This image could not be read in this browser. Try a PNG or JPEG.'); }
-  try {
-    for (const [side, quality] of STEPS) {
-      const { w, h } = fitSize(bmp.width, bmp.height, side);
-      const cv = document.createElement('canvas');
-      cv.width = w; cv.height = h;
-      const g = cv.getContext('2d');
-      if (!g) throw new Error('This browser cannot draw images.');
-      g.fillStyle = 'white'; g.fillRect(0, 0, w, h); // transparent areas become white, not black, in JPEG
-      g.drawImage(bmp, 0, 0, w, h);
-      const blob: Blob | null = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', quality));
-      if (!blob) throw new Error('This image could not be encoded.');
-      const img = fromJpeg(f.name, new Uint8Array(await blob.arrayBuffer()), w, h);
-      if (img.data.length <= cap) return img;
-    }
-    throw new Error('This image is still too large after scaling.');
-  } finally { bmp.close?.(); }
+  try { return await encodeImage(bmp, bmp.width, bmp.height, f.name, cap); } finally { bmp.close?.(); }
+}
+
+/** Draws a picture as a JPEG that takes at most `cap` (base64). */
+export async function encodeImage(src: CanvasImageSource, width: number, height: number, name: string, cap = MAX_IMAGE_B64): Promise<ImageAttachment> {
+  for (const [side, quality] of STEPS) {
+    const { w, h } = fitSize(width, height, side);
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const g = cv.getContext('2d');
+    if (!g) throw new Error('This browser cannot draw images.');
+    g.fillStyle = 'white'; g.fillRect(0, 0, w, h); // transparent areas become white, not black, in JPEG
+    g.drawImage(src, 0, 0, w, h);
+    const blob: Blob | null = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', quality));
+    if (!blob) throw new Error('This image could not be encoded.');
+    const img = fromJpeg(name, new Uint8Array(await blob.arrayBuffer()), w, h);
+    if (img.data.length <= cap) return img;
+  }
+  throw new Error('This image is still too large after scaling.');
 }
 
 /** The same picture, made smaller when it takes more than `cap`. */

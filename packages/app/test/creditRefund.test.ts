@@ -73,7 +73,7 @@ describe('U-refund', () => {
     mode.net = 'ok';
     expect(await credits.checkDoubt(cfg, 0)).toBe(3);
     expect(await credits.balance(cfg)).toBe(5);
-    expect(usage().at(-1)).toMatchObject({ kind: 'refund', credits: 3 });
+    expect(usage().at(-1)).toMatchObject({ kind: 'refund', credits: 3, model: 'm' });
     expect(await credits.checkDoubt(cfg, 0)).toBe(0); // once only
   });
   it('a request that arrived and lost its answer: the credits stay spent', async () => {

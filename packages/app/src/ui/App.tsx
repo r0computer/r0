@@ -40,7 +40,7 @@ import { panicWipe, listenForPanic, checkOnResume, erasedHere } from '../lib/pan
 import { runTurn } from '../lib/send.ts';
 import { DOUBT_WAIT_MS } from '../../../attest/src/creditSettle.ts';
 import { SearchNotice, SearchElsewhere, SearchRecord } from './WebSearch.tsx';
-import { readDocument, docSummary, MAX_PDF_BYTES, MAX_TEXT_BYTES } from '../lib/docs.ts';
+import { readDocument, NoTextInPdf, docSummary, MAX_PDF_BYTES, MAX_TEXT_BYTES } from '../lib/docs.ts';
 import { isAudioFile, audioModel, transcribe, sizeText } from '../lib/transcribe.ts';
 import { imageModel } from '../lib/imagegen.ts';
 import { GuardPanel } from './GuardPanel.tsx';
@@ -87,6 +87,9 @@ import type { Receipt } from '../../../attest/src/receipt.ts';
 import { anchorWords, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
 import { LinkSheet } from './LinkSheet.tsx';
 import { useFollow } from './follow.ts';
+import { useFound } from './found.ts';
+import { dropAll } from '../lib/unfinished.ts';
+import { terms, type Hit } from '../lib/search.ts';
 import { LOCK_CHOICES, lockAfter, lockLabel, setLockAfter, watchIdle } from '../lib/autoLock.ts';
 import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
@@ -198,7 +201,7 @@ export function App() {
     // Review 110: a deletion by another tab (even one this tab blocked while frozen) is an erase, not a lock.
     const off = vault.onClosedElsewhere((why) => {
       if (why === 'erased') erasedHere(() => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); });
-      else { chats.dropSearchCache(); setPhase((p) => (p === 'ready' ? 'locked' : p)); }
+      else { chats.dropSearchCache(); dropAll(); setPhase((p) => (p === 'ready' ? 'locked' : p)); }
     });
     return () => { stop(); off(); removeEventListener('online', load); };
   }, []);
@@ -233,7 +236,7 @@ export function App() {
   if (phase === 'setup') return <Setup cfg={cfg} onDone={() => setPhase('ready')} />;
   if (phase === 'locked') return <Unlock why={why} onDone={() => { setWhy(''); setPhase('ready'); }} onReset={() => setPhase('setup')} />;
   if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p role="status">{err || 'Connecting…'}</p>{err && <button class="btn ghost" onClick={() => { setErr(''); void loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : OFFLINE)); }}>Try again</button>}</div>;
-  return <Main cfg={cfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
+  return <Main cfg={cfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); dropAll(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); dropAll(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
   }
 }
 
@@ -537,6 +540,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (draft) el.style.height = `${el.scrollHeight + 2}px`; // + borders; CSS min/max-height still apply
   }, [draft]);
   const follow = useFollow(chat.messages, chat.id);
+  const found = useFound(chat, follow.ref, follow.toPlace);
   // U-midanswer: the answer being written belongs to one chat, which need not be the one on screen.
   const live = useRef<{ id: string; messages: chats.Msg[]; incognito?: boolean } | undefined>(undefined);
   const answeringHere = streaming && live.current?.id === chat.id;
@@ -861,7 +865,16 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     return watchIdle({ busy: () => streamingRef.current || unsavedRef.current.length > 0, lock: (n) => { void lockAfterSave(`Locked by itself: r0 was not used for ${n === 60 ? '1 hour' : `${n} minutes`}.`); } });
   }, [lockable]);
   const leaveOk = () => !chat.incognito || chat.messages.length === 0 || confirm('Leave this incognito chat? It is not saved, so it will be gone.');
-  async function open(id: string) { if (id === chat.id || !leaveOk()) return; const c = await chats.load(id); if (c) { const u = unsaved.find((x) => x.chat.id === id); setChat(live.current?.id === id ? { ...c, messages: live.current.messages } : u ? { ...c, messages: u.chat.messages } : c); setDrawer(false); } }
+  /** The chat that is shown now; undefined when it stayed as it was. */
+  async function open(id: string): Promise<chats.Chat | undefined> {
+    if (id === chat.id || !leaveOk()) return undefined;
+    const c = await chats.load(id);
+    if (!c) return undefined;
+    const u = unsaved.find((x) => x.chat.id === id);
+    const next = live.current?.id === id ? { ...c, messages: live.current.messages } : u ? { ...c, messages: u.chat.messages } : c;
+    setChat(next); setDrawer(false);
+    return next;
+  }
   /** A new chat keeps the persona choice, with the persona's current text (or none if it was deleted). */
   const carryPersona = () => personas.forChat(chat.persona && plist.find((x) => x.id === chat.persona!.id));
   /** U-newfocus: type on at once after New chat or Stop. Not on a phone, where it would open the keyboard. */
@@ -877,6 +890,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (chat.messages.length) { await chats.setTimer(id, t); await refresh(); }
   }
   /** A message holds up to MAX_DOCS documents, MAX_IMAGES images and one audio file; what does not fit is named. */
+  /** U-searchjump: opens a search result at the message that matched. */
+  async function openHit(h: Hit, q: string) {
+    const mark = (count: number) => { if (h.msg === undefined) return; found.mark({ chat: h.id, msg: h.msg, terms: terms(q) }, count); setAnnounce('Opened at the message that matches.'); };
+    if (h.id === chat.id) { setDrawer(false); mark(chat.messages.length); return; }
+    const c = await open(h.id);
+    if (c) mark(c.messages.length);
+  }
   async function attachAll(files: File[]) {
     setNote('');
     const kinds = new Set<string>(), left: string[] = [];
@@ -916,10 +936,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       // P2: only models that read images get one; the picture is re-drawn here (metadata dropped) and sent encrypted.
       if (!curModel?.images) return fail(`${curModel?.name ?? 'This model'} does not read images. Pick a model tagged "Reads images" in the model list.`);
       try {
-        const x = await readImage(f, cap), before = imgsNow.current;
-        const fitted = new Map(await Promise.all(before.map(async (i) => [i, await fitImage(i, cap)] as const)));
-        if (stopped()) return false;
-        setImgs((l) => (l.length >= MAX_IMAGES || l.some((y) => y.sha256 === x.sha256) ? l : [...l.map((y) => fitted.get(y) ?? y), x]));
+        if (!await addPictures([await readImage(f, cap)], cap, stopped)) return false;
         setAnnounce('Image attached.'); box.current?.focus();
         return true;
       } catch (x: any) { return fail(x.message); }
@@ -930,7 +947,28 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       setDocs((l) => (l.length >= MAX_DOCS || l.some((x) => x.name === d.name && x.text === d.text) ? l : [...l, d])); // the same file twice is one
       setAnnounce(`${d.name} attached.`); box.current?.focus();
       return true;
-    } catch (x: any) { return fail(x.message); }
+    } catch (x: any) {
+      if (!(x instanceof NoTextInPdf) || !curModel?.images || stopped()) return fail(x.message);
+      // U-scanpdf: its pages go as pictures
+      const room = MAX_IMAGES - imgsNow.current.length;
+      if (room <= 0) return fail(`This PDF is a scan, and its pages would go as pictures. A message can hold ${MAX_IMAGES}; remove one first.`);
+      try {
+        const { scanPages, pageNames } = await import('../lib/scanPdf.ts');
+        const s = await scanPages(f, room, (n) => imageCap(imgsNow.current.length + n), stopped);
+        if (!await addPictures(s.pictures, s.cap, stopped)) return false;
+        const left = s.of > s.pages[s.pages.length - 1];
+        addNote(`${f.name} is a scan: ${s.of === 1 ? 'its page is' : `${pageNames(s.pages)} of ${s.of} ${s.pages.length === 1 ? 'is' : 'are'}`} attached as ${s.pages.length === 1 ? 'a picture' : 'pictures'}.${left ? ' For the others, attach them as a PDF of their own.' : ''}`);
+        box.current?.focus();
+        return true;
+      } catch (y: any) { return fail(y.message); }
+    }
+  }
+  /** Attaches pictures; the ones that are there already are made smaller when all have to share the room. */
+  async function addPictures(add: ImageAttachment[], cap: number, stopped: () => boolean): Promise<boolean> {
+    const fitted = new Map(await Promise.all(imgsNow.current.map(async (i) => [i, await fitImage(i, cap)] as const)));
+    if (stopped()) return false;
+    setImgs((l) => [...l.map((y) => fitted.get(y) ?? y), ...add.filter((x) => !l.some((y) => y.sha256 === x.sha256))].slice(0, MAX_IMAGES));
+    return true;
   }
   /** W1, W7: a report made on this device takes the place of an earlier one; the user's own documents stay. */
   function attachReport(r: { name: string; text: string; summary: string }): boolean {
@@ -958,7 +996,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         <div class="drawer-head"><Brand size={22} /><button class="x mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><Icon name="close" /></button></div>
         <button class="btn block" onClick={fresh}><Icon name="plus" />New chat</button>
         <History onNewIn={(f) => { if (!leaveOk()) return; setChat(chats.newChatIn(f, chat.model)); setDrawer(false); toBox(); }}
-          onInstructions={(f) => { setFolderEdit(f); setDrawer(false); setSheet('folder'); }} modelName={modelName} list={list} current={chat.id} onOpen={open} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
+          onInstructions={(f) => { setFolderEdit(f); setDrawer(false); setSheet('folder'); }} modelName={modelName} list={list} current={chat.id} onOpen={open} onHit={openHit} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
           onDeleted={(id) => { setUnsaved((l) => l.filter((u) => u.chat.id !== id)); if (id === live.current?.id) abort.current?.abort(); if (id === chat.id) setChat(chats.newChat(chat.model)); }}
           onRenamed={(id, title) => setChat((c) => (c.id === id ? { ...c, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) } : c))} />
         <div class="drawer-foot">
@@ -1006,7 +1044,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             <details class="persona-chip small"><summary>{chat.persona.id.startsWith('f-') ? 'Instructions of the folder' : 'Persona:'} <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
           )}
           {chat.messages.map((m, i) => (
-            <div key={i} class={`msg ${m.role}`}>
+            <div key={i} class={`msg ${m.role} ${found.msg === i ? 'found' : ''}`}>
               {docsOf(m).map((d, k) => <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
               {imagesOf(m).map((x) => <figure key={x.sha256} class={`msg-image ${m.images ? 'of-many' : ''}`}><img src={dataUrl(x)} alt={`Attached image: ${x.name}`} width={x.w} height={x.h} loading="lazy" /><figcaption class="small muted">{x.name} · {x.w}×{x.h}, re-drawn on this device, sent encrypted</figcaption></figure>)}
               {m.role === 'user' && m.content && <div class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
@@ -1060,7 +1098,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
           <ImageChips imgs={imgs} model={curModel} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
-          {imgTool && imageModel(cfg) && <ImagePanel cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
+          {imgTool && imageModel(cfg) && <ImagePanel key={chat.id} chat={chat.id} cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
           {audio && (() => { const am = audioModel(cfg); return (
             <div class="chip doc-chip audio-chip">
               <span><Icon name="mic" size={14} /><span><b>{audio.name}</b> <span class="muted">· {sizeText(audio.bytes.length)}</span><br />

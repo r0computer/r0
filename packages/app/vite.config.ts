@@ -20,7 +20,10 @@ function licences() {
       let l: any;
       try { l = collectLicences([...ids], root, 'Third-party software in the r0 web app'); } catch (e: any) { console.error('licences:', e.stack); throw e; }
       if (l.bad.length) this.error('licence check failed: ' + l.bad.join(', '));
-      this.emitFile({ type: 'asset', fileName: 'third-party-licenses.txt', source: l.text });
+      // U-scanpdf: the decoders shipped with the PDF reader have licence files of their own
+      const wasm = path.join(root, 'node_modules/pdfjs-dist/wasm');
+      const own = ['LICENSE_JBIG2', 'LICENSE_PDFJS_JBIG2', 'LICENSE_OPENJPEG', 'LICENSE_PDFJS_OPENJPEG'].map((n) => `${'='.repeat(78)}\npdfjs-dist/wasm/${n}\n${'='.repeat(78)}\n${fs.readFileSync(path.join(wasm, n), 'utf8').trim()}\n`);
+      this.emitFile({ type: 'asset', fileName: 'third-party-licenses.txt', source: l.text + '\n' + own.join('\n') });
     },
   };
 }

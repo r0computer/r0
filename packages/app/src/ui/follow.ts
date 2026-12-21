@@ -42,5 +42,7 @@ export function useFollow(content: unknown, key: string) {
     lastTop.current = e.scrollTop;
     setAway(!atEnd(pos(e)));
   };
-  return { ref, onScroll, toEnd, away };
+  /** Shows another place of the list and stays there. */
+  const toPlace = (top: number) => { const e = ref.current; if (!e) return; on.current = false; e.scrollTop = top; lastTop.current = e.scrollTop; setAway(!atEnd(pos(e))); };
+  return { ref, onScroll, toEnd, toPlace, away };
 }

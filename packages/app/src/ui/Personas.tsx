@@ -7,12 +7,16 @@ import type { Folder } from '../lib/organize.ts';
 import { scan, describe as describeFindings } from '../lib/promptGuard.ts';
 import { Icon } from './icons.tsx';
 import { cleanPaste, pasteNote } from '../lib/paste.ts';
+import { keptFor, keep, drop } from '../lib/unfinished.ts';
 
 type Draft = { id?: string; name: string; prompt: string };
 
 export function PersonasSheet({ list, current, onUse, onChanged }: { list: personas.Persona[]; current?: string; onUse: (p: personas.Persona) => void; onChanged: () => Promise<void> }) {
   const tf = useTextField();
-  const [draft, setDraft] = useState<Draft>();
+  // U-unfinished: a stray tap outside the sheet closes it; the text is here again when it is opened.
+  const [draft, setDraftState] = useState<Draft | undefined>(() => keptFor<Draft>('persona'));
+  const [again, setAgain] = useState(!!draft);
+  const setDraft = (d?: Draft) => { setDraftState(d); if (d && (d.name || d.prompt)) keep('persona', d); else drop('persona'); };
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [pasted, setPasted] = useState('');
@@ -24,7 +28,7 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
     const e = personas.validate(draft.name, draft.prompt);
     if (e) { setErr(e); return; }
     setBusy(true);
-    try { await personas.save(draft); await onChanged(); setDraft(undefined); setErr(''); }
+    try { await personas.save(draft); await onChanged(); setDraft(undefined); setAgain(false); setErr(''); }
     catch (x: any) { setErr(x.message); }
     finally { setBusy(false); }
   }
@@ -37,6 +41,7 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
     const found = scan(draft.prompt);
     return (
       <div class="persona-form">
+        {again && <p class="small callout" role="status">This is the text you had not saved yet.</p>}
         <label for="pn">Name</label>
         <input id="pn" {...tf} value={draft.name} maxLength={40} onInput={(e) => setDraft({ ...draft, name: (e.target as HTMLInputElement).value })} />
         <label for="pp">Instructions for the model</label>
@@ -47,7 +52,7 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
         {err && <p class="error" role="alert">{err}</p>}
         <div class="row-btns">
           <button class="btn" onClick={save} disabled={busy}>Save persona</button>
-          <button class="btn ghost" onClick={() => { setDraft(undefined); setErr(''); }}>Cancel</button>
+          <button class="btn ghost" onClick={() => { setDraft(undefined); setAgain(false); setErr(''); }}>Cancel</button>
         </div>
       </div>
     );
@@ -86,15 +91,19 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
 /** U-folderprompt: the instructions of a folder. */
 export function FolderSheet({ folder, onDone }: { folder: Folder; onDone: (saved: boolean) => Promise<void> }) {
   const tf = useTextField();
-  const [text, setText] = useState(folder.prompt ?? '');
+  const key = 'folder:' + folder.id;
+  const [again] = useState(() => keptFor<string>(key)); // U-unfinished
+  const [text, setTextState] = useState(again ?? folder.prompt ?? '');
+  const setText = (t: string) => { setTextState(t); if (t !== (folder.prompt ?? '')) keep(key, t); else drop(key); };
   const [pasted, setPasted] = useState(''); const [err, setErr] = useState('');
   const found = scan(text);
   async function save() {
     if (text.length > personas.MAX_PERSONA_PROMPT) { setErr(`Keep the instructions under ${personas.MAX_PERSONA_PROMPT} characters (now ${text.length}).`); return; }
-    try { await setFolderPrompt(folder.id, text); await onDone(true); } catch (x: any) { setErr(x.message); }
+    try { await setFolderPrompt(folder.id, text); drop(key); await onDone(true); } catch (x: any) { setErr(x.message); }
   }
   return (
     <div class="persona-form">
+      {again !== undefined && <p class="small callout" role="status">This is the text you had not saved yet.</p>}
       <label for="fp">Instructions for the model</label>
       <textarea id="fp" rows={8} {...tf} value={text} aria-describedby="fp-help" onPaste={(e) => { const r = cleanPaste(e, e.currentTarget as HTMLTextAreaElement, setText); setPasted(r ? pasteNote(r) : ''); }} onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setErr(''); }} />
       {pasted && <p class="small callout" role="status">{pasted}</p>}
@@ -103,7 +112,7 @@ export function FolderSheet({ folder, onDone }: { folder: Folder; onDone: (saved
       {err && <p class="error" role="alert">{err}</p>}
       <div class="row-btns">
         <button class="btn" onClick={save}>Save instructions</button>
-        <button class="btn ghost" onClick={() => void onDone(false)}>Cancel</button>
+        <button class="btn ghost" onClick={() => { drop(key); void onDone(false); }}>Cancel</button>
       </div>
     </div>
   );

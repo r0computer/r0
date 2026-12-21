@@ -62,7 +62,7 @@ export function take(c: Config, n: number, model?: string, quiet = false): Promi
 }
 // U-refund: tokens of a request that got no answer. Whether the gateway received it is asked later, once per request,
 // naming one of its tokens only: a request spends all of its tokens or none.
-interface Doubt { tokens: string[]; quiet?: boolean; /** ask about every token: the gateway said one was used before */ each?: boolean; /** issuer key of the tokens: after a key change they are void */ key?: string; /** may still be released until then (ms): "spent" is not the last word before */ until?: number }
+interface Doubt { tokens: string[]; quiet?: boolean; /** for the usage history; never for a quiet one */ model?: string; /** ask about every token: the gateway said one was used before */ each?: boolean; /** issuer key of the tokens: after a key change they are void */ key?: string; /** may still be released until then (ms): "spent" is not the last word before */ until?: number }
 const DOUBT_KEY = 'credits-doubt';
 const fresh = new Map<string, number>(); // first token -> time it became doubtful (in this page only)
 
@@ -74,7 +74,7 @@ export async function afterFailure(c: Config, tokens: string[], e: any, model?: 
   if (k === 'spent') return k;
   if (k === 'back') { await giveBack(c, tokens, model, quiet); return k; }
   fresh.set(tokens[0], Date.now());
-  await locked(async () => vault.put(DOUBT_KEY, [...((await vault.get<Doubt[]>(DOUBT_KEY)) ?? []), { tokens, key: c.issuerKey, ...(quiet ? { quiet } : {}), ...(until ? { until } : {}), ...(e?.status === 402 ? { each: true } : {}) }].slice(-200)));
+  await locked(async () => vault.put(DOUBT_KEY, [...((await vault.get<Doubt[]>(DOUBT_KEY)) ?? []), { tokens, key: c.issuerKey, ...(quiet ? { quiet } : model ? { model } : {}), ...(until ? { until } : {}), ...(e?.status === 402 ? { each: true } : {}) }].slice(-200)));
   return 'later';
 }
 
@@ -97,7 +97,7 @@ export async function checkDoubt(c: Config, wait = DOUBT_WAIT_MS): Promise<numbe
       const rest = now.filter((x) => x.tokens[0] !== d.tokens[0]);
       if (rest.length === now.length) return false;
       const w = await load(c);
-      if (back.length) { w.tokens.push(...back); await vault.put('credits', w); if (!d.quiet) await log('refund', back.length); }
+      if (back.length) { w.tokens.push(...back); await vault.put('credits', w); if (!d.quiet) await log('refund', back.length, d.model); }
       await vault.put(DOUBT_KEY, rest);
       return true;
     });

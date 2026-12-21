@@ -1,9 +1,10 @@
 // Local chat search. Runs in memory on chats decrypted from the vault; no index is written to disk and nothing
-// leaves the device. Case- and accent-insensitive; every word of the query must match (AND).
+// leaves the device. Looks at titles, messages, file names and the text of attached documents. Case- and accent-insensitive; every word of the query must match (AND).
 import { docsOf, imagesOf } from './msgDocs.ts';
-import type { Chat } from './chats.ts';
+import type { Chat, Msg } from './chats.ts';
 
-export interface Hit { id: string; title: string; updatedAt: string; inTitle: boolean; snippet?: { before: string; match: string; after: string }; count: number }
+export interface Hit { id: string; title: string; updatedAt: string; inTitle: boolean; snippet?: { before: string; match: string; after: string }; /** the match is in the text of this attached document */ inDoc?: string; count: number;
+  /** U-searchjump: the message to show first; none when only the title matches. */ msg?: number }
 
 /** Lowercase, strip accents. Keeps string length identical so offsets map back to the original text. */
 export function fold(s: string): string {
@@ -27,21 +28,49 @@ function snippetAt(text: string, at: number, len: number, width = 60): Hit['snip
   return { before: (start > 0 ? '…' : '') + clean(text.slice(start, at)).trimStart(), match: text.slice(at, at + len), after: clean(text.slice(at + len, end)).trimEnd() + (end < text.length ? '…' : '') };
 }
 
+/** Where the terms are in a text, as offsets into it. Text may hold accents as marks of their own ("e" + U+0301). */
+export function findAll(text: string, ts: string[], max = 500): [number, number][] {
+  let folded = fold(text), at: number[] | undefined;
+  if (MARKS.test(text)) {
+    at = []; const kept: string[] = [];
+    for (let i = 0; i < text.length; i++) if (!MARKS.test(text[i])) { kept.push(folded[i]); at.push(i); }
+    at.push(text.length); folded = kept.join('');
+  }
+  const out: [number, number][] = [];
+  for (const t of ts) for (let i = folded.indexOf(t); i >= 0 && out.length < max; i = folded.indexOf(t, i + t.length)) out.push(at ? [at[i], at[i + t.length]] : [i, i + t.length]);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+const MARKS = /[\u0300-\u036f]/;
+
+interface Part { text: string; folded: string; msg?: number; doc?: string }
+// Folded once per chat object, so typing stays quick with long documents. Gone with the chats (dropSearchCache).
+const partsOf = new WeakMap<Chat, Part[]>();
+function parts(c: Chat): Part[] {
+  let p = partsOf.get(c);
+  if (!p) {
+    const one = (text: string, msg?: number, doc?: string): Part => { const t = text.normalize('NFC'); return { text: t, folded: fold(t), msg, doc }; };
+    const of = (m: Msg, i: number) => [one(m.content, i), ...(m.alt ? [one(m.alt.content, i)] : []), ...docsOf(m).map((d) => one(d.name, i)), ...imagesOf(m).map((x) => one(x.name, i)), ...docsOf(m).map((d) => one(d.text ?? '', i, d.name))];
+    partsOf.set(c, (p = [one(c.title), ...c.messages.flatMap(of)]));
+  }
+  return p;
+}
+
 export function search(query: string, chats: Chat[], limit = 50): Hit[] {
-  const ts = terms(query);
+  const ts = terms(query.normalize('NFC'));
   if (!ts.length) return [];
   const hits: (Hit & { score: number })[] = [];
   for (const c of chats) {
-    const texts = [c.title, ...c.messages.map((m) => m.content), ...c.messages.filter((m) => m.alt).map((m) => m.alt!.content), ...c.messages.flatMap((m) => docsOf(m).map((d) => d.name)), ...c.messages.flatMap((m) => imagesOf(m).map((i) => i.name))];
-    const folded = texts.map(fold);
-    if (!ts.every((t) => folded.some((f) => f.includes(t)))) continue;
-    const ft = fold(c.title);
-    const inTitle = ts.every((t) => ft.includes(t));
+    const [title, ...rest] = parts(c);
+    if (!ts.every((t) => title.folded.includes(t) || rest.some((p) => p.folded.includes(t)))) continue;
+    const inTitle = ts.every((t) => title.folded.includes(t));
     let count = 0;
-    for (const f of folded) for (const t of ts) { let i = f.indexOf(t); while (i >= 0 && count < 999) { count++; i = f.indexOf(t, i + t.length); } }
-    let snippet: Hit['snippet'];
-    for (let k = 1; k < texts.length && !snippet; k++) { const i = folded[k].indexOf(ts[0]); if (i >= 0) snippet = snippetAt(texts[k], i, ts[0].length); }
-    hits.push({ id: c.id, title: c.title, updatedAt: c.updatedAt, inTitle, snippet, count, score: (inTitle ? 1000 : 0) + Math.min(count, 50) * 10 + Date.parse(c.updatedAt) / 1e13 });
+    for (const p of [title, ...rest]) for (const t of ts) { let i = p.folded.indexOf(t); while (i >= 0 && count < 999) { count++; i = p.folded.indexOf(t, i + t.length); } }
+    // The part that holds most of the words; the first one of those, and what is on screen before the text of a document.
+    let best: Part | undefined, most = 0;
+    for (const p of rest) { const n = ts.filter((t) => p.folded.includes(t)).length - (p.doc ? 0.5 : 0); if (n > most) { most = n; best = p; } }
+    const first = best && ts.find((t) => best!.folded.includes(t));
+    const snippet = best && snippetAt(best.text, best.folded.indexOf(first!), first!.length);
+    hits.push({ id: c.id, title: c.title, updatedAt: c.updatedAt, inTitle, count, ...(best ? { snippet, msg: best.msg } : {}), ...(best?.doc ? { inDoc: best.doc } : {}), score: (inTitle ? 1000 : 0) + Math.min(count, 50) * 10 + Date.parse(c.updatedAt) / 1e13 });
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit).map(({ score, ...h }) => h);
 }

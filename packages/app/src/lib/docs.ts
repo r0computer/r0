@@ -11,6 +11,7 @@ import { readDocx, DOCX_TYPE } from './docx.ts';
 import { readXlsx, XLSX_TYPE } from './xlsx.ts';
 
 export interface ReadDoc { name: string; text: string; truncated: boolean; pages?: number; kind: 'pdf' | 'docx' | 'xlsx' | 'text'; sheets?: number;
+  /** U-scanpdf: pages without any text (blank or a picture); the model gets nothing of them. */ noText?: number[];
   /** U-textenc: set when a text file was not UTF-8 */ encoding?: string;
   /** Item 131: text a reader cannot see, removed from `text`; `fullText` keeps everything for "Put back". */
   hidden?: HiddenReport; fullText?: string }
@@ -31,6 +32,23 @@ export function isPdf(head: Uint8Array): boolean {
   return s.includes('%PDF-');
 }
 
+/** Opens a PDF from memory: no eval, no font loading, nothing fetched for it. `close` frees the worker's copy. */
+export async function openPdf(bytes: Uint8Array, more: Record<string, unknown> = {}): Promise<{ doc: any; pdfjs: any; close: () => Promise<void> }> {
+  const pdfjs: any = await import('pdfjs-dist');
+  const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  try {
+    const task = pdfjs.getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true, disableAutoFetch: true, disableStream: true, stopAtErrors: false, ...more });
+    return { doc: await task.promise, pdfjs, close: async () => { await task.destroy?.(); } };
+  } catch (e: any) {
+    if (e?.name === 'PasswordException') throw new Error('This PDF is password-protected. Remove the password and attach it again.');
+    throw new Error('Could not read this PDF.');
+  }
+}
+
+/** U-scanpdf: the PDF holds no text at all; its pages may be pictures of text. */
+export class NoTextInPdf extends Error { constructor() { super('This PDF holds no text: it is probably a scan, a picture of each page. Pick a model tagged "Reads images" in the model list and attach it again; r0 then sends its pages as pictures.'); } }
+
 export async function readDocument(f: File): Promise<ReadDoc> {
   const kind = kindOf(f.name, f.type);
   if (/\.(doc|rtf|odt|xls|xlsb|pptx?|ods|odp|pages|numbers|key)$/i.test(f.name)) throw new Error(/\.(xlsb?|ods|numbers)$/i.test(f.name) ? 'This spreadsheet format cannot be read yet. Save the file as .xlsx or CSV and attach that.' : 'This format cannot be read yet. Save the file as .docx or PDF and attach that.');
@@ -42,22 +60,12 @@ export async function readDocument(f: File): Promise<ReadDoc> {
   let hiddenDoc: { kinds: HiddenKind[]; parts: string[]; chars?: number } | undefined;
   let pages: number | undefined;
   let encoding: string | undefined, sheets: number | undefined;
+  const noText: number[] = []; // PDF pages that hold no text: blank, or a picture
   let unread = false; // pages not read because the text limit was reached
   if (kind === 'pdf') {
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (!isPdf(bytes)) throw new Error('This is not a valid PDF file.');
-    const pdfjs: any = await import('pdfjs-dist');
-    const worker = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-    pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-    let doc: any, task: any;
-    try {
-      // No eval, no font loading, no network: the document is parsed from memory only.
-      task = pdfjs.getDocument({ data: bytes, isEvalSupported: false, disableFontFace: true, disableAutoFetch: true, disableStream: true, stopAtErrors: false });
-      doc = await task.promise;
-    } catch (e: any) {
-      if (e?.name === 'PasswordException') throw new Error('This PDF is password-protected. Remove the password and attach it again.');
-      throw new Error('Could not read this PDF.');
-    }
+    const { doc, pdfjs, close } = await openPdf(bytes);
     pages = doc.numPages;
     const out: string[] = [], all: string[] = [], hiddenParts: string[] = [];
     const kinds = new Set<HiddenKind>();
@@ -73,10 +81,11 @@ export async function readDocument(f: File): Promise<ReadDoc> {
       hiddenParts.push(...r.hidden);
       all.push(r.all);
       out.push(r.visible); len += r.all.length;
+      if (!r.all.trim()) noText.push(i);
       page.cleanup?.();
       if (len > MAX_TEXT_CHARS && i < doc.numPages) unread = true;
     }
-    await task.destroy?.(); // frees the worker's copy of the document
+    await close();
     text = out.join('\n\n');
     full = all.join('\n\n');
     hiddenDoc = { kinds: [...kinds], parts: hiddenParts };
@@ -108,11 +117,12 @@ export async function readDocument(f: File): Promise<ReadDoc> {
   const hiddenText = [parts.join(' '), inv.removed].filter(Boolean).join(' ').trim();
   // Characters (code points, whitespace not counted) left out of what the model gets.
   const hiddenChars = (hiddenDoc?.chars ?? parts.reduce((n, x) => n + [...x.replace(/\s+/g, '')].length, 0)) + inv.count;
-  if (!text && !full) throw new Error(kind === 'pdf' ? 'No text found in this PDF. Scanned PDFs (images of text) are not supported yet.' : kind === 'docx' ? 'No text found in this Word document.' : kind === 'xlsx' ? 'No filled cells found in this spreadsheet.' : 'This file is empty.');
+  if (!text && !full && kind === 'pdf') throw new NoTextInPdf();
+  if (!text && !full) throw new Error(kind === 'docx' ? 'No text found in this Word document.' : kind === 'xlsx' ? 'No filled cells found in this spreadsheet.' : 'This file is empty.');
   const hidden: HiddenReport | undefined = kinds.size ? { chars: hiddenChars, kinds: [...kinds], text: hiddenText.slice(0, 20_000) } : undefined;
   const cut = (x: string) => (x.length > MAX_TEXT_CHARS ? x.slice(0, MAX_TEXT_CHARS) : x);
   const truncated = text.length > MAX_TEXT_CHARS || unread;
-  return { name: f.name.slice(0, 120), text: cut(text), truncated, pages, kind, ...(sheets ? { sheets } : {}), ...(encoding ? { encoding } : {}), ...(hidden ? { hidden, fullText: cut(full) } : {}) };
+  return { name: f.name.slice(0, 120), text: cut(text), truncated, pages, kind, ...(sheets ? { sheets } : {}), ...(noText.length ? { noText } : {}), ...(encoding ? { encoding } : {}), ...(hidden ? { hidden, fullText: cut(full) } : {}) };
 }
 
 /** Spaces and tabs before each line end removed. Line by line: a pattern for this takes minutes on a long run of spaces. */
@@ -120,9 +130,9 @@ function trimLines(x: string): string {
   return x.split('\n').map((l, i, a) => { if (i === a.length - 1) return l; let n = l.length; while (n && (l[n - 1] === ' ' || l[n - 1] === '\t')) n--; return n === l.length ? l : l.slice(0, n); }).join('\n');
 }
 
-export function docSummary(d: { pages?: number; sheets?: number; text: string; truncated?: boolean; encoding?: string }): string {
+export function docSummary(d: { pages?: number; sheets?: number; text: string; truncated?: boolean; encoding?: string; noText?: number[] }): string {
   const chars = d.text.length >= 1000 ? `${Math.round(d.text.length / 1000)}k characters` : `${d.text.length} characters`;
-  return [d.pages ? `${d.pages} page${d.pages > 1 ? 's' : ''}` : '', d.sheets ? `${d.sheets} sheet${d.sheets > 1 ? 's' : ''}` : '', chars, d.truncated ? 'truncated' : '', d.encoding ? `read as ${d.encoding}` : ''].filter(Boolean).join(' · ');
+  return [d.pages ? `${d.pages} page${d.pages > 1 ? 's' : ''}` : '', d.sheets ? `${d.sheets} sheet${d.sheets > 1 ? 's' : ''}` : '', chars, d.truncated ? 'truncated' : '', d.noText?.length ? `no text on page${d.noText.length > 1 ? 's' : ''} ${d.noText.slice(0, 5).join(', ')}${d.noText.length > 5 ? ` and ${d.noText.length - 5} more` : ''}` : '', d.encoding ? `read as ${d.encoding}` : ''].filter(Boolean).join(' · ');
 }
 
 /** U-docturn: how a document stands in the user's own message, before the question. Not a system message: several models refuse

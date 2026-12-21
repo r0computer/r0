@@ -34,8 +34,8 @@ async function saveText(id: string, modelName: (id?: string) => string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
 
-export function History({ modelName, list, current, onOpen, onChanged, onDeleted, onRenamed, onNewIn, onInstructions, timeLeft, searchRef }: {
-  modelName: (id?: string) => string; list: chats.ChatIndexItem[]; current: string; onOpen: (id: string) => void; onChanged: () => Promise<void> | void;
+export function History({ modelName, list, current, onOpen, onHit, onChanged, onDeleted, onRenamed, onNewIn, onInstructions, timeLeft, searchRef }: {
+  modelName: (id?: string) => string; list: chats.ChatIndexItem[]; current: string; onOpen: (id: string) => void; onHit: (h: Hit, q: string) => void; onChanged: () => Promise<void> | void;
   onNewIn: (f: Folder) => void; onInstructions: (f: Folder) => void; onDeleted: (id: string) => void; onRenamed: (id: string, title: string) => void; timeLeft: (iso: string) => string; searchRef: { current: HTMLInputElement | null };
 }) {
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -77,13 +77,13 @@ export function History({ modelName, list, current, onOpen, onChanged, onDeleted
   if (hits) {
     return (
       <div class="history-wrap">
-        <SearchBox q={q} setQ={setQ} searchRef={searchRef} onEnter={() => hits[0] && onOpen(hits[0].id)} />
+        <SearchBox q={q} setQ={setQ} searchRef={searchRef} onEnter={() => hits[0] && onHit(hits[0], q)} />
         <div class="history" role="region" aria-label="Search results" aria-live="polite">
           {hits.length === 0 ? <p class="small muted pad">No chats on this device match.</p> : <p class="small muted pad">{hits.length} chat{hits.length > 1 ? 's' : ''} found</p>}
           {hits.map((h) => (
-            <button key={h.id} class={`hist hit ${h.id === current ? 'cur' : ''}`} onClick={() => onOpen(h.id)}>
+            <button key={h.id} class={`hist hit ${h.id === current ? 'cur' : ''}`} onClick={() => onHit(h, q)}>
               <span class="hit-title">{h.title}</span>
-              {h.snippet && <span class="hit-snip small muted">{h.snippet.before}<mark>{h.snippet.match}</mark>{h.snippet.after}</span>}
+              {h.snippet && <span class="hit-snip small muted">{h.inDoc && <b>In {h.inDoc}: </b>}{h.snippet.before}<mark>{h.snippet.match}</mark>{h.snippet.after}</span>}
             </button>
           ))}
         </div>
