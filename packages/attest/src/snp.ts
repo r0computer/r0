@@ -50,7 +50,7 @@ export const describeSnp = (p: SnpPlatform) =>
  *  them. AMD-SB-3061 (Skyfall) is left out on purpose: its fix is microcode with no TCB value, so no report shows it. */
 export interface AmdFloor { id: string; cve: string; name: string; url: string; published: string; reviewed: string; impact: string; fixed: Record<AmdFamily, { snp: number; mitBit: number }> }
 export const AMD_FLOORS: AmdFloor[] = [{
-  id: 'AMD-SB-3059', cve: 'CVE-2026-0462', name: 'Mior', published: '2026-11-10', reviewed: '2026-12-20',
+  id: 'AMD-SB-3059', cve: 'CVE-2026-0462', name: 'Mior', published: '2026-11-10', reviewed: '2026-12-21',
   url: 'https://www.amd.com/en/resources/product-security/bulletin/amd-sb-3059.html',
   impact: 'a malicious host can redirect device memory (MMIO) and break the integrity of the enclave memory',
   fixed: { Milan: { snp: 0x1f, mitBit: 8 }, Genoa: { snp: 0x1e, mitBit: 6 }, Turin: { snp: 0x08, mitBit: 12 } },
