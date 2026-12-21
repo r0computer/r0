@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import type { RefObject } from 'preact';
 
-export const PHONE = '(max-width: 760px)';
+export const PHONE = '(max-width: 760px), (max-width: 960px) and (max-height: 480px) and (pointer: coarse)'; // the second: held sideways
 export const isPhone = () => typeof matchMedia === 'function' && matchMedia(PHONE).matches;
 
 /** Calls onClose on a pointer press outside every element `inside` accepts, while `active`. */

@@ -380,7 +380,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished
   const drawerRef = useRef<HTMLElement>(null);
   useSwipeClose(drawerRef, drawer && isPhone(), () => setDrawer(false), 'left'); // U-dismiss: swipe the side menu away on phones
-  const mobileDrawer = drawer && typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px)').matches;
+  const mobileDrawer = drawer && isPhone();
   useFocusTrap(drawerRef, mobileDrawer);
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 3500); return () => clearTimeout(t); }, [note]);
   const abort = useRef<AbortController | undefined>(undefined);

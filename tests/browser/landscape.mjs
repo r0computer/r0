@@ -1,0 +1,33 @@
+// U-landscape (demo stack): a phone held sideways (844x390 and 667x375, touch). The chat keeps most of the height, every
+// control stays 44 px, nothing scrolls sideways, the notch's side is kept free, sheets fit. Usage: landscape.mjs <url> [out]
+import { chromium, browserName } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const [U = 'http://127.0.0.1:14173/', OUT = '/tmp/r0-land'] = process.argv.slice(2); fs.mkdirSync(OUT, { recursive: true });
+const b = await chromium.launch(), out = {};
+async function run(width, height, min) {
+  const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.7.${1 + Math.floor(Math.random() * 254)}` } });
+  const p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e)));
+  const shot = (n) => browserName === 'chromium' ? p.screenshot({ path: `${OUT}/${n}-${width}.png`, caret: 'initial' }) : undefined;
+  await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText(/Demo mode: not private/).first().waitFor({ timeout: 30000 }); await shot('empty');
+  const box = p.getByLabel('Message', { exact: true });
+  await box.fill('hello'); await p.locator('.send').click();
+  await p.getByRole('button', { name: 'Copy answer' }).first().waitFor({ timeout: 40000 }); await p.locator('.send:not(.stop)').waitFor(); await shot('answer');
+  const m = await p.evaluate(() => {
+    const h = (s) => Math.round(document.querySelector(s)?.getBoundingClientRect().height ?? 0), top = document.querySelector('.top').getBoundingClientRect(), c = document.querySelector('.composer').getBoundingClientRect();
+    // tap areas may be larger than the drawn control: is the control still hit 20 px above and below its middle?
+    const small = [...document.querySelectorAll('.top button, .composer > .row > .icon, .composer > .row > button')].filter((e) => e.offsetParent && !e.disabled).filter((e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return [-20, 20].some((d) => !e.contains(document.elementFromPoint(x, y + d))); }).map((e) => e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20));
+    return { top: h('.top'), composer: h('.composer'), chat: Math.round(c.top - top.bottom), inner: innerHeight, wide: document.documentElement.scrollWidth - innerWidth, small, parts: [...document.querySelector('.composer').children].map((e) => e.className + ':' + Math.round(e.getBoundingClientRect().height)) };
+  });
+  out[width] = m; assert.ok(m.wide <= 0, 'scrolls sideways'); if (!process.env.MEASURE) { assert.ok(m.chat / m.inner >= min, `the chat has ${m.chat} of ${m.inner} px`); assert.deepEqual(m.small, [], 'small controls'); }
+  await box.fill(Array(12).fill('a long message line').join('\n')); await shot('long');
+  const l = await p.evaluate(() => { const t = document.querySelector('.composer textarea').getBoundingClientRect(), s = document.querySelector('.send').getBoundingClientRect(), top = document.querySelector('.top').getBoundingClientRect(); return { t: Math.round(t.height), ok: s.bottom <= innerHeight && t.top >= top.bottom }; });
+  out[width].long = l; assert.ok(l.ok, 'a long message pushes the send button or itself off the screen');
+  await box.fill('');
+  await p.locator('.model-btn').click(); await shot('picker'); const pk = await p.locator('.picker-list').evaluate((e) => Math.round(e.getBoundingClientRect().height)); out[width].picker = pk; await p.keyboard.press('Escape');
+  await p.locator('.badge').first().click(); await p.getByRole('dialog').first().waitFor(); await shot('sheet');
+  const d = await p.getByRole('dialog').first().evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= -1 && r.bottom <= innerHeight + 1; }); assert.ok(d, 'the sheet does not fit');
+  assert.deepEqual(errors, []); await ctx.close();
+}
+try { await Promise.all([run(844, 390, 0.6), run(667, 375, 0.58)]); console.log('landscape: ok', browserName, JSON.stringify(out)); } catch (e) { console.log(JSON.stringify(out)); throw e; } finally { await b.close(); }

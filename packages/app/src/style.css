@@ -137,7 +137,7 @@ label.icon { position: relative; } label.icon:has(:focus-visible) { outline: var
 details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .scrim { display: none; }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) and (pointer: coarse) {
   .mobile { display: inline-flex !important; }
   .drawer { position: fixed; inset: 0 auto 0 0; z-index: 35; transform: translateX(-100%); transition: transform var(--t-med); width: 84vw; max-width: 320px; padding-top: max(14px, env(safe-area-inset-top)); }
   .drawer.open { transform: none; }
@@ -235,7 +235,7 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .picker-pop.as-sheet .picker-head .x { min-width: 44px; min-height: 44px; }
 .sheet-head { position: relative; }
 .sheet .grab, .row-menu.sheet .grab { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) and (pointer: coarse) {
   .picker-pop { position: fixed; left: 12px; right: 12px; width: auto; top: calc(max(10px, env(safe-area-inset-top)) + 50px); }
   .sheet .grab, .row-menu.sheet .grab { display: block; }
   .sheet { transition: transform var(--t-med); }
@@ -379,7 +379,7 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 .cmp-col .meta { flex-wrap: wrap; row-gap: 4px; }
 .cmp-col .vtoggle, .cmp-col .msg-actions .act { white-space: nowrap; }
 .cmp-col .msg-actions { margin-left: auto; }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) and (pointer: coarse) {
   .ttl { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .ttl > * { flex: none; }
 }
@@ -764,3 +764,23 @@ mtd.tml-right { text-align: right; } mtd.tml-left { text-align: left; }
 .meta .vtoggle { white-space: normal; }
 .act svg, .opts-row .seg svg, .code-copy svg { width: .75rem; height: .75rem; flex: none; }
 @media (max-width: 480px) { .top { flex-wrap: wrap; } .top .picker { min-width: 4.5rem; } }
+/* U-landscape: the notch and the rounded corners beside the content when a phone is held sideways */
+body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.sheet-bg { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
+.sheet-bg .sheet { max-width: 100%; }
+/* A phone held sideways: header and message area take little height, the pills sit beside the message box */
+@media (min-width: 560px) and (max-width: 960px) and (max-height: 480px) and (pointer: coarse) {
+  .drawer { padding-left: max(14px, env(safe-area-inset-left)); }
+  .top { padding-top: 4px; padding-bottom: 4px; }
+  .composer { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: var(--sp-3); padding-top: 5px; padding-bottom: max(5px, env(safe-area-inset-bottom)); }
+  .composer > * { flex: 1 1 100%; min-width: 0; }
+  .composer > .row { flex: 1 1 0; max-width: none; margin: 0; }
+  .composer > .opts-wrap { flex: 0 1 36%; margin: 0 0 5px; }
+  .composer .opts-row { margin-top: 0; }
+  .composer .opts-more { top: 0; }
+  .composer textarea { max-height: 120px; }
+  .msgs { padding-top: 10px; }
+  .toast { bottom: 70px; }
+  .picker-pop.as-sheet, .sheet { max-height: 96dvh; }
+}
+@media (pointer: coarse) { .top .model-btn { min-height: 44px; } }
