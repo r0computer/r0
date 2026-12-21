@@ -1,0 +1,338 @@
+{
+ "version": 1,
+ "groups": [
+  {
+   "group": "Checks on the model's enclave",
+   "checks": [
+    {
+     "id": "reach",
+     "title": "The report could be fetched",
+     "why": "Your browser asks the enclave for its report through r0's relay, so the provider never sees your IP address. If the report cannot be fetched, nothing is sent.",
+     "anchor": "check-report-fetched"
+    },
+    {
+     "id": "report",
+     "title": "Model report received",
+     "why": "The enclave answered with its attestation: the signed description of the hardware and software it runs. Every other check reads this report.",
+     "anchor": "check-report"
+    },
+    {
+     "id": "envelope",
+     "title": "Attestation document",
+     "why": "The provider's attestation document is complete and well formed. A damaged or partial document could hide what really runs, so it must parse cleanly first.",
+     "anchor": "check-envelope"
+    },
+    {
+     "id": "quote",
+     "title": "Hardware report is readable",
+     "why": "The part of the report made by the processor itself is present and decodes correctly. It is the piece the chip signs, so it is what the rest of the proof hangs on.",
+     "anchor": "check-quote"
+    },
+    {
+     "id": "intel",
+     "title": "Signed by the Intel chip",
+     "why": "The hardware report carries a signature that chains up to Intel's root key, checked in your browser. Only a genuine Intel processor in a sealed mode can make it, so software cannot fake it.",
+     "anchor": "check-intel-signature"
+    },
+    {
+     "id": "amd",
+     "title": "Signed by the AMD chip",
+     "why": "The hardware report carries a signature that chains up to AMD's root key, checked in your browser, and the chip's security patch level is compared with r0's minimum. Only a genuine, up-to-date AMD processor can make it.",
+     "anchor": "check-amd-signature"
+    },
+    {
+     "id": "debug",
+     "title": "Enclave is sealed (no debug mode)",
+     "why": "In debug mode the operator could read the enclave's memory. The report proves debug mode is off, so the machine's owner cannot look inside while your message is processed.",
+     "anchor": "check-debug-mode"
+    },
+    {
+     "id": "fresh",
+     "title": "Made just now, for you",
+     "why": "Your browser sends a random number with each request and the report must contain it. This proves the report was made now, for you, and is not an old one being replayed.",
+     "anchor": "check-fresh-report"
+    },
+    {
+     "id": "binding",
+     "title": "Only this enclave can read your messages",
+     "why": "The key your message is encrypted to is named inside the signed report. So only this exact enclave can decrypt your message, not the provider's other servers and not r0.",
+     "anchor": "check-key-binding"
+    },
+    {
+     "id": "e2ee",
+     "title": "Your message is encrypted to the enclave",
+     "why": "Your browser encrypts the message to the key the enclave proved it holds, before it leaves your device. r0 and the provider only pass along ciphertext.",
+     "anchor": "check-encryption"
+    },
+    {
+     "id": "pq",
+     "title": "Post-quantum encryption",
+     "why": "The enclave's key combines a classical key (X25519) with a post-quantum one (ML-KEM-768). Someone who records your traffic today cannot decrypt it later with a quantum computer.",
+     "anchor": "check-post-quantum-encryption"
+    },
+    {
+     "id": "ohttp-key",
+     "title": "The enclave's relay key is genuine",
+     "why": "The key used to reach the enclave through the relay is the one the enclave attested. This stops anyone in the middle from swapping in their own key.",
+     "anchor": "check-relay-key"
+    },
+    {
+     "id": "mrtd",
+     "title": "Boot image matches",
+     "why": "The measurement of the virtual machine's boot image equals a known, published value. A changed boot image would mean different software than the one that was reviewed.",
+     "anchor": "check-boot-image"
+    },
+    {
+     "id": "eventlog",
+     "title": "Boot steps match the measurement",
+     "why": "The list of everything loaded at boot replays to exactly the measurement the chip signed. This shows which software started, step by step, with nothing added in between.",
+     "anchor": "check-boot-steps"
+    },
+    {
+     "id": "compose",
+     "title": "Enclave configuration matches",
+     "why": "The configuration that says which containers run is the one measured at boot. Without this, the provider could start other software next to the model.",
+     "anchor": "check-configuration"
+    },
+    {
+     "id": "measurement",
+     "title": "Enclave software is a published version",
+     "why": "The enclave's measurement matches a version its developers published and signed. You are talking to known, reviewable software, not a private build.",
+     "anchor": "check-measurement"
+    },
+    {
+     "id": "provenance",
+     "title": "Signed code release",
+     "why": "The code the enclave runs was built from a public source release and signed in a public transparency log. Anyone can see which release it is and what changed.",
+     "anchor": "check-provenance"
+    },
+    {
+     "id": "policy",
+     "title": "Enclave policy",
+     "why": "The enclave's security settings (for example no debug, no migration) match the policy r0 requires before it sends anything.",
+     "anchor": "check-policy"
+    },
+    {
+     "id": "code",
+     "title": "Model software is logged",
+     "why": "The software that serves the model is pinned to versions recorded in a public log. It shows what code touches your message, even where the weights themselves are not measured.",
+     "anchor": "check-code"
+    },
+    {
+     "id": "containers",
+     "title": "Helper software next to the model",
+     "why": "Shows whether the helper programs running beside the model were pinned at boot or can be changed later by the provider. Pinned is safer: changes after boot are not covered by the report.",
+     "anchor": "check-containers"
+    },
+    {
+     "id": "workload",
+     "title": "The report names the model that runs",
+     "why": "Says whether the model you picked is proven by the measurement or only stated by the provider. A stated name is a promise; a measured one is checked.",
+     "anchor": "check-workload"
+    },
+    {
+     "id": "engine",
+     "title": "Inference software",
+     "why": "The program that runs the model reports its version, so it can be compared with known security flaws. An unnamed version cannot be checked.",
+     "anchor": "check-engine"
+    },
+    {
+     "id": "engine-advisory",
+     "title": "Known flaws in the inference software",
+     "why": "The inference software's version is compared with published security advisories. A version with a known serious flaw would be flagged here.",
+     "anchor": "check-engine-advisories"
+    },
+    {
+     "id": "tls",
+     "title": "The enclave's certificate key is genuine",
+     "why": "The TLS key the enclave uses is bound to its hardware report. A connection to that key really ends inside the enclave, not at a proxy in front of it.",
+     "anchor": "check-tls-key"
+    },
+    {
+     "id": "gpu",
+     "title": "NVIDIA GPUs are genuine and sealed",
+     "why": "NVIDIA's attestation confirms the GPUs are genuine and running in confidential-computing mode. Your message is processed on the GPU too, so it must be sealed as well.",
+     "anchor": "check-nvidia-gpus"
+    },
+    {
+     "id": "gpu-nonce",
+     "title": "GPU report made for you",
+     "why": "The GPU evidence contains the same fresh random number your browser sent. So the GPU report is new and belongs to this request.",
+     "anchor": "check-gpu-fresh-report"
+    },
+    {
+     "id": "nvswitch",
+     "title": "NVSwitch evidence",
+     "why": "Machines with many GPUs connect them through NVSwitch chips. Their evidence shows the links between GPUs are part of the sealed setup.",
+     "anchor": "check-nvswitch"
+    },
+    {
+     "id": "operator",
+     "title": "Who runs the server",
+     "why": "Names the company that runs the hardware. It cannot read your messages, but the data centre itself and physical attacks on the server are outside what any hardware report covers.",
+     "anchor": "check-operator"
+    },
+    {
+     "id": "host",
+     "title": "The router host is the provider's",
+     "why": "The server that received the request is one of the provider's own hosts. This keeps a look-alike server from answering in its place.",
+     "anchor": "check-router-host"
+    },
+    {
+     "id": "registry",
+     "title": "Recorded onchain",
+     "why": "The enclave's identity is written to a public registry on Base Sepolia (testnet), so anyone can see later which enclave answered. Today this is a testnet record.",
+     "anchor": "check-registry"
+    },
+    {
+     "id": "demo",
+     "title": "Simulated enclave (not private)",
+     "why": "Demo mode: no real sealed hardware answers, a simulator on r0's server does. It shows how the checks work, but your messages are not private there.",
+     "anchor": "check-demo"
+    },
+    {
+     "id": "simulated",
+     "title": "Simulated enclave (not private)",
+     "why": "Demo mode: no real sealed hardware answers, a simulator on r0's server does. It shows how the checks work, but your messages are not private there.",
+     "anchor": "check-demo"
+    }
+   ]
+  },
+  {
+   "group": "Checks on a receipt",
+   "checks": [
+    {
+     "id": "hash",
+     "title": "The receipt is intact",
+     "why": "The receipt's own hash matches its content, so not a single field was changed after r0 signed it.",
+     "anchor": "check-receipt-intact"
+    },
+    {
+     "id": "r0sig",
+     "title": "Signed by r0",
+     "why": "r0's signing key signed the receipt. It proves r0 issued it and lets anyone check it later, offline.",
+     "anchor": "check-r0-signature"
+    },
+    {
+     "id": "r0pq",
+     "title": "Post-quantum signature",
+     "why": "A second signature with ML-DSA (post-quantum) covers the receipt, so it stays checkable even if classical signatures are broken one day.",
+     "anchor": "check-post-quantum-signature"
+    },
+    {
+     "id": "enclave",
+     "title": "The enclave in the receipt is the verified one",
+     "why": "The enclave identity in the receipt matches the one your browser verified before sending. The answer came from the enclave you checked.",
+     "anchor": "check-enclave"
+    },
+    {
+     "id": "content",
+     "title": "Your conversation matches the receipt",
+     "why": "The receipt holds hashes of your question and the answer. If the text you have matches them, neither side was changed afterwards.",
+     "anchor": "check-conversation"
+    },
+    {
+     "id": "reasoning",
+     "title": "The model's reasoning is covered",
+     "why": "When the model shows its reasoning, that text is hashed into the receipt too, so it cannot be edited later either.",
+     "anchor": "check-reasoning"
+    },
+    {
+     "id": "checked",
+     "title": "What was checked before sending",
+     "why": "The receipt lists the checks your browser passed before the message left your device, so the record says exactly what was verified.",
+     "anchor": "check-checked-before-sending"
+    },
+    {
+     "id": "checkedlog",
+     "title": "The key log state is in the receipt",
+     "why": "The receipt records the state of r0's public key log at that moment, so a later change to r0's keys can be detected.",
+     "anchor": "check-key-log-state"
+    },
+    {
+     "id": "anchor",
+     "title": "Anchored onchain",
+     "why": "A hash of many receipts is written to Base Sepolia (testnet). Once anchored, r0 cannot quietly change or back-date a receipt.",
+     "anchor": "check-anchor"
+    },
+    {
+     "id": "evidence",
+     "title": "The evidence can be checked",
+     "why": "The full attestation evidence kept with the receipt can be checked again, offline, by anyone. You do not have to trust r0's word for it.",
+     "anchor": "check-evidence"
+    },
+    {
+     "id": "bundle",
+     "title": "The evidence is the check this receipt was made from",
+     "why": "The saved evidence is the same check the receipt names, not some other report. It ties the receipt to the exact proof that was used.",
+     "anchor": "check-bundle"
+    }
+   ]
+  },
+  {
+   "group": "Checks on this app and r0's keys",
+   "checks": [
+    {
+     "id": "manifest",
+     "title": "The build manifest was fetched",
+     "why": "The app lists every file it is made of, with a hash for each. This list is what the next checks compare against.",
+     "anchor": "check-manifest"
+    },
+    {
+     "id": "root",
+     "title": "The files add up to the root hash",
+     "why": "All file hashes combine into one root hash. Anyone can rebuild the app from source and compare this one number.",
+     "anchor": "check-root-hash"
+    },
+    {
+     "id": "pinned",
+     "title": "The root is the published one",
+     "why": "The root hash equals the one r0 published for this version. A different number means the app is not the reviewed build.",
+     "anchor": "check-published-root"
+    },
+    {
+     "id": "files",
+     "title": "Every file this page loaded matches",
+     "why": "Each file your browser actually loaded has the hash listed in the manifest. A modified file would be caught here.",
+     "anchor": "check-loaded-files"
+    },
+    {
+     "id": "commit",
+     "title": "The build names its source commit",
+     "why": "The manifest names the source code commit the app was built from, so the build can be reproduced from public code.",
+     "anchor": "check-source-commit"
+    },
+    {
+     "id": "sri",
+     "title": "Every script is pinned by its hash",
+     "why": "The browser itself refuses to run any script whose hash differs from the pinned one, even if a server tried to swap it.",
+     "anchor": "check-script-hashes"
+    },
+    {
+     "id": "keylog",
+     "title": "r0's keys match its public log",
+     "why": "The keys r0 gave this device are in r0's public, append-only key log. r0 cannot show you a different key from everyone else without it showing up.",
+     "anchor": "check-key-log"
+    },
+    {
+     "id": "checkpoint",
+     "title": "The key log checkpoint is consistent",
+     "why": "The log's latest signed checkpoint extends the one this device saw before. A log that was rewritten would fail this.",
+     "anchor": "check-key-log-checkpoint"
+    },
+    {
+     "id": "witness",
+     "title": "An independent witness agrees",
+     "why": "Independent witnesses sign that they saw the same key log, so r0 cannot show different logs to different people. Soon: no witness runs yet.",
+     "anchor": "check-witness"
+    },
+    {
+     "id": "devices",
+     "title": "Your other devices agree",
+     "why": "Your devices compare the key log they each saw. If r0 showed one of them a different log, they would disagree.",
+     "anchor": "check-devices"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,24 @@
+// What a device may sign when it buys credits. The price list, the token and r0's address are part of this code, so a
+// changed answer from the server cannot make a wallet sign more, to someone else, or for longer.
+export const PACK_PRICES: Record<string, { credits: number; units: string }> = { // units of test USDC (6 decimals)
+  p100: { credits: 100, units: '100000' }, p500: { credits: 500, units: '500000' }, p1000: { credits: 1000, units: '1000000' },
+};
+export const PAY_NETWORK = 'eip155:84532';
+export const PAY_ASSET = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+/** Where r0's own deployment is paid (test network). Other deployments (own gateway, tests) are not pinned. */
+export const R0_PAY_TO = '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3';
+export const MAX_PAY_SECONDS = 600;
+
+/** Throws unless the payment request is exactly the one for this pack. `host`: whose API sent it. */
+export function checkPaymentRequest(pr: any, packId: string, host: string): void {
+  const no = (why: string): never => { throw new Error(`the payment request does not fit the pack (${why}); nothing was signed`); };
+  const pack = PACK_PRICES[packId], a = pr?.accepts?.[0];
+  if (!pack) no(`unknown pack ${packId}`);
+  if (!Array.isArray(pr?.accepts) || pr.accepts.length !== 1) no('not exactly one way to pay');
+  if (a.scheme !== 'exact' || a.network !== PAY_NETWORK) no('not a payment on Base Sepolia');
+  if (String(a.asset).toLowerCase() !== PAY_ASSET.toLowerCase()) no('another token');
+  if (String(a.amount) !== pack.units) no('another amount');
+  if (!(Number.isInteger(a.maxTimeoutSeconds) && a.maxTimeoutSeconds > 0 && a.maxTimeoutSeconds <= MAX_PAY_SECONDS)) no('valid for too long');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(a.payTo))) no('no valid address');
+  if (host === 'app.r0.computer' && a.payTo.toLowerCase() !== R0_PAY_TO.toLowerCase()) no("not r0's address");
+}

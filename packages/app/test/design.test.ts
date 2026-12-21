@@ -1,0 +1,59 @@
+// Guards the visual system: one tokens file, no stray colours, no gradients or glow, no emojis, banned copy absent.
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const APP = path.resolve(__dirname, '..');
+const read = (p: string) => fs.readFileSync(path.join(APP, p), 'utf8');
+function walk(dir: string): string[] {
+  return fs.readdirSync(path.join(APP, dir), { withFileTypes: true }).flatMap((d) =>
+    d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]);
+}
+const SRC = walk('src').filter((f) => /\.(tsx?|css)$/.test(f));
+const UI_TEXT = [...SRC, 'index.html', 'public/manifest.webmanifest'];
+
+describe('design tokens', () => {
+  const tokens = read('src/tokens.css');
+  it('defines the palette and fonts', () => {
+    expect(tokens).toMatch(/--bg:\s*#000000/);
+    expect(tokens).toMatch(/--accent:\s*#2fae6a/);
+    expect(tokens).toContain("'IBM Plex Sans'");
+    expect(tokens).toContain("'IBM Plex Mono'");
+  });
+  it('self-hosts every font it references, with the licence', () => {
+    for (const m of tokens.matchAll(/url\('\/fonts\/([^']+)'\)/g)) expect(fs.existsSync(path.join(APP, 'public/fonts', m[1])), m[1]).toBe(true);
+    expect(fs.existsSync(path.join(APP, 'public/fonts/OFL-plex-sans.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(APP, 'public/fonts/OFL-plex-mono.txt'))).toBe(true);
+  });
+  it('colours appear only in tokens.css', () => {
+    for (const f of SRC.filter((f) => !f.endsWith('tokens.css'))) {
+      const s = read(f);
+      const hex = f.endsWith('.css') ? /#[0-9a-fA-F]{3,8}\b/g : /['"`]#[0-9a-fA-F]{3,8}['"`]/g;
+      expect(s.match(hex) ?? [], f).toEqual([]);
+      expect(s.match(/\brgba?\(\s*\d/g) ?? [], f).toEqual([]);
+    }
+  });
+  it('style.css imports the tokens file', () => expect(read('src/style.css')).toContain("@import './tokens.css'"));
+});
+
+describe('design rules', () => {
+  it('no gradients, no glow shadows', () => {
+    for (const f of SRC.filter((f) => f.endsWith('.css'))) {
+      const s = read(f);
+      expect(s, f).not.toMatch(/gradient\(/);
+      expect(s, f).not.toMatch(/box-shadow|text-shadow|drop-shadow/);
+    }
+  });
+  it('no emojis or pictographs in UI text', () => {
+    const re = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2190}-\u{21FF}]/u;
+    for (const f of UI_TEXT) expect(read(f).match(re)?.[0], f).toBeUndefined();
+  });
+  it('no banned product phrases in display copy', () => {
+    for (const f of UI_TEXT) {
+      // The v1 wallet signing text is a key-derivation constant kept byte-identical to unlock vaults made before
+      // 2026-12-19; new vaults sign the v2 text, which must pass this check.
+      const s = read(f).replace(/export const WALLET_MESSAGE_V1 = .*\n/, '');
+      expect(s, f).not.toMatch(/private (ai|chat)\b/i);
+    }
+  });
+});

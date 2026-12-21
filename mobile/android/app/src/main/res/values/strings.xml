@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">r0 private chat</string>
+    <string name="title_activity_main">r0 private chat</string>
+    <string name="package_name">computer.r0.chat</string>
+    <string name="custom_url_scheme">computer.r0.chat</string>
+</resources>

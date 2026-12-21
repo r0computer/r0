@@ -1,0 +1,175 @@
+// W6: the agent API (`r0 serve`): OpenAI-compatible, E2EE through r0's SDK, paid with x402 blind credits, receipts.
+import { describe, it, expect, beforeAll, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { agentHandler, x402Credits, TokenPool, serve } from '../src/agent.ts';
+import { createApp } from '../../gateway/src/app.ts';
+import { MockUpstream } from '../../gateway/src/upstream/mock.ts';
+import { CreditIssuer } from '../../gateway/src/credits.ts';
+import { loadOrCreateGatewayKey, gatewayKeys } from '../../gateway/src/ohttpLayer.ts';
+import { KeyLog } from '../../gateway/src/keyLog.ts';
+import { setLogSink } from '../../gateway/src/log.ts';
+import { ReceiptBook } from '../../gateway/src/receipts.ts';
+import { createPayments } from '../../gateway/src/x402.ts';
+import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
+import { inProcessFetch } from '../../gateway/test/helpers.ts';
+import { verifyReceiptLocal } from '../../attest/src/receiptCheck.ts';
+import { decodePaymentSignatureHeader } from '@x402/core/http';
+
+vi.setConfig({ testTimeout: 20_000 }); // a pack is 100 blind signatures: slow while the whole suite runs in parallel
+const API = 'http://gw/api';
+let f: typeof fetch, signer = '', pq = '';
+const fac = {
+  calls: [] as any[],
+  async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} } as any; },
+  async verify(p: any) { this.calls.push(['verify', p]); return { isValid: true, payer: p?.payload?.authorization?.from } as any; },
+  async settle() { this.calls.push(['settle']); return { success: true, transaction: '0xtx', network: 'eip155:84532' } as any; },
+};
+const payHeaders: string[] = [];
+
+beforeAll(async () => {
+  setLogSink(() => {});
+  const book = new ReceiptBook(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-book-')), ('0x' + bytesToHex(randomBytes(32))) as any, () => ({ writable: false } as any), bytesToHex(randomBytes(32)));
+  signer = book.signer; pq = book.pqKeyId;
+  const issuer = await CreditIssuer.create();
+  const gk = await loadOrCreateGatewayKey();
+  const keylog = new KeyLog(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-kl-')), 'keylog.json'), { address: book.signer, sign: (m) => book.signText(m) });
+  for (const k of gatewayKeys(gk)) keylog.add('ohttp-key', bytesToHex(k.config));
+  keylog.add('credit-issuer-key', issuer.publicKeyB64);
+  keylog.add('receipt-signer', book.signer);
+  keylog.add('receipt-pq-key', book.pqKeyId);
+  const pay = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
+  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
+    extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
+  const inner = inProcessFetch(app.handle, 'agent-machine');
+  f = (async (u: any, init?: any) => { const h = init?.headers?.['payment-signature']; if (h) payHeaders.push(h); return inner(u, init); }) as typeof fetch;
+});
+
+const key = ('0x' + bytesToHex(randomBytes(32))) as `0x${string}`;
+const post = (h: (r: Request) => Promise<Response>, body: unknown, headers: Record<string, string> = {}) =>
+  h(new Request('http://127.0.0.1/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }));
+
+describe('W6 agent API', () => {
+  it('lists models in the OpenAI shape', async () => {
+    const h = agentHandler({ api: API, fetchImpl: f });
+    const j: any = await (await h(new Request('http://127.0.0.1/v1/models'))).json();
+    expect(j.object).toBe('list');
+    expect(j.data[0]).toMatchObject({ object: 'model' });
+    expect(typeof j.data[0].id).toBe('string');
+  });
+
+  it('answers a conversation end-to-end encrypted, paid by an x402 credit pack (Base Sepolia), with a receipt that verifies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-pool-'));
+    const pool = new TokenPool(path.join(dir, 'credits.json'), fs);
+    const bought: number[] = [];
+    const h = agentHandler({ api: API, fetchImpl: f, tokens: x402Credits({ api: API, fetchImpl: f, privateKey: key, pool, onBuy: (n) => bought.push(n) }) });
+    const r = await post(h, { model: '', messages: [{ role: 'system', content: 'Be brief.' }, { role: 'developer', content: 'Be kind.' }, { role: 'user', content: 'Say hello' }] });
+    expect(r.status).toBe(200);
+    const j: any = await r.json();
+    expect(j.object).toBe('chat.completion');
+    expect(j.choices[0].message.role).toBe('assistant');
+    expect(j.choices[0].message.content.length).toBeGreaterThan(0);
+    expect(j.choices[0].finish_reason).toBe('stop');
+    expect(j.r0.verification.state).toBeTypeOf('string');
+    const checks = await verifyReceiptLocal(j.r0.receipt, signer, pq);
+    expect(checks.filter((c) => c.status === 'fail')).toEqual([]);
+    expect(r.headers.get('x-r0-receipt-hash')).toBe(j.r0.receipt.receiptHash);
+    // One pack bought with x402 on Base Sepolia, signed by the agent's key; the rest stays in the 0600 pool file.
+    expect(bought).toEqual([100]);
+    expect(fac.calls.map((c) => c[0])).toEqual(['verify', 'settle']);
+    const pay: any = decodePaymentSignatureHeader(payHeaders[0]);
+    expect(pay.accepted.network).toBe('eip155:84532');
+    const { privateKeyToAccount } = await import('viem/accounts');
+    expect(pay.payload.authorization.from.toLowerCase()).toBe(privateKeyToAccount(key).address.toLowerCase());
+    expect(pool.left()).toBeGreaterThan(90);
+    expect(pool.left()).toBeLessThan(100);
+    const st = fs.statSync(path.join(dir, 'credits.json'));
+    expect(st.mode & 0o777).toBe(0o600);
+    expect(new TokenPool(path.join(dir, 'credits.json'), fs).left()).toBe(pool.left());
+    // A second call spends from the pool; no second purchase.
+    expect((await post(h, { messages: [{ role: 'user', content: 'again' }] })).status).toBe(200);
+    expect(bought).toEqual([100]);
+  });
+
+  it('streams OpenAI chunks; the last chunk carries the receipt, then [DONE]', async () => {
+    const h = agentHandler({ api: API, fetchImpl: f }); // free tier, for trying it out
+    const r = await post(h, { stream: true, messages: [{ role: 'user', content: [{ type: 'text', text: 'Stream please' }] }] });
+    expect(r.headers.get('content-type')).toBe('text/event-stream');
+    const lines = (await r.text()).split('\n\n').filter(Boolean).map((l) => l.replace(/^data: /, ''));
+    expect(lines.at(-1)).toBe('[DONE]');
+    const chunks = lines.slice(0, -1).map((l) => JSON.parse(l));
+    expect(chunks[0].choices[0].delta.role).toBe('assistant');
+    const text = chunks.map((c) => c.choices?.[0]?.delta?.content ?? '').join('');
+    expect(text.length).toBeGreaterThan(0);
+    const last = chunks.at(-1);
+    expect(last.choices[0].finish_reason).toBe('stop');
+    expect(last.r0.receipt.core.kind).toBe('r0-answer-receipt');
+  });
+
+  it('refuses bad input before anything is sent, and needs the bearer token when one is set', async () => {
+    const h = agentHandler({ api: API, fetchImpl: f, token: 's3cret' });
+    expect((await post(h, { messages: [{ role: 'user', content: 'x' }] })).status).toBe(401);
+    const auth = { authorization: 'Bearer s3cret' };
+    const remote = await post(h, { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }] }] }, auth);
+    expect(remote.status).toBe(400);
+    expect((await remote.json() as any).error.message).toMatch(/remote image/);
+    expect((await post(h, { messages: [{ role: 'user', content: 'x' }], tools: [] }, auth)).status).toBe(400);
+    expect((await post(h, { messages: [] }, auth)).status).toBe(400);
+    expect((await post(h, { messages: [{ role: 'tool', content: 'x' }] }, auth)).status).toBe(400);
+    expect((await h(new Request('http://127.0.0.1/v1/embeddings', { method: 'POST', headers: auth, body: '{}' }))).status).toBe(404);
+  });
+
+  it('listens on this machine only', async () => {
+    await expect(serve({ api: API, fetchImpl: f, port: 0, host: '0.0.0.0' })).rejects.toThrow(/this machine only/);
+    const s = await serve({ api: API, fetchImpl: f, port: 0 });
+    const port = (s.address() as any).port;
+    const j: any = await (await fetch(`http://127.0.0.1:${port}/v1/models`)).json();
+    expect(j.object).toBe('list');
+    s.close();
+  });
+
+  it('U-refund-cli: a failed call costs nothing: released credits stay in the pool, unknown ones are asked about, also after a restart', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-back-')), 'credits.json');
+    let net = 'ok';
+    const g = (async (u: any, i?: any) => {
+      if (net !== 'ok' && String(u).endsWith('/relay') && paid) { paid = false; if (net === 'lost') await (await f(u, i)).arrayBuffer(); throw new TypeError('fetch failed'); }
+      return f(u, i);
+    }) as typeof fetch;
+    let paid = false; // the next relay request after the tokens were taken is the paid one
+    const make = () => { const pool = new TokenPool(file, fs); const src = x402Credits({ api: API, fetchImpl: g, privateKey: key, pool });
+      return { pool, h: agentHandler({ api: API, fetchImpl: g, tokens: { ...src, take: async (n) => { const t = await src.take(n); paid = true; return t; } } }) }; };
+    const ask = { messages: [{ role: 'user', content: 'hi' }] };
+    let { pool, h } = make();
+    expect((await post(h, ask)).status).toBe(200);
+    const left = pool.left(); expect(left).toBeGreaterThan(0);
+    paid = false; net = 'down'; expect((await post(h, ask)).status).toBe(502); // never arrived
+    expect(pool.left()).toBeLessThan(left); expect(pool.doubt).toHaveLength(1);
+    net = 'ok'; paid = false;
+    ({ pool, h } = make());
+    expect(await pool.settleDoubt({ api: API, fetchImpl: g })).toBe(0); // too soon
+    expect(await pool.settleDoubt({ api: API, fetchImpl: g }, 0)).toBeGreaterThan(0);
+    expect(pool.left()).toBe(left); expect(pool.doubt).toEqual([]);
+    paid = false; net = 'lost'; expect((await post(h, ask)).status).toBe(502); // arrived, answer lost: spent
+    net = 'ok'; paid = false;
+    expect(await pool.settleDoubt({ api: API, fetchImpl: g }, 0)).toBe(0);
+    expect(pool.left()).toBeLessThan(left); expect(pool.doubt).toEqual([]);
+    const now = pool.left();
+    pool.failed(pool.take(2)!, { status: 502 }); expect(pool.left()).toBe(now); // released by the gateway
+    pool.failed(pool.take(2)!, { status: 502, started: true }); expect(pool.left()).toBe(now - 2); // an answer had started
+  });
+
+  it('U-refund-cli: a purchase whose answer was lost is finished by the next call: one payment, one pack', async () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-buy-')), 'credits.json');
+    let lose = true; const settles = () => fac.calls.filter((x) => x[0] === 'settle').length, before = settles();
+    const g = (async (u: any, i?: any) => { const r = await f(u, i); if (lose && i?.headers?.['payment-signature']) { lose = false; throw new TypeError('fetch failed'); } return r; }) as typeof fetch;
+    const src = () => { const pool = new TokenPool(file, fs); return { pool, s: x402Credits({ api: API, fetchImpl: g, privateKey: key, pool }) }; };
+    const a = src();
+    await expect(a.s.take(1)).rejects.toThrow(/not confirmed yet/);
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    const b = src(); // restarted
+    expect(await b.s.take(1)).toHaveLength(1);
+    expect(settles() - before).toBe(1); expect(b.pool.left()).toBe(99); expect(b.pool.buying).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty('buying');
+  });
+});

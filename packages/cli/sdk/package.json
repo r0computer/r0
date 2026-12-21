@@ -1,0 +1,45 @@
+{
+  "name": "@r0computer/sdk",
+  "version": "0.1.0",
+  "description": "Call open models in verified hardware: checks the enclave, encrypts on your machine, pays per call with test USDC and returns a signed receipt. The client looks like the OpenAI client.",
+  "type": "module",
+  "main": "node.mjs",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "browser": "./browser.mjs",
+      "node": "./node.mjs",
+      "default": "./browser.mjs"
+    }
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "index.d.ts",
+    "node.mjs",
+    "browser.mjs",
+    "THIRD-PARTY-LICENSES.txt"
+  ],
+  "license": "Apache-2.0",
+  "keywords": [
+    "confidential-computing",
+    "tee",
+    "attestation",
+    "llm",
+    "x402",
+    "end-to-end-encryption"
+  ],
+  "author": "r0 <dev@r0.computer>",
+  "homepage": "https://r0.computer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/r0computer/r0.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

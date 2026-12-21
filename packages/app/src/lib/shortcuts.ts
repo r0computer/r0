@@ -1,0 +1,58 @@
+// Keyboard shortcuts. One table drives both the handler and the help sheet. "Mod" is Cmd on Apple devices, Ctrl elsewhere.
+export type Action = 'panic' | 'search' | 'send' | 'newline' | 'stop' | 'newChat' | 'focus' | 'editLast' | 'copyLast' | 'regenerate' | 'models' | 'help';
+
+export interface Shortcut { action: Action; keys: string; label: string; when?: string }
+
+export const SHORTCUTS: Shortcut[] = [
+  { action: 'send', keys: 'Enter', label: 'Send message', when: 'in the message box' },
+  { action: 'newline', keys: 'Shift+Enter', label: 'New line', when: 'in the message box' },
+  { action: 'stop', keys: 'Esc', label: 'Stop the answer, or cancel editing' },
+  { action: 'editLast', keys: 'ArrowUp', label: 'Edit your last message', when: 'in an empty message box' },
+  { action: 'newChat', keys: 'Mod+Shift+O', label: 'New chat' },
+  { action: 'search', keys: 'Mod+K', label: 'Search chats on this device' },
+  { action: 'focus', keys: '/', label: 'Focus the message box' },
+  { action: 'copyLast', keys: 'Mod+Shift+C', label: 'Copy the last answer' },
+  { action: 'regenerate', keys: 'Mod+Shift+E', label: 'Regenerate the last answer' },
+  { action: 'models', keys: 'Mod+Shift+M', label: 'Open the model list' },
+  { action: 'panic', keys: 'Mod+Shift+X', label: 'Panic wipe (press twice)' },
+  { action: 'help', keys: '?', label: 'Show keyboard shortcuts' },
+];
+
+/** Enter pressed to finish the field, not to confirm a word in a Japanese, Chinese or Korean input method. Safari reports that
+ *  key press after the word is finished (isComposing false) and marks it only with key code 229. */
+export const plainEnter = (e: { key: string; shiftKey?: boolean; isComposing?: boolean; keyCode?: number }): boolean => e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
+
+export const isApple = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+export function display(keys: string, apple = isApple()): string {
+  return keys.replace('Mod', apple ? 'Cmd' : 'Ctrl').replace('ArrowUp', 'Up');
+}
+
+const typing = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+};
+
+/** Global shortcuts (not the message-box ones, which the textarea handles itself). */
+export function globalAction(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: EventTarget | null }, apple = isApple()): Action | undefined {
+  const mod = apple ? e.metaKey : e.ctrlKey;
+  if (e.key === 'Escape') return 'stop';
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') return 'search';
+  if (mod && e.shiftKey && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'o') return 'newChat';
+    if (k === 'c') return typing(e.target) && hasSelection() ? undefined : 'copyLast';
+    if (k === 'e') return 'regenerate';
+    if (k === 'm') return 'models';
+    if (k === 'x') return 'panic';
+  }
+  if (!mod && !e.altKey && !typing(e.target)) {
+    if (e.key === '/') return 'focus';
+    if (e.key === '?') return 'help';
+  }
+  return undefined;
+}
+
+function hasSelection(): boolean {
+  try { return !!getSelection()?.toString(); } catch { return false; }
+}

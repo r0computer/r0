@@ -1,0 +1,15 @@
+import "./trustedTypes.ts"; // first: installs the Trusted Types policy before any other module runs
+import "./frameGuard.ts"; // item 123: inside a frame, shows a notice and stops every module after it
+import "./streamIter.ts"; // U-safari: stream async iteration where the browser lacks it (WebKit)
+import { render, options } from 'preact';
+import { Start } from './ui/Start.tsx';
+import { startPageWatch, ownMutation } from './lib/pageWatch.ts';
+import { applyTextSize } from './lib/textSize.ts';
+import './style.css';
+
+// Item 112: before the first render. Every Preact render (this one and all re-renders) is marked as r0's own.
+startPageWatch(document, options, import.meta.env.DEV);
+applyTextSize(); // before the first paint
+ownMutation(() => render(<Start />, document.getElementById('app')!));
+// Local tests opt in with localStorage r0-sw-local=1 (service workers also run on http://127.0.0.1).
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || (location.hostname === '127.0.0.1' && localStorage.getItem('r0-sw-local') === '1'))) navigator.serviceWorker.register('/sw.js').catch(() => {});

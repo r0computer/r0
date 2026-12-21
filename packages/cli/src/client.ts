@@ -1,0 +1,118 @@
+// X3 (2): r0 for programs, in the shape of the OpenAI client:
+//   const r0 = new R0({ privateKey });                       // or { free: true }
+//   const res = await r0.chat.completions.create({ model, messages });
+// Everything happens in this process, by the same code as `r0 serve` (agent.ts) and the app: the enclave and r0's key
+// log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
+// only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
+import { agentHandler, TokenPool, x402Credits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
+import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, type Options } from './sdk.ts';
+import type { ChatMessage } from '../../attest/src/client.ts';
+import type { Receipt } from '../../attest/src/receipt.ts';
+
+export interface R0Options extends Options {
+  /** Base Sepolia test wallet (hex) that pays for credits with x402. It signs USDC authorizations for packs, nothing else. */ privateKey?: `0x${string}`;
+  /** The same with a wallet that signs itself (a viem account, or the visitor's own wallet in a web page): it is asked to sign once per pack. */ wallet?: Payer;
+  /** Use the public free tier instead: a few requests a day, for trying it out. Not in web pages. */ free?: boolean;
+  /** Where unspent credits are kept (mode 600; whoever has the file can spend them). Default ~/.r0/sdk-credits.json; false: in memory only. */ creditsFile?: string | false;
+  /** Where unspent credits are kept instead of a file, for web pages: `{ load, save }` around one text. Without it a web page keeps them in memory only. */ creditsStore?: CreditsStore;
+  /** Credits from somewhere else. */ tokens?: TokenSource;
+  /** Refuse when a check only warns, too. */ strict?: boolean;
+  /** Base Sepolia node for reading token details when a pack is bought. */ rpc?: string;
+}
+export interface CompletionParams { model?: string; messages: ChatMessage[] | { role: string; content: unknown }[]; max_tokens?: number; max_completion_tokens?: number; stream?: boolean }
+export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string }
+export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; content: string; reasoning_content?: string }; finish_reason: 'stop' | 'length' }[]; usage?: Record<string, number>; r0: R0Extra }
+export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string }; finish_reason: null | 'stop' | 'length' }[]; r0?: R0Extra }
+
+/** `type`: invalid_request_error, r0_verification_failed (a check failed and nothing was sent) or r0_error. */
+export class R0Error extends Error {
+  constructor(message: string, readonly type: string, readonly status?: number) { super(message); this.name = 'R0Error'; }
+}
+
+/** A web page (or its worker), where requests carry the website's name. */
+const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.protocol ?? '');
+
+export class R0 {
+  private handler?: Promise<(r: Request) => Promise<Response>>;
+  constructor(private o: R0Options) {
+    if (!o || [o.privateKey, o.wallet, o.free, o.tokens].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, tokens or free: true', 'invalid_request_error');
+    if (o.free && inPage()) throw new R0Error("the free tier does not work in web pages (a website could use up its visitors' free credits); give a wallet or tokens", 'invalid_request_error');
+    if (typeof o.creditsFile === 'string' && !NODE) throw new R0Error('creditsFile needs a file system; give creditsStore instead', 'invalid_request_error');
+    if (o.privateKey) {
+      if (!/^(0x)?[0-9a-fA-F]{64}$/.test(o.privateKey)) throw new R0Error('privateKey must be 64 hex characters, with or without 0x', 'invalid_request_error'); // never repeats the value
+      this.o = { ...o, privateKey: (o.privateKey.startsWith('0x') ? o.privateKey : '0x' + o.privateKey) as `0x${string}` };
+    }
+  }
+
+  private async tokens(): Promise<TokenSource | undefined> {
+    const { privateKey, wallet, free, tokens, creditsFile, creditsStore, strict: _s, ...rest } = this.o;
+    if (free) return undefined;
+    if (tokens) return tokens;
+    let pool = new TokenPool(creditsStore);
+    if (!creditsStore && creditsFile !== false && NODE) {
+      const [fs, path, os] = await Promise.all([import('node:fs'), import('node:path'), import('node:os')]);
+      const file = creditsFile ?? path.join(os.homedir(), '.r0', 'sdk-credits.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      pool = new TokenPool(file, fs);
+    }
+    return x402Credits({ ...rest, privateKey, wallet, pool });
+  }
+  private handle(r: Request): Promise<Response> {
+    this.handler ??= this.tokens().then((tokens) => {
+      const { privateKey: _k, wallet: _w, free: _f, creditsFile: _c, creditsStore: _cs, rpc: _r, tokens: _t, ...rest } = this.o;
+      return agentHandler({ ...rest, tokens });
+    });
+    return this.handler.then((h) => h(r));
+  }
+
+  private create(p: CompletionParams & { stream: true }, o?: { signal?: AbortSignal }): Promise<AsyncIterable<Chunk>>;
+  private create(p: CompletionParams & { stream?: false }, o?: { signal?: AbortSignal }): Promise<Completion>;
+  private async create(p: CompletionParams, o: { signal?: AbortSignal } = {}): Promise<Completion | AsyncIterable<Chunk>> {
+    const stop = new AbortController();
+    if (o.signal?.aborted) stop.abort(o.signal.reason); else o.signal?.addEventListener('abort', () => stop.abort(o.signal!.reason), { once: true });
+    const res = await this.handle(new Request('http://localhost/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), signal: stop.signal }));
+    if (!p.stream || !res.ok) {
+      const j: any = await res.json();
+      if (!res.ok) throw new R0Error(j.error?.message ?? 'failed', j.error?.type ?? 'r0_error', res.status);
+      return j as Completion;
+    }
+    return chunks(res.body!, stop);
+  }
+  readonly chat = { completions: { create: this.create.bind(this) as R0['create'] } };
+
+  readonly models = {
+    /** Models whose enclave passed r0's own check. Your calls check again. */
+    list: async (): Promise<{ object: 'list'; data: { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }[] }> => (await this.handle(new Request('http://localhost/v1/models'))).json() as any,
+    /** Fresh attestation of a model's enclave, checked in this process. Costs nothing and sends no text. */
+    verify: (model: string) => verifyEnclave({ ...this.base(), model }),
+  };
+  readonly receipts = {
+    /** Signatures, conversation and the record on Base Sepolia. */
+    verify: (r: Receipt) => verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc }),
+  };
+  private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe }; }
+}
+
+/** The events of a streamed answer. Leaving the loop early stops the request. An error in the stream is thrown. */
+async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortController): AsyncGenerator<Chunk> {
+  const reader = body.getReader(), dec = new TextDecoder();
+  let buf = '', done = false;
+  try {
+    while (!done) {
+      const r = await reader.read();
+      if (r.done) break;
+      buf += dec.decode(r.value, { stream: true });
+      for (let i; (i = buf.indexOf('\n\n')) >= 0;) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 2);
+        if (!line.startsWith('data: ')) continue;
+        if (line === 'data: [DONE]') { done = true; break; }
+        const j = JSON.parse(line.slice(6));
+        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error');
+        yield j as Chunk;
+      }
+    }
+    if (!done) throw new R0Error('the answer ended early', 'r0_error');
+  } finally {
+    if (!done) { stop.abort(); reader.cancel().catch(() => {}); }
+  }
+}

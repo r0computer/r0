@@ -1,0 +1,36 @@
+// Offline shell: caches the static app only (the voice model, if downloaded, keeps its own r0-voice-* cache). Never caches /api/ (all API traffic is encrypted and live).
+// App pinning (opt-in, Settings): while pinned, this worker keeps serving the build it cached, page included. A new
+// build installs next to it and waits; the app checks the waiting build (its files against its manifest, its root in
+// r0's public key log) and switches only when you accept it.
+const CACHE = 'r0-shell-__BUILD__';
+const PIN = 'r0-pin';
+const pinned = () => caches.open(PIN).then((c) => c.match('/__r0-pin')).then((r) => (r ? r.json() : null)).then((p) => !!p?.on).catch(() => false);
+const mine = (req) => caches.open(CACHE).then((c) => c.match(req));
+// Voice runtime files were hash-checked when downloaded into the r0-voice-* cache; serve them only from there.
+const voice = (req) => caches.keys().then((ks) => ks.filter((k) => k.startsWith('r0-voice-')).reduce((p, k) => p.then((hit) => hit || caches.open(k).then((c) => c.match(req))), Promise.resolve(undefined)));
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE)
+    .then((c) => fetch('/asset-manifest.json', { cache: 'no-store' }).then((r) => r.json()).then((files) => c.addAll(['/', '/build-manifest.json', ...files].map((f) => new Request(f, { cache: 'no-store' })))))
+    .then(pinned).then((p) => (p ? undefined : self.skipWaiting())));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== PIN && !k.startsWith('r0-voice-')).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('message', (e) => {
+  if (e.data?.type === 'r0-use-waiting-build') self.skipWaiting();
+  if (e.data?.type === 'r0-build' && e.ports?.[0]) e.ports[0].postMessage({ cache: CACHE });
+});
+self.addEventListener('fetch', (e) => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
+  if (e.request.mode === 'navigate') {
+    e.respondWith(pinned().then((p) => (p ? mine('/').then((hit) => hit || fetch(e.request)) : fetch(e.request).catch(() => mine('/')))));
+    return;
+  }
+  if (u.pathname === '/build-manifest.json') {
+    // The manifest of the build this worker serves while pinned; the live one otherwise.
+    e.respondWith(pinned().then((p) => (p ? mine('/build-manifest.json').then((hit) => hit || fetch(e.request)) : fetch(e.request))));
+    return;
+  }
+  e.respondWith((u.pathname.startsWith('/voice/') ? voice(e.request) : mine(e.request)).then((hit) => hit || fetch(e.request)));
+});

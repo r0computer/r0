@@ -1,0 +1,182 @@
+// Encrypted vault backup: one file you keep, protected by a passphrase only you know. r0 never sees it.
+//   file = { kind: 'r0-vault-backup', v: 1, kdf: scrypt (N 2^17, r 8, p 1, random salt), cipher: AES-256-GCM, iv, ct }
+//   The header is bound to the ciphertext as additional data, so changing the KDF settings or salt fails decryption.
+// Disappearing chats are never put in a backup (a copy would outlive the timer); unspent credits only if asked.
+// Restoring merges: missing chats are added, a chat in both keeps the newer copy, folders/personas by id, credit tokens
+// de-duplicated (a credit works once; spending it on two devices fails the second time).
+import { scryptAsync } from '@noble/hashes/scrypt.js';
+import { enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src/bytes.ts';
+import type { Chat, ChatIndexItem } from './chats.ts';
+import type { Folder } from './organize.ts';
+import type { Persona } from './personas.ts';
+import { valid as validEntry, MAX_ENTRIES, type Entry } from './addressBook.ts';
+import { cleanChat, cleanIndexItem } from './chatSchema.ts';
+
+export interface BackupData {
+  exportedAt: string;
+  index: ChatIndexItem[];
+  chats: Chat[];
+  folders: Folder[];
+  personas: Persona[];
+  credits?: { issuerKey: string; tokens: string[] };
+  /** W5: address book entries (labels and notes) */
+  addresses?: Entry[];
+}
+export interface BackupFile {
+  kind: 'r0-vault-backup'; v: 1;
+  kdf: { name: 'scrypt'; N: number; r: number; p: number; salt: string };
+  cipher: 'AES-256-GCM'; iv: string; ct: string;
+}
+export class BackupError extends Error {}
+
+export const KDF = { N: 2 ** 17, r: 8, p: 1 };
+export const MIN_PASSPHRASE = 12;
+const header = (f: Pick<BackupFile, 'kind' | 'v' | 'kdf' | 'cipher'>) => enc.encode(JSON.stringify([f.kind, f.v, f.kdf.name, f.kdf.N, f.kdf.r, f.kdf.p, f.kdf.salt, f.cipher]));
+
+async function keyFrom(pass: string, kdf: BackupFile['kdf'], onProgress?: (p: number) => void): Promise<CryptoKey> {
+  // Review 97e: N at most 2^18 (256 MiB with r = 8); a file asking for more could stall or crash the tab.
+  if (!kdf || kdf.name !== 'scrypt' || !Number.isSafeInteger(kdf.N) || !Number.isSafeInteger(kdf.p) || typeof kdf.salt !== 'string' || kdf.N > 2 ** 18 || kdf.N < 2 ** 14 || kdf.r !== 8 || kdf.p < 1 || kdf.p > 4) throw new BackupError('This backup uses settings this app does not accept.');
+  const raw = await scryptAsync(enc.encode(pass.normalize('NFKC')), b64urlDecode(kdf.salt), { N: kdf.N, r: kdf.r, p: kdf.p, dkLen: 32, onProgress, asyncTick: 25 });
+  return crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+/** A random passphrase: 24 characters from a 31-character alphabet without look-alikes (about 119 bits), in groups of 4. */
+export function generatePassphrase(): string {
+  const A = 'abcdefghjkmnpqrstuvwxyz23456789'; // 31 characters; bytes >= 248 are dropped so every one is equally likely
+  const out: string[] = [];
+  while (out.length < 24) for (const b of randomBytes(32)) { if (b < 248 && out.length < 24) out.push(A[b % 31]); }
+  return out.join('').replace(/(.{4})(?=.)/g, '$1-');
+}
+
+export function passphraseProblem(p: string): string | undefined {
+  if (p.length < MIN_PASSPHRASE) return `Use at least ${MIN_PASSPHRASE} characters, or generate one.`;
+  if (/^(.)\1+$/.test(p)) return 'Use a passphrase that is not one repeated character.';
+  return undefined;
+}
+
+export async function seal(data: BackupData, pass: string, o: { onProgress?: (p: number) => void; kdf?: typeof KDF } = {}): Promise<BackupFile> {
+  const kdf = { name: 'scrypt' as const, ...(o.kdf ?? KDF), salt: b64url(randomBytes(16)) };
+  const f = { kind: 'r0-vault-backup' as const, v: 1 as const, kdf, cipher: 'AES-256-GCM' as const };
+  const k = await keyFrom(pass, kdf, o.onProgress);
+  const iv = randomBytes(12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource, additionalData: header(f) as BufferSource }, k, enc.encode(JSON.stringify(data)) as BufferSource));
+  return { ...f, iv: b64url(iv), ct: b64url(ct) };
+}
+
+/** Reads a backup file (or an older unencrypted "Export all chats" file, which needs no passphrase). */
+export function kindOf(text: string): 'encrypted' | 'plain' | undefined {
+  try { const j = JSON.parse(text); return j?.kind === 'r0-vault-backup' ? 'encrypted' : j?.kind === 'r0-chat-export' ? 'plain' : undefined; } catch { return undefined; }
+}
+
+export async function open(text: string, pass: string, onProgress?: (p: number) => void): Promise<BackupData> {
+  let j: any;
+  try { j = JSON.parse(text); } catch { throw new BackupError('This is not an r0 backup file.'); }
+  if (j?.kind === 'r0-chat-export') return fromPlainExport(j);
+  if (j?.kind !== 'r0-vault-backup' || j.v !== 1 || j.cipher !== 'AES-256-GCM' || typeof j.iv !== 'string' || typeof j.ct !== 'string' || !j.kdf) throw new BackupError('This is not an r0 backup file, or it is from a newer version of r0.');
+  const k = await keyFrom(pass, j.kdf, onProgress);
+  let pt: Uint8Array;
+  try { pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64urlDecode(j.iv) as BufferSource, additionalData: header(j) as BufferSource }, k, b64urlDecode(j.ct) as BufferSource)); }
+  catch { throw new BackupError('Wrong passphrase, or the file was changed.'); }
+  let d: unknown;
+  try { d = JSON.parse(dec.decode(pt)); } catch { throw new BackupError('The backup content is not in the expected format.'); }
+  return validate(d, 'backup');
+}
+
+function fromPlainExport(j: any): BackupData {
+  const chats: Chat[] = Array.isArray(j.chats) ? j.chats : [];
+  return validate({ exportedAt: j.exportedAt ?? '', chats, index: chats.map((c: any) => ({ id: c?.id, title: c?.title, updatedAt: c?.updatedAt, ttl: c?.ttl ?? null, expiresAt: c?.expiresAt })), folders: [], personas: Array.isArray(j.personas) ? j.personas : [] }, 'export');
+}
+
+const str = (x: unknown) => typeof x === 'string';
+/** Review 97e: every chat is read strictly (chatSchema.ts); one malformed chat fails the whole file, so a restore never
+ *  applies half of a damaged or crafted file. Answers are marked as restored from a file. */
+function validate(d: any, kind: 'backup' | 'export', now = Date.now()): BackupData {
+  if (!d || typeof d !== 'object' || !Array.isArray(d.chats) || !Array.isArray(d.index)) throw new BackupError('The backup content is not in the expected format.');
+  const at = new Date(now).toISOString();
+  const chats = d.chats.map((c: unknown) => cleanChat(c, now, { kind, at }));
+  if (chats.some((c: unknown) => !c)) throw new BackupError('The backup content is not in the expected format.');
+  return {
+    exportedAt: str(d.exportedAt) ? d.exportedAt : '',
+    chats,
+    index: d.index.map((i: unknown) => cleanIndexItem(i, now)).filter(Boolean),
+    folders: Array.isArray(d.folders) ? d.folders.filter((f: any) => f && str(f.id) && f.id.length <= 100 && str(f.name) && f.name.length <= 200 && (f.at === undefined || str(f.at))) : [],
+    personas: Array.isArray(d.personas) ? d.personas.filter((p: any) => p && str(p.id) && str(p.name) && str(p.prompt) && p.prompt.length <= 100_000) : [],
+    ...(Array.isArray(d.addresses) && d.addresses.some(validEntry) ? { addresses: d.addresses.filter(validEntry).slice(0, MAX_ENTRIES) } : {}),
+    credits: d.credits && str(d.credits.issuerKey) && Array.isArray(d.credits.tokens) ? { issuerKey: d.credits.issuerKey, tokens: d.credits.tokens.filter((t: unknown) => str(t) && (t as string).length <= 1000) } : undefined,
+  };
+}
+
+/** What goes into a backup: everything except disappearing chats (and credits unless asked). */
+export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; credits?: { issuerKey: string; tokens: string[] } }, withCredits: boolean, now = new Date()): BackupData & { skipped: number } {
+  const keep = all.chats.filter((c) => !c.ttl && !c.expiresAt);
+  const ids = new Set(keep.map((c) => c.id));
+  return {
+    exportedAt: now.toISOString(), chats: keep, index: all.index.filter((i) => ids.has(i.id)), folders: all.folders, personas: all.personas,
+    ...(all.addresses?.length ? { addresses: all.addresses } : {}),
+    ...(withCredits && all.credits?.tokens.length ? { credits: all.credits } : {}), skipped: all.chats.length - keep.length,
+  };
+}
+
+export interface MergeResult {
+  index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[];
+  /** W5: the address book after the merge (undefined: unchanged) */
+  addresses?: Entry[];
+  /** credit tokens to add (not already on this device) */
+  tokens?: string[];
+  report: { added: number; updated: number; kept: number; expired: number; folders: number; personas: number; credits: number; creditsSkipped: number; addresses?: number };
+}
+
+/** Merges a backup into what this device has. Pure: the caller writes the result. */
+export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; credits?: { issuerKey: string; tokens: string[] } }, b: BackupData, issuerKey: string, now = Date.now()): MergeResult {
+  const r: MergeResult['report'] = { added: 0, updated: 0, kept: 0, expired: 0, folders: 0, personas: 0, credits: 0, creditsSkipped: 0 };
+  const index = new Map(cur.index.map((i) => [i.id, i]));
+  const bIndex = new Map(b.index.map((i) => [i.id, i]));
+  const write: Chat[] = [];
+  const folderIds = new Set(cur.folders.map((f) => f.id));
+  const folders = [...cur.folders];
+  for (const f of b.folders) if (!folderIds.has(f.id)) { folders.push(f); folderIds.add(f.id); r.folders++; }
+  for (const c of b.chats) {
+    if (c.expiresAt && Date.parse(c.expiresAt) <= now) { r.expired++; continue; } // never bring back an expired chat
+    const have = index.get(c.id);
+    if (have && have.updatedAt >= c.updatedAt) { r.kept++; continue; }
+    const bi = bIndex.get(c.id);
+    const folder = bi?.folder && folderIds.has(bi.folder) ? bi.folder : have?.folder;
+    index.set(c.id, { id: c.id, title: c.title, updatedAt: c.updatedAt, ttl: c.ttl ?? null, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}), ...(bi?.pinned || have?.pinned ? { pinned: true } : {}), ...(folder ? { folder } : {}) });
+    write.push({ ...c, incognito: undefined } as Chat);
+    if (have) r.updated++; else r.added++;
+  }
+  const pIds = new Set(cur.personas.map((p) => p.id));
+  const personas = [...cur.personas];
+  for (const p of b.personas) if (!pIds.has(p.id)) { personas.push(p); pIds.add(p.id); r.personas++; }
+  // W5: addresses this device does not have yet are added; an address here keeps its own label and note.
+  let addresses: Entry[] | undefined;
+  if (b.addresses?.length) {
+    const have = new Set((cur.addresses ?? []).map((e) => e.address.toLowerCase()));
+    const ids = new Set((cur.addresses ?? []).map((e) => e.id));
+    const add = b.addresses.filter((e) => !have.has(e.address.toLowerCase()) && !ids.has(e.id) && (have.add(e.address.toLowerCase()), true));
+    if (add.length) { addresses = [...(cur.addresses ?? []), ...add].slice(0, MAX_ENTRIES); r.addresses = add.length; }
+  }
+  let tokens: string[] | undefined;
+  if (b.credits?.tokens.length) {
+    if (b.credits.issuerKey !== issuerKey) r.creditsSkipped = b.credits.tokens.length; // from an older credit key: not valid any more
+    else {
+      const have = new Set(cur.credits?.issuerKey === issuerKey ? cur.credits.tokens : []);
+      tokens = [];
+      for (const t of b.credits.tokens) if (!have.has(t)) { have.add(t); tokens.push(t); r.credits++; }
+    }
+  }
+  return { index: [...index.values()], write, folders, personas, addresses, tokens, report: r };
+}
+
+export function describe(r: MergeResult['report']): string {
+  const parts = [`${r.added} chat${r.added === 1 ? '' : 's'} added`];
+  if (r.updated) parts.push(`${r.updated} updated to the newer copy`);
+  if (r.kept) parts.push(`${r.kept} already here`);
+  if (r.expired) parts.push(`${r.expired} expired disappearing chat${r.expired === 1 ? '' : 's'} left out`);
+  if (r.folders) parts.push(`${r.folders} folder${r.folders === 1 ? '' : 's'}`);
+  if (r.personas) parts.push(`${r.personas} persona${r.personas === 1 ? '' : 's'}`);
+  if (r.addresses) parts.push(`${r.addresses} address${r.addresses === 1 ? '' : 'es'}`);
+  if (r.credits) parts.push(`${r.credits} credit${r.credits === 1 ? '' : 's'}`);
+  if (r.creditsSkipped) parts.push(`${r.creditsSkipped} credits from an older credit key left out`);
+  return parts.join(', ') + '.';
+}

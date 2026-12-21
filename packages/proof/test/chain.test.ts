@@ -1,0 +1,80 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import { encodeFunctionResult, parseAbi, toEventSelector, toFunctionSelector } from 'viem';
+import { ANCHOR, REGISTRY, DEPLOY_BLOCK, SEL, TOPIC, NODES, FIRST_KEY_LOG_HEAD, Reader, decodeLogs, decodeRecord, load, save, type Node } from '../src/chain.ts';
+
+const root = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+const log = (batch: number, leaves: number, block: number, r = root(batch + 1)) => ({ address: ANCHOR, topics: [TOPIC.anchored, root(batch), r], data: root(leaves), blockNumber: '0x' + block.toString(16), transactionHash: root(1000 + batch) });
+const nodes: Node[] = [{ name: 'a', url: 'https://a.test', span: 100, group: 2 }, { name: 'b', url: 'https://b.test', span: 50, group: 3 }];
+const reply = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
+const quick = async () => {};
+
+describe('addresses and selectors', () => {
+  it('match the deployment and the contracts', () => {
+    const d = JSON.parse(fs.readFileSync(new URL('../../../contracts/deployments/base-sepolia.json', import.meta.url), 'utf8'));
+    expect([ANCHOR, REGISTRY, DEPLOY_BLOCK]).toEqual([d.anchor, d.registry, d.blockNumber]);
+    expect(SEL).toEqual({ batches: toFunctionSelector('batches()'), count: toFunctionSelector('count()'), get: toFunctionSelector('get(uint256)'), anchoredAt: toFunctionSelector('anchoredAt(bytes32)') });
+    expect(TOPIC).toEqual({ anchored: toEventSelector('RootAnchored(uint256,bytes32,uint32)'), recorded: toEventSelector('AttestationRecorded(uint256,bytes32,bytes32,string,string,uint8)') });
+  });
+  it('the page may contact exactly the nodes it uses, and no r0 server', () => {
+    const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    expect(/connect-src ([^;]+);/.exec(html)![1].split(' ').sort()).toEqual(["'self'", ...NODES.map((n) => n.url)].sort());
+  });
+});
+
+describe('records', () => {
+  const abi = parseAbi(['struct R { bytes32 measurement; bytes32 quoteHash; bytes32 composeHash; bytes mrtd; string provider; string model; uint64 verifiedAt; uint8 method; address submitter; }', 'function get(uint256) view returns (R)']);
+  const data = (model: string) => encodeFunctionResult({ abi, functionName: 'get', result: { measurement: root(7) as any, quoteHash: root(8) as any, composeHash: root(9) as any, mrtd: ('0x' + 'ab'.repeat(48)) as any, provider: 'near-ai', model, verifiedAt: 1766267000n, method: 1, submitter: ANCHOR } });
+  it('decodes what the contract returns', () => {
+    expect(decodeRecord(3, data('Qwen/Qwen3-VL-30B-A3B-Instruct'))).toEqual({ id: 3, measurement: root(7).slice(2), mrtd: 'ab'.repeat(48), provider: 'near-ai', model: 'Qwen/Qwen3-VL-30B-A3B-Instruct', time: 1766267000, method: 1 });
+  });
+  it('refuses cut or altered data instead of showing half of it', () => {
+    const d = data('m');
+    for (const bad of [undefined, '0x', d.slice(0, 200), d.slice(0, -64), '0x' + 'ff'.repeat(400)]) expect(() => decodeRecord(0, bad)).toThrow();
+    expect(decodeRecord(0, data('a\u202eb\n')).model).not.toMatch(/[^\x20-\x7e]/);
+  });
+});
+
+describe('events', () => {
+  it('key log heads are not receipts', () => {
+    const { batches } = decodeLogs([log(0, 3, 10), log(1, 0, 11), log(2, 181, 12, FIRST_KEY_LOG_HEAD)], 1, 20);
+    expect(batches.map((b) => [b.batch, b.receipts, b.keyLog])).toEqual([[0, 3, false], [1, 0, true], [2, 0, true]]);
+  });
+  it('ignores other contracts and removed events, refuses blocks outside the question', () => {
+    expect(decodeLogs([{ ...log(0, 3, 10), address: '0x' + '22'.repeat(20) }, { ...log(1, 3, 10), removed: true }], 1, 20).batches).toEqual([]);
+    expect(() => decodeLogs([log(0, 3, 21)], 1, 20)).toThrow();
+  });
+  it('covers every block exactly once, newest first, with a node that fails half way', async () => {
+    const asked: [number, number][] = []; let calls = 0;
+    const f = async (url: any, o: any) => {
+      const body = JSON.parse(o.body);
+      if (String(url).includes('a.test') && ++calls === 2) return reply({ error: 'busy' }, 429);
+      body.forEach((c: any) => asked.push([Number(c.params[0].fromBlock), Number(c.params[0].toBlock)]));
+      return reply(body.map((c: any) => ({ id: c.id, result: [] })).reverse()); // answers may come in any order
+    };
+    await new Reader(f as any, nodes, quick).events(1, 777, () => {});
+    let next = 777;
+    for (const [lo, hi] of asked) { expect(hi).toBe(next); next = lo - 1; }
+    expect(next).toBe(0);
+  });
+  it('an error for one part is never taken for "no events"', async () => {
+    const f = async (_: any, o: any) => reply(JSON.parse(o.body).map((c: any, i: number) => (i ? { id: c.id, error: { message: 'pruned history unavailable' } } : { id: c.id, result: [] })));
+    await expect(new Reader(f as any, nodes, quick).events(1, 500, () => {})).rejects.toThrow(/pruned/);
+  });
+});
+
+describe('what the device keeps', () => {
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), m }; };
+  const batch = (n: number, block: number, time = 5) => ({ batch: n, root: root(n + 1), receipts: 2, keyLog: false, block, tx: root(n + 50), time });
+  it('keeps settled batches only, and nothing that is not confirmed', () => {
+    const s = store(), head = DEPLOY_BLOCK + 10_000;
+    save(s, head, [batch(0, DEPLOY_BLOCK + 5), batch(1, head - 3)], [{ id: 0, tx: root(9) }]);
+    expect(load(s)).toMatchObject({ upTo: head - 1500, batches: [{ batch: 0 }], records: [{ id: 0 }] });
+    const t = store(); save(t, head, [batch(0, DEPLOY_BLOCK + 5, 0)], []);
+    expect(load(t)).toBeUndefined();
+  });
+  it('a damaged copy is read again from the chain', () => {
+    const s = store();
+    for (const bad of ['', '{', 'null', '{"upTo":1}', JSON.stringify({ upTo: DEPLOY_BLOCK + 9, batches: [{ batch: 1, root: 'x' }], records: [] })]) { s.m.set('r0-proof-v1', bad); expect(load(s)).toBeUndefined(); }
+  });
+});

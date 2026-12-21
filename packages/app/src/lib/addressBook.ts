@@ -1,0 +1,63 @@
+// W5: address book and wallet notes. Lives only in the encrypted vault on this device and travels with encrypted sync
+// (the server sees ciphertext only). Labels help the user recognise addresses in wallet insight and the transaction
+// explainer; a label is the user's own text and goes to the model only inside the encrypted message, as "your label".
+// Notes never leave the vault except through encrypted sync and backups.
+import * as vault from './vault.ts';
+import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
+import { cleanName } from './organize.ts';
+
+export interface Entry { id: string; address: string; label: string; note?: string; updatedAt: string }
+export const MAX_ENTRIES = 500;
+export const MAX_LABEL = 60;
+export const MAX_NOTE = 1000;
+const KEY = 'addressbook';
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+
+export function valid(x: unknown): x is Entry {
+  const e = x as Entry;
+  return !!e && typeof e.id === 'string' && e.id.length <= 40 && typeof e.address === 'string' && ADDR.test(e.address)
+    && typeof e.label === 'string' && e.label.length >= 1 && e.label.length <= MAX_LABEL
+    && (e.note === undefined || (typeof e.note === 'string' && e.note.length <= MAX_NOTE)) && typeof e.updatedAt === 'string';
+}
+
+export async function list(): Promise<Entry[]> {
+  return ((await vault.get<Entry[]>(KEY)) ?? []).filter(valid).sort((a, b) => a.label.localeCompare(b.label));
+}
+export async function putList(items: Entry[]): Promise<void> { await vault.update<Entry[]>(KEY, () => items); }
+export async function removedIds(): Promise<string[]> { return (await vault.get<string[]>(KEY + '-removed')) ?? []; }
+
+/** Labels by lower-case address, for reports and panels. */
+export async function labels(): Promise<Record<string, string>> {
+  return Object.fromEntries((await list()).map((e) => [e.address.toLowerCase(), e.label]));
+}
+
+/** Create (no id) or update. The address is checked (EIP-55 when mixed case) and stored checksummed; one entry per
+ *  address (saving an address that is already there updates it). Throws a plain sentence. */
+export async function save(p: { id?: string; address: string; label: string; note?: string }): Promise<Entry> {
+  const { parseAddress } = await import('./walletInsight.ts');
+  const address = await parseAddress(p.address);
+  const label = cleanName(p.label).slice(0, MAX_LABEL);
+  if (!label) throw new Error('Give the address a label.');
+  const note = (p.note ?? '').trim();
+  if (note.length > MAX_NOTE) throw new Error(`Keep the note under ${MAX_NOTE} characters (now ${note.length}).`);
+  let e!: Entry, dropped: string[] = [];
+  // U-listrace: read and written in one step, so a sync round at the same moment cannot drop it
+  await vault.update<Entry[]>(KEY, (old) => {
+    const items = old ?? [];
+    const same = (p.id ? items.find((x) => x.id === p.id) : undefined) ?? items.find((x) => x.address.toLowerCase() === address.toLowerCase());
+    if (!same && items.length >= MAX_ENTRIES) throw new Error(`You can keep up to ${MAX_ENTRIES} addresses.`);
+    e = { id: same?.id ?? 'a-' + bytesToHex(randomBytes(6)), address, label, ...(note ? { note } : {}), updatedAt: new Date().toISOString() };
+    // Editing an entry to an address another entry already has: keep one.
+    const rest = items.filter((x) => x.id !== e.id && x.address.toLowerCase() !== address.toLowerCase());
+    dropped = items.filter((x) => x.id !== e.id && x.address.toLowerCase() === address.toLowerCase()).map((x) => x.id);
+    return [...rest, e];
+  });
+  if (dropped.length) await markRemoved(dropped);
+  return e;
+}
+
+export async function remove(id: string): Promise<void> {
+  await vault.update<Entry[]>(KEY, (old) => (old ?? []).filter((x) => x.id !== id));
+  await markRemoved([id]);
+}
+async function markRemoved(ids: string[]) { await vault.update<string[]>(KEY + '-removed', (old) => [...new Set([...(old ?? []), ...ids])].slice(-1000)); }

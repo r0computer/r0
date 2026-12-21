@@ -1,0 +1,13 @@
+{
+  "appId": "computer.r0.chat",
+  "appName": "r0",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

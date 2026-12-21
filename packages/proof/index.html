@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://sepolia.base.org https://base-sepolia-rpc.publicnode.com https://base-sepolia.gateway.tenderly.co; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+  <title>r0 proof: check the chain yourself</title>
+  <meta name="description" content="Every receipt batch and enclave r0 recorded on Base Sepolia, read from the chain by your own device." />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="Don't trust us. Check the chain." /><meta property="og:description" content="Every receipt batch and enclave r0 recorded on Base Sepolia, read from the chain by your own device." /><meta property="og:url" content="https://proof.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
+  <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="top">
+    <a class="brand" href="https://r0.computer"><svg width="26" height="26" viewBox="337 212 351 344" aria-hidden="true"><path fill="currentColor" d="M424 212.2 H555.8 A131.7 131.7 0 0 1 600 467.9 V300 H424 Z M337 300 H424 V468 H688 V556 H337 Z M424 384 A145.4 145.4 0 0 0 512 300 A145.4 145.4 0 0 0 600 384 A145.4 145.4 0 0 0 512 468 A145.4 145.4 0 0 0 424 384 Z"/></svg>r0 <span>proof</span></a>
+    <nav aria-label="Main"><a href="/check/">Check a receipt</a><a href="https://docs.r0.computer/receipts.html">Docs</a><a href="https://app.r0.computer">Open the app</a></nav>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <h1>Don't trust us. Check the chain.</h1>
+      <p class="lead">r0 stores fingerprints of its receipts, and a record of enclaves it verified, on Base Sepolia, a public test network. Your device reads them here straight from public nodes. No r0 server is asked for the data.</p>
+    </section>
+
+    <section class="chain" aria-labelledby="h-roots">
+      <div class="bar">
+        <h2 id="h-roots">The last 24 hours</h2>
+        <span class="live" id="live"><i></i><span id="live-text">Connecting</span></span>
+        <button type="button" id="replay" disabled>Replay 24 h</button>
+      </div>
+      <div id="roots" class="roots"></div>
+      <div id="picked" class="picked" aria-live="polite"></div>
+      <details class="note"><summary>What you are looking at</summary>
+        <p>The line is the chain; time runs from left to right, with more room for the last hour. Each point is a batch of receipts that r0 stored in one transaction. The roots below it are the batch's Merkle tree: one tip for each receipt, joined in pairs until one hash is left, the root. Only the root is on the chain. Changing any receipt would change it. The number of receipts and the shape of the tree are real; the small bends come from the root hash.</p>
+        <p>Small squares on the line are heads of r0's public key log, stored with the same contract. They are not receipts and are not counted.</p>
+      </details>
+    </section>
+
+    <section class="stats" aria-label="Totals">
+      <dl>
+        <div><dt>Receipt batches</dt><dd id="s-batches">…</dd></div>
+        <div><dt>Receipts covered</dt><dd id="s-receipts">…</dd></div>
+        <div><dt>Last batch</dt><dd id="s-last">…</dd></div>
+        <div><dt>Enclaves recorded</dt><dd id="s-enclaves">…</dd></div>
+      </dl>
+      <p id="status" class="status" role="status">Reading Base Sepolia…</p>
+    </section>
+
+    <section aria-labelledby="h-check">
+      <h2 id="h-check">Check a receipt</h2>
+      <p class="about">Every answer in the r0 app has a receipt you can download. Choose the file here: your device computes its fingerprint, follows the proof to its batch and compares the result with the contract. The receipt does not leave your device.</p>
+      <div id="check" class="check"></div>
+    </section>
+
+    <section aria-labelledby="h-batches">
+      <h2 id="h-batches">Latest batches</h2>
+      <p class="about">A batch is a list of receipt fingerprints reduced to one hash. No question, answer, name or address of a user is in it. r0 stores a batch about once an hour when there are new receipts. A number missing from the list is a key log head, not a batch of receipts. Receipts are made for answers in the app and for r0's own tests.</p>
+      <div id="batches" class="rows"></div>
+    </section>
+
+    <section aria-labelledby="h-enclaves">
+      <h2 id="h-enclaves">Enclaves on record</h2>
+      <p class="about">The measurement is a fingerprint of the software an enclave started with. r0 checked each enclave's hardware report on its own server and then wrote this record: the record shows what r0 saw and when, it does not prove the check by itself. The app checks the enclave again on your device before each chat. So far only models at NEAR AI Cloud are recorded, not those at r0's other providers.</p>
+      <div id="enclaves" class="rows"></div>
+    </section>
+
+    <section aria-labelledby="h-contracts">
+      <h2 id="h-contracts">The two contracts</h2>
+      <p class="about">Sourcify shows the source code and that it matches what runs on the chain. Base Sepolia is a test network: its coins have no value, and it can be reset by its operators.</p>
+      <div id="contracts" class="rows"></div>
+    </section>
+
+    <section aria-labelledby="h-how">
+      <h2 id="h-how">What this page trusts</h2>
+      <p class="about">The page's code comes from r0, like any website. The data comes from public nodes run by others: <span id="nodes">Base, PublicNode and Tenderly</span>. Those nodes see your IP address and that you looked at r0's contracts. Every time shown for a batch is read a second time from the contract's own storage. The receipt checker also loads one file from this site: the list of all anchored receipt fingerprints, the same for every visitor. To check without this page, open the contracts on Basescan and read the same events.</p>
+    </section>
+  </main>
+  <footer><a href="https://r0.computer">r0.computer</a><a href="https://docs.r0.computer">Docs</a><a href="https://github.com/r0computer" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://x.com/r0computer" target="_blank" rel="noopener noreferrer">X</a><a href="https://t.me/r0computer" target="_blank" rel="noopener noreferrer">Telegram</a></footer>
+  <noscript><p class="noscript">This page needs JavaScript: your browser itself reads the chain.</p></noscript>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+import { getCollateral, verify, PHALA_PCCS_URL } from '@phala/dcap-qvl';
+const d = JSON.parse(fs.readFileSync(process.argv[2]));
+const q = Buffer.from(d.model_attestations[0].intel_quote, 'hex');
+console.log('pccs', PHALA_PCCS_URL);
+const col = await getCollateral(PHALA_PCCS_URL, q);
+fs.writeFileSync('fixtures-raw/collateral.json', JSON.stringify(col));
+const r = verify(q, col, Date.now()/1000);
+console.log(r.status, r.advisory_ids, Object.keys(r.report||{}));
+console.log(JSON.stringify(r.report).slice(0,600));

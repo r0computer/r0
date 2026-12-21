@@ -1,0 +1,36 @@
+import { describe, it, expect } from 'vitest';
+import { callerIp, v1Routes } from '../src/v1Api.ts';
+import { createApp } from '../src/app.ts';
+
+const models = () => [{ id: 'Qwen/Q', name: 'Q', provider: 'near-ai', credits: 1, context: 262144, maxOutput: 4096, checkedAt: '2026-12-21T12:00:00Z' }] as any;
+const req = (method: string, path: string, o: any = {}) => ({ method, path, query: new URLSearchParams(), headers: {}, body: new Uint8Array(), ip: '198.51.100.7', via: 'direct' as const, ...o });
+
+describe('api.r0.computer/v1 (X3)', () => {
+  it('lists the models in the OpenAI shape', async () => {
+    const res: any = await v1Routes({ models }, async () => { throw new Error(); })['GET /v1/models'](req('GET', '/v1/models'));
+    expect(res.body).toEqual({ object: 'list', data: [{ id: 'Qwen/Q', object: 'model', created: 1797854400, owned_by: 'near-ai', r0: { name: 'Q', credits: 1, context: 262144, max_output: 4096, images: false, encryption: 'near-v4', checked_at: '2026-12-21T12:00:00Z' } }] });
+  });
+  it('a readable chat is refused, never passed on and not repeated in the answer; an encrypted one goes through the usual rules', async () => {
+    let sent = 0, spent = 0;
+    const app = createApp({ upstream: { models, mode: 'live', name: 'x', chat: async () => { sent++; } } as any, issuer: { publicKeyB64: '', redeem: async () => { spent++; return { ok: false, reason: 'no' }; } } as any, gatewayKey: {} as any, freeCreditsPerDay: 1, relayLimitPerMin: 5, maxBody: 1e6 } as any);
+    const body = new TextEncoder().encode(JSON.stringify({ model: 'Qwen/Q', messages: [{ role: 'user', content: 'my secret' }] }));
+    const res: any = await app.handle(req('POST', '/v1/chat/completions', { body }));
+    expect(res.status).toBe(400); expect(res.body.error.code).toBe('encryption_required'); expect(JSON.stringify(res)).not.toContain('my secret');
+    const named: any = await app.handle(req('POST', '/v1/chat/completions', { body, headers: { 'x-r0-model': 'Qwen/Q', 'x-r0-credits': 'a' } }));
+    expect(named.status).toBe(400); expect(named.body.error).toMatch(/end-to-end encrypted/); expect([sent, spent]).toEqual([0, 0]);
+    const sealed = new TextEncoder().encode(JSON.stringify({ model: 'Qwen/Q', encrypted_request: 'ab'.repeat(90) }));
+    const paid: any = await app.handle(req('POST', '/v1/chat/completions', { body: sealed, headers: { 'x-r0-model': 'Qwen/Q', 'x-encryption-version': '4', 'x-r0-credits': 'a' } }));
+    expect(paid.status).toBe(402); expect([sent, spent]).toEqual([0, 1]); // it got as far as the credits
+  });
+  it('an address the caller made up does not get round the limit', async () => {
+    const h = (host: string, xff?: string) => ({ host, ...(xff ? { 'x-forwarded-for': xff } : {}) });
+    expect(callerIp(h('app.r0.computer', '203.0.113.5'), '127.0.0.1', true)).toBe('203.0.113.5');
+    expect(callerIp(h('api.r0.computer', '203.0.113.5'), '127.0.0.1', true, false)).toBe('api-host');
+    expect(callerIp(h('API.r0.computer:443', '1.2.3.4'), '127.0.0.1', true, false)).toBe('api-host');
+    expect(callerIp(h('api.r0.computer', '203.0.113.5'), '127.0.0.1', true, true)).toBe('203.0.113.5');
+    expect(callerIp(h('api.r0.computer', '203.0.113.5'), '10.0.0.1', false)).toBe('10.0.0.1');
+    const app = createApp({ upstream: { models, mode: 'live', name: 'x' } as any, issuer: { publicKeyB64: '' } as any, gatewayKey: {} as any, freeCreditsPerDay: 1, relayLimitPerMin: 5, gatewayLimitPerMin: 3, maxBody: 1e6 } as any);
+    const codes = []; for (let i = 0; i < 5; i++) codes.push((await app.handle(req('GET', '/v1/models', { ip: 'api-host' }))).status);
+    expect(codes).toEqual([200, 200, 200, 429, 429]);
+  });
+});

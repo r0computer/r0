@@ -1,0 +1,84 @@
+# r0
+
+r0 is verifiable privacy for AI. You chat with open models that run inside sealed hardware enclaves (confidential
+computing on the CPU and GPU). Before your device sends anything, it checks the enclave's hardware report itself and
+encrypts the message to a key that only that enclave holds. r0's servers relay ciphertext; they cannot read your
+messages or the answers. Every answer comes with a receipt you can check later, and receipt batches are anchored on
+Base Sepolia (testnet).
+
+The app runs at [app.r0.computer](https://app.r0.computer). Documentation: [docs.r0.computer](https://docs.r0.computer).
+
+## What is in this repository
+
+| Path | What it is |
+|---|---|
+| `packages/app` | The web app (Preact + Vite): encrypted local history, the attestation checks, the model picker, receipts. |
+| `packages/attest` | Attestation and encryption library shared by the app, the gateway and the command line: Intel TDX, AMD SEV-SNP and NVIDIA GPU evidence checks, Oblivious HTTP, end-to-end encryption to the enclave, receipts. |
+| `packages/gateway` | The r0 gateway: relays encrypted requests to the inference providers, signs receipts, keeps the public key log, anchors receipt batches onchain. |
+| `packages/relay` | A relay a third party can run between users and the gateway, so the gateway does not see user IP addresses. |
+| `packages/cli` | `r0`, the command line and small SDK: verify receipts, enclaves and app builds. |
+| `packages/enclave` | The service for running a model in an enclave r0 operates itself (planned). |
+| `contracts` | `R0AttestationRegistry` and `R0ReceiptAnchor` (Solidity, Foundry). |
+| `docs` | Architecture, security model and threat list, providers, relay, command line. |
+| `tests` | Browser end-to-end tests (Playwright) and fixtures. |
+
+Third-party code r0 uses in modified form is published as r0's own npm packages under the `@r0computer` scope
+(`@r0computer/verifier`, `crypto`, `post-quantum`, `sigstore`, `tuf`, `onnxruntime-web`, `whisper-tiny-en`), each
+from its own `r0-<name>` repository under the same account, with its original licence and notices kept.
+
+## Build
+
+You need Node.js 22 and npm. Everything, r0's own packages included, comes from npm with the versions and hashes
+pinned in `package-lock.json`:
+
+```sh
+git clone https://github.com/r0computer/r0.git
+cd r0
+npm ci
+(cd packages/app && npx vite build)
+```
+
+`scripts/build.sh` runs the full build as deployed: type checks, every unit test, the contract tests (needs Foundry),
+the app, the gateway, the relay and the command line, and then builds the app a second time to check that both builds
+are identical.
+
+## Check a build against app.r0.computer
+
+Every app build writes `packages/app/dist/build-manifest.json`: the SHA-256 of every file the app serves and one
+root hash over that list. The build is reproducible: the same source gives the same files and the same root.
+
+1. Build as above (any folder name works).
+2. Compare your root with the live one:
+
+   ```sh
+   node -e "console.log(require('./packages/app/dist/build-manifest.json').root)"
+   curl -s https://app.r0.computer/build-manifest.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).root))"
+   ```
+
+3. In the app, **Verify this app** hashes the files your browser actually loaded and shows the same root. Each deployed
+   root is also written to r0's public key log before it is served (`r0 keylog` checks the log).
+
+Each commit in this repository that follows a deploy is named `Sync: ...` and gives the build root of that deploy, so
+a live build can be traced to its source.
+
+## Contracts (Base Sepolia, chain id 84532)
+
+| Contract | Address |
+|---|---|
+| R0AttestationRegistry | [0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef](https://sepolia.basescan.org/address/0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef) |
+| R0ReceiptAnchor | [0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023](https://sepolia.basescan.org/address/0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023) |
+
+Both sources are verified as an exact match on Sourcify. Testnet only; r0 has no mainnet contracts.
+
+## Licence
+
+Apache-2.0 (see `LICENSE`), except the two contracts and their test and deploy script under `contracts/`, which are
+MIT as deployed: their verified source must stay byte for byte what was compiled. Test fixtures taken from other
+projects keep their own licence file next to them.
+
+## Links
+
+- App: https://app.r0.computer
+- Docs: https://docs.r0.computer
+- Site: https://r0.computer
+- Security model and threats: `docs/security.md`

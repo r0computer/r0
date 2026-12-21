@@ -1,0 +1,177 @@
+// X1 Proof Explorer: reads r0's two contracts on Base Sepolia from the visitor's device. Nothing here asks an r0 server.
+// Public nodes disagree about what they serve (range limits, old history), so every read has a second node.
+
+import { ANCHOR_CONTRACT, ANCHORED_AT, ROOT_ANCHORED } from '../../attest/src/anchorCheck.ts';
+
+export const ANCHOR = ANCHOR_CONTRACT;
+export const REGISTRY = '0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef';
+export const DEPLOY_BLOCK = 74_406_676;
+export const EXPLORER = 'https://sepolia.basescan.org';
+export const SOURCES = 'https://repo.sourcify.dev/84532';
+
+// Function selectors and event topics (checked against the contract's ABI in test/chain.test.ts).
+export const SEL = { batches: '0xcfdf677e', count: '0x06661abd', get: '0x9507d39a', anchoredAt: ANCHORED_AT };
+export const TOPIC = {
+  anchored: ROOT_ANCHORED,
+  recorded: '0xf4ba39b94584be5000094c44e8cbb4c1f6416125b36a4401daef8343c71a2b2c',
+};
+/** r0 stores the head of its public key log with the same contract, as a batch with 0 receipts. The first one (block
+ *  74406795) was sent before that rule and carries the log's size instead, so it is named here. */
+export const FIRST_KEY_LOG_HEAD = '0xf4a461741bbcaddedfc644ce402854ba70289d72e4efce4fdca5c75c3bf5d83b';
+
+export interface Node { name: string; url: string; /** blocks per log query; 0: not used for logs */ span: number; /** log queries per request */ group: number }
+export const NODES: Node[] = [
+  { name: 'sepolia.base.org', url: 'https://sepolia.base.org', span: 0, group: 0 },
+  { name: 'publicnode.com', url: 'https://base-sepolia-rpc.publicnode.com', span: 50_000, group: 20 },
+  { name: 'tenderly.co', url: 'https://base-sepolia.gateway.tenderly.co', span: 90_000, group: 3 },
+];
+
+export interface Batch { batch: number; root: string; receipts: number; keyLog: boolean; block: number; tx: string; /** unix seconds from the contract's own storage; 0: not confirmed yet */ time: number }
+export interface Enclave { id: number; measurement: string; mrtd: string; provider: string; model: string; time: number; method: number; tx?: string }
+
+type Call = { method: string; params: unknown[] };
+const hex = (n: number) => '0x' + n.toString(16);
+const isHex = (x: unknown): x is string => typeof x === 'string' && /^0x[0-9a-fA-F]*$/.test(x);
+export const toNum = (x: unknown): number => {
+  if (!isHex(x) || x.length < 3) throw new Error('the node sent something that is not a number');
+  const n = Number(BigInt(x));
+  if (!Number.isSafeInteger(n)) throw new Error('number out of range');
+  return n;
+};
+
+/** Sends all calls to one node as one request. Any failed call fails the whole request (the next node is asked). */
+async function ask(node: Node, calls: Call[], f: typeof fetch): Promise<unknown[]> {
+  const res = await f(node.url, {
+    method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.timeout(12_000),
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(calls.map((c, id) => ({ jsonrpc: '2.0', id, ...c }))),
+  });
+  if (!res.ok) throw new Error(`${node.name} answered ${res.status}`);
+  const list = await res.json();
+  if (!Array.isArray(list)) throw new Error(`${node.name} refused the request`);
+  const out: unknown[] = new Array(calls.length);
+  const seen = new Set<number>();
+  for (const x of list) if (x && Number.isInteger(x.id) && x.id >= 0 && x.id < calls.length && x.error === undefined && x.result != null) { out[x.id] = x.result; seen.add(x.id); }
+  if (seen.size !== calls.length) throw new Error(`${node.name}: ${String(list.find((x: any) => x?.error)?.error?.message ?? 'incomplete answer').slice(0, 120)}`);
+  return out;
+}
+
+export class Reader {
+  /** The node that answered last, per kind of read, for the page to name. */
+  used = { state: '', logs: '' };
+  constructor(private f: typeof fetch = (...a) => fetch(...a), private nodes: Node[] = NODES, private wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) {}
+
+  private async first<T>(kind: 'state' | 'logs', nodes: Node[], run: (n: Node) => Promise<T>): Promise<T> {
+    let err: unknown;
+    // Two rounds: a public node that is busy for a second should not leave the page empty.
+    for (let round = 0; round < 2; round++) {
+      for (const n of nodes) {
+        try { const r = await run(n); this.used[kind] = n.name; return r; } catch (e) { err = e; }
+      }
+      if (!round) await this.wait(1500);
+    }
+    throw err instanceof Error ? err : new Error('no node answered');
+  }
+
+  private state(calls: Call[]) { return this.first('state', this.nodes, (n) => ask(n, calls, this.f)); }
+  private call(to: string, data: string): Call { return { method: 'eth_call', params: [{ to, data }, 'latest'] }; }
+
+  /** One read, from the first node that answers. */
+  async rpc(method: string, params: unknown[]): Promise<unknown> { return (await this.state([{ method, params }]))[0]; }
+
+  /** Newest block (number, time) and both counters. */
+  async head(): Promise<{ block: number; time: number; batches: number; enclaves: number }> {
+    const [b, n, e] = await this.state([{ method: 'eth_getBlockByNumber', params: ['latest', false] }, this.call(ANCHOR, SEL.batches), this.call(REGISTRY, SEL.count)]);
+    const blk = b as { number?: unknown; timestamp?: unknown };
+    return { block: toNum(blk.number), time: toNum(blk.timestamp), batches: toNum(n), enclaves: toNum(e) };
+  }
+
+  /** The time the contract itself stores for each root (0 when it does not know the root). */
+  async anchoredAt(roots: string[]): Promise<number[]> {
+    const out: number[] = [];
+    for (let i = 0; i < roots.length; i += 50) out.push(...(await this.state(roots.slice(i, i + 50).map((r) => this.call(ANCHOR, SEL.anchoredAt + r.slice(2))))).map(toNum));
+    return out;
+  }
+
+  async enclaves(count: number): Promise<Enclave[]> {
+    const out: Enclave[] = [];
+    for (let i = 0; i < count; i += 50) {
+      const ids = Array.from({ length: Math.min(50, count - i) }, (_, k) => i + k);
+      (await this.state(ids.map((id) => this.call(REGISTRY, SEL.get + id.toString(16).padStart(64, '0'))))).forEach((r, k) => out.push(decodeRecord(ids[k], r)));
+    }
+    return out;
+  }
+
+  /** Events of both contracts in [from, to], newest part first. `onPart` gets each part as it arrives. */
+  async events(from: number, to: number, onPart: (p: { batches: Batch[]; records: { id: number; tx: string }[]; from: number }) => void): Promise<void> {
+    const nodes = this.nodes.filter((n) => n.span > 0);
+    let end = to;
+    while (end >= from) {
+      const part = await this.first('logs', nodes, async (n) => {
+        const calls: Call[] = [];
+        let lo = end + 1;
+        while (lo > from && calls.length < n.group) {
+          const hi = lo - 1; lo = Math.max(from, hi - n.span + 1);
+          calls.push({ method: 'eth_getLogs', params: [{ address: [ANCHOR, REGISTRY], topics: [[TOPIC.anchored, TOPIC.recorded]], fromBlock: hex(lo), toBlock: hex(hi) }] });
+        }
+        return { ...decodeLogs((await ask(n, calls, this.f)).flat(), lo, end), from: lo };
+      });
+      onPart(part);
+      end = part.from - 1;
+    }
+  }
+}
+
+export function decodeLogs(logs: unknown[], from: number, to: number): { batches: Batch[]; records: { id: number; tx: string }[] } {
+  const batches: Batch[] = [], records: { id: number; tx: string }[] = [];
+  for (const l of logs as any[]) {
+    if (!l || l.removed === true || !Array.isArray(l.topics)) continue;
+    const block = toNum(l.blockNumber), tx = String(l.transactionHash).toLowerCase(), addr = String(l.address).toLowerCase();
+    if (block < from || block > to || !/^0x[0-9a-f]{64}$/.test(tx)) throw new Error('the node sent an event that was not asked for');
+    if (addr === ANCHOR && l.topics[0] === TOPIC.anchored) {
+      const root = String(l.topics[2]).toLowerCase(), n = toNum(l.data);
+      if (!/^0x[0-9a-f]{64}$/.test(root)) throw new Error('malformed event');
+      const keyLog = n === 0 || root === FIRST_KEY_LOG_HEAD;
+      batches.push({ batch: toNum(l.topics[1]), root, receipts: keyLog ? 0 : n, keyLog, block, tx, time: 0 });
+    } else if (addr === REGISTRY && l.topics[0] === TOPIC.recorded) records.push({ id: toNum(l.topics[1]), tx });
+  }
+  return { batches, records };
+}
+
+/** ABI decoding of R0AttestationRegistry.get(id): one dynamic tuple. Every offset is checked against the data. */
+export function decodeRecord(id: number, data: unknown): Enclave {
+  if (!isHex(data)) throw new Error('malformed record');
+  const d = data.slice(2);
+  const word = (at: number) => { const w = d.slice(at * 2, at * 2 + 64); if (w.length !== 64) throw new Error('malformed record'); return w; };
+  const num = (at: number) => toNum('0x' + word(at));
+  const t = num(0);
+  const bytes = (slot: number) => { const p = t + num(t + slot * 32), n = num(p); const b = d.slice((p + 32) * 2, (p + 32 + n) * 2); if (n > 4096 || b.length !== n * 2) throw new Error('malformed record'); return b; };
+  const text = (slot: number) => new TextDecoder().decode(Uint8Array.from(bytes(slot).match(/../g) ?? [], (x) => parseInt(x, 16))).replace(/[^\x20-\x7e]/g, '?').slice(0, 128);
+  return { id, measurement: word(t), mrtd: bytes(3), provider: text(4), model: text(5), time: num(t + 6 * 32), method: num(t + 7 * 32) };
+}
+
+/** "Qwen/Qwen3-VL-30B" -> "Qwen". */
+export function familyOf(model: string): string {
+  const p = model.includes('/') ? model.slice(0, model.indexOf('/')) : model;
+  return ({ 'deepseek-ai': 'DeepSeek', 'z-ai': 'GLM', zai: 'GLM', moonshotai: 'Kimi', 'meta-llama': 'Llama', mistralai: 'Mistral' } as Record<string, string>)[p] ?? p;
+}
+
+// What a device already read stays true: anchored batches never change. Kept on the device so a second visit asks only
+// for newer blocks. Only blocks at least CONFIRMED old are kept, and only a complete read from the first block on.
+const KEY = 'r0-proof-v1', CONFIRMED = 1500;
+export interface Saved { upTo: number; batches: Batch[]; records: { id: number; tx: string }[] }
+export function load(s: Pick<Storage, 'getItem'>): Saved | undefined {
+  try {
+    const j = JSON.parse(s.getItem(KEY) ?? '');
+    const ok = Number.isSafeInteger(j.upTo) && j.upTo >= DEPLOY_BLOCK && Array.isArray(j.batches) && Array.isArray(j.records)
+      && j.batches.every((b: any) => Number.isSafeInteger(b.batch) && /^0x[0-9a-f]{64}$/.test(b.root) && Number.isSafeInteger(b.receipts) && typeof b.keyLog === 'boolean' && Number.isSafeInteger(b.block) && b.block <= j.upTo && /^0x[0-9a-f]{64}$/.test(b.tx) && b.time > 0)
+      && j.records.every((r: any) => Number.isSafeInteger(r.id) && /^0x[0-9a-f]{64}$/.test(r.tx));
+    return ok ? j : undefined;
+  } catch { return undefined; }
+}
+export function save(s: Pick<Storage, 'setItem'>, head: number, batches: Batch[], records: { id: number; tx: string }[]): void {
+  const upTo = head - CONFIRMED;
+  const old = batches.filter((b) => b.block <= upTo);
+  if (upTo < DEPLOY_BLOCK || old.some((b) => !b.time)) return;
+  try { s.setItem(KEY, JSON.stringify({ upTo, batches: old, records })); } catch { /* private window or full: read again next time */ }
+}

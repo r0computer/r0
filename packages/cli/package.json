@@ -1,0 +1,1 @@
+{"name":"r0-cli","version":"0.1.0","type":"module","private":true,"license":"Apache-2.0","description":"r0 command line and small SDK: verify receipts, enclaves and the web app.","bin":{"r0":"dist/r0.mjs"}}

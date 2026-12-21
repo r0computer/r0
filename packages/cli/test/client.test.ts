@@ -1,0 +1,117 @@
+// X3: the client for programs (new R0(...)), against the real gateway code with the simulated enclave.
+import { describe, it, expect, beforeAll, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { TokenPool } from '../src/agent.ts';
+import { R0, R0Error } from '../src/client.ts';
+import { createApp } from '../../gateway/src/app.ts';
+import { MockUpstream } from '../../gateway/src/upstream/mock.ts';
+import { CreditIssuer } from '../../gateway/src/credits.ts';
+import { loadOrCreateGatewayKey, gatewayKeys } from '../../gateway/src/ohttpLayer.ts';
+import { KeyLog } from '../../gateway/src/keyLog.ts';
+import { setLogSink } from '../../gateway/src/log.ts';
+import { ReceiptBook } from '../../gateway/src/receipts.ts';
+import { createPayments } from '../../gateway/src/x402.ts';
+import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
+import { inProcessFetch } from '../../gateway/test/helpers.ts';
+import { verifyReceiptLocal } from '../../attest/src/receiptCheck.ts';
+import { privateKeyToAccount } from 'viem/accounts';
+import { decodePaymentSignatureHeader } from '@x402/core/http';
+
+vi.setConfig({ testTimeout: 20_000 }); // a pack is 100 blind signatures: slow while the whole suite runs in parallel
+const API = 'http://gw/api';
+let f: typeof fetch, signer = '', pq = '';
+const fac = {
+  calls: [] as any[],
+  async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} } as any; },
+  async verify(p: any) { this.calls.push(['verify', p]); return { isValid: true, payer: p?.payload?.authorization?.from } as any; },
+  async settle() { this.calls.push(['settle']); return { success: true, transaction: '0xtx', network: 'eip155:84532' } as any; },
+};
+const payHeaders: string[] = [];
+
+beforeAll(async () => {
+  setLogSink(() => {});
+  const book = new ReceiptBook(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-book-')), ('0x' + bytesToHex(randomBytes(32))) as any, () => ({ writable: false } as any), bytesToHex(randomBytes(32)));
+  signer = book.signer; pq = book.pqKeyId;
+  const issuer = await CreditIssuer.create();
+  const gk = await loadOrCreateGatewayKey();
+  const keylog = new KeyLog(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-kl-')), 'keylog.json'), { address: book.signer, sign: (m) => book.signText(m) });
+  for (const k of gatewayKeys(gk)) keylog.add('ohttp-key', bytesToHex(k.config));
+  keylog.add('credit-issuer-key', issuer.publicKeyB64);
+  keylog.add('receipt-signer', book.signer);
+  keylog.add('receipt-pq-key', book.pqKeyId);
+  const pay = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
+  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
+    extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
+  const inner = inProcessFetch(app.handle, 'agent-machine');
+  f = (async (u: any, init?: any) => { const h = init?.headers?.['payment-signature']; if (h) payHeaders.push(h); return inner(u, init); }) as typeof fetch;
+});
+
+const key = ('0x' + bytesToHex(randomBytes(32))) as `0x${string}`;
+const ask = [{ role: 'user', content: 'What is a receipt?' }];
+const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0sdk-')), 'c', 'credits.json');
+
+describe('X3 client', () => {
+  it('answers in the OpenAI shape, pays with x402 and brings a receipt that checks out', async () => {
+    const file = tmp(), r0 = new R0({ privateKey: key, api: API, fetchImpl: f, creditsFile: file });
+    const res = await r0.chat.completions.create({ messages: ask });
+    expect(res).toMatchObject({ object: 'chat.completion', choices: [{ message: { role: 'assistant' }, finish_reason: 'stop' }], r0: { verification: { state: 'demo' } } });
+    expect(res.choices[0].message.content.length).toBeGreaterThan(5);
+    const c = await verifyReceiptLocal(res.r0.receipt!, signer, pq);
+    expect(c.filter((x) => x.status === 'fail')).toEqual([]);
+    expect(res.r0.receipt!.content!.messages).toEqual(ask);
+    expect(payHeaders).toHaveLength(1);
+    const pay: any = decodePaymentSignatureHeader(payHeaders[0]);
+    expect(pay.accepted.network).toBe('eip155:84532');
+    // unspent credits are kept, privately, and used by the next client without a new payment
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600); expect(fs.readFileSync(file, 'utf8')).not.toContain(key.slice(2));
+    await new R0({ privateKey: key, api: API, fetchImpl: f, creditsFile: file }).chat.completions.create({ messages: ask });
+    expect(payHeaders).toHaveLength(1);
+  });
+  it('streams chunks; the last one holds the receipt', async () => {
+    const r0 = new R0({ free: true, api: API, fetchImpl: f });
+    let text = '', last: any, n = 0;
+    for await (const c of await r0.chat.completions.create({ messages: ask, stream: true })) { text += c.choices[0].delta.content ?? ''; last = c; n++; }
+    expect(n).toBeGreaterThan(2); expect(last.choices[0].finish_reason).toBe('stop');
+    expect(last.r0.receipt.content.answer).toBe(text);
+  });
+  it('leaving the loop, or the caller\'s signal, stops the request without an unhandled error', async () => {
+    const bad: unknown[] = [], on = (e: unknown) => bad.push(e); process.on('unhandledRejection', on);
+    const r0 = new R0({ free: true, api: API, fetchImpl: f });
+    let n = 0;
+    for await (const _ of await r0.chat.completions.create({ messages: ask, stream: true })) { n++; break; }
+    expect(n).toBe(1);
+    const c = new AbortController(); c.abort();
+    await expect(r0.chat.completions.create({ messages: ask }, { signal: c.signal })).rejects.toThrow();
+    await new Promise((r) => setTimeout(r, 300)); process.off('unhandledRejection', on);
+    expect(bad).toEqual([]);
+  });
+  it('a failed check throws, plain and streamed, and no credit is spent', async () => {
+    const pool = new TokenPool(); pool.add(['a', 'b', 'c']);
+// a configuration with a receipt key that r0's public key log does not know
+    const cut = (async (u: any, i?: any) => { const r = await f(u, i); return String(u).endsWith('/config') ? Response.json({ ...(await r.json() as any), receiptSigner: '0x' + '22'.repeat(20) }) : r; }) as typeof fetch;
+    const r0 = new R0({ tokens: { take: async (k) => pool.take(k)!, left: () => pool.left() }, api: API, fetchImpl: cut });
+    const e: any = await r0.chat.completions.create({ messages: ask }).catch((x) => x);
+    expect(e).toBeInstanceOf(R0Error); expect(e).toMatchObject({ type: 'r0_verification_failed', status: 503 });
+    await expect((async () => { for await (const _ of await r0.chat.completions.create({ messages: ask, stream: true })); })()).rejects.toMatchObject({ type: 'r0_verification_failed' });
+    expect(pool.left()).toBe(3);
+  });
+  it('X3e: a wallet that signs itself pays, and credits live in the caller\'s store', async () => {
+    const acc = privateKeyToAccount(key), asked: any[] = []; let text: string | undefined; const n = payHeaders.length;
+    const o = { wallet: { address: acc.address, signTypedData: (m: any) => { asked.push(m); return acc.signTypedData(m); } }, creditsStore: { load: () => text, save: (t: string) => { text = t; } }, api: API, fetchImpl: f };
+    const res = await new R0(o).chat.completions.create({ messages: ask });
+    expect(res.r0.receipt).toBeTruthy(); expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ primaryType: 'TransferWithAuthorization', domain: { chainId: 84532 } });
+    const left = JSON.parse(text!).tokens.length; expect(left).toBeGreaterThan(50);
+    await new R0(o).chat.completions.create({ messages: ask }); // the next page load: same credits, no new signature
+    expect(asked).toHaveLength(1); expect(payHeaders).toHaveLength(n + 1); expect(JSON.parse(text!).tokens.length).toBe(left - 1);
+  });
+  it('says what is wrong with the options without repeating a key', async () => {
+    expect(() => new R0({} as any)).toThrow(/exactly one/); expect(() => new R0({ free: true, privateKey: key })).toThrow(/exactly one/);
+    try { new R0({ privateKey: '0xSECRETKEY' as any }); expect.unreachable(); } catch (e: any) { expect(e.message).toMatch(/64 hex/); expect(e.message).not.toContain('SECRET'); }
+    const r0 = new R0({ free: true, api: API, fetchImpl: f });
+    await expect(r0.chat.completions.create({ messages: [] })).rejects.toMatchObject({ type: 'invalid_request_error', status: 400 });
+    expect((await r0.models.list()).data.length).toBeGreaterThan(0);
+  });
+});

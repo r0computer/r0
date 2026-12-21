@@ -1,0 +1,128 @@
+// Public receipt verification: anyone can check a receipt file. Shared by the web app (in the browser) and the r0 CLI.
+import { receiptHash, verifyEnclaveSig, contentHash, reasoningHash, validChecked, parseCheckedList, type Receipt, type CheckedState } from './receipt.ts';
+import { anchorWords, checkAnchor, directRpc, type AnchorOutcome } from './anchorCheck.ts';
+import { verifyConsistency, headMessage } from './tlog.ts';
+import { hexToBytes } from './bytes.ts';
+
+export const CHECKED_LABEL = 'What was checked before sending';
+export const CHECKED_LOG_LABEL = "The key log state in the receipt is part of r0's public key log today";
+
+/** One-line summary of the recorded state, e.g. "verified: 9 pass, 1 skip; key log of 9 entries; software vLLM …". */
+export function describeChecked(c: CheckedState): string {
+  const n: Record<string, number> = {};
+  for (const x of parseCheckedList(c.checks)) n[x.status] = (n[x.status] ?? 0) + 1;
+  const counts = (['pass', 'warn', 'skip', 'fail'] as const).filter((k) => n[k]).map((k) => `${n[k]} ${k}`).join(', ');
+  return `as reported by the sending app: ${c.state}; ${counts}${c.keyLog ? `; key log of ${c.keyLog.size} entries, root ${c.keyLog.root.slice(0, 16)}…` : ''}${c.engine ? `; software ${c.engine}` : ''}`;
+}
+
+import type { Check } from './types.ts';
+
+
+/** Checks that need no network: receipt hash, r0 signature, enclave signature, conversation hash, demo flag.
+ *  receiptSigner: the current r0 receipt key, if known (undefined = cannot compare). */
+export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, receiptPqKeyId?: string, me = 'your browser'): Promise<Check[]> {
+  const checks: Check[] = [];
+  const add = (id: string, label: string, status: Check['status'], detail?: string, by = me) => checks.push({ id, label, status, detail, by });
+  const { verifyMessage } = await import('viem');
+  const rh = receiptHash(r.core);
+  add('hash', 'Receipt fields are unchanged (hash matches)', rh === r.receiptHash ? 'pass' : 'fail', rh);
+  let sigOk = false;
+  try { sigOk = await verifyMessage({ address: r.r0.signer as any, message: { raw: rh as any }, signature: r.r0.signature as any }); } catch { /* */ }
+  const knownSigner = receiptSigner?.toLowerCase() === r.r0.signer.toLowerCase();
+  add('r0sig', 'Signed by the r0 receipt key', sigOk ? (knownSigner || !receiptSigner ? 'pass' : 'warn') : 'fail', `${r.r0.signer}${receiptSigner && !knownSigner ? ' (not the current r0 key)' : ''}`);
+  // Post-quantum signature (ML-DSA-65). Receipts from before it existed simply do not have one.
+  if (r.r0pq) {
+    const { pqVerify, pqKeyId } = await import('./pqsig.ts');
+    const ok = pqVerify(rh, r.r0pq);
+    const id = pqKeyId(r.r0pq.publicKey);
+    const known = !receiptPqKeyId || receiptPqKeyId === id;
+    add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', ok ? (known ? 'pass' : 'warn') : 'fail', `key ${id}${known ? '' : ' (not the current r0 key)'}`);
+  } else add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'skip', 'older receipt, made before r0 added this signature');
+  let encOk = false;
+  try { encOk = !!r.core.enclaveSig && verifyEnclaveSig(r.core); } catch { /* malformed */ }
+  if (r.core.enclaveSig) add('enclave', 'Answer signed inside the enclave (hash of encrypted request and response)', encOk ? 'pass' : 'fail', r.core.enclaveSig.text.slice(0, 90) + '…', `${me} (enclave key from the attested quote)`);
+  else add('enclave', 'Answer signed inside the enclave', 'warn', 'no enclave signature in this receipt');
+  let contentOk = false;
+  try { contentOk = !!(r.salt && r.content) && contentHash(hexToBytes(r.salt), r.content!.messages, r.content!.answer) === r.core.contentHash; } catch { /* malformed */ }
+  if (r.salt && r.content) add('content', 'The conversation in this file matches the receipt', contentOk ? 'pass' : 'fail');
+  else if (r.content) add('content', 'The conversation in this file matches the receipt', 'fail', 'the salt needed to check it was removed');
+  else add('content', 'The conversation in this file matches the receipt', 'skip', 'shared without content (only hashes)');
+  // Item 76: the model's reasoning. Receipts made before it carry no reasoning hash; then reasoning in the file is
+  // shown as not covered, never as checked.
+  const REASONING = "The model's reasoning in this file matches the receipt";
+  const fileReasoning = r.content && typeof r.content.reasoning === 'string' && r.content.reasoning ? r.content.reasoning : undefined;
+  if (r.core.reasoningHash !== undefined) {
+    if (!(r.salt && r.content)) add('reasoning', REASONING, 'skip', 'shared without content (only hashes)');
+    else {
+      let ok = false;
+      try { ok = !!fileReasoning && reasoningHash(hexToBytes(r.salt), fileReasoning) === r.core.reasoningHash; } catch { /* malformed */ }
+      add('reasoning', REASONING, ok ? 'pass' : 'fail', ok ? undefined : fileReasoning ? 'the reasoning was changed' : 'the receipt covers reasoning that this file does not have');
+    }
+  } else if (fileReasoning) add('reasoning', REASONING, 'warn', 'this receipt does not cover the reasoning (made before receipts covered it); only the answer is covered');
+  const ck = r.core.checked;
+  if (ck === undefined) add('checked', CHECKED_LABEL, 'skip', 'older receipt, made before r0 recorded this');
+  else if (!validChecked(ck)) add('checked', CHECKED_LABEL, 'fail', 'malformed record');
+  else {
+    const failed = parseCheckedList(ck.checks).filter((x) => x.status === 'fail').map((x) => x.id);
+    add('checked', CHECKED_LABEL, failed.length ? 'fail' : ck.state === 'verified' ? 'pass' : 'warn', (failed.length ? `sent although failed: ${failed.join(', ')}; ` : '') + describeChecked(ck));
+  }
+  if (r.core.demo) add('demo', 'Answer came from a real enclave', 'warn', 'DEMO MODE receipt: simulated enclave, no hardware guarantees', 'r0');
+  return checks;
+}
+
+export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; fetchImpl?: typeof fetch; rpc?: string; /** W3: a chain read (the app reads through r0's relay) */ read?: (method: string, params: unknown[]) => Promise<unknown> }): Promise<{ checks: Check[]; ok: boolean; explorer?: string; anchor?: AnchorOutcome }> {
+  const me = o.me ?? 'your browser', f = o.fetchImpl ?? fetch, API = o.api;
+  let cfg: any;
+  try { cfg = await (await f(API + '/config', { credentials: 'omit' })).json(); } catch { /* offline */ }
+  const checks = await verifyReceiptLocal(r, cfg?.receiptSigner, cfg?.receiptPqKeyId, me);
+  const add = (id: string, label: string, status: Check['status'], detail?: string, by = me) => checks.push({ id, label, status, detail, by });
+  const rh = receiptHash(r.core);
+  // The key log head the browser accepted must be a prefix of today's signed log.
+  const kl = validChecked(r.core.checked) ? r.core.checked.keyLog : undefined;
+  if (kl) {
+    // Only a network failure is a warning. Anything r0 answers that does not verify (unsigned or malformed head,
+    // malformed proof) fails: this check exists to catch r0 rewriting its own log.
+    // r0's current key from its config; failing that, the key that signed this receipt (its signature was checked above).
+    const signer: string | undefined = cfg?.receiptSigner ?? (checks.find((c) => c.id === 'r0sig')?.status !== 'fail' ? r.r0.signer : undefined);
+    let h: any, net = true;
+    try {
+      const { verifyMessage } = await import('viem');
+      const res = await f(API + '/keylog/head', { credentials: 'omit' });
+      if (res.ok === false) throw new Error(`HTTP ${res.status}`); // busy or down: not an answer about the log
+      net = false;
+      h = await res.json().catch(() => undefined);
+      const signerOk = !!signer && !!h && typeof h.signer === 'string' && String(h.signer).toLowerCase() === signer.toLowerCase()
+        && Number.isSafeInteger(h.size) && typeof h.root === 'string' && /^[0-9a-f]{64}$/.test(h.root)
+        && await verifyMessage({ address: h.signer, message: headMessage(h), signature: h.signature }).catch(() => false);
+      if (!signer) add('checkedlog', CHECKED_LOG_LABEL, 'warn', 'could not load r0\'s signing key to check today\'s log head');
+      else if (!signerOk) add('checkedlog', CHECKED_LOG_LABEL, 'fail', 'today\'s log head is not signed by r0\'s receipt key');
+      else if (kl.size > h.size) add('checkedlog', CHECKED_LOG_LABEL, 'fail', `receipt saw ${kl.size} entries, the log now has ${h.size}: the log shrank`);
+      else if (kl.size === h.size) add('checkedlog', CHECKED_LOG_LABEL, h.root === kl.root ? 'pass' : 'fail', h.root === kl.root ? `same log of ${h.size} entries` : 'same size, different root: the log was rewritten');
+      else {
+        net = true;
+        const pr = await f(`${API}/keylog/consistency?first=${kl.size}&second=${h.size}`, { credentials: 'omit' });
+        if (pr.ok === false && pr.status !== 400) throw new Error(`HTTP ${pr.status}`);
+        net = false;
+        const p = await pr.json().catch(() => undefined);
+        let ok = false;
+        try { ok = Array.isArray(p?.proof) && p.proof.every((x: unknown) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x)) && verifyConsistency(kl.size, h.size, hexToBytes(kl.root), hexToBytes(h.root), p.proof.map((x: string) => hexToBytes(x))); } catch { ok = false; }
+        add('checkedlog', CHECKED_LOG_LABEL, ok ? 'pass' : 'fail', ok ? `${kl.size} entries then, ${h.size} now; consistency proof checked` : 'the log was rewritten after this receipt');
+      }
+    } catch (e: any) { add('checkedlog', CHECKED_LOG_LABEL, net ? 'warn' : 'fail', (net ? 'could not reach r0: ' : 'could not check r0\'s answer: ') + e.message); }
+  }
+  // inclusion (X2): worked out here from the public list or the proof in the file; the root is read from the contract.
+  let explorer: string | undefined, anchor: AnchorOutcome | undefined;
+  const LABEL = 'Receipt hash is anchored onchain (Base Sepolia)';
+  try {
+    anchor = await checkAnchor(r, {
+      rpc: o.read ?? directRpc(o.rpc ?? 'https://sepolia.base.org', f),
+      list: async () => { const res = await f(`${API}/receipts/batches`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
+    });
+    const w = anchorWords(anchor);
+    if (anchor.state === 'anchored') {
+      if (anchor.proof.tx) explorer = `https://sepolia.basescan.org/tx/${anchor.proof.tx}`;
+      add('anchor', LABEL, 'pass', `${w.title}; root ${anchor.proof.root.slice(0, 18)}… read from the contract`, `${me} + Base Sepolia`);
+    } else add('anchor', LABEL, anchor.state === 'mismatch' ? 'fail' : 'warn', `${w.title}${anchor.state === 'pending' ? '' : `: ${w.text}`}`);
+  } catch (e: any) { add('anchor', LABEL, 'warn', 'could not be checked: ' + String(e?.message ?? e).slice(0, 120)); }
+  return { checks, ok: !checks.some((c) => c.status === 'fail'), explorer, anchor };
+}

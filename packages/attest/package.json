@@ -1,0 +1,21 @@
+{
+  "name": "@r0/attest",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@hpke/chacha20poly1305": "^1.8.1",
+    "@hpke/core": "^1.10.1",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/curves": "^2.5.1",
+    "@noble/hashes": "^2.5.1",
+    "@phala/dcap-qvl": "^0.7.5",
+    "@r0computer/crypto": "0.3.0",
+    "@r0computer/post-quantum": "0.8.0",
+    "@r0computer/sigstore": "0.3.1",
+    "@r0computer/tuf": "0.3.0",
+    "@r0computer/verifier": "2.1.0",
+    "viem": "^2.58.14"
+  }
+}

@@ -1,0 +1,16 @@
+import { chromium } from './_browser.mjs';
+const b = await chromium.launch(); const p = await b.newPage();
+const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
+await p.goto('http://127.0.0.1:14173/');
+await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Device key only').click();
+await p.locator('.badge:not(.busy)').waitFor({ timeout: 90000 });
+console.log('badge', await p.locator('.badge').innerText());
+await p.waitForTimeout(3000);
+await p.locator('textarea').fill('hi');
+await p.locator('.send').click();
+await p.locator('.msg.assistant .error').waitFor({ timeout: 60000 });
+console.log('error shown:', await p.locator('.msg.assistant .error').innerText());
+await p.locator('.drawer-foot .acct-row').first().click({ force: true }).catch(() => {});
+console.log('errors', errors);
+await b.close();

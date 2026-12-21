@@ -1,0 +1,537 @@
+// r0 SDK: the checks the web app runs, for scripts and servers. Same code as the app (packages/attest).
+//   verifyEvidenceFile(evidence)        redo an answer's attestation check from its saved evidence (offline, or --fresh)
+//   verifyReceiptFile(receipt)           receipt hash, r0 signature, post-quantum signature, enclave signature, content, anchor
+//   verifyEnclave({ model | provider })  fresh attestation of a model's enclave (or a provider's router), checked here
+//   verifyAppBuild({ origin, root })     every file of the served web app against its build manifest
+//   status()                             r0's own 30-minute attestation history
+import { strictReason } from '../../attest/src/strict.ts';
+import { ohttpJson, relayedNras, fetchReport, gatewayKeyFor, type OhttpClientOpts, type ChatMessage } from '../../attest/src/client.ts';
+import { verifyNearReport, newNonce } from '../../attest/src/near.ts';
+import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../attest/src/enginePolicy.ts';
+import { verifyMockReport, verifyMockEhbpReport } from '../../attest/src/mock.ts';
+import { pccsFetcher, relayedFetcher, perPlatform } from '../../attest/src/dcap.ts';
+import { relayedAmdFetcher, directAmdFetcher } from '../../attest/src/dstackSnp.ts';
+import { verifyNrasResponse, nrasAnswer, freshNrasKeys } from '../../attest/src/nvidia.ts';
+import { verifyReceipt } from '../../attest/src/receiptCheck.ts';
+import type { Receipt } from '../../attest/src/receipt.ts';
+import type { Check, VerificationResult } from '../../attest/src/types.ts';
+import { checkKeyLog, type KeyLogUse, type SeenHead } from '../../attest/src/keyLogCheck.ts';
+import { parseVkey } from '../../attest/src/note.ts';
+import { witnessCheck, cosign, stdCosign, TRUSTED_WITNESSES, KEYLOG_ORIGIN, type Witness, type Cosignature, type StdCosignature } from '../../attest/src/witness.ts';
+import type { KeyLogEntry, KeyLogHead } from '../../attest/src/tlog.ts';
+import { compareHeads, encodeHead } from '../../attest/src/headCompare.ts';
+export { encodeHead };
+import { serializeKeyConfig, parseKeyConfigList } from '../../attest/src/ohttp.ts';
+import { parseExtKeyConfigList, lifetimeProblem, lifetimeTooLong, EXT_KEYS_TYPE, type ExtKey } from '../../attest/src/ohttpExt.ts';
+import { tlsCertCheck, judgeIssuances, cannotJudge, type CertInfo, type Issuance } from '../../attest/src/tlsCert.ts';
+import { syncKeys } from '../../attest/src/sync.ts';
+import { replayEvidence, validEvidence, recorder, type Evidence } from '../../attest/src/evidence.ts';
+import { verifyEar, type EarClaims } from '../../attest/src/ear.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
+
+export const DEFAULT_API = 'https://app.r0.computer/api';
+export const NEAR_ATTESTATION = 'https://cloud-api.near.ai/v1/attestation/report';
+export const TINFOIL_ROUTER_ATTESTATION = 'https://atc.tinfoil.sh/router-attestation';
+const NRAS_URL = 'https://nras.attestation.nvidia.com/v3/attest/gpu';
+const NRAS_JWKS = 'https://nras.attestation.nvidia.com/.well-known/jwks.json';
+const ME = 'this computer';
+
+/** tlsProbe: reads the certificate of the API's host (item 121). Default: a real TLS connection when the API is
+ *  https and no fetchImpl is given (tests and plain-HTTP setups skip the check). */
+export interface Options { api?: string; fetchImpl?: typeof fetch; tlsProbe?: (host: string, port: number) => Promise<CertInfo>;
+  /** Item 125: send OHTTP to this relay (a third party's) instead of r0's own /relay. */ relayUrl?: string;
+  /** Item 125: plain RFC 9458 messages instead of the chunked draft (answers arrive whole, no forward-secrecy extension). */ plainOhttp?: boolean;
+  /** Review 127: a configuration saved earlier (`r0 save-config`), so a run through --relay makes no direct request to
+   *  r0 at all. Its keys are still checked against the key log, through the relay. */ savedConfig?: any }
+
+/** Node, Deno and Bun; false in a web page. */
+export const NODE = !!(globalThis as any).process?.versions?.node;
+
+async function readCert(o: Options): Promise<{ cert?: CertInfo; why?: string; failed?: boolean }> {
+  let u: URL;
+  try { u = new URL(o.api ?? DEFAULT_API); } catch { return { why: 'the API address is not a URL' }; }
+  if (u.protocol !== 'https:') return { why: 'the API address is plain HTTP (a local setup), so there is no certificate' };
+  // Review 127: through a third-party relay, no direct connection to r0 is made, this check included.
+  if (o.relayUrl) return { why: 'not checked: with --relay this computer makes no direct connection to r0' };
+  if (!o.tlsProbe && !NODE) return { why: 'a web page cannot read the certificate; the browser checks it against its own list of authorities' };
+  const probe = o.tlsProbe ?? (o.fetchImpl ? undefined : async (h: string, p: number) => (await import('../../attest/src/tlsProbe.node.ts')).probeCert(h, p));
+  if (!probe) return { why: 'no TLS connection to check (test setup)' };
+  try { return { cert: await probe(u.hostname, Number(u.port || 443)) }; } catch (e: any) { return { failed: true, why: `the certificate could not be read (${String(e?.message ?? e).slice(0, 80)}), so it was not checked` }; }
+}
+
+export async function config(o: Options) {
+  if (o.savedConfig) return o.savedConfig;
+  const f = o.fetchImpl ?? fetch;
+  const r = await f((o.api ?? DEFAULT_API) + '/config');
+  if (!r.ok) throw new Error(`r0 gateway unreachable (status ${r.status})`);
+  return r.json() as Promise<any>;
+}
+/** OHTTP options. When the gateway rejects the key (daily rotation), the new configuration is used only after its
+ *  keys are found in r0's public key log (item 75); the check itself never retries, so it cannot loop. */
+export const relayOpts = (o: Options, c: any, retry = true): OhttpClientOpts => ({
+  relayUrl: o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', fetchImpl: o.fetchImpl,
+  onKeyRejected: retry ? async () => {
+    if (o.savedConfig) throw new Error('the saved configuration\'s relay key is no longer accepted (r0 replaces it every day), so nothing was sent. Save a fresh one with "r0 save-config FILE", ideally at another time or from another network.');
+    const n = await config(o);
+    // Review 80a: only the relay keys may change on rotation (a new signer would vouch for its own new log), and the
+    // new log must extend the head this computer saved (--state), like the first check.
+    const changed = (['receiptSigner', 'issuerKey', 'checkpointKey'] as const).filter((k) => (c[k] ?? '') !== (n[k] ?? ''));
+    if (changed.length) throw new Error(`r0 sent a new relay key together with other new keys (${changed.join(', ')}), so nothing was sent. Run the command again to check the new keys first.`);
+    const seen = (o as { keyLogSeen?: SeenHead; seen?: SeenHead }).keyLogSeen ?? (o as { seen?: SeenHead }).seen;
+    let kl;
+    try { kl = await verifyKeyLog({ ...o, config: n, retry: false, seen }); } catch (e: any) {
+      throw new Error(`r0 sent a new relay key that could not be checked against its public key log (${e?.message ?? e}), so nothing was sent. Try again.`);
+    }
+    if (!kl.ok) throw new Error(`r0 sent a new relay key that failed the public key log check (${kl.check?.detail ?? kl.witness?.detail ?? kl.checkpoint?.detail ?? 'no detail'}), so nothing was sent`);
+    return n;
+  } : undefined,
+});
+const relabel = (v: VerificationResult): VerificationResult => ({ ...v, checks: v.checks.map((c) => ({ ...c, by: c.by.replace(/your browser/g, ME) })) });
+
+export async function verifyReceiptFile(r: Receipt, o: Options & { rpc?: string } = {}) {
+  return verifyReceipt(r, { api: o.api ?? DEFAULT_API, me: ME, fetchImpl: o.fetchImpl, rpc: o.rpc });
+}
+
+/**
+ * Asks an enclave for a fresh attestation (random nonce from this computer) and checks it here.
+ * Through r0 (default): the report travels through r0's relay, like in the app. direct: from the provider itself,
+ * with no r0 server involved (NVIDIA's GPU attestation service is then called directly too).
+ */
+export async function verifyEnclave(p: Options & { model?: string; provider?: string; direct?: boolean }): Promise<VerificationResult & { evidence?: Evidence }> {
+  const f = p.fetchImpl ?? fetch;
+  const nonce = newNonce();
+  const c = p.direct && p.model ? undefined : await config(p);
+  const o = c ? relayOpts(p, c) : undefined;
+  const provider = p.provider ?? (p.model ? c?.models.find((m: any) => m.id === p.model)?.provider ?? /^(tinfoil|chutes)\//.exec(p.model)?.[1] : undefined);
+  const model = p.model ?? (p.provider ? 'router' : c?.models[0]?.id);
+  if (!model) throw new Error('no model offered');
+  let data: any;
+  if (p.direct) {
+    // The instance key and image list a device needs come from routes that ask for a provider key, which r0's gateway has.
+    if (provider === 'chutes') throw new Error('--direct is not possible for Chutes models: their key list needs a provider account. Run it without --direct (the report still goes through the relay and is checked here).');
+    if (provider === 'tinfoil' || p.provider === 'tinfoil') {
+      const r = await f(`${TINFOIL_ROUTER_ATTESTATION}?nonce=${nonce}`);
+      data = { provider: 'tinfoil', host: r.headers.get('tinfoil-router-host') ?? '', document: await r.text() };
+    } else {
+      const r = await f(`${NEAR_ATTESTATION}?model=${encodeURIComponent(model.replace(/^tinfoil\//, ''))}&signing_algo=ed25519&nonce=${nonce}`);
+      if (!r.ok) throw new Error(`provider returned ${r.status}`);
+      data = await r.json();
+    }
+  } else {
+    if (!p.provider) data = await fetchReport(o!, model, nonce);
+    else {
+      const rep = await ohttpJson(o!, 'GET', `/attest/provider?provider=${encodeURIComponent(p.provider)}&nonce=${nonce}`);
+      if (rep.status !== 200) throw new Error(rep.data?.error ?? `attestation unavailable (status ${rep.status})`);
+      data = rep.data;
+    }
+  }
+  // Everything checked is kept as evidence (the same format the app keeps), so the check can be redone later offline.
+  const withEvidence = (v: VerificationResult, format: Evidence['format'], extra: Partial<Evidence> = {}) =>
+    ({ ...v, evidence: { v: 1, kind: 'r0-attestation-evidence', format, provider: v.provider, model, nonce, capturedAt: v.verifiedAt, report: data, ...extra } as Evidence });
+  if (data?.mock) return withEvidence(relabel(data.kind === 'ehbp' ? verifyMockEhbpReport(data, nonce, data.model ?? model) : verifyMockReport(data, nonce, model)), data.kind === 'ehbp' ? 'mock-ehbp' : 'mock');
+  if (typeof data?.document === 'string') {
+    const { verifyTinfoilDocument } = await import('../../attest/src/tinfoil.ts');
+    return withEvidence(relabel(await verifyTinfoilDocument(data, nonce, model)), 'tinfoil');
+  }
+  // r0's emergency block list comes from the gateway, through the relay. With --direct no r0 server is contacted, so
+  // only the built-in list applies; the check then says the emergency list was not loaded.
+  let engineBlocks: EngineBlock[] | undefined;
+  if (o) engineBlocks = await policyBlocks(p, o);
+  const rec = recorder(perPlatform(p.direct || !o ? pccsFetcher() : relayedFetcher((quote) => ohttpJson(o, 'POST', '/attest/collateral', { quote }))), {
+    fetch: async (payload) => {
+      if (p.direct || !o) {
+        const [r, k] = await Promise.all([f(NRAS_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload }), f(NRAS_JWKS)]);
+        const response = await r.json().catch(() => undefined);
+        const answer = nrasAnswer(r.status, response, () => new Error("NVIDIA's attestation service now requires an API key, so --direct cannot check the GPUs without one"));
+        return { response: answer, jwks: await freshNrasKeys(answer, await k.json(), () => f(NRAS_JWKS).then((x) => x.json())) };
+      }
+      const r = await relayedNras(o, payload);
+      return { response: nrasAnswer(r.status, r.body), jwks: r.jwks };
+    },
+    verify: (response, jwks, n) => verifyNrasResponse(response, jwks, n),
+  }, p.direct || !o ? directAmdFetcher(f) : relayedAmdFetcher((path) => ohttpJson(o, 'GET', path)));
+  const v = relabel(await verifyNearReport(data, { nonce, model, engineBlocks, fetchCollateral: rec.fetchCollateral, verifyGpu: rec.verifyGpu, fetchAmd: rec.fetchAmd }));
+  return withEvidence(v, 'near', rec.captured());
+}
+
+/** Downloads the web app's build manifest and every file, and checks them (nothing is written). */
+export async function verifyAppBuild(p: { origin?: string; root?: string; fetchImpl?: typeof fetch } = {}): Promise<{ root: string; commit: string; files: number; checks: Check[] }> {
+  const f = p.fetchImpl ?? fetch;
+  const base = (p.origin ?? 'https://app.r0.computer').replace(/\/+$/, '');
+  const m = await (await f(base + '/build-manifest.json')).json() as { root: string; commit: string; dirty?: boolean; files: Record<string, string> };
+  const paths = Object.keys(m.files).sort();
+  const root = bytesToHex(sha256(new TextEncoder().encode(paths.map((x) => `${m.files[x]}  ${x}\n`).join(''))));
+  const checks: Check[] = [];
+  checks.push({ id: 'root', label: 'The file list adds up to the manifest root hash', status: root === m.root ? 'pass' : 'fail', detail: root, by: ME });
+  if (p.root) checks.push({ id: 'pinned', label: 'The root hash is the one you expected', status: root === p.root ? 'pass' : 'fail', detail: p.root, by: ME });
+  const bad: string[] = [];
+  for (const x of paths) {
+    const r = await f(base + (x === '/index.html' ? '/' : x));
+    if (!r.ok || bytesToHex(sha256(new Uint8Array(await r.arrayBuffer()))) !== m.files[x]) bad.push(x);
+  }
+  checks.push({ id: 'files', label: `Every served file matches the manifest (${paths.length - bad.length} of ${paths.length})`, status: bad.length ? 'fail' : 'pass', detail: bad.join(', ') || undefined, by: ME });
+  checks.push({ id: 'commit', label: 'The build names its source commit', status: m.commit && !m.dirty ? 'pass' : 'warn', detail: m.commit, by: ME });
+  return { root, commit: m.commit, files: paths.length, checks };
+}
+
+export async function status(o: Options = {}) {
+  const r = await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/status');
+  if (!r.ok) throw new Error(`status unavailable (${r.status})`);
+  return r.json() as Promise<{ mode: string; lastRun?: string; targets: { id: string; name: string; provider: string; kind: string; points: { t: string; state: string; m?: string; why?: string }[]; changes?: { t: string; what: string; from: string; to: string }[] }[] }>;
+}
+
+/**
+ * Checks r0's public key log through the relay: signed head, entries hash to it, the keys r0's config gives out are
+ * all logged, and (with `seen`, the head you accepted last time) that the log only grew. `root`: also require this
+ * web-app build root to be logged. Returns the head to keep for next time.
+ */
+/** Compares another person's (or device's) key log head code with the log as this client sees it. */
+export async function compareKeyLogHead(o: Options & { code: string }) {
+  const res = await verifyKeyLog(o);
+  if (!res.ok) return { log: res, compare: undefined };
+  const c = await config(o);
+  const ro = relayOpts(o, c);
+  const { verifyMessage } = await import('viem');
+  const compare = await compareHeads({
+    mine: { head: res.head, entries: res.entries }, code: o.code, signer: c.receiptSigner,
+    verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),
+    proof: async (first, second) => { const r = await ohttpJson(ro, 'GET', `/keylog/consistency?first=${first}&second=${second}`); if (r.status !== 200) throw new Error(`status ${r.status}`); return r.data?.proof; },
+  });
+  return { log: res, compare };
+}
+
+/** r0's pinned origin for r0's own API; for another deployment (--api), the name of its logged checkpoint key. */
+function keylogOrigin(o: Options, c: { checkpointKey?: string }): string | undefined {
+  if ((o.api ?? DEFAULT_API) === DEFAULT_API) return KEYLOG_ORIGIN;
+  return c.checkpointKey ? parseVkey(c.checkpointKey)?.name : undefined;
+}
+
+export async function verifyKeyLog(o: Options & { seen?: SeenHead; root?: string; witnesses?: Witness[]; config?: any; retry?: boolean } = {}) {
+  // Check the very configuration the caller will use (item 75): a second /config fetch could get different keys.
+  const c = o.config ?? await config(o);
+  const ro = relayOpts(o, c, o.retry ?? true);
+  const h = await ohttpJson(ro, 'GET', '/keylog/head');
+  if (h.status !== 200) throw new Error(`key log unavailable (status ${h.status})`);
+  const head = h.data as KeyLogHead;
+  let entries: KeyLogEntry[] = [];
+  while (entries.length < head.size) {
+    const r = await ohttpJson(ro, 'GET', `/keylog/entries?start=${entries.length}&end=${head.size}`);
+    if (r.status !== 200 || !r.data?.entries?.length) throw new Error('key log entries unavailable');
+    entries = entries.concat(r.data.entries);
+  }
+  const uses: KeyLogUse[] = [
+    { kind: 'ohttp-key', value: bytesToHex(serializeKeyConfig(gatewayKeyFor(ro))), label: 'relay encryption key', required: true },
+    { kind: 'ohttp-key', value: c.gatewayKeyConfig, label: 'classic relay key', required: true },
+    { kind: 'credit-issuer-key', value: c.issuerKey, label: 'credit signing key', required: true },
+    { kind: 'receipt-signer', value: c.receiptSigner, label: 'receipt key', required: true },
+    ...(c.receiptPqKeyId ? [{ kind: 'receipt-pq-key' as const, value: c.receiptPqKeyId, label: 'post-quantum receipt key', required: true }] : []),
+    ...(c.earKey ? [{ kind: 'ear-key' as const, value: c.earKey, label: 'attestation result key', required: true }] : []),
+    ...(c.checkpointKey ? [{ kind: 'checkpoint-key' as const, value: c.checkpointKey, label: 'checkpoint key', required: true }] : []),
+    ...(o.root ? [{ kind: 'app-build' as const, value: o.root, label: 'web app build ' + o.root.slice(0, 12), required: true }] : []),
+  ];
+  const { verifyMessage } = await import('viem');
+  const result = await checkKeyLog({
+    head, entries, expectSigner: c.receiptSigner, uses, previous: o.seen, by: ME,
+    verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),
+  });
+  // Standard checkpoint (item 67): read after the entries, so it can only be the same tree or a newer one.
+  let checkpoint;
+  if (result.ok && c.checkpointKey) {
+    const cp = await ohttpJson(ro, 'GET', '/keylog/checkpoint');
+    const { checkpointCheck } = await import('../../attest/src/checkpointCheck.ts');
+    let proof: Uint8Array[] | undefined;
+    const size = typeof cp.data === 'string' ? Number(cp.data.split('\n')[1]) : NaN;
+    if (Number.isSafeInteger(size) && size > entries.length && entries.length > 0) {
+      const pr = await ohttpJson(ro, 'GET', `/keylog/consistency?first=${entries.length}&second=${size}`);
+      if (pr.status === 200 && Array.isArray(pr.data?.proof) && pr.data.proof.every((h: unknown) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h))) proof = pr.data.proof.map(hexToBytes);
+    }
+    checkpoint = cp.status === 200 && typeof cp.data === 'string'
+      ? checkpointCheck({ note: cp.data, vkey: c.checkpointKey, entries, by: ME, proof })
+      : { id: 'checkpoint', label: "r0's standard checkpoint matches its key log", status: 'fail' as const, detail: `checkpoint unavailable (status ${cp.status})`, by: ME };
+  }
+  const trusted = o.witnesses ?? TRUSTED_WITNESSES;
+  let witness;
+  if (result.ok) {
+    let cosigs: unknown[] = [];
+    if (trusted.length) { const w = await ohttpJson(ro, 'GET', '/keylog/cosignatures'); if (w.status === 200 && Array.isArray(w.data?.cosignatures)) cosigs = w.data.cosignatures; }
+    witness = witnessCheck({ head, entries, cosigs, trusted, by: ME, origin: keylogOrigin(o, c) });
+  }
+  // Item 121: the certificate of the API's host against the tls-cert entries, only from a log that passed.
+  let tls: Check | undefined;
+  if (result.ok) { const r = await readCert(o); tls = tlsCertCheck(r.cert, entries, ME, r.why, r.failed); }
+  return { ...result, ok: result.ok && witness?.status !== 'fail' && checkpoint?.status !== 'fail', witness, checkpoint, tls, head, entries };
+}
+
+/** Runs one witness round: checks r0's key log (signed, complete, only grew since `seen`), then cosigns the head with
+ *  the witness key and hands the cosignature to r0. Refuses to sign a log that failed any check. */
+export async function witnessRound(o: Options & { secretKey: string; name: string; seen?: SeenHead; now?: number; standard?: boolean; persist?: (accept: SeenHead) => void }) {
+  // Review 96c: one configuration, the one the log check used, also names the checkpoint origin.
+  const c = await config(o);
+  const res = await verifyKeyLog({ ...o, witnesses: [], config: c });
+  if (!res.ok || !res.accept) return { ok: false as const, check: res.check, head: res.head };
+  const time = Math.floor((o.now ?? Date.now()) / 1000);
+  // Standard format (item 68) when r0 publishes checkpoints; r0's own format otherwise.
+  const origin = c.checkpointKey ? keylogOrigin(o, c) : undefined;
+  const cs: Cosignature | StdCosignature = origin && o.standard !== false
+    ? stdCosign(o.secretKey, o.name, origin, res.head.size, res.head.root, time)
+    : cosign(o.secretKey, o.name, res.head.size, res.head.root, time);
+  // Review 96a: remember the head before the cosignature leaves this computer. If r0 kept it and answered an error,
+  // the next run still starts from this head, so it can never get a second cosignature for a different log of the
+  // same (or a smaller) size: the log check refuses anything that does not extend the saved head.
+  o.persist?.(res.accept);
+  const r = await ohttpJson(relayOpts(o, c), 'POST', '/keylog/cosign', cs);
+  if (r.status !== 200) throw new Error(`r0 did not accept the cosignature: ${r.data?.error ?? r.status}`);
+  return { ok: true as const, check: res.check, head: res.head, accept: res.accept, cosignature: cs };
+}
+
+/** Redoes an attestation check from a saved evidence file. Offline by default (judged as at the time of the answer).
+ *  fresh: today's date with new collateral straight from Intel's PCS, plus r0's current list of blocked inference
+ *  builds (r0 can only add blocks), so revocations published after the answer apply. */
+/** r0's served block list merged with the blocks in its public key log (checked here). A block r0 drops from its
+ *  list without a logged unblock still applies. */
+async function policyBlocks(o: Options, ro: Parameters<typeof ohttpJson>[0]): Promise<EngineBlock[] | undefined> {
+  let served: EngineBlock[] | undefined;
+  try { const b = await ohttpJson(ro, 'GET', '/policy/blocks'); if (b.status === 200) served = parseBlocks(b.data); } catch { /* built-in only */ }
+  let logged: EngineBlock[] | undefined;
+  try { const k = await verifyKeyLog(o); if (k.ok) logged = loggedBlocks(k.entries); } catch { /* log unavailable */ }
+  return mergeBlocks(served, logged);
+}
+
+export async function verifyEvidenceFile(e: Evidence, o: Options & { fresh?: boolean; pccsUrl?: string } = {}) {
+  if (!validEvidence(e)) throw new Error('not an r0 attestation evidence file');
+  let engineBlocks: EngineBlock[] | undefined;
+  if (o.fresh) {
+    try { const c = await config(o); engineBlocks = await policyBlocks(o, relayOpts(o, c)); } catch { /* built-in list only */ }
+  }
+  const v = await replayEvidence(e, o.fresh ? { at: 'now', fetchCollateral: pccsFetcher(o.pccsUrl), fetchAmd: directAmdFetcher(o.fetchImpl ?? fetch), engineBlocks } : {});
+  return relabel(v);
+}
+
+/** r0's signed attestation results (EAR JWTs) from its status watcher, each checked against the EAR key in /config.
+ *  Run `keylog` too: it checks that this key is in r0's public key log. */
+export async function statusEar(o: Options & { nowS?: number } = {}) {
+  const c = await config(o);
+  const f = o.fetchImpl ?? fetch;
+  const r = await f((o.api ?? DEFAULT_API) + '/status/ear');
+  if (!r.ok) throw new Error(`signed results unavailable (status ${r.status})`);
+  const j = await r.json() as { publicKey: string; results: Record<string, string> };
+  if (!c.earKey || j.publicKey !== c.earKey) throw new Error('the results key differs from the key in /config');
+  const out: { target: string; ok: boolean; claims?: EarClaims; error?: string; jwt: string }[] = [];
+  for (const [target, jwt] of Object.entries(j.results ?? {})) {
+    try { out.push({ target, ok: true, claims: verifyEar(jwt, c.earKey, o.nowS), jwt }); } catch (e: any) { out.push({ target, ok: false, error: e.message, jwt }); }
+  }
+  return { publicKey: c.earKey as string, results: out };
+}
+
+/** The encryptions this version can send with: NEAR E2EE v4 (the default), EHBP and Chutes e2e v1. */
+export const sendable = (m: { e2ee?: string }) => m.e2ee === undefined || ['near-v4', 'ehbp', 'chutes-v1'].includes(m.e2ee);
+
+/** One question to a model, the way the app sends it: the enclave and r0's key log are checked first (nothing is sent
+ *  if either fails), free credits are claimed as blind tokens, the question is encrypted end to end to the enclave key
+ *  and sent through the relay. Returns the answer, the checks and (unless `receipt: false`) a signed receipt. */
+export async function chat(p: Options & { question?: string; model?: string; receipt?: boolean; onDelta?: (text: string) => void; keyLogSeen?: SeenHead; pace?: boolean; strict?: boolean; cacheSalt?: boolean;
+  /** Where the blind tokens come from (default: the public free tier). The operator's smoke tool mints its own (P1e). */
+  tokens?: (n: number) => Promise<string[]>;
+  /** Told about the tokens of a request that failed, with its error (creditSettle.ts), so unspent ones are kept. */
+  onUnanswered?: (tokens: string[], e: unknown) => void;
+  /** One image as a data URL (JPEG or PNG), sent only inside the encrypted body; only to models that read images. */
+  image?: string;
+  /** W6: a whole conversation (OpenAI-style messages) instead of one question; system messages are kept and covered
+   *  by the receipt. Image parts only for models that read images. */
+  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal }) {
+  if (!p.messages?.length && !p.question) throw new Error('nothing to send');
+  const c = await config(p);
+  const models: any[] = c.models ?? [];
+  const m = p.model ? models.find((x) => x.id === p.model) : [...models].sort((a, b) => (a.credits ?? 1) - (b.credits ?? 1))[0];
+  if (!m) throw new Error(p.model ? `model not offered: ${p.model}` : 'no model offered');
+  if (!sendable(m)) throw new Error(`${m.id}: this version of the command line does not know this provider's encryption (${m.e2ee}); get a newer one`);
+  const kl = await verifyKeyLog({ ...p, seen: p.keyLogSeen, config: c });
+  let v = await verifyEnclave({ ...p, model: m.id });
+  const checksOf = (v: VerificationResult) => [...v.checks, kl.check, ...(kl.witness ? [kl.witness] : []), ...(kl.tls && kl.tls.status !== 'skip' ? [kl.tls] : [])].filter(Boolean) as Check[];
+  let checks = checksOf(v);
+  if (v.state === 'failed' || !kl.ok || !v.identity?.e2eeKey) return { sent: false as const, model: m.id, verification: v, checks, keyLog: kl };
+  // Item 93: with --strict, any warning (the enclave's or the key log's) refuses too, as strict mode does in the app.
+  let strictWhy = p.strict ? strictReason({ state: v.state, checks }) : undefined;
+  if (strictWhy) return { sent: false as const, model: m.id, verification: v, checks, keyLog: kl, strict: strictWhy };
+  const o = relayOpts(p, c);
+  const { prepareToken } = await import('../../attest/src/credits.ts');
+  const { b64url, b64urlDecode } = await import('../../attest/src/bytes.ts');
+  const { privateChat, creditsFor } = await import('../../attest/src/client.ts');
+  const { makeReceipt } = await import('../../attest/src/makeReceipt.ts');
+  const f = p.fetchImpl ?? fetch;
+  // Item 147: a fresh random tag first, so the provider's shared prompt cache cannot match another user's request.
+  // The receipt records the question without it (review 149: a shared receipt must not give the tag away).
+  const { saltLine } = await import('../../attest/src/cacheTag.ts');
+  const { bytesToHex } = await import('../../attest/src/bytes.ts');
+  const tag = bytesToHex(crypto.getRandomValues(new Uint8Array(12)));
+  if (p.image && (!m.images || !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(p.image))) throw new Error(m.images ? 'image must be a JPEG or PNG data URL' : `${m.id} does not read images`);
+  const convo: ChatMessage[] = p.messages?.length ? p.messages : [{ role: 'user', content: p.question! }];
+  const hasImage = convo.some((x) => Array.isArray(x.content) && x.content.some((y: any) => y?.type === 'image_url'));
+  if (hasImage && !m.images) throw new Error(`${m.id} does not read images`);
+  // U-docturn: one system message at the start (the tag and the caller's own leading ones), because several models refuse a second.
+  let k = 0; while (convo[k]?.role === 'system' && typeof convo[k].content === 'string') k++;
+  const lead = [...(p.cacheSalt === false ? [] : [saltLine(tag)]), ...convo.slice(0, k).map((x) => x.content as string)].join('\n\n');
+  const wire: ChatMessage[] = [...(lead ? [{ role: 'system' as const, content: lead }] : []), ...convo.slice(k)];
+  const sent: ChatMessage[] = p.image ? wire.map((x) => x.role === 'user' && typeof x.content === 'string' ? { role: 'user', content: [{ type: 'text', text: x.content }, { type: 'image_url', image_url: { url: p.image! } }] } : x) : wire;
+  let text = '', reasoning = '', fin: any, cut = false;
+  const maxTokens = p.maxTokens ? Math.min(p.maxTokens, m.maxOutput) : m.maxOutput;
+  let held: string[] | undefined; // tokens the gateway released again (the retry below spends the same ones)
+  const credits = async (bytes: number) => {
+    // Blind tokens: r0 signs them without seeing them, so spending one cannot be linked to this request.
+    const n = creditsFor(m.credits ?? 1, bytes, m.creditsPer64k);
+    if (held?.length === n) return held;
+    if (p.tokens) return (held = await p.tokens(n));
+    const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(b64urlDecode(c.issuerKey))));
+    const r = await f((p.api ?? DEFAULT_API) + '/credits/free', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: pend.map((t) => b64url(t.request)) }) });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`could not get free credits: ${j.error ?? r.status}`);
+    return (held = await Promise.all(pend.map((t, i) => t.finalize(b64urlDecode(j.responses[i])))));
+  };
+  // Each provider has its own encryption to the key its enclave attested; the app picks it the same way.
+  const { sealedChat } = await import('../../attest/src/sealedChat.ts');
+  const { chutesChat } = await import('../../attest/src/chutesChat.ts');
+  const cacheSecret = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+  const stream = () => {
+    const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits };
+    if (m.e2ee === 'chutes-v1') return chutesChat(o, { ...common, instanceId: id.instanceId ?? '' });
+    if (m.e2ee === 'ehbp') return sealedChat(o, { ...common, providerModel: m.id.slice(m.id.indexOf('/') + 1), cacheSecret, kem: id.e2eeKem ?? 'xwing', host: id.host ?? '' });
+    return privateChat(o, { ...common, pace: p.pace });
+  };
+  for (let again = m.e2ee === 'chutes-v1'; ;again = false) {
+    try {
+      for await (const ev of stream()) {
+        if (ev.delta) { text += ev.delta; p.onDelta?.(ev.delta); }
+        if (ev.reasoning) reasoning += ev.reasoning;
+        if (ev.raw?.choices?.[0]?.finish_reason === 'length') cut = true;
+        if (ev.finish) fin = ev.finish;
+      }
+      break;
+    } catch (e: any) {
+      // The provider moved the checked instance away before anything was sent to it: check the model again (a new
+      // instance and key) and try once more, under the same rules as the first check.
+      if (!again || e?.code !== 'chutes-instance-gone' || text) { if (p.tokens && held?.length) p.onUnanswered?.(held, text || reasoning ? { started: true } : e); throw e; }
+      v = await verifyEnclave({ ...p, model: m.id });
+      checks = checksOf(v);
+      strictWhy = p.strict ? strictReason({ state: v.state, checks }) : undefined;
+      if (v.state === 'failed' || !v.identity?.e2eeKey || strictWhy) { if (p.tokens && held?.length) p.onUnanswered?.(held, { notSent: true }); return { sent: false as const, model: m.id, verification: v, checks, keyLog: kl, ...(strictWhy ? { strict: strictWhy } : {}) }; }
+    }
+  }
+  // Receipts record text messages; a message with an image gets none from the command line (the app records the image's hash).
+  // The receipt covers the conversation as the caller sent it (its own system messages too), not the cache tag.
+  const receipt = fin && p.receipt !== false && !p.image && !hasImage ? await makeReceipt(o, { ...v, keyLogHead: kl.head }, convo as any, text, fin, reasoning || undefined) : undefined;
+  return { sent: true as const, model: m.id, verification: v, checks, keyLog: kl, answer: text, reasoning, receipt, relay: fin?.relay, usage: fin?.usage, /** the model stopped at its length limit */ cut };
+}
+
+/**
+ * `r0 keys` (item 89): the relay keys with their lifetimes from the standard binary list
+ * (application/ohttp-keys-ext-00), checked against /config and r0's public key log.
+ */
+/** Review 97g: the configuration and the key list are two requests; a daily rotation between them makes them differ
+ *  once. In that case the whole check runs again one time, and that second result counts. */
+export async function checkRelayKeys(o: Options & { now?: number } = {}) {
+  const a = await checkRelayKeysOnce(o);
+  if (a.ok || !a.checks.some((x) => x.id === 'keys-ext-config' && x.status === 'fail')) return a;
+  return { ...(await checkRelayKeysOnce(o)), retried: true as const };
+}
+async function checkRelayKeysOnce(o: Options & { now?: number }) {
+  const f = o.fetchImpl ?? fetch;
+  const c = await config(o);
+  const now = Math.floor((o.now ?? Date.now()) / 1000);
+  const checks: Check[] = [];
+  const add = (id: string, label: string, ok: boolean, detail: string) => checks.push({ id, label, status: ok ? 'pass' : 'fail', detail, by: ME } as Check);
+  const r = await f((o.api ?? DEFAULT_API) + '/ohttp-keys-ext');
+  const type = (r.headers.get('content-type') ?? '').split(';')[0].trim();
+  const served = new Uint8Array(await r.arrayBuffer());
+  let keys: ExtKey[] = [];
+  let parsed = false;
+  try { keys = parseExtKeyConfigList(served); parsed = r.ok && type === EXT_KEYS_TYPE; } catch { /* reported below */ }
+  add('keys-ext-format', 'The key list is in the standard binary format', parsed,
+    parsed ? `${EXT_KEYS_TYPE}, ${keys.length} keys` : `status ${r.status}, type ${type || 'none'}, ${served.length} bytes that do not parse`);
+  const sameBytes = parsed && bytesToHex(served) === c.gatewayKeysExt;
+  const offered = c.gatewayKeyConfigs ? parseKeyConfigList(hexToBytes(c.gatewayKeyConfigs)).map((k) => bytesToHex(serializeKeyConfig(k))) : [];
+  const listed = keys.map((k) => bytesToHex(k.raw));
+  const sameKeys = offered.length > 0 && offered.length === listed.length && offered.every((k) => listed.includes(k));
+  add('keys-ext-config', 'The list matches the keys in r0\'s configuration', sameBytes && sameKeys,
+    !sameBytes ? 'the list served differs from the one in /config' : !sameKeys ? 'the list does not name the same keys as /config' : 'same bytes, same keys');
+  const json: any[] = Array.isArray(c.gatewayKeys) ? c.gatewayKeys : [];
+  const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
+  const agree = keys.length > 0 && keys.every((k) => { const j = json.find((x) => x.id === k.config.keyId); return j && sec(j.notBefore) === k.notBefore && sec(j.expires) === k.expiration; });
+  add('keys-ext-json', 'The lifetimes agree with the readable ones in /config', agree, agree ? 'not before and expiry agree to the second' : 'a key has different or missing lifetimes');
+  const problems = keys.map((k) => lifetimeProblem(k, now)).filter(Boolean) as string[];
+  add('keys-ext-now', 'Every key is inside its lifetime now', keys.length > 0 && !problems.length, problems.length ? problems.join('; ') : `checked at ${new Date(now * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC (5 minutes of clock skew allowed)`);
+  const long = keys.map((k) => lifetimeTooLong(k)).filter(Boolean) as string[];
+  add('keys-ext-max', 'No key lives longer than r0 promises (25 hours)', keys.length > 0 && !long.length, long.length ? long.join('; ') : 'every key states a start and an expiry at most 25 hours apart');
+  const kl = await verifyKeyLog({ ...o, config: c });
+  const logged = new Set(kl.entries.filter((e) => e.kind === 'ohttp-key').map((e) => e.value));
+  const missing = listed.filter((k) => !logged.has(k));
+  add('keys-ext-log', 'Every key is in r0\'s public key log', kl.ok && keys.length > 0 && !missing.length,
+    !kl.ok ? `the key log check failed: ${kl.check?.detail ?? ''}` : missing.length ? `${missing.length} key(s) not in the log` : `${keys.length} of ${keys.length} in the log (${kl.head.size} entries)`);
+  return {
+    ok: checks.every((x) => x.status === 'pass'), checks,
+    keys: keys.map((k) => ({ id: k.config.keyId, kem: k.config.kemId === 0x647a ? 'X25519 + ML-KEM-768' : k.config.kemId === 0x20 ? 'X25519' : `0x${k.config.kemId.toString(16)}`, notBefore: k.notBefore, expires: k.expiration, hoursLeft: k.expiration !== undefined ? Math.max(0, Math.round((k.expiration - now) / 360) / 10) : undefined })),
+  };
+}
+
+/** Item 100: deletes the encrypted synced copy on r0's server with only the sync code, for a lost or stolen device.
+ *  The request goes through the relay, sealed to a relay key that is first checked against r0's public key log. */
+export async function syncDelete(o: Options & { code: string; keyLogSeen?: SeenHead }) {
+  const k = syncKeys(o.code.trim()); // throws on a code that is not a sync code
+  const c = await config(o);
+  const kl = await verifyKeyLog({ ...o, seen: o.keyLogSeen, config: c });
+  if (!kl.ok) return { deleted: false as const, sent: false as const, keyLog: kl, error: `the key log check failed (${kl.check?.detail ?? ''}), so the sync code was not sent` };
+  const r = await ohttpJson(relayOpts(o, c), 'POST', '/sync/delete', { id: k.id, auth: k.auth });
+  if (r.status === 200) return { deleted: true as const, sent: true as const, keyLog: kl };
+  if (r.status === 404) return { deleted: false as const, sent: true as const, keyLog: kl, gone: true as const };
+  return { deleted: false as const, sent: true as const, keyLog: kl, error: String(r.data?.error ?? `status ${r.status}`) };
+}
+
+/** Item 99: is this downloaded file (the r0 command line or relay) one r0 published? Checks r0's public key log, then
+ *  looks for the file's SHA-256 among the logged downloads. */
+export async function verifyDownload(o: Options & { bytes: Uint8Array; keyLogSeen?: SeenHead }) {
+  const { createHash } = await import('node:crypto');
+  const sha256 = createHash('sha256').update(o.bytes).digest('hex');
+  const kl = await verifyKeyLog({ ...o, seen: o.keyLogSeen });
+  // Review 105a: a failed witness check (a contradiction) fails the file too, not only a failed log check.
+  const split = kl.witness?.status === 'fail';
+  const hit = kl.ok && !split ? kl.entries.find((e) => e.kind === 'download' && e.value === sha256) : undefined;
+  const check: Check = { id: 'download', label: "This file is a download r0 published in its public key log", by: ME,
+    status: kl.ok && hit ? 'pass' : 'fail',
+    detail: split ? `the witness check failed: ${kl.witness?.detail ?? ''}` : !kl.ok ? `the key log check failed: ${kl.check?.detail ?? ''}` : hit ? `SHA-256 ${sha256} logged ${hit.at}${hit.note ? ` as ${hit.note}` : ''}` : `SHA-256 ${sha256} is not in the log: do not run this file` } as Check;
+  return { ok: check.status === 'pass', sha256, check, keyLog: kl };
+}
+
+
+export const CT_SEARCH = 'https://api.certspotter.com/v1/issuances';
+/** Item 122: the certificates CT logs hold for `domain` (Cert Spotter's open API, following its `after` pages, at most
+ *  20), or the same list from a file, judged against r0's verified key log. */
+export async function ctCerts(o: Options & { domain?: string; list?: Issuance[]; keyLogSeen?: SeenHead }) {
+  const f = o.fetchImpl ?? fetch;
+  const domain = o.domain ?? new URL(o.api ?? DEFAULT_API).hostname;
+  const kl = await verifyKeyLog({ ...o, seen: o.keyLogSeen });
+  let list = o.list;
+  if (!list) {
+    list = [];
+    let after = '', complete = false;
+    // Review 124: match_wildcards, so a *.r0.computer certificate (valid for the name) is listed too.
+    for (let page = 0; page < 50; page++) {
+      const r = await f(`${CT_SEARCH}?domain=${encodeURIComponent(domain)}&match_wildcards=true&expand=dns_names${after ? `&after=${encodeURIComponent(after)}` : ''}`);
+      if (!r.ok) throw new Error(`the CT search service answered ${r.status}${r.status === 429 ? ' (too many requests; try again later or use --from FILE)' : ''}`);
+      const batch = await r.json();
+      if (!Array.isArray(batch)) throw new Error('the CT search service sent an unreadable answer');
+      list.push(...batch);
+      const last = batch[batch.length - 1]?.id;
+      if (!batch.length) { complete = true; break; }
+      if (typeof last !== 'string' || last === after) throw new Error('the CT search service sent pages that do not advance');
+      after = last;
+    }
+    // Pages run oldest first: a cut-off list would miss the newest certificates, the ones that matter.
+    if (!complete) throw new Error('the CT search returned more than 50 pages; the list is incomplete, so nothing was judged');
+  }
+  const judged = kl.ok ? judgeIssuances(list, kl.entries) : [];
+  const unsure = kl.ok ? cannotJudge(judged, kl.entries) : undefined;
+  return { ok: kl.ok && !unsure && !judged.some((j) => j.status === 'not-r0'), domain, keyLog: kl, certificates: judged, cannotJudge: unsure };
+}
+
+/** Review 127: fetches /config once, directly, for later runs through --relay (`r0 save-config FILE`). */
+export async function fetchConfig(o: Options) { return config({ ...o, savedConfig: undefined }); }

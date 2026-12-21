@@ -1,0 +1,1 @@
+{"name":"r0-enclave","version":"0.1.0","type":"module","private":true,"license":"Apache-2.0","description":"r0 own enclave service: attestation + EHBP in front of a model server inside an Intel TDX VM."}

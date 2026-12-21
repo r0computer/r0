@@ -1,0 +1,250 @@
+// r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
+import { chainReadRoutes } from './chainRead.ts';
+import { startTlsWatch } from './tlsWatch.ts';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import type { Hex } from 'viem';
+import { generatePrivateKey } from 'viem/accounts';
+import { createApp } from './app.ts';
+import { kdsFetcher } from './amdKds.ts';
+import { startHttp } from './http.ts';
+import { SwitchingUpstream } from './upstream/switching.ts';
+import { CreditIssuer, FileSpentStore } from './credits.ts';
+import { KeyRing, rotationFromEnv } from './keyRing.ts';
+import { KeyLog } from './keyLog.ts';
+import { logDownloads } from './downloads.ts';
+import { fileURLToPath } from 'node:url';
+import { parseTargets, WitnessSubmitter } from './witnessSubmit.ts';
+import { MockUpstream } from './upstream/mock.ts';
+import { NearUpstream } from './upstream/near.ts';
+import { TinfoilUpstream, fetchRouterReport } from './upstream/tinfoil.ts';
+import { fetchChutesEvidence, CHUTES_PROBE, ChutesUpstream } from './upstream/chutes.ts';
+import { fullCheck } from './fullCheck.ts';
+import { MockEhbpUpstream, MOCK_B_PROVIDER } from './upstream/mockEhbp.ts';
+import { MultiUpstream } from './upstream/multi.ts';
+import { idleUpstream } from './upstream/idle.ts';
+import { TINFOIL_PROVIDER } from '../../attest/src/tinfoil.ts';
+import type { Upstream } from './upstream/types.ts';
+import { detectChain, type Chain } from './chain.ts';
+import { ReceiptBook } from './receipts.ts';
+import { SyncStore } from './syncStore.ts';
+import { RegistryWatch } from './registryWatch.ts';
+import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
+import { StatusWatch } from './statusWatch.ts';
+import { createPayments, PACKS } from './x402.ts';
+import { paidLookup } from './x402Paid.ts';
+import { AnchorSchedule } from './anchorSchedule.ts';
+import { log } from './log.ts';
+import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
+import { EngineBlocks } from './engineBlocks.ts';
+import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
+import { encodeVkey, SIG_ED25519 } from '../../attest/src/note.ts';
+import { ed25519 } from '@noble/curves/ed25519.js';
+
+const HOME = os.homedir();
+const SECRETS = process.env.R0_SECRETS ?? path.join(HOME, 'work/.secrets');
+const DATA = process.env.R0_DATA ?? path.join(HOME, 'work/chat/.data');
+const DEPLOY = process.env.R0_DEPLOYMENTS ?? path.join(HOME, 'work/chat/contracts/deployments');
+fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
+fs.mkdirSync(SECRETS, { recursive: true, mode: 0o700 });
+
+function readEnv(file: string): Record<string, string> {
+  if (!fs.existsSync(file)) return {};
+  const out: Record<string, string> = {};
+  for (const l of fs.readFileSync(file, 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*"?([^"]*)"?\s*$/); if (m) out[m[1]] = m[2]; }
+  return out;
+}
+function secretFile(name: string, make: () => string): string {
+  const p = path.join(SECRETS, name);
+  if (!fs.existsSync(p)) { fs.mkdirSync(SECRETS, { recursive: true, mode: 0o700 }); fs.writeFileSync(p, make(), { mode: 0o600 }); }
+  return fs.readFileSync(p, 'utf8').trim();
+}
+
+const testnet = readEnv(path.join(SECRETS, 'testnet.env'));
+const MAX_BODY = 1_500_000;
+
+async function main() {
+  // Each provider is demo (or idle) until ~/work/.secrets/provider.env has its key; re-read every minute, no restart.
+  const pollMs = Number(process.env.R0_PROVIDER_POLL_MS ?? 60_000);
+  // r0's emergency list of blocked inference builds; model listing applies it too.
+  const blocks = new EngineBlocks(path.join(DATA, 'engine-blocks.json'));
+  // One AMD key service cache for the whole process (listing, status watch, the app's route), kept on disk.
+  const amdKds = kdsFetcher(fetch, Date.now, path.join(DATA, 'amd-kds'));
+  const near = new SwitchingUpstream(
+    await MockUpstream.create(),
+    () => readEnv(path.join(SECRETS, 'provider.env')).NEAR_API_KEY,
+    (key) => new NearUpstream(key, fetch, undefined, { engineBlocks: () => blocks.get(), listAmd: process.env.R0_LIST_AMD === '1', amdKds, file: path.join(DATA, 'near-models.json') }),
+  );
+  // Second provider. Its attestation is public, so it is checkable before r0 has a key; answers need TINFOIL_API_KEY.
+  const tinfoil = new SwitchingUpstream(
+    idleUpstream(TINFOIL_PROVIDER),
+    () => readEnv(path.join(SECRETS, 'provider.env')).TINFOIL_API_KEY,
+    (key) => Object.assign(new TinfoilUpstream(key, fetch, undefined, undefined, undefined, undefined, undefined, path.join(DATA, 'tinfoil-models.json')), { webSearch: process.env.R0_WEB_SEARCH === '1' }),
+  );
+  // P6c: third provider. Public attestation is checkable without a key; answers need CHUTES_API_KEY (no deploy needed).
+  const chutes = new SwitchingUpstream(
+    idleUpstream('chutes'),
+    () => readEnv(path.join(SECRETS, 'provider.env')).CHUTES_API_KEY,
+    (key) => new ChutesUpstream(key, fullCheck({ engineBlocks: () => blocks.get(), amdKds }), fetch, Date.now, undefined, path.join(DATA, 'chutes-models.json')),
+  );
+  // P6d: Chutes is checked model by model at the provider's evidence rate (about one a minute), so its first round
+  // takes minutes; it runs in the background and its models appear when it finishes. Never wait for it here: the
+  // HTTP port opens only after this line (a blocking start took production down on 2026-12-20).
+  chutes.start(pollMs).catch(() => {});
+  await Promise.all([near.start(pollMs), tinfoil.start(pollMs)]);
+  const upstream = new MultiUpstream([
+    { id: 'near-ai', name: 'NEAR AI', up: near },
+    { id: TINFOIL_PROVIDER, name: 'Tinfoil', up: tinfoil, publicReport: (n) => fetchRouterReport(fetch, n) },
+    // P6b: third provider, encryption ends in the model instance. Attestation only until CHUTES_API_KEY exists (P6c).
+    { id: 'chutes', name: 'Chutes', up: chutes, publicReport: (n) => fetchChutesEvidence(fetch, CHUTES_PROBE.chuteId, CHUTES_PROBE.model, n) },
+    // R0_DEMO_SECOND_PROVIDER=1: a simulated second provider for demo mode (failover tests). Never shown in live mode.
+    ...(process.env.R0_DEMO_SECOND_PROVIDER === '1' ? [{ id: MOCK_B_PROVIDER, name: 'Demo provider B', up: new MockEhbpUpstream() }] : []),
+  ]);
+
+  const issuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'issuer-key.json'), spent: new FileSpentStore(path.join(DATA, 'spent.txt')) });
+  const pk = testnet.TESTNET_PRIVATE_KEY as Hex | undefined;
+  const chainOpts = { privateKey: pk, deploymentsDir: DEPLOY, anvilRpc: process.env.R0_ANVIL_RPC ?? 'http://127.0.0.1:18545', baseRpc: process.env.R0_BASE_RPC };
+  let chain: Chain = await detectChain(chainOpts);
+  const getChain = () => chain;
+  setInterval(async () => { try { chain = await detectChain(chainOpts); } catch { /* keep */ } }, 600_000).unref();
+
+  const receipts = new ReceiptBook(DATA, secretFile('receipt.key', () => generatePrivateKey()) as Hex, getChain,
+    secretFile('receipt-pq.seed', () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))));
+  // Public key log: every key and app build served is logged before use (see keyLog.ts).
+  const keylog = new KeyLog(path.join(DATA, 'keylog.json'), { address: receipts.signer, sign: (m) => receipts.signText(m) });
+  // Relay keys rotate daily with 1 hour of grace (keyRing.ts, item 88); each new key is logged before it is offered.
+  const rotation = rotationFromEnv(process.env, (m) => console.error('r0 gateway: ' + m));
+  const keyRing = await KeyRing.open(path.join(SECRETS, 'ohttp-keys.json'), {
+    ...rotation,
+    legacySeedFile: path.join(SECRETS, 'gateway-ohttp.seed'),
+    onNew: (k, info) => keylog.add('ohttp-key', bytesToHex(k.config), `OHTTP key id ${info.id}, ${info.kem}, offered until ${info.currentUntil}, accepted until ${info.expires}`),
+  });
+  for (const k of keyRing.accepted()) keylog.add('ohttp-key', bytesToHex(k.config), `OHTTP key id ${k.keyId}`);
+  setInterval(() => { keyRing.rotate(); }, Math.min(60_000, Math.max(1000, rotation.periodMs / 4))).unref();
+  keylog.add('credit-issuer-key', issuer.publicKeyB64);
+  keylog.add('receipt-signer', receipts.signer);
+  keylog.add('receipt-pq-key', receipts.pqKeyId);
+  const logAppBuild = () => {
+    try {
+      const m = JSON.parse(fs.readFileSync(process.env.R0_APP_MANIFEST ?? '/var/www/r0-app/build-manifest.json', 'utf8'));
+      if (typeof m.root === 'string' && /^[0-9a-f]{64}$/.test(m.root)) keylog.add('app-build', m.root, typeof m.commit === 'string' ? `commit ${m.commit.slice(0, 40)}` : undefined);
+    } catch { /* no published app on this machine */ }
+  };
+  logAppBuild();
+  setInterval(logAppBuild, 60_000).unref();
+  // Item 99: the command line and relay downloads of this build, logged before the deploy copies them out.
+  const distDir = process.env.R0_DIST_DIR ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  let buildCommit: string | undefined, buildDirty = false;
+  try { const m = JSON.parse(fs.readFileSync(path.join(distDir, '..', 'packages/app/dist/build-manifest.json'), 'utf8')); buildCommit = m.commit; buildDirty = m.dirty === true; } catch { /* no manifest next to it */ }
+  logDownloads(distDir, (k, v, n) => keylog.add(k, v, n), buildCommit, buildDirty);
+  // Item 121: the TLS certificate r0's address serves, logged within 10 minutes of any renewal.
+  startTlsWatch(process.env.R0_TLS_HOST, (k, v, n) => keylog.add(k, v, n));
+  // Every block and every explicit unblock goes into the public key log, so the policy cannot change quietly.
+  blocks.logTo(keylog);
+  setInterval(() => blocks.logTo(keylog), 60_000).unref();
+  const registry = new RegistryWatch(upstream, getChain, path.join(DATA, 'registry.json'), fullCheck({ engineBlocks: () => blocks.get(), amdKds }));
+  // Signed attestation results (IETF RATS EAR, JWT EdDSA) from the status watcher; the key is in the public key log.
+  const earSecret = secretFile('ear-key', () => bytesToHex(randomBytes(32)));
+  const earKey = earPublicKey(earSecret);
+  keylog.add('ear-key', earKey, 'signs attestation results (EAR)');
+  // Standard checkpoints (item 67): an Ed25519 key that signs the log's tree in the format public witnesses use.
+  const cpOrigin = process.env.R0_KEYLOG_ORIGIN ?? 'app.r0.computer/keylog';
+  const cpSecret = hexToBytes(secretFile('checkpoint-key', () => bytesToHex(randomBytes(32))));
+  const checkpointKey = encodeVkey(cpOrigin, SIG_ED25519, ed25519.getPublicKey(cpSecret));
+  keylog.checkpointSigner = { origin: cpOrigin, secret: cpSecret };
+  keylog.add('checkpoint-key', checkpointKey, 'signs standard checkpoints of this log');
+  // Independent witnesses (item 69): none until one accepts r0; then R0_WITNESS_SUBMIT lists them.
+  const witnessTargets = parseTargets(process.env.R0_WITNESS_SUBMIT);
+  if (witnessTargets.length) {
+    const submitter = new WitnessSubmitter(keylog, witnessTargets);
+    const go = () => { submitter.round().catch(() => {}); };
+    setTimeout(go, 30_000).unref();
+    setInterval(go, 10 * 60_000).unref();
+  }
+  let appRoot = 'unknown';
+  try { appRoot = JSON.parse(fs.readFileSync(process.env.R0_APP_MANIFEST ?? '/var/www/r0-app/build-manifest.json', 'utf8')).root?.slice(0, 16) ?? 'unknown'; } catch { /* no app here */ }
+  const status = new StatusWatch(upstream, path.join(DATA, 'status.json'), {
+    amdKds,
+    engineBlocks: () => blocks.get(),
+    ear: { publicKey: earKey, sign: (v, iat) => signEar(earFromVerification(v, { build: `r0-status-watch (app build ${appRoot})`, iat, ttlS: 3600 }), earSecret) },
+  });
+  const payTo = testnet.TESTNET_ADDRESS ?? '0x0000000000000000000000000000000000000000';
+  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), ...(pk ? { smart: pk } : {}) });
+
+  const sync = new SyncStore(path.join(DATA, 'sync'));
+  // Review 110: R0_SYNC_HOLD_MS (0 to 1 hour) shortens the delete hold for the demo stack's browser tests.
+  const hold = process.env.R0_SYNC_HOLD_MS;
+  if (hold !== undefined) { const n = Number(hold); if (Number.isInteger(n) && n >= 0 && n <= 3_600_000) sync.holdMs = n; else console.error(`r0 gateway: R0_SYNC_HOLD_MS=${hold.slice(0, 20)} is not a whole number from 0 to 3600000; using ${sync.holdMs}`); }
+  sync.sweep();
+  setInterval(() => { try { sync.sweep(); } catch { /* next time */ } }, 24 * 3600_000).unref();
+  const app = createApp({
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds,
+    freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
+    nrasApiKey: () => readEnv(path.join(SECRETS, 'provider.env')).NVIDIA_API_KEY,
+    relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
+    gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
+    attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
+    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes() },
+    publicConfig: () => ({
+      chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
+      creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,
+    }),
+  });
+
+  const port = Number(process.env.PORT ?? 8787);
+  startHttp(app.handle, { port, host: '127.0.0.1', maxBody: MAX_BODY, trustProxy: true, corsOrigins: process.env.R0_CORS_ORIGINS ? process.env.R0_CORS_ORIGINS.split(',') : undefined });
+  log({ event: 'start', mode: upstream.mode, provider: upstream.name, chain: chain.info.network });
+
+  // Testnet: check the key's Base Sepolia balance every hour and deploy the contracts once it is funded; then switch
+  // to the public chain at once and anchor every queued receipt batch. Until then this only reads the balance.
+  const checkTestnet = async () => {
+    const r = await autoDeploy({ privateKey: pk, deploymentsDir: DEPLOY, rpc: process.env.R0_BASE_RPC });
+    try { fs.writeFileSync(path.join(DATA, 'testnet.json'), JSON.stringify({ checkedAt: new Date().toISOString(), state: r.state, line: describeDeploy(r) }) + '\n'); } catch { /* status only */ }
+    log({ event: 'testnet', status: r.state });
+    if ((r.state === 'deployed' || r.state === 'already') && chain.info.network !== 'base-sepolia') {
+      chain = await detectChain(chainOpts);
+      await receipts.anchor().catch(() => {});
+      await keylog.anchor(chain).catch(() => {});
+    }
+  };
+  if (process.env.R0_AUTO_DEPLOY !== '0') {
+    setTimeout(() => checkTestnet().catch(() => {}), 30_000).unref();
+    setInterval(() => checkTestnet().catch(() => {}), Number(process.env.R0_TESTNET_CHECK_MS ?? 3600_000)).unref();
+  }
+
+  // C1: one batch per hour keeps testnet gas low (one transaction per batch, none when no receipts were made).
+  const anchorEvery = Number(process.env.R0_ANCHOR_MS ?? 60 * 60_000);
+  const rounds = new AnchorSchedule(path.join(DATA, 'anchor-round.json'), anchorEvery);
+  receipts.nextAt = () => rounds.nextAt();
+  // proof.r0.computer/batches.json: the list of anchored receipts as a file, for the receipt checker there.
+  const publishList = () => {
+    const dir = process.env.R0_PROOF_DIR;
+    if (!dir || chain.info.network !== 'base-sepolia') return;
+    try { fs.writeFileSync(path.join(dir, '.batches.new'), JSON.stringify(receipts.list()) + '\n', { mode: 0o644 }); fs.renameSync(path.join(dir, '.batches.new'), path.join(dir, 'batches.json')); }
+    catch (e: any) { log({ event: 'batch_list_error', reason: String(e?.code ?? 'write failed') }); }
+  };
+  rounds.start(async () => {
+    await receipts.anchor().catch(() => {});   // one after the other: both send from the same key (same nonce)
+    publishList();
+    await keylog.anchor(chain).catch(() => {});
+  });
+  publishList();
+  receipts.locate().then(publishList).catch(() => {});
+  setTimeout(() => registry.runOnce().catch(() => {}), 5_000).unref();
+  setInterval(() => registry.runOnce().catch(() => {}), 6 * 3600_000).unref();
+  const statusEvery = Number(process.env.R0_STATUS_MS ?? 30 * 60_000);
+  setTimeout(() => status.runOnce().catch(() => {}), 20_000).unref();
+  setInterval(() => status.runOnce().catch(() => {}), statusEvery).unref();
+  // When a key is added later and the gateway switches to live, record the new enclaves right away.
+  let lastMode = upstream.mode;
+  setInterval(() => { if (upstream.mode !== lastMode) { lastMode = upstream.mode; registry.runOnce().catch(() => {}); } }, 30_000).unref();
+}
+
+// Review 110: the error code (EADDRINUSE …) survives the log rules; the message can name the bind address, which the
+// rules drop, so it is logged without addresses.
+main().catch((e) => {
+  const msg = String(e?.message ?? e).replace(/\[?[0-9a-fA-F:.]*[:.][0-9a-fA-F:.]*\]?:\d+|127\.0\.0\.1|::1?\b/g, '<local address>');
+  log({ event: 'fatal', ...(typeof e?.code === 'string' ? { reason: e.code } : {}), error: msg.slice(0, 80) });
+  process.exit(1);
+});

@@ -1,0 +1,138 @@
+import { ANCHOR, REGISTRY, DEPLOY_BLOCK, EXPLORER, SOURCES, Reader, familyOf, load, save, type Batch, type Enclave } from './chain.ts';
+import { DAY } from './roots.ts';
+import { Timeline } from './timeline.ts';
+import { ago, utc, short } from './format.ts';
+import { h, out } from './dom.ts';
+import { mountCheck } from './check.ts';
+
+const $ = (id: string) => document.getElementById(id)!;
+const n = (x: number) => x.toLocaleString('en-US');
+const receipts = (x: number) => `${n(x)} ${x === 1 ? 'receipt' : 'receipts'}`;
+const REFRESH = 60_000;
+
+const reader = new Reader();
+const batches = new Map<number, Batch>();
+const records = new Map<number, string>();
+let enclaves: Enclave[] = [];
+let head: { block: number; time: number; batches: number; enclaves: number } | undefined;
+let headSeen = 0;            // performance.now() when `head` was read
+let from = 0;                // lowest block read so far, without a gap up to `readTo`
+let readTo = 0;
+let picked = -1, followNewest = true, drawn = false, failed = '';
+
+// The chain's clock, carried on by this device: a wrong device clock does not move the batches.
+const now = () => (head ? head.time + (performance.now() - headSeen) / 1000 : 0);
+const known = () => [...batches.values()].filter((b) => b.time > 0).sort((a, b) => b.batch - a.batch);
+const real = () => known().filter((b) => !b.keyLog);
+const complete = () => !!head && from <= DEPLOY_BLOCK && known().length >= head.batches;
+
+const timeline = new Timeline($('roots'), (id) => { picked = id; followNewest = false; details(); }, (on) => { $('replay').textContent = on ? 'Stop' : 'Replay 24 h'; $('replay').dataset.on = on ? '1' : ''; });
+$('replay').addEventListener('click', () => ($('replay').dataset.on ? (timeline.stop(), paint()) : timeline.replay()));
+
+function details() {
+  const b = batches.get(picked), box = $('picked');
+  if (!b) { box.replaceChildren(h('p', { class: 'sub' }, head ? 'No batch to show yet.' : 'Reading the chain…')); return; }
+  const key = `${b.batch}`;
+  if (box.dataset.key === key) { const t = box.querySelector('[data-ago]'); if (t) t.textContent = ago(now() - b.time); return; } // no repeat for screen readers
+  box.dataset.key = key;
+  box.replaceChildren(h('h3', {}, `Batch ${b.batch}`), h('dl', { class: 'kv' },
+    h('dt', {}, 'Receipts'), h('dd', {}, n(b.receipts)),
+    h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, b.root),
+    h('dt', {}, 'Block'), h('dd', {}, n(b.block)),
+    h('dt', {}, 'Time'), h('dd', {}, utc(b.time), ' (', h('span', { 'data-ago': '', 'aria-hidden': 'true' }, ago(now() - b.time)), ')'),
+    h('dt', {}, 'Transaction'), h('dd', {}, out(`${EXPLORER}/tx/${b.tx}`, 'Open on Basescan'))));
+}
+
+function setRows(id: string, rows: HTMLElement[], empty: string) {
+  const box = $(id), sig = rows.map((r) => r.outerHTML).join('');
+  if (box.dataset.sig === sig && rows.length) return; // do not replace a row someone is reading or has focused
+  box.dataset.sig = sig;
+  box.replaceChildren(...(rows.length ? rows : [h('p', { class: 'empty' }, empty)]));
+}
+
+function paint() {
+  const list = real(), newest = list[0], t = now();
+  if (followNewest && newest) picked = newest.batch;
+  if (head) {
+    const items = known().filter((b) => t - b.time <= DAY).map((b) => ({ id: b.batch, age: t - b.time, receipts: b.receipts, root: b.root, keyLog: b.keyLog }));
+    if (items.length || complete()) { timeline.update(items, newest?.batch ?? -1, picked, !drawn); drawn = true; }
+    ($('replay') as HTMLButtonElement).disabled = !items.some((i) => !i.keyLog);
+    $('s-enclaves').textContent = n(head.enclaves);
+    const all = complete();
+    $('s-batches').textContent = all ? n(list.length) : '…';
+    $('s-receipts').textContent = all ? n(list.reduce((a, b) => a + b.receipts, 0)) : '…';
+    $('s-last').textContent = newest ? ago(t - newest.time) : all ? 'none yet' : '…';
+  }
+  details();
+  setRows('batches', list.slice(0, 20).map((b) => h('div', { class: 'row' },
+    h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts))),
+    h('div', {}, h('div', { class: 'mono' }, short(b.root)), h('div', { class: 'sub' }, `Block ${n(b.block)}, ${utc(b.time)}`)),
+    h('div', { class: 'links' }, out(`${EXPLORER}/tx/${b.tx}`, 'Basescan')))), head && complete() ? 'No batch yet.' : 'Reading the chain…');
+  setRows('enclaves', [...enclaves].reverse().map((e) => h('div', { class: 'row' },
+    h('div', {}, h('b', {}, familyOf(e.model)), h('div', { class: 'sub' }, e.model)),
+    h('div', {}, h('div', { class: 'mono' }, short(e.measurement)), h('div', { class: 'sub' }, `Intel TDX, ${e.method === 2 ? 'report checked by a contract' : 'report checked by r0'}, recorded ${utc(e.time)}`)),
+    h('div', { class: 'links' }, out(records.has(e.id) ? `${EXPLORER}/tx/${records.get(e.id)}` : `${EXPLORER}/address/${REGISTRY}#events`, 'Basescan')))), head && !head.enclaves ? 'No enclave on record yet.' : 'Reading the chain…');
+  const st = $('status');
+  st.classList.toggle('bad', !!failed);
+  st.textContent = failed ? (head ? `The last refresh failed (${failed}). The numbers above are from ${ago(t - head.time)}. Trying again every minute.` : `No public node answered (${failed}). Trying again every minute.`)
+    : !head ? 'Reading Base Sepolia…'
+    : complete() ? `Complete: all ${n(head.batches)} entries of the contract read up to block ${n(head.block)} (${n(known().length - list.length)} of them key log heads). Refreshed every minute.`
+    : from <= DEPLOY_BLOCK ? `Found ${n(known().length)} of the ${n(head.batches)} entries the contract counts. The totals stay empty until all are read.`
+    : `Reading older blocks: ${n(known().length)} of ${n(head.batches)} entries so far.`;
+  $('live').className = 'live ' + (failed ? 'off' : head ? 'on' : '');
+  $('live-text').textContent = failed ? 'No connection' : head ? 'Live' : 'Connecting';
+  if (reader.used.logs) $('nodes').textContent = reader.used.logs === reader.used.state ? `${reader.used.logs} for this visit` : `${reader.used.logs} for the events and ${reader.used.state} for the contract's storage`;
+}
+
+/** Times come from the contract's storage, not from the events: that also shows that the root is really stored. */
+async function confirm() {
+  const open = [...batches.values()].filter((b) => !b.time);
+  if (!open.length) return;
+  const at = await reader.anchoredAt(open.map((b) => b.root));
+  open.forEach((b, i) => { b.time = at[i]; });
+}
+
+async function read(lo: number, hi: number, down: boolean) {
+  await reader.events(lo, hi, (p) => {
+    p.batches.forEach((b) => { if (!batches.has(b.batch)) batches.set(b.batch, b); });
+    p.records.forEach((r) => records.set(r.id, r.tx));
+    if (down) from = p.from;
+    if (p.batches.length) confirm().then(paint, () => {}); // shown as soon as each part is there
+  });
+}
+
+let busy = false;
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    const hd = await reader.head();
+    if (head && hd.block < head.block) return; // a node that is behind: keep what we have
+    if (!readTo) {
+      const old = (() => { try { return load(localStorage); } catch { return undefined; } })();
+      if (old && old.upTo < hd.block) { old.batches.forEach((b) => batches.set(b.batch, b)); old.records.forEach((r) => records.set(r.id, r.tx)); from = DEPLOY_BLOCK; readTo = old.upTo; }
+      else { readTo = hd.block; from = hd.block + 1; }
+    }
+    head = hd; headSeen = performance.now(); failed = '';
+    paint();
+    if (enclaves.length < hd.enclaves) reader.enclaves(hd.enclaves).then((e) => { enclaves = e; paint(); }, () => {});
+    // The nodes may be some blocks apart, so the newest stretch is read once more.
+    if (readTo < hd.block) { await read(Math.max(DEPLOY_BLOCK, readTo - 100), hd.block, false); readTo = hd.block; }
+    if (from > DEPLOY_BLOCK) await read(DEPLOY_BLOCK, from - 1, true);
+    await confirm();
+    try { if (complete()) save(localStorage, hd.block, [...batches.values()], [...records].map(([id, tx]) => ({ id, tx }))); } catch { /* storage switched off */ }
+  } catch (e: any) { failed = String(e?.name === 'TimeoutError' ? 'timeout' : e?.message ?? e).slice(0, 90); }
+  finally { busy = false; paint(); }
+}
+
+$('contracts').replaceChildren(...([['Receipts', 'R0ReceiptAnchor', ANCHOR], ['Enclaves', 'R0AttestationRegistry', REGISTRY]] as const).map(([what, name, a]) => h('div', { class: 'row' },
+  h('div', {}, h('b', {}, what), h('div', { class: 'sub' }, name)), h('div', { class: 'mono' }, a),
+  h('div', { class: 'links' }, out(`${SOURCES}/${a}`, 'Source on Sourcify'), out(`${EXPLORER}/address/${a}`, 'Basescan')))));
+
+mountCheck($('check'), reader);
+paint();
+refresh();
+let lastRun = performance.now();
+const tick = () => { if (!document.hidden && performance.now() - lastRun >= REFRESH - 500) { lastRun = performance.now(); refresh(); } };
+setInterval(tick, 5000);
+document.addEventListener('visibilitychange', tick);

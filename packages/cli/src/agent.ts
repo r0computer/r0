@@ -1,0 +1,294 @@
+// W6: Agent API. `r0 serve` runs an OpenAI-compatible endpoint on the agent's own machine (127.0.0.1). Each call is
+// handled by r0's client SDK on that machine: it checks the model's enclave and r0's public key log, encrypts the
+// conversation to the enclave's key and sends it through the OHTTP relay, so r0's servers never see it in readable
+// form. Answers carry an r0 receipt. Payment: blind credits bought with x402 (USDC, Base Sepolia only) from the
+// agent's own wallet key, in the smallest pack, and spent per call; r0 signs the credits without seeing them, so a
+// payment cannot be linked to the calls it pays for.
+// Nothing here signs or sends transactions other than the agent's own x402 USDC authorization for a credit pack.
+import type { ChatMessage } from '../../attest/src/client.ts';
+import { checkPaymentRequest, PACK_PRICES } from '../../attest/src/payCheck.ts';
+import { chat, sendable, config, relayOpts, verifyKeyLog, DEFAULT_API, type Options } from './sdk.ts';
+import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
+import type { SavedPending } from '../../attest/src/credits.ts';
+
+export const MAX_BODY = 2_000_000;
+export const MAX_MESSAGES = 200;
+const NETWORK = 'eip155:84532';
+
+export interface TokenSource { take(n: number): Promise<string[]>; left(): number; /** the tokens of a request that failed, with its error */ failed?(tokens: string[], e: unknown): void }
+/** A signed purchase, written down before it is sent, so a lost answer does not lose the credits. */
+interface Buying { pack: string; credits: number; issuerKey: string; header: string; body: string; saved: SavedPending[]; at: number }
+interface Doubt { tokens: string[]; at: number; each?: boolean }
+
+/** Where unspent credits are written down, as text (for example a localStorage entry in a web page). Whoever can read it
+ *  can spend them. `lock` keeps other programs out while `fn` reads and writes. */
+export interface CreditsStore { load(): string | null | undefined; save(text: string): void; lock?<T>(fn: () => T): T }
+/** The wallet that pays: a viem account, or anything with an address that signs typed data (asked once per pack). */
+export interface Payer { address: `0x${string}`; signTypedData(m: any): Promise<`0x${string}`> }
+
+/** A private file (mode 600) as a credits store. Several programs may share it: each change is made under a lock file,
+ *  on what the file holds then, and replaces the file in one step. */
+export const fileStore = (file: string, fs: typeof import('node:fs')): CreditsStore => ({
+  load: () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined),
+  save: (text) => { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, text, { mode: 0o600 }); fs.chmodSync(tmp, 0o600); fs.renameSync(tmp, file); },
+  lock: (fn) => {
+    const l = file + '.lock', end = Date.now() + 5000;
+    for (;;) {
+      try { fs.closeSync(fs.openSync(l, 'wx', 0o600)); break; } catch (e: any) {
+        if (e?.code !== 'EEXIST') throw e;
+        // left behind by a program that was killed: a change takes milliseconds
+        try { if (Date.now() - fs.statSync(l).mtimeMs > 10_000) { fs.rmSync(l, { force: true }); continue; } } catch { continue; }
+        if (Date.now() > end) throw new Error(`the credits file is in use by another program (${l})`);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    try { return fn(); } finally { fs.rmSync(l, { force: true }); }
+  },
+});
+
+interface PoolState { tokens: string[]; doubt: Doubt[]; buying: Buying[] }
+function parsePool(text: string | null | undefined): PoolState {
+  if (!text) return { tokens: [], doubt: [], buying: [] };
+  let j: any;
+  try { j = JSON.parse(text); if (!j || typeof j !== 'object') throw new Error(); } catch { throw new Error('the saved credits cannot be read (damaged file or entry); it was left as it is. Move it away to start with none'); }
+  const str = (x: unknown): x is string => typeof x === 'string', list = (x: unknown): any[] => (Array.isArray(x) ? x : x ? [x] : []);
+  return { tokens: list(j.tokens).filter(str), doubt: list(j.doubt).filter((d) => Array.isArray(d?.tokens) && d.tokens.length && d.tokens.every(str)), buying: list(j.buying).filter((b) => typeof b?.header === 'string') };
+}
+
+/** A credit pool kept in memory and, if a file or store is given, there instead, so unspent credits survive a restart.
+ *  Nothing is remembered from an earlier read: another program may have spent or bought meanwhile.
+ *  Credits are bearer tokens: anyone who has the file can spend them. */
+export class TokenPool {
+  private store?: CreditsStore;
+  private mem: PoolState = { tokens: [], doubt: [], buying: [] };
+  constructor(at?: string | CreditsStore, fs?: typeof import('node:fs')) { this.store = typeof at === 'string' ? (fs ? fileStore(at, fs) : undefined) : at; }
+  private read(): PoolState { return this.store ? parsePool(this.store.load()) : this.mem; }
+  private change<T>(fn: (s: PoolState) => T): T {
+    const store = this.store;
+    if (!store) return fn(this.mem);
+    const run = () => { const s = parsePool(store.load()), out = fn(s); store.save(JSON.stringify({ tokens: s.tokens, ...(s.doubt.length ? { doubt: s.doubt } : {}), ...(s.buying.length ? { buying: s.buying } : {}) })); return out; };
+    return store.lock ? store.lock(run) : run();
+  }
+  /** tokens of requests without an answer: kept until the gateway says whether they were spent */
+  get doubt() { return this.read().doubt; }
+  /** purchases signed and sent, whose credits are not here yet */
+  get buying() { return this.read().buying; }
+  left() { return this.read().tokens.length; }
+  add(t: string[]) { this.change((s) => { const have = new Set(s.tokens); s.tokens.push(...t.filter((x) => !have.has(x))); }); }
+  take(n: number) { return this.left() < n ? undefined : this.change((s) => (s.tokens.length < n ? undefined : s.tokens.splice(0, n))); }
+  startBuy(b: Buying) { this.change((s) => { s.buying.push(b); }); }
+  /** Ends a purchase, once: when another program has already booked its credits, they are not added again. */
+  endBuy(b: Buying, got: string[] = []) { this.change((s) => { const i = s.buying.findIndex((x) => x.header === b.header); if (i >= 0) { s.buying.splice(i, 1); s.tokens.push(...got); } }); }
+  /** Keeps what a failed request did not spend: at once when that is certain, else after asking (settleDoubt). */
+  failed(tokens: string[], e: any) {
+    const k = creditsAfter(e);
+    if (k === 'back') this.add(tokens);
+    else if (k === 'ask') this.change((s) => { s.doubt.push({ tokens, at: Date.now(), ...(e?.status === 402 ? { each: true } : {}) }); });
+  }
+  /** Asks the gateway about requests without an answer, once they are old enough. Returns how many tokens came back. */
+  async settleDoubt(o: Options, wait = DOUBT_WAIT_MS): Promise<number> {
+    const due = this.doubt.filter((d) => !(Date.now() - d.at < wait));
+    if (!due.length) return 0;
+    let n = 0;
+    try {
+      const relay = relayOpts(o, await config(o));
+      for (const d of due) {
+        const back = await unspentOf(relay, d.tokens, d.each);
+        n += this.change((s) => {
+          const i = s.doubt.findIndex((x) => x.tokens[0] === d.tokens[0]);
+          if (i < 0) return 0; // another call or program settled it meanwhile
+          s.doubt.splice(i, 1); s.tokens.push(...back); return back.length;
+        });
+      }
+    } catch { /* not reachable: asked again with the next call */ }
+    return n;
+  }
+}
+
+/** Buys a pack of blind credits with x402 (Base Sepolia only) from `privateKey` or `wallet` when the pool runs low. */
+export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: Payer; pack?: string; pool: TokenPool; rpc?: string; onBuy?: (credits: number, tx?: string) => void }): TokenSource {
+  let buying: Promise<void> | undefined;
+  const api = o.api ?? DEFAULT_API, f = o.fetchImpl ?? fetch;
+  /** Sends the signed payment. The purchase stays in the pool file until its credits are there or it is surely unpaid. */
+  async function finish(b: Buying, first: boolean): Promise<boolean> {
+    const pending = (why: string) => new Error(`the purchase is not confirmed yet (${why}); it is asked for again with the next call, and no new payment is made meanwhile`);
+    const r = await f(`${api}/credits/buy?pack=${b.pack}`, { method: 'POST', headers: { 'content-type': 'application/json', 'payment-signature': b.header }, body: b.body }).catch(() => { throw pending('no answer from r0'); });
+    const j: any = await r.json().catch(() => { throw pending('no complete answer from r0'); });
+    if (!r.ok) {
+      const why = String(j.error ?? r.status);
+      if (!purchaseOver(r.status, why, first, b.at)) throw pending(why);
+      o.pool.endBuy(b);
+      if (first) throw new Error(`payment failed: ${why}`);
+      return false;
+    }
+    const [{ finalizeSaved }, { b64urlDecode }] = await Promise.all([import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts')]);
+    const got = await finalizeSaved(b64urlDecode(b.issuerKey), b.saved, j.responses.map((x: string) => b64urlDecode(x)));
+    o.pool.endBuy(b, got);
+    o.onBuy?.(b.credits, j.tx);
+    return true;
+  }
+  async function buy() {
+    for (const b of o.pool.buying) if (await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
+    const [{ prepareToken }, { b64url, b64urlDecode }, { x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia }] = await Promise.all([
+      import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('@x402/core/client'), import('@x402/core/http'), import('@x402/evm/exact/client'), import('viem/accounts'), import('viem'), import('viem/chains')]);
+    // The credits are signed with the key in this configuration. A key made for one buyer would let r0 recognise the
+    // credits later, so it must be in the public key log, like for a message, before anything is paid.
+    const cfg: any = await config(o), kl = await verifyKeyLog({ api: o.api, fetchImpl: o.fetchImpl, relayUrl: o.relayUrl, plainOhttp: o.plainOhttp, tlsProbe: o.tlsProbe, savedConfig: o.savedConfig, config: cfg });
+    if (!kl.ok) throw new Error('nothing was paid: the key that signs credits did not pass the check against r0\'s public key log');
+    const packs: any = await (await f(api + '/credits/packs')).json();
+    if (packs.network !== NETWORK) throw new Error(`r0 offers payment on ${packs.network}; this client pays on Base Sepolia (${NETWORK}) only`);
+    const pack = packs.packs.find((x: any) => x.id === (o.pack ?? 'p100'));
+    if (!pack || pack.credits !== PACK_PRICES[pack.id]?.credits) throw new Error(`no credit pack ${o.pack ?? 'p100'} as this client knows it`);
+    const pend = await Promise.all(Array.from({ length: pack.credits }, () => prepareToken(b64urlDecode(cfg.issuerKey))));
+    const body = JSON.stringify({ requests: pend.map((t) => b64url(t.request)) });
+    const url = `${api}/credits/buy?pack=${pack.id}`;
+    const r1 = await f(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    if (r1.status !== 402) throw new Error(`expected a payment request, got ${r1.status}`);
+    const pr = http.decodePaymentRequiredHeader(r1.headers.get('payment-required')!);
+    checkPaymentRequest(pr, pack.id, new URL(api, 'http://local').hostname);
+    const account: Payer = o.wallet ?? privateKeyToAccount(o.privateKey!);
+    const pub = viem.createPublicClient({ chain: baseSepolia, transport: viem.http(o.rpc ?? 'https://sepolia.base.org') });
+    const signer = { address: account.address, signTypedData: (m: any) => account.signTypedData(m), readContract: (a: any) => pub.readContract(a) };
+    const payload = await new x402Client().register(NETWORK as any, new ExactEvmScheme(signer as any)).createPaymentPayload(pr);
+    const b: Buying = { pack: pack.id, credits: pack.credits, issuerKey: cfg.issuerKey, header: http.encodePaymentSignatureHeader(payload), body, saved: pend.map((t) => t.save()), at: Date.now() };
+    o.pool.startBuy(b); // written down before it is sent
+    await finish(b, true);
+  }
+  return {
+    left: () => o.pool.left(),
+    failed: (t, e) => o.pool.failed(t, e),
+    async take(n) {
+      await o.pool.settleDoubt(o);
+      // Several calls at once share a purchase and may use it up, and a large message can need more than one pack.
+      for (let i = 0; i < 25; i++) {
+        const t = o.pool.take(n);
+        if (t) return t;
+        buying ??= buy().finally(() => { buying = undefined; });
+        await buying;
+      }
+      throw new Error('not enough credits after buying a pack');
+    },
+  };
+}
+
+type Json = Record<string, unknown>;
+const err = (status: number, message: string, type = 'invalid_request_error') => new Response(JSON.stringify({ error: { message, type } }), { status, headers: { 'content-type': 'application/json' } });
+
+function cleanMessages(x: unknown): ChatMessage[] | string {
+  if (!Array.isArray(x) || !x.length) return 'messages must be a non-empty array';
+  if (x.length > MAX_MESSAGES) return `at most ${MAX_MESSAGES} messages`;
+  const out: ChatMessage[] = [];
+  for (const m of x as any[]) {
+    if (!m || !['system', 'user', 'assistant', 'developer'].includes(m.role)) return 'each message needs role system, user or assistant';
+    const role = m.role === 'developer' ? 'system' : m.role;
+    if (typeof m.content === 'string') { out.push({ role, content: m.content }); continue; }
+    if (!Array.isArray(m.content)) return 'message content must be a string or an array of parts';
+    const parts: any[] = [];
+    for (const p of m.content) {
+      if (p?.type === 'text' && typeof p.text === 'string') parts.push({ type: 'text', text: p.text });
+      else if (p?.type === 'image_url' && typeof p.image_url?.url === 'string' && /^data:image\/(jpeg|png);base64,/.test(p.image_url.url)) parts.push({ type: 'image_url', image_url: { url: p.image_url.url } });
+      else return 'only text parts and image_url parts with a JPEG or PNG data URL are accepted (no remote image URLs: they would be fetched outside the enclave)';
+    }
+    // Text-only arrays become plain strings, so the answer gets a receipt.
+    out.push(parts.every((p) => p.type === 'text') ? { role, content: parts.map((p) => p.text).join('\n') } : { role, content: parts });
+  }
+  return out;
+}
+
+export interface ServeOptions extends Options { /** paid credits; without, the public free tier is used (for trying it out) */ tokens?: TokenSource; /** if set, callers must send Authorization: Bearer <token> */ token?: string; strict?: boolean; log?: (line: string) => void }
+
+/** The request handler (fetch-style), so it runs under node:http and in tests. */
+export function agentHandler(o: ServeOptions) {
+  const log = o.log ?? (() => {});
+  const { tokens: pool, token: _bearer, log: _log, strict: _strict, ...base } = o;
+  return async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    if (o.token && req.headers.get('authorization') !== `Bearer ${o.token}`) return err(401, 'missing or wrong bearer token', 'authentication_error');
+    if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models')) {
+      const cfg: any = await (await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config')).json();
+      const now = Math.floor(Date.now() / 1000);
+      return Response.json({ object: 'list', data: (cfg.models ?? []).filter(sendable).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: m.provider, r0: { credits: m.credits, context: m.context, images: !!m.images, note: 'listed only after r0\'s attestation check; checked again on every call' } })) });
+    }
+    if (req.method !== 'POST' || !(url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) return err(404, 'unknown route: use POST /v1/chat/completions or GET /v1/models', 'not_found');
+    const raw = await req.text();
+    if (raw.length > MAX_BODY) return err(413, 'request too large');
+    let b: Json;
+    try { b = JSON.parse(raw); } catch { return err(400, 'body is not JSON'); }
+    const messages = cleanMessages(b.messages);
+    if (typeof messages === 'string') return err(400, messages);
+    if (b.n !== undefined && b.n !== 1) return err(400, 'n must be 1');
+    if (b.tools !== undefined || b.functions !== undefined) return err(400, 'tool calls are not supported yet');
+    const maxTokens = typeof b.max_tokens === 'number' ? b.max_tokens : typeof b.max_completion_tokens === 'number' ? b.max_completion_tokens : undefined;
+    const stream = b.stream === true;
+    const id = 'chatcmpl-r0-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
+    const created = Math.floor(Date.now() / 1000);
+    const t0 = Date.now();
+
+    const run = (onDelta?: (t: string) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, strict: o.strict, onDelta, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
+    const r0Of = (res: Awaited<ReturnType<typeof chat>>) => ({
+      verification: { state: res.verification.state, provider: res.verification.provider, measurement: res.verification.identity?.measurement },
+      ...(res.sent && res.receipt ? { receipt: res.receipt } : {}),
+      ...(res.sent && !res.receipt ? { receipt_note: 'no receipt for messages with images' } : {}),
+    });
+    const refused = (res: Awaited<ReturnType<typeof chat>>) => {
+      const failed = res.checks.filter((c) => c.status === 'fail').map((c) => c.label);
+      return err(503, `not sent: ${(res as any).strict ?? (failed.length ? 'failed checks: ' + failed.join('; ') : 'verification did not pass')}`, 'r0_verification_failed');
+    };
+
+    if (!stream) {
+      try {
+        const res = await run();
+        if (!res.sent) { log(`refused model=${res.model}`); return refused(res); }
+        log(`answered model=${res.model} ms=${Date.now() - t0} credits_left=${o.tokens?.left() ?? 'free'}`);
+        return Response.json({ id, object: 'chat.completion', created, model: res.model,
+          choices: [{ index: 0, message: { role: 'assistant', content: res.answer, ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: res.cut ? 'length' : 'stop' }],
+          usage: res.usage, r0: r0Of(res) }, { headers: res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {} });
+      } catch (e: any) { log(`error ${e.message}`); return err(502, e.message ?? 'failed', 'r0_error'); }
+    }
+
+    // Streaming: OpenAI chunk format; the last chunk carries the r0 receipt, then [DONE].
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      async start(ctl) {
+        const send = (x: unknown) => ctl.enqueue(enc.encode(`data: ${JSON.stringify(x)}\n\n`));
+        let first = true, model = typeof b.model === 'string' ? b.model : '';
+        try {
+          const res = await run((t) => {
+            send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: first ? { role: 'assistant', content: t } : { content: t }, finish_reason: null }] });
+            first = false;
+          });
+          model = res.model;
+          if (!res.sent) { const r = refused(res); send(await r.json()); log(`refused model=${res.model}`); }
+          else {
+            send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: res.cut ? 'length' : 'stop' }], r0: r0Of(res) });
+            log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
+          }
+        } catch (e: any) { send({ error: { message: e.message ?? 'failed', type: 'r0_error' } }); log(`error ${e.message}`); }
+        ctl.enqueue(enc.encode('data: [DONE]\n\n'));
+        ctl.close();
+      },
+    });
+    return new Response(body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
+  };
+}
+
+/** Serves the handler on 127.0.0.1 only (an agent on the same machine calls it). Returns the server. */
+export async function serve(o: ServeOptions & { port: number; host?: string }) {
+  const host = o.host ?? '127.0.0.1';
+  if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('r0 serve listens on this machine only (127.0.0.1): anyone who reaches it could spend your credits');
+  const http = await import('node:http');
+  const handle = agentHandler(o);
+  const server = http.createServer(async (req, res) => { try {
+    const ac = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) ac.abort(); });
+    const chunks: Buffer[] = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > MAX_BODY) { res.writeHead(413).end(); return; } chunks.push(c as Buffer); }
+    const headers = new Headers(); for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
+    const r = await handle(new Request(`http://${host}${req.url}`, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks), signal: ac.signal }));
+    res.writeHead(r.status, Object.fromEntries(r.headers));
+    if (r.body) { const rd = r.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; res.write(value); } }
+    res.end();
+  } catch { /* a malformed address, or the caller went away: never the end of the server */ if (!res.headersSent) res.statusCode = 400; res.end(); } });
+  await new Promise<void>((ok) => server.listen(o.port, host, ok));
+  return server;
+}

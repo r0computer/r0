@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.secrets/
+*.log
+.env*
+fixtures-raw/
+.data/
+contracts/out/
+contracts/cache/
+contracts/lib/
+mobile/android/app/build/
+mobile/www/
+mobile/android/app/src/main/assets/public/
+mobile/android/app/src/main/assets/capacitor.config.json
+mobile/android/app/src/main/assets/capacitor.plugins.json
+contracts/deployments/*.lock
+contracts/deployments/*.tmp

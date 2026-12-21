@@ -1,0 +1,51 @@
+// Production, no model requests: sync a persona from one browser to another through the relay, then delete the
+// synced copy. Usage: node tests/browser/prod-sync.mjs [appUrl]
+import { chromium } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import { acctItem } from './_acct.mjs';
+const url = process.argv[2] ?? 'https://app.r0.computer/';
+const b = await chromium.launch();
+const errors = [];
+const name = 'Sync check ' + Math.floor(Math.random() * 1e6);
+async function device() {
+  const ctx = await b.newContext({ viewport: { width: 1280, height: 860 } });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(String(e)));
+  p.on('dialog', (d) => d.accept());
+  const posts = [];
+  p.on('request', (q) => { if (q.method() === 'POST') posts.push(new URL(q.url()).pathname); });
+  await p.goto(url);
+  await p.getByText('Skip intro').click();
+  await p.getByText('Device key only').click();
+  await p.locator('.badge').filter({ hasText: /Verified|Demo mode/ }).waitFor({ timeout: 120000 });
+  return { ctx, p, posts };
+}
+const A = await device();
+await acctItem(A.p, 'Settings');
+await A.p.getByRole('dialog').getByRole('button', { name: 'Manage personas' }).click();
+await A.p.getByRole('button', { name: 'New persona' }).click();
+await A.p.getByLabel('Name', { exact: true }).fill(name);
+await A.p.getByLabel('Instructions for the model').fill('Answer in one sentence.');
+await A.p.getByRole('button', { name: 'Save persona' }).click();
+await A.p.getByRole('dialog').getByText(name).first().waitFor();
+await A.p.keyboard.press('Escape');
+await acctItem(A.p, 'Settings');
+await A.p.getByRole('button', { name: 'Turn on sync' }).click();
+const code = (await A.p.getByLabel('Sync code').innerText()).trim();
+await A.p.getByText(/Sync is on; last sync/).waitFor({ timeout: 60000 });
+const B = await device();
+await acctItem(B.p, 'Settings');
+await B.p.getByRole('button', { name: 'I have a code from another device' }).click();
+await B.p.getByLabel(/Sync code from your other device/).fill(code);
+await B.p.getByRole('button', { name: 'Join and sync' }).click();
+await B.p.getByText(/Sync is on; last sync .* \([1-9]\d* received/).waitFor({ timeout: 60000 });
+await B.p.getByRole('dialog').getByRole('button', { name: 'Manage personas' }).click();
+await B.p.getByRole('dialog').getByText(name).first().waitFor({ timeout: 10000 });
+await B.p.keyboard.press('Escape');
+await acctItem(B.p, 'Settings');
+for (const x of [...A.posts, ...B.posts]) assert.ok(!x.includes('/sync/'), 'sync request outside the relay: ' + x);
+await A.p.getByRole('button', { name: 'Turn off and delete the synced copy' }).click();
+await A.p.getByRole('button', { name: 'Turn on sync' }).waitFor({ timeout: 60000 });
+await b.close();
+assert.deepEqual(errors, []);
+console.log(JSON.stringify({ ok: true, personaArrived: name, syncPostsOutsideRelay: 0 }));

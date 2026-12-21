@@ -1,0 +1,14 @@
+import { chromium } from './_browser.mjs';
+const b = await chromium.launch();
+const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
+await p.goto('https://app.r0.computer/');
+await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Device key only').click();
+await p.getByText(/^Verified|Partly/).first().waitFor({ timeout: 90000 });
+await p.locator('.badge').click();
+await p.getByText('Re-verify now').waitFor();
+await new Promise((r) => setTimeout(r, 2000));
+const intel = await p.getByText(/TDX module TDX_01 SVN \d+/).count();
+console.log(JSON.stringify({ sinceShownBeforeAnyMessage: await p.locator('.since-last').count(), intelNamesModule: intel > 0, errors }));
+await b.close();

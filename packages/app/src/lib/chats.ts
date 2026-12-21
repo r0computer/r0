@@ -1,0 +1,296 @@
+// Chat history: only in the encrypted local vault. Disappearing chats delete themselves locally.
+import type { ImageAttachment } from './images.ts';
+import * as vault from './vault.ts';
+import type { RelayView } from '../../../attest/src/client.ts';
+import type { Receipt } from '../../../attest/src/receipt.ts';
+import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
+import { upsertIndex, cleanName, type Folder } from './organize.ts';
+import type { ChatPersona, Persona } from './personas.ts';
+
+export type Ttl = '1h' | '1d' | '1w' | null;
+export const TTL_MS: Record<Exclude<Ttl, null>, number> = { '1h': 3600_000, '1d': 86400_000, '1w': 7 * 86400_000 };
+
+export interface VerifySnap {
+  state: string; summary: string; measurement?: string; verifiedAt: string; provider: string;
+  /** Attestation checks at send time (stored since the per-message panel; absent on older answers). */
+  checks?: { id: string; status: 'pass' | 'fail' | 'warn' | 'skip'; label?: string; detail?: string }[];
+  gpuCount?: number; teeType?: string;
+  /** Nonce of the verification; its raw evidence may be kept in the vault (lib/evidence.ts). */
+  nonce?: string;
+  /** Set for providers whose bodies are sealed with EHBP (HPKE): which KEM the message was sealed with. */
+  kem?: 'xwing' | 'x25519';
+}
+export interface Msg {
+  role: 'user' | 'assistant';
+  content: string;
+  at: string;
+  doc?: { name: string; chars: number; text: string; pages?: number; /** only the first part of the file was read */ truncated?: boolean };
+  /** P2: an image attached to a user message (re-encoded on this device; kept only in the encrypted vault). */
+  image?: ImageAttachment;
+  model?: string;
+  verify?: VerifySnap;
+  receipt?: Receipt;
+  /** What the relay saw of this exchange (sizes and duration only). */
+  relay?: RelayView;
+  error?: string;
+  /** The model's reasoning before its answer, as the enclave sent it (item 70). Shown collapsed, as plain text. */
+  reasoning?: string;
+  /** The user stopped this answer; content may be partial. */
+  stopped?: boolean;
+  /** The model stopped at its length limit (finish_reason "length"), so the answer ends early. */
+  cut?: boolean;
+  /** U-websearch: what was searched for this answer and the pages it names. No queries: the model did not search. */
+  search?: import('../../../attest/src/searchEvents.ts').SearchUse;
+  /** Older pictures of this chat that did not fit into the request for this answer. */
+  imagesLeft?: number;
+  /** Compare mode: a second model's answer to the same question, shown side by side. Never sent back to a model;
+   *  follow-up questions use the main answer (the user can swap which one that is). */
+  alt?: Msg;
+  /** This answer came from another provider because the chosen one failed before answering. */
+  failover?: { from: string; fromProvider: string; reason: string };
+  /** Review 97e: this answer came from a backup file or a readable export; its checks were run by the browser that
+   *  made the file, not by this one (the receipt is checked again here). */
+  restored?: { kind: 'backup' | 'export'; at: string };
+  /** Item 112: what the page watch had seen when this answer was requested (DOM changes r0 did not make). */
+  page?: { changes: number; first?: string; watched: boolean };
+}
+export interface Chat { id: string; title: string; model: string; createdAt: string; updatedAt: string; ttl: Ttl; expiresAt?: string; messages: Msg[]; /** never written to the vault */ incognito?: boolean;
+  /** System prompt this chat started with (a copy, so later edits to the persona do not change it). */ persona?: ChatPersona;
+  /** Random per-chat secret sent inside sealed bodies so a provider's prompt cache is scoped to this chat only. */ cacheSecret?: string;
+  /** Item 147 (review 149): independent random secret for the prompt-cache tag (never sent anywhere; only its hash, as the tag). */ saltSecret?: string }
+export interface ChatIndexItem { id: string; title: string; updatedAt: string; expiresAt?: string; ttl: Ttl; pinned?: boolean; folder?: string; /** last pin/folder/rename change (for sync) */ metaAt?: string }
+
+const DEFAULT_TTL_KEY = 'r0-default-ttl';
+/** Timer for new chats (this device's setting; panic wipe clears it). */
+export function defaultTtl(): Ttl { try { const v = localStorage.getItem(DEFAULT_TTL_KEY); return v && v in TTL_MS ? (v as Ttl) : null; } catch { return null; } }
+export function setDefaultTtl(t: Ttl): void { try { t ? localStorage.setItem(DEFAULT_TTL_KEY, t) : localStorage.removeItem(DEFAULT_TTL_KEY); } catch { /* storage blocked */ } }
+
+export function newChat(model: string, ttl: Ttl = defaultTtl()): Chat {
+  const now = new Date().toISOString();
+  return { id: bytesToHex(randomBytes(8)), title: 'New chat', model, createdAt: now, updatedAt: now, ttl, messages: [], cacheSecret: bytesToHex(randomBytes(32)), saltSecret: bytesToHex(randomBytes(32)) };
+}
+
+export async function index(): Promise<ChatIndexItem[]> { return ((await vault.get<ChatIndexItem[]>('chats')) ?? []).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); }
+/** Review 97b: every write of the chat list goes through one serialized read-change-write (this tab and, with Web
+ *  Locks, other tabs). Concurrent writers (a reply finishing, a sync round, the disappearing sweep) used to lose each
+ *  other's changes, leaving chats outside the list: never swept, and deleted on other devices by sync. */
+async function updateIndex(change: (list: ChatIndexItem[]) => ChatIndexItem[]): Promise<void> {
+  await vault.update<ChatIndexItem[]>('chats', (old) => change(old ?? []));
+}
+export async function load(id: string): Promise<Chat | undefined> {
+  const c = await vault.get<Chat>('chat:' + id);
+  // Review 149: older chats get their own random tag secret (kept from the next save on).
+  return c && !c.saltSecret ? { ...c, saltSecret: bytesToHex(randomBytes(32)) } : c;
+}
+
+/** Title from the first user message; a chat that starts with a document is named after the file too. */
+export function titleFor(first: Msg): string {
+  const t = first.content.replace(/\s+/g, ' ').trim();
+  return (first.doc ? (t ? `${first.doc.name}: ${t}` : first.doc.name) : t || 'Chat').slice(0, 60);
+}
+
+export async function save(c: Chat): Promise<void> {
+  if (c.incognito) return; // incognito chats live in memory only
+  c.updatedAt = new Date().toISOString();
+  if (c.ttl) c.expiresAt = expiryOf(c.createdAt, c.ttl);
+  else delete c.expiresAt;
+  if (c.title === 'New chat') { const first = c.messages.find((m) => m.role === 'user'); if (first) c.title = titleFor(first); }
+  await vault.put('chat:' + c.id, c);
+  await updateIndex((l) => upsertIndex(l, { id: c.id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }));
+  dropSearchCache();
+}
+
+/** U-midanswer: writes a finished answer into the stored chat. Only the messages (and the model asked) change: a title, timer or anything else
+ *  set while the model was answering stays. A chat deleted meanwhile (here, in another tab or by its timer) is not
+ *  written back; then this returns undefined. */
+export async function saveAnswer(id: string, messages: Msg[], model: string, saltSecret?: string): Promise<Chat | undefined> {
+  let out: Chat | undefined;
+  await vault.update<Chat>('chat:' + id, (old) => (old ? (out = { ...old, ...(old.saltSecret || !saltSecret ? {} : { saltSecret }), messages, model, updatedAt: new Date().toISOString() }) : undefined));
+  const c = out;
+  if (!c) return undefined;
+  // only an entry still on the list: a delete that comes right after must not leave a title behind
+  await updateIndex((l) => (l.some((x) => x.id === id) ? upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }) : l));
+  dropSearchCache();
+  return c;
+}
+
+// ---- U-twotabs, U-syncfork: the same chat in two places ----
+const msgKey = (m: Msg) => `${m.role}|${m.at}`;
+/** True when `a` has a message that `b` does not have. */
+export function hasMore(a: Msg[], b: Msg[]): boolean {
+  const have = new Set(b.map(msgKey));
+  return a.some((m) => !have.has(msgKey(m)));
+}
+/** What another tab did to this chat since this tab read it: the stored copy when it has messages this one lacks, or
+ *  'gone' when it was deleted (`listed`: this tab knows it was stored). Undefined when this copy is current. */
+export async function changedElsewhere(c: Chat, listed: boolean): Promise<Chat | 'gone' | undefined> {
+  if (c.incognito || !c.messages.length) return undefined;
+  const s = await load(c.id);
+  if (!s) return listed ? 'gone' : undefined;
+  return hasMore(s.messages, c.messages) ? s : undefined;
+}
+const answerLock = (id: string) => `r0:answer:${id}`;
+/** Runs one answer of a chat while other tabs can see that it is being written. */
+export async function whileAnswering<T>(id: string, job: () => Promise<T>): Promise<T> {
+  const locks = (globalThis as any).navigator?.locks;
+  answersHere++;
+  try { return await (locks?.request ? locks.request(answerLock(id), { ifAvailable: true }, job) : job()); } finally { answersHere--; }
+}
+let answersHere = 0;
+/** True while an answer is being written in this or another tab. A sync round waits: it could replace the stored chat
+ *  under the answer, which is then saved over it. */
+export async function anyAnswering(): Promise<boolean> {
+  if (answersHere) return true;
+  const locks = (globalThis as any).navigator?.locks;
+  try { return !!locks?.query && ((await locks.query()).held ?? []).some((l: { name: string }) => l.name.startsWith('r0:answer:')); } catch { return false; }
+}
+/** True while another tab is writing an answer into this chat (this tab asks only when it is not answering itself). */
+export async function answeredElsewhere(id: string): Promise<boolean> {
+  const locks = (globalThis as any).navigator?.locks;
+  if (!locks?.query) return false;
+  try { return ((await locks.query()).held ?? []).some((l: { name: string }) => l.name === answerLock(id)); } catch { return false; }
+}
+
+/** Changes only the timer of a stored chat (its messages may be in the middle of being answered). */
+export async function setTimer(id: string, ttl: Ttl): Promise<Chat | undefined> {
+  let out: Chat | undefined;
+  await vault.update<Chat>('chat:' + id, (old) => {
+    if (!old) return undefined;
+    const { expiresAt, ...rest } = old;
+    return (out = { ...rest, ttl, updatedAt: new Date().toISOString(), ...(ttl ? { expiresAt: expiryOf(old.createdAt, ttl) } : {}) });
+  });
+  const c = out;
+  if (!c) return undefined;
+  await updateIndex((l) => (l.some((x) => x.id === id) ? upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }) : l));
+  dropSearchCache();
+  return c;
+}
+export const expiryOf = (createdAt: string, ttl: Exclude<Ttl, null>) => new Date(Date.parse(createdAt) + TTL_MS[ttl]).toISOString();
+export async function exists(id: string): Promise<boolean> { return !!(await vault.get('chat:' + id)); }
+
+// ---- organize: pins, folders, rename (all inside the encrypted vault) ----
+
+async function patchIndex(id: string, f: (x: ChatIndexItem) => ChatIndexItem): Promise<void> {
+  const at = new Date().toISOString();
+  await updateIndex((l) => l.map((x) => (x.id === id ? { ...f(x), metaAt: at } : x)));
+}
+export async function setPinned(id: string, pinned: boolean): Promise<void> {
+  await patchIndex(id, (x) => { const y = { ...x }; if (pinned) y.pinned = true; else delete y.pinned; return y; });
+}
+export async function setFolder(id: string, folder: string | undefined): Promise<void> {
+  await patchIndex(id, (x) => { const y = { ...x }; if (folder) y.folder = folder; else delete y.folder; return y; });
+}
+export async function rename(id: string, title: string): Promise<void> {
+  const t = title.replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!t) return;
+  await vault.update<Chat>('chat:' + id, (old) => (old ? { ...old, title: t } : undefined));
+  await patchIndex(id, (x) => ({ ...x, title: t }));
+  dropSearchCache();
+}
+export async function putFolders(list: Folder[]): Promise<void> { await vault.update<Folder[]>('folders', () => list); }
+/** U-listrace: every change of the folder list reads and writes in one step, so a sync round cannot drop it. */
+async function changeFolders(change: (l: Folder[]) => Folder[]): Promise<void> { await vault.update<Folder[]>('folders', (old) => change(old ?? [])); }
+/** Ids of folders deleted on this device (sync passes deletions on). */
+export async function removedFolders(): Promise<string[]> { return (await vault.get<string[]>('folders-removed')) ?? []; }
+export async function folders(): Promise<Folder[]> { return (await vault.get<Folder[]>('folders')) ?? []; }
+export async function addFolder(name: string): Promise<Folder | undefined> {
+  const n = cleanName(name);
+  if (!n) return undefined;
+  const f: Folder = { id: bytesToHex(randomBytes(6)), name: n, at: new Date().toISOString() };
+  await changeFolders((l) => [...l, f]);
+  return f;
+}
+export async function renameFolder(id: string, name: string): Promise<void> {
+  const n = cleanName(name);
+  if (n) await changeFolders((l) => l.map((f) => (f.id === id ? { ...f, name: n, at: new Date().toISOString() } : f)));
+}
+/** Deletes the folder only; its chats move back to the main list. */
+export async function removeFolder(id: string): Promise<void> {
+  await changeFolders((l) => l.filter((f) => f.id !== id));
+  await vault.update<string[]>('folders-removed', (old) => [...new Set([...(old ?? []), id])].slice(-500));
+  await updateIndex((l) => l.map((x) => { if (x.folder !== id) return x; const y = { ...x }; delete y.folder; return y; }));
+}
+
+// ---- search: decrypt every chat once into memory (dropped on lock, save or delete) ----
+// U-searchstale: a read that was running while something changed is returned once but never kept, so a chat deleted (or
+// a vault locked) meanwhile does not stay in memory.
+let allCache: Chat[] | undefined;
+let cacheGen = 0;
+export async function loadAll(): Promise<Chat[]> {
+  if (allCache) return allCache;
+  const g = cacheGen;
+  const out: Chat[] = [];
+  for (const i of await index()) { const c = await load(i.id); if (c) out.push(c); }
+  if (g === cacheGen) allCache = out;
+  return out;
+}
+export function dropSearchCache() { allCache = undefined; cacheGen++; }
+
+export async function remove(id: string): Promise<void> {
+  dropSearchCache();
+  await vault.del('chat:' + id);
+  await updateIndex((l) => l.filter((x) => x.id !== id));
+  dropSearchCache();
+}
+
+/** Ids of stored chats, from the vault itself (not the list), so a chat missing from the list is still found. */
+async function storedChatIds(): Promise<string[]> { return (await vault.keys()).filter((k) => k.startsWith('chat:')).map((k) => k.slice(5)); }
+
+export async function removeAll(): Promise<void> {
+  dropSearchCache();
+  for (const id of new Set([...(await index()).map((c) => c.id), ...(await storedChatIds())])) await vault.del('chat:' + id);
+  await updateIndex(() => []);
+}
+
+/** Deletes expired disappearing chats. Returns how many were deleted. Review 97b: also chats that are stored but
+ *  missing from the list (each chat's own expiry decides), so a lost list entry cannot keep one past its timer; a
+ *  stored chat that is still current is put back on the list. */
+export async function sweep(now = Date.now()): Promise<number> {
+  let n = 0;
+  const listed = await index();
+  for (const c of listed) if (c.expiresAt && Date.parse(c.expiresAt) <= now) { await remove(c.id); n++; }
+  const known = new Set(listed.map((c) => c.id));
+  for (const id of await storedChatIds()) {
+    if (known.has(id)) continue;
+    const c = await load(id);
+    if (!c) continue;
+    if (c.ttl && (!c.expiresAt || !(Date.parse(c.expiresAt) > now))) { await remove(id); n++; }
+    else await updateIndex((l) => (l.some((x) => x.id === id) ? l : upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }))); // put it back on the list
+  }
+  return n;
+}
+
+/** Everything a backup can hold, read from the vault (the caller picks what goes in). */
+export async function backupSource(): Promise<{ index: ChatIndexItem[]; chats: Chat[]; folders: Folder[]; personas: Persona[] }> {
+  const idx = await index();
+  const all: Chat[] = [];
+  for (const i of idx) { const c = await load(i.id); if (c) all.push(c); }
+  return { index: idx, chats: all, folders: await folders(), personas: (await vault.get<Persona[]>('personas')) ?? [] };
+}
+/** Writes a merged backup (see backup.ts merge). */
+export async function applyRestore(m: { index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[] }): Promise<void> {
+  dropSearchCache();
+  for (const c of m.write) { const { incognito, ...rest } = c; await vault.put('chat:' + c.id, rest); }
+  await putFolders(m.folders);
+  await vault.put('personas', m.personas);
+  await updateIndex(() => m.index);
+}
+
+/** Writes a chat that came from another device (sync), with its list entry. */
+export async function putSynced(c: Chat, meta: { pinned?: boolean; folder?: string; metaAt?: string }): Promise<void> {
+  const { incognito, ...rest } = c;
+  await vault.put('chat:' + c.id, rest);
+  const entry: ChatIndexItem = { id: c.id, title: c.title, updatedAt: c.updatedAt, ttl: c.ttl ?? null, ...(c.expiresAt ? { expiresAt: c.expiresAt } : {}),
+    ...(meta.pinned ? { pinned: true } : {}), ...(meta.folder ? { folder: meta.folder } : {}), ...(meta.metaAt ? { metaAt: meta.metaAt } : {}) };
+  await updateIndex((l) => [...l.filter((x) => x.id !== c.id), entry]);
+  dropSearchCache();
+}
+
+export async function exportAll(): Promise<Blob> {
+  const chats: Chat[] = [];
+  // Review 97c: disappearing chats stay out of the readable copy, as they stay out of backups and sync; a plain file
+  // would outlive the timer the user chose.
+  for (const i of await index()) { if (i.ttl || i.expiresAt) continue; const c = await load(i.id); if (c) chats.push(c); }
+  const personas = (await vault.get<Persona[]>('personas')) ?? [];
+  return new Blob([JSON.stringify({ kind: 'r0-chat-export', v: 1, exportedAt: new Date().toISOString(), chats, personas }, null, 2)], { type: 'application/json' });
+}

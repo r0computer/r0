@@ -1,0 +1,126 @@
+// Receipt signing + Merkle batching. Stores only receipt hashes (no content, no IPs, no timestamps beyond batch).
+import fs from 'node:fs';
+import { privateKeyToAccount } from 'viem/accounts';
+import type { Hex } from 'viem';
+import { json, type Handler } from './types.ts';
+import { buildTree, ANCHOR_CONTRACT, type AnchorList } from '../../attest/src/anchorCheck.ts';
+import { leafOf, receiptHash, receiptCoreError, type ReceiptCore } from '../../attest/src/receipt.ts';
+import type { Chain } from './chain.ts';
+import { pqKeypair, pqSign, pqKeyId } from '../../attest/src/pqsig.ts';
+import { hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
+import { log } from './log.ts';
+
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
+
+export { buildTree };
+
+export class ReceiptBook {
+  private pending: string[] = [];
+  private known = new Set<string>(); // every leaf, pending or in a batch
+  private batches: Batch[] = [];
+  private upTo = 0; // every receipt signed up to then is anchored on Base Sepolia
+  /** Set by the server: when the next anchoring round is due. */
+  nextAt: () => number = () => Date.now() + 3600_000;
+  private account;
+  private pq: { publicKey: Uint8Array; secretKey: Uint8Array };
+  /** pqSeedHex: 32-byte seed of the ML-DSA-65 receipt key (random if omitted, e.g. in tests). */
+  constructor(private dir: string, privateKey: Hex, private chain: () => Chain, pqSeedHex?: string) {
+    this.account = privateKeyToAccount(privateKey);
+    this.pq = pqKeypair(pqSeedHex ? hexToBytes(pqSeedHex) : randomBytes(32));
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const p = `${dir}/receipts.json`;
+    if (fs.existsSync(p)) { const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.upTo = j.upTo ?? 0; }
+    for (const l of [...this.pending, ...this.batches.flatMap((b) => b.leaves)]) this.known.add(l);
+  }
+  get signer() { return this.account.address; }
+  /** EIP-191 signature over a text message with the receipt key (used for key-log heads). */
+  signText(message: string): Promise<string> { return this.account.signMessage({ message }); }
+  get pqKeyId() { return pqKeyId(this.pq.publicKey); }
+  /** Replaced in one step: a stop in the middle of writing must not leave half a file. */
+  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, batches: this.batches, upTo: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
+
+  async sign(core: ReceiptCore) {
+    const rh = receiptHash(core) as Hex;
+    const signature = await this.account.signMessage({ message: { raw: rh } });
+    const leaf = leafOf(rh);
+    if (!this.known.has(leaf)) { this.known.add(leaf); this.pending.push(leaf); this.save(); }
+    return { receiptHash: rh, r0: { signer: this.account.address, signature }, r0pq: pqSign(rh, this.pq), leaf };
+  }
+
+  /** Closes the pending batch and anchors every unanchored batch if the chain is writable. */
+  async anchor(): Promise<void> {
+    const closed = Date.now();
+    if (this.pending.length) {
+      const { root } = buildTree(this.pending);
+      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13) });
+      this.pending = [];
+      this.save();
+    }
+    const c = this.chain();
+    if (!c.writable) return;
+    for (const b of this.batches) {
+      if (b.anchored && (b.anchored.network === c.info.network)) continue;
+      if (b.anchored && b.anchored.network === 'base-sepolia') continue;
+      try {
+        // A restart between sending and the answer must not send the same root twice: the contract refuses that, and
+        // the refused batch would hold back every later one.
+        const done = b.sent && await c.anchoredTx(b.root as Hex, b.sent as Hex);
+        const tx = done || await c.anchorRoot(b.root as Hex, b.leaves.length, (h) => { b.sent = h; this.save(); });
+        delete b.sent;
+        b.anchored = { network: c.info.network, txHash: tx, chainId: c.info.chainId, contract: c.info.anchor! };
+        this.save();
+      } catch (e: any) { log({ event: 'anchor_error', reason: String(e?.shortMessage ?? e?.message ?? e).slice(0, 80) }); return; }
+    }
+    await this.locate();
+    if (c.info.network === 'base-sepolia') this.upTo = closed;
+    this.save();
+  }
+
+  /** Where each batch is on the chain, so that others can look it up without searching. Reads only; also run at start,
+   *  because batches from before X2 do not have it. */
+  async locate(): Promise<void> {
+    const c = this.chain();
+    let found = false;
+    for (const b of this.batches) if (b.anchored?.network === 'base-sepolia' && b.anchored.block === undefined) {
+      try { const at = await c.anchoredWhere(b.anchored.txHash as Hex, b.root as Hex); if (at) { Object.assign(b.anchored, at); found = true; } } catch { /* next round */ }
+    }
+    if (found) this.save();
+  }
+
+  /** X2: every anchored batch with all its leaves: the same answer for everyone, so asking for it says nothing about
+   *  which receipt is being checked. A leaf is a double hash of a receipt that holds salted hashes only. */
+  list(): AnchorList {
+    return { v: 1, chainId: 84532, contract: ANCHOR_CONTRACT, upTo: this.upTo, nextAt: this.nextAt(),
+      batches: this.batches.filter((b) => b.anchored?.network === 'base-sepolia').map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}) })) };
+  }
+
+  proof(leaf: string) {
+    leaf = leaf.toLowerCase();
+    if (this.pending.includes(leaf)) return { status: 'pending' as const };
+    const b = this.batches.find((x) => x.leaves.includes(leaf));
+    if (!b) return { status: 'unknown' as const };
+    const { root, proofs } = buildTree(b.leaves);
+    return { status: b.anchored ? 'anchored' as const : 'batched' as const, batch: b.batch, root, proof: proofs.get(leaf)!, anchored: b.anchored };
+  }
+
+  routes(): Record<string, Handler> {
+    return {
+      'POST /receipts': async (r) => {
+        let core: ReceiptCore;
+        try { core = JSON.parse(new TextDecoder().decode(r.body)); } catch { return json(400, { error: 'bad json' }); }
+        if (JSON.stringify(core ?? null).length > 8000) return json(413, { error: 'too large' });
+        // A receipt must never carry content: only fixed fields, each with a fixed format.
+        const err = receiptCoreError(core);
+        if (err) return json(400, { error: err });
+        return json(200, await this.sign(core));
+      },
+      'GET /receipts/batches': async () => json(200, this.list(), { 'cache-control': 'max-age=60', 'access-control-allow-origin': '*' }),
+      // For copies of r0.mjs from before X2.
+      'GET /receipts/proof': async (r) => {
+        const leaf = r.query.get('leaf') ?? '';
+        if (!/^0x[0-9a-fA-F]{64}$/.test(leaf)) return json(400, { error: 'bad leaf' });
+        return json(200, { ...this.proof(leaf), chain: this.chain().info, signer: this.signer });
+      },
+    };
+  }
+}

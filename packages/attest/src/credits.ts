@@ -1,0 +1,52 @@
+// Client side of r0 unlinkable credits: Privacy Pass (RFC 9578) token type 2, publicly verifiable blind RSA
+// (@cloudflare/privacypass-ts, Apache-2.0). The issuer signs a *blinded* message; the token the browser later spends
+// carries a fresh random nonce and an unblinded signature that the issuer has never seen.
+import { publicVerif, TokenChallenge, Token, TOKEN_TYPES } from '@cloudflare/privacypass-ts';
+import { b64url, b64urlDecode, bytesToHex } from './bytes.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
+
+const { Client, BlindRSAMode, TokenResponse } = publicVerif;
+export const ISSUER_NAME = 'app.r0.computer';
+export const ORIGIN_INFO = ['app.r0.computer'];
+
+export function challenge(): InstanceType<typeof TokenChallenge> {
+  // Empty redemption context => tokens can be fetched ahead of time and are not tied to a session.
+  return new TokenChallenge(TOKEN_TYPES.BLIND_RSA.value, ISSUER_NAME, new Uint8Array(), ORIGIN_INFO);
+}
+
+export interface PendingToken { request: Uint8Array; finalize(resp: Uint8Array): Promise<string>; /** what is needed to finalize later, after a reload (secret: it links the request to the token) */ save(): SavedPending }
+export interface SavedPending { t: string; i: string }
+
+/** Prepares one blinded token request against the issuer public key (SPKI, RSASSA-PSS encoded). */
+export async function prepareToken(issuerPublicKey: Uint8Array): Promise<PendingToken> {
+  const client = new Client(BlindRSAMode.PSS);
+  const req = await client.createTokenRequest(challenge(), issuerPublicKey);
+  return {
+    request: req.serialize(),
+    save() { const f = (client as any).finData; return { t: b64url(f.tokenInput), i: b64url(f.inv) }; },
+    async finalize(resp: Uint8Array) {
+      const tok = await client.finalize(TokenResponse.deserialize(resp));
+      return b64url(tok.serialize());
+    },
+  };
+}
+
+/** U-payresume: turns responses into tokens for requests prepared before a reload. */
+export async function finalizeSaved(issuerPublicKey: Uint8Array, saved: SavedPending[], responses: Uint8Array[]): Promise<string[]> {
+  if (saved.length !== responses.length) throw new Error('wrong number of credits in the answer');
+  const keyed = new Client(BlindRSAMode.PSS);
+  await keyed.createTokenRequest(challenge(), issuerPublicKey); // only to import the issuer key the way the library does
+  const pkIssuer = (keyed as any).finData.pkIssuer;
+  return Promise.all(saved.map(async (s, i) => {
+    const client = new Client(BlindRSAMode.PSS), tokenInput = b64urlDecode(s.t);
+    (client as any).finData = { tokenInput, authInput: { serialize: () => tokenInput }, inv: b64urlDecode(s.i), pkIssuer };
+    return b64url((await client.finalize(TokenResponse.deserialize(responses[i]))).serialize());
+  }));
+}
+
+/** The id the gateway keeps for a spent token: SHA-256 of its nonce (bytes 2..34 of the token). */
+export function spentId(t: string): string { return bytesToHex(sha256(b64urlDecode(t).subarray(2, 34))); }
+
+export function decodeToken(t: string) {
+  return Token.deserialize(TOKEN_TYPES.BLIND_RSA, b64urlDecode(t));
+}

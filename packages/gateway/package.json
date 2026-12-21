@@ -1,0 +1,1 @@
+{"name":"@r0/gateway","version":"0.1.0","type":"module","main":"src/server.ts","license":"Apache-2.0","dependencies":{"@cloudflare/blindrsa-ts":"^0.4.5","@cloudflare/privacypass-ts":"^0.9.0","@x402/core":"^2.34.0","@x402/evm":"^2.34.0","viem":"^2.58.14"}}

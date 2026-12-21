@@ -1,0 +1,439 @@
+// r0 command line: check r0 receipts, enclaves and the web app from your own computer.
+//   r0 verify <receipt.json | proof.json>          check an answer receipt (signatures, conversation hash, anchoring);
+//                                                  a proof file also redoes the attestation check behind it, offline;
+//                                                  a chat audit file checks every answer of a chat
+//   r0 verify-enclave [--model ID | --provider ID] [--direct]
+//                                                  fresh attestation of an enclave, checked here (--direct: straight
+//                                                  from the provider, no r0 server involved)
+//   r0 verify-app [--root HASH] [--origin URL]     every file of the web app against its build manifest
+//   r0 keylog [--state FILE] [--root HASH]         r0's public key log: signed, complete, contains every key r0 gives
+//                                                  out (and --root), and only grew since the head saved in FILE
+//   r0 keylog ... [--witness NAME:KEY,...]         also require cosignatures by these witnesses
+//   r0 keylog --compare CODE                       compare someone else's head code (r0head1:...) with your log
+//   r0 witness --key FILE --state FILE --name NAME run one witness round: check the log only grew, cosign its head
+//                                                  (key FILE is created on first run; run it from cron, e.g. hourly)
+//   r0 verify-evidence <evidence.json> [--fresh]   redo an answer's attestation check from its saved evidence, offline
+//                                                  (--fresh: today, with new Intel collateral and r0's block list)
+//   r0 verify-enclave ... --ear [--ear-key FILE]   print the result as an IETF RATS EAR claims-set (signed as a JWT
+//   r0 verify-enclave ... --save-evidence FILE     keep the raw evidence of this check (redo it later with verify-evidence)
+//                                                  with --ear-key; the key file is created on first use)
+//   r0 ear                                         r0's own signed results (EAR JWTs) from its status watcher, checked
+//   r0 status                                      r0's attestation history (last 24 hours)
+//   r0 models                                      models offered now
+//   r0 serve [--port N] (--key-file FILE | --free)  W6: OpenAI-compatible endpoint on 127.0.0.1 for your agents; each call
+//                                                  is checked and end-to-end encrypted on this machine, paid with x402
+//                                                  blind credits from your Base Sepolia key, and answered with a receipt
+//   r0 advisories                                  the hardware and inference engine advisories r0 checks, and how (items 92, 134)
+// Options: --api URL (default https://app.r0.computer/api), --json. Exit code 1 if any check fails (with --strict, also
+// on any warning: verify-enclave exits 1, chat sends nothing).
+// Also importable: import { verifyEnclave, verifyReceiptFile, verifyAppBuild, status } from './r0.mjs'
+import { strictReason } from '../../attest/src/strict.ts';
+import { advisoryTable, advisoryLines } from '../../attest/src/advisories.ts';
+import { ENGINE_ADVISORIES, REVIEWED as ENGINE_REVIEWED, advisoryUrl, engineAdvisoryLines } from '../../attest/src/engineAdvisories.ts';
+import { errorDoc } from '../../attest/src/checkDocs.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, statusEar, status, DEFAULT_API } from './sdk.ts';
+import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
+import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
+const R0_VERSION = '0.1.0';
+import { isChatProof, checkChatProof, auditSummary } from '../../attest/src/chatProof.ts';
+import { parseWitnesses, witnessPublicKey } from '../../attest/src/witness.ts';
+import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
+import type { Check } from '../../attest/src/types.ts';
+
+export * from './sdk.ts';
+export { R0, R0Error, type R0Options, type Completion, type Chunk, type CompletionParams } from './client.ts';
+
+const MARK: Record<string, string> = { pass: '[ ok ]', fail: '[FAIL]', warn: '[warn]', skip: '[skip]' };
+const USAGE = `usage:
+  r0 chat [--model ID] [--receipt FILE] [--state FILE] [--no-pace] [--no-cache-salt] [--reasoning] [--strict] "question" | -   (- reads the question from standard input)
+  r0 verify <receipt.json>
+  r0 verify-enclave [--model ID | --provider ID] [--direct] [--strict] [--ear [--ear-key FILE]]
+  r0 certs [--domain NAME] [--from FILE] [--state FILE]   (certificates in CT logs vs r0's key log)
+  r0 ear
+  r0 verify-app [--root HASH] [--origin URL]
+  r0 keylog [--state FILE] [--root HASH] [--witness NAME:KEY,...] [--compare CODE]
+  r0 keys
+  r0 witness --key FILE --state FILE --name NAME
+  r0 verify-evidence <evidence.json> [--fresh]
+  r0 verify-enclave ... --save-evidence FILE
+  r0 status
+  r0 models
+  r0 serve [--port 8790] (--key-file FILE | --free) [--pool FILE] [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1)
+  r0 mcp (--key-file FILE | --free) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
+  r0 advisories
+  r0 verify-download [--state FILE] <file>   (is this r0.mjs or r0-relay.mjs one r0 published in its key log?)
+  r0 sync-delete [--state FILE] (- | --code-file FILE)   (deletes the synced copy; the sync code is read from standard input or a file)
+options: --api URL (default ${DEFAULT_API}), --json, --relay URL (a third-party OHTTP relay), --config FILE (from r0 save-config FILE: no direct request to r0), --plain-ohttp (RFC 9458 messages)`;
+
+export function parseArgs(argv: string[]): { cmd?: string; pos: string[]; flags: Record<string, string | true> } {
+  const pos: string[] = [], flags: Record<string, string | true> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) { const k = a.slice(2); const v = argv[i + 1]; if (['direct', 'json', 'help', 'fresh', 'ear', 'no-pace', 'no-cache-salt', 'reasoning', 'strict', 'plain-ohttp'].includes(k) || v === undefined || v.startsWith('--')) flags[k] = true; else { flags[k] = v; i++; } }
+    else pos.push(a);
+  }
+  return { cmd: pos.shift(), pos, flags };
+}
+
+export function printChecks(checks: Check[], out: (s: string) => void) {
+  for (const c of checks) out(`${MARK[c.status] ?? c.status} ${c.label}${c.detail ? `\n         ${c.detail}` : ''}${(c.links ?? []).map((l) => `\n         ${l.text}: ${l.href}`).join('')}`);
+}
+
+/** Reads the question from standard input (`r0 chat -`, item 80), at most 1 MB. */
+const MAX_STDIN = 1_000_000;
+async function readStdin(): Promise<string> {
+  const parts: Buffer[] = [];
+  let n = 0;
+  for await (const c of process.stdin) { n += (c as Buffer).length; if (n > MAX_STDIN) throw new Error('the question on standard input is larger than 1 MB'); parts.push(c as Buffer); }
+  return Buffer.concat(parts).toString('utf8');
+}
+
+export async function main(argv: string[], out: (s: string) => void = console.log, fetchImpl?: typeof fetch, stdin: () => Promise<string> = readStdin): Promise<number> {
+  const { cmd, pos, flags } = parseArgs(argv);
+  const api = typeof flags.api === 'string' ? flags.api : DEFAULT_API;
+  // Item 125: --relay URL (a third party's OHTTP relay) and --plain-ohttp (RFC 9458 messages) for every relayed call.
+  if (flags.relay !== undefined && (typeof flags.relay !== 'string' || !/^https?:\/\//.test(flags.relay))) { out('--relay needs the relay URL (https://...)'); return 2; }
+  let savedConfig: any;
+  if (typeof flags.config === 'string') { try { savedConfig = JSON.parse(fs.readFileSync(flags.config, 'utf8')); } catch { out('--config: not a readable configuration file (make one with "r0 save-config FILE")'); return 2; } }
+  const net = { api, fetchImpl, ...(typeof flags.relay === 'string' ? { relayUrl: flags.relay } : {}), ...(flags['plain-ohttp'] === true ? { plainOhttp: true } : {}), ...(savedConfig ? { savedConfig } : {}) };
+  const json = !!flags.json;
+  const fail = (checks: Check[]) => (checks.some((c) => c.status === 'fail') ? 1 : 0);
+  try {
+    if (cmd === 'verify') {
+      if (!pos[0]) { out(USAGE); return 2; }
+      const file = JSON.parse(fs.readFileSync(pos[0], 'utf8'));
+      if (file?.kind === 'r0-chat-proof') {
+        // A chat's audit file: every answer's receipt, evidence and binding.
+        if (!isChatProof(file)) { out('error: incomplete audit file'); return 1; }
+        const res = await checkChatProof(file, async (r) => (await verifyReceiptFile(r, { ...net })).checks, 'this computer');
+        if (json) { out(JSON.stringify(res, null, 1)); return res.ok ? 0 : 1; }
+        for (const a of res.answers) {
+          out(`${a.ok ? MARK.pass : MARK.fail} answer ${a.index + 1}: ${a.model}, ${a.answeredAt}${a.receiptOnly ? ' (receipt only: evidence not kept)' : ''}`);
+          if (!a.ok) printChecks([...a.receipt, ...(a.bind ? [a.bind] : []), ...(a.attestation?.checks ?? [])].filter((c) => c.status === 'fail'), out);
+        }
+        out(auditSummary(res.answers));
+        return res.ok ? 0 : 1;
+      }
+      if (file?.kind === 'r0-answer-proof') {
+        // Full proof: the receipt, the attestation evidence behind it, and that the two belong together.
+        if (!isBundle(file)) { out('error: incomplete proof file'); return 1; }
+        const res = await verifyReceiptFile(file.receipt, { ...net });
+        const { attestation, bind } = await checkBundleEvidence(file, {}, 'this computer');
+        const att = attestation.checks.map((c) => ({ ...c, by: c.by.replace(/your browser/g, 'this computer') }));
+        const all = [...res.checks, bind, ...att];
+        if (json) out(JSON.stringify({ ok: !all.some((c) => c.status === 'fail'), receipt: res.checks, bind, attestation: { ...attestation, checks: att } }, null, 1));
+        else {
+          out(`proof for ${file.receipt.core.model} via ${file.receipt.core.provider}, answered ${file.receipt.core.answeredAt}`);
+          out('receipt:'); printChecks(res.checks, out);
+          out('evidence (checked offline, as at the time of the answer):'); printChecks([bind, ...att], out);
+          out(all.some((c) => c.status === 'fail') ? 'Proof failed a check.' : 'Proof is valid.');
+        }
+        return fail(all);
+      }
+      const r = file;
+      const res = await verifyReceiptFile(r, { ...net });
+      if (json) out(JSON.stringify(res, null, 1));
+      else {
+        out(`receipt for ${r.core?.model} via ${r.core?.provider}, answered ${r.core?.answeredAt}`);
+        printChecks(res.checks, out);
+        out(res.ok ? 'Receipt is valid.' : 'Receipt failed a check.');
+      }
+      return fail(res.checks);
+    }
+    if (cmd === 'verify-enclave') {
+      const v = await verifyEnclave({ ...net, model: typeof flags.model === 'string' ? flags.model : undefined, provider: typeof flags.provider === 'string' ? flags.provider : undefined, direct: !!flags.direct });
+      if (flags.ear) {
+        const claims = earFromVerification(v, { build: 'r0 command line', developer: 'this computer' });
+        if (typeof flags['ear-key'] === 'string') {
+          const kf = flags['ear-key'];
+          if (!fs.existsSync(kf)) fs.writeFileSync(kf, bytesToHex(randomBytes(32)) + '\n', { mode: 0o600, flag: 'wx' });
+          const sk = fs.readFileSync(kf, 'utf8').trim();
+          out(signEar(claims, sk));
+          out(`# EdDSA public key ${earPublicKey(sk)}`);
+        } else out(JSON.stringify(claims, null, 1));
+      } else if (json) out(JSON.stringify({ ...v, evidence: undefined }, null, 1));
+      else {
+        out(`${v.model} (${v.provider})${flags.direct ? ', fetched straight from the provider' : ', fetched through the r0 relay'}`);
+        printChecks(v.checks, out);
+        out(v.summary);
+        if (v.identity?.measurement) out(`measurement ${v.identity.measurement}`);
+      }
+      // Item 93: --strict makes any warning count, as strict mode does in the app (exit code 1).
+      const strictWhy = flags.strict === true ? strictReason(v) : undefined;
+      if (strictWhy && !json && !flags.ear) out(`Strict mode: not every check passed (${strictWhy}).`);
+      if (typeof flags['save-evidence'] === 'string' && v.evidence) {
+        fs.writeFileSync(flags['save-evidence'], JSON.stringify(v.evidence) + '\n');
+        if (!json && !flags.ear) out(`evidence saved to ${flags['save-evidence']}; redo this check later with: r0 verify-evidence ${flags['save-evidence']}`);
+      }
+      return v.state === 'failed' || strictWhy ? 1 : 0;
+    }
+    if (cmd === 'verify-app') {
+      const res = await verifyAppBuild({ origin: typeof flags.origin === 'string' ? flags.origin : undefined, root: typeof flags.root === 'string' ? flags.root : undefined, fetchImpl });
+      if (json) out(JSON.stringify(res, null, 1));
+      else { out(`root ${res.root}\ncommit ${res.commit}`); printChecks(res.checks, out); }
+      return fail(res.checks);
+    }
+    if (cmd === 'serve') {
+      // W6. Secrets come from files, never from arguments (they would show in the process list and shell history).
+      const { serve, x402Credits, TokenPool } = await import('./agent.ts');
+      const port = typeof flags.port === 'string' ? Number(flags.port) : 8790;
+      if (!Number.isInteger(port) || port < 0 || port > 65535) { out('--port must be a port number'); return 2; }
+      const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
+      if (!keyFile && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402) or --free (the public free tier, for trying it out).'); return 2; }
+      let tokens;
+      if (keyFile) {
+        const st = fs.statSync(keyFile);
+        if (st.mode & 0o077) out(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
+        const k = fs.readFileSync(keyFile, 'utf8').trim();
+        if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { out(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+        const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
+        fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
+        const pool = new TokenPool(poolFile, fs);
+        tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => out(`bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
+        out(`credits: ${pool.left()} in ${poolFile} (bearer tokens: keep this file private)`);
+      }
+      const token = typeof flags['token-file'] === 'string' ? fs.readFileSync(flags['token-file'], 'utf8').trim() : undefined;
+      const s = await serve({ ...net, port, tokens, token, strict: flags.strict === true, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
+      const a = s.address() as { port: number };
+      out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models)${token ? '; send Authorization: Bearer <token>' : ''}`);
+      out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : 'using the public free tier (limited per day)');
+      await new Promise<void>((done) => { process.once('SIGINT', done); process.once('SIGTERM', done); });
+      s.close();
+      return 0;
+    }
+    if (cmd === 'mcp') {
+      // W6b. Standard output carries the protocol only: every message for the user goes to standard error.
+      const say = (l: string) => process.stderr.write(l + '\n');
+      const { x402Credits, TokenPool } = await import('./agent.ts');
+      const { runMcp } = await import('./mcp.ts');
+      const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
+      if (!keyFile && flags.free !== true) { say('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402) or --free (the public free tier, for trying it out).'); return 2; }
+      let tokens;
+      if (keyFile) {
+        if (fs.statSync(keyFile).mode & 0o077) say(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
+        const k = fs.readFileSync(keyFile, 'utf8').trim();
+        if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { say(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+        const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
+        fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
+        const pool = new TokenPool(poolFile, fs);
+        tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => say(`r0: bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
+      }
+      say(`r0 MCP server ready (${keyFile ? 'paying with x402 blind credits, Base Sepolia test USDC only' : 'public free tier, limited per day'})`);
+      await runMcp({ ...net, tokens, strict: flags.strict === true, version: R0_VERSION, log: (l) => say(`r0 ${new Date().toISOString().slice(11, 19)} ${l}`) });
+      return 0;
+    }
+    if (cmd === 'chat') {
+      // `-` reads the question from standard input, so it stays out of shell history and the process list (item 80).
+      const question = (pos.length === 1 && pos[0] === '-' ? await stdin() : pos.join(' ')).trim();
+      if (!question) { out(pos[0] === '-' ? 'standard input was empty; nothing was sent.' : USAGE); return 2; }
+      const state = typeof flags.state === 'string' ? flags.state : undefined;
+      let seen;
+      if (state && fs.existsSync(state)) {
+        try { seen = JSON.parse(fs.readFileSync(state, 'utf8')); } catch { out(`${state} is not a saved key log head (bad JSON); nothing was sent. Remove it to start fresh.`); return 2; }
+      }
+      const res = await chat({ ...net, question, model: typeof flags.model === 'string' ? flags.model : undefined, receipt: typeof flags.receipt === 'string', keyLogSeen: seen, pace: flags['no-pace'] !== true, cacheSalt: flags['no-cache-salt'] !== true, strict: flags.strict === true });
+      if (state && res.keyLog.ok && res.keyLog.accept) fs.writeFileSync(state, JSON.stringify(res.keyLog.accept) + '\n');
+      if (res.sent && typeof flags.receipt === 'string' && res.receipt) { fs.writeFileSync(flags.receipt, JSON.stringify(res.receipt, null, 1) + '\n', { mode: 0o600 }); fs.chmodSync(flags.receipt, 0o600); } // mode applies only to new files (review 65b)
+      const strictWhy = !res.sent && 'strict' in res ? res.strict : undefined;
+      if (json) { out(JSON.stringify({ sent: res.sent, model: res.model, state: res.verification.state, ...(strictWhy ? { refused: `strict: ${strictWhy}` } : {}), checks: res.checks, answer: res.sent ? res.answer : undefined, reasoning: res.sent ? res.reasoning || undefined : undefined, receipt: res.sent && !!res.receipt, relay: res.sent ? res.relay : undefined }, null, 1)); return res.sent ? 0 : 1; }
+      if (!res.sent && strictWhy) {
+        out(`Strict mode: not every check passed (${strictWhy}), so nothing was sent. Run without --strict to accept warnings.`);
+        printChecks(res.checks.filter((c) => c.status === 'fail' || c.status === 'warn'), out);
+        return 1;
+      }
+      if (!res.sent) {
+        out(`${res.model}: a check failed, so nothing was sent.`);
+        printChecks(res.checks.filter((c) => c.status === 'fail'), out);
+        return 1;
+      }
+      out(`${res.model} (${res.verification.provider}): ${res.verification.summary}; key log ${res.keyLog.check.status === 'pass' ? 'checked' : res.keyLog.check.detail}.`);
+      const warns = res.checks.filter((c) => c.status === 'warn');
+      if (warns.length) out(`warnings: ${warns.map((c) => c.label).join('; ')}`);
+      out('');
+      const r = res.reasoning.trim();
+      if (r && flags.reasoning === true) { out('Reasoning:'); out(r); out(''); out('Answer:'); }
+      out(res.answer.trim() || (r ? `(the model used its output on reasoning and gave no answer${flags.reasoning === true ? '' : '; add --reasoning to see it'})` : '(the model sent no answer text)'));
+      if (r && flags.reasoning !== true && res.answer.trim()) out(`(the model also reasoned, ${r.split(/\s+/).length} words; add --reasoning to see it)`);
+      out('');
+      if (typeof flags.receipt === 'string') out(res.receipt ? `receipt saved to ${flags.receipt} (it contains the question and answer); check it with: r0 verify ${flags.receipt}` : 'no receipt: r0 could not sign one');
+      return 0;
+    }
+    if (cmd === 'keys') {
+      // Item 89: relay keys and lifetimes from the standard binary list, checked against /config and the key log.
+      const res = await checkRelayKeys({ ...net });
+      if (json) out(JSON.stringify(res, null, 1));
+      else {
+        const t = (s?: number) => (s === undefined ? 'not stated' : new Date(s * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC');
+        for (const k of res.keys) out(`relay key ${k.id} (${k.kem}): valid from ${t(k.notBefore)} until ${t(k.expires)}${k.hoursLeft !== undefined ? `, ${k.hoursLeft} h left` : ''}`);
+        printChecks(res.checks, out);
+        if ('retried' in res) out('(checked twice: the first key list did not match /config, as when a daily rotation falls between the two requests)');
+      }
+      return res.ok ? 0 : 1;
+    }
+    if (cmd === 'keylog' && typeof flags.compare === 'string') {
+      const { log, compare } = await compareKeyLogHead({ ...net, code: flags.compare });
+      if (json) out(JSON.stringify({ ok: log.ok, check: log.check, head: encodeHead(log.head), compare }, null, 1));
+      else {
+        printChecks([log.check], out);
+        out(`your head code: ${encodeHead(log.head)}`);
+        if (compare) out(`compare: ${compare.status}: ${compare.detail}`);
+      }
+      return log.ok && compare && ['same', 'older', 'newer'].includes(compare.status) ? 0 : 1;
+    }
+    if (cmd === 'save-config') {
+      // Review 127: one direct request now; later runs with --relay --config FILE make none.
+      if (!pos[0]) { out('usage: r0 save-config FILE'); return 2; }
+      const c = await fetchConfig({ api, fetchImpl });
+      fs.writeFileSync(pos[0], JSON.stringify(c) + '\n');
+      out(`saved r0's configuration to ${pos[0]}; its relay keys are replaced daily, so save it again within a day`);
+      return 0;
+    }
+    if (cmd === 'certs') {
+      // Item 122: certificates in CT logs for r0's name, against the tls-cert entries of r0's key log.
+      const state = typeof flags.state === 'string' ? flags.state : undefined;
+      const seen = state && fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : undefined;
+      const list = typeof flags.from === 'string' ? JSON.parse(fs.readFileSync(flags.from, 'utf8')) : undefined;
+      if (list !== undefined && !Array.isArray(list)) { out('--from: the file must hold a JSON list of issuances (the format of api.certspotter.com/v1/issuances)'); return 2; }
+      const res = await ctCerts({ ...net, domain: typeof flags.domain === 'string' ? flags.domain : undefined, list, keyLogSeen: seen });
+      if (state && res.keyLog.ok && res.keyLog.accept) fs.writeFileSync(state, JSON.stringify(res.keyLog.accept) + '\n');
+      if (json) { out(JSON.stringify({ ok: res.ok, domain: res.domain, keyLog: res.keyLog.check, certificates: res.certificates, ...(res.cannotJudge ? { cannotJudge: res.cannotJudge } : {}) }, null, 1)); return res.ok ? 0 : 1; }
+      if (!res.keyLog.ok) { printChecks([res.keyLog.check, ...(res.keyLog.witness ? [res.keyLog.witness] : [])].filter(Boolean) as any, out); out('The key log check failed, so certificates were not compared.'); return 1; }
+      out(`${res.certificates.length} certificate${res.certificates.length === 1 ? '' : 's'} in CT logs for ${res.domain}${list ? ' (from file)' : ' (source: api.certspotter.com)'}:`);
+      const mark = { logged: 'ok  ', 'own-key': 'ok  ', expired: 'old ', 'not-r0': 'FAIL' } as const;
+      for (const c of res.certificates) out(`  ${mark[c.status]} ${c.notBefore?.slice(0, 10) ?? '?'} to ${c.notAfter?.slice(0, 10) ?? '?'}  ${c.cert.slice(0, 16)}…  ${c.detail}`);
+      if (res.certificates.some((c) => c.status === 'not-r0')) out('A certificate for this name is not in r0\'s key log. Someone other than r0 may be able to pose as r0 to browsers. Report it to r0.');
+      else if (res.cannotJudge) out(`Cannot judge: ${res.cannotJudge}.`);
+      else out('Every unexpired certificate for this name is r0\'s own.');
+      return res.ok ? 0 : 1;
+    }
+    if (cmd === 'keylog') {
+      const state = typeof flags.state === 'string' ? flags.state : undefined;
+      const seen = state && fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : undefined;
+      const witnesses = typeof flags.witness === 'string' ? parseWitnesses(flags.witness) : undefined;
+      const res = await verifyKeyLog({ ...net, seen, root: typeof flags.root === 'string' ? flags.root : undefined, witnesses });
+      if (state && res.ok && res.accept) fs.writeFileSync(state, JSON.stringify(res.accept) + '\n');
+      if (json) out(JSON.stringify({ ok: res.ok, check: res.check, checkpoint: res.checkpoint, witness: res.witness, tls: res.tls, head: res.head, entries: res.entries }, null, 1));
+      else {
+        out(`key log: ${res.head.size} entries, root ${res.head.root}, signed ${res.head.at} by ${res.head.signer}`);
+        out(`head code (to compare with others): ${encodeHead(res.head)}`);
+        for (const e of res.entries) out(`  ${e.at}  ${e.kind.padEnd(17)} ${e.value.length > 48 ? e.value.slice(0, 48) + '…' : e.value}${e.note ? `  (${e.note})` : ''}`);
+        printChecks([res.check, ...(res.checkpoint ? [res.checkpoint] : []), ...(res.witness ? [res.witness] : []), ...(res.tls && res.tls.status !== 'skip' ? [res.tls] : [])], out);
+        if (state) out(res.ok ? `head saved to ${state}; next run checks the log only grew` : 'head not saved');
+      }
+      return res.ok ? 0 : 1;
+    }
+    if (cmd === 'verify-evidence') {
+      const file = pos[0];
+      if (!file) { out('usage: r0 verify-evidence <evidence.json> [--fresh]'); return 2; }
+      const v = await verifyEvidenceFile(JSON.parse(fs.readFileSync(file, 'utf8')), { ...net, fresh: flags.fresh === true });
+      if (json) out(JSON.stringify(v, null, 1));
+      else {
+        out(`${v.model} via ${v.provider}: ${v.state}${flags.fresh ? ' (judged today, fresh Intel and AMD collateral)' : ' (judged as at the time of the answer, offline)'}`);
+        printChecks(v.checks, out);
+      }
+      return v.state === 'failed' ? 1 : 0;
+    }
+    if (cmd === 'ear') {
+      const res = await statusEar({ ...net });
+      if (json) { out(JSON.stringify(res, null, 1)); return res.results.every((r) => r.ok) ? 0 : 1; }
+      out(`signed by r0's result key ${res.publicKey} (EdDSA); run r0 keylog to check this key is in r0's public log`);
+      for (const r of res.results) {
+        if (!r.ok) { out(`[FAIL] ${r.target}: ${r.error}`); continue; }
+        const [label, sm] = Object.entries(r.claims!.submods)[0];
+        out(`${MARK[sm.ear_status === 'affirming' ? 'pass' : sm.ear_status === 'contraindicated' ? 'fail' : 'warn']} ${label}: ${sm.ear_status}, issued ${new Date(r.claims!.iat * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+        out(`         ${Object.entries(sm.ear_trustworthiness_vector).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+      }
+      return res.results.every((r) => r.ok) ? 0 : 1;
+    }
+    if (cmd === 'witness') {
+      const keyFile = flags.key, state = flags.state, name = flags.name;
+      if (typeof keyFile !== 'string' || typeof state !== 'string' || typeof name !== 'string') { out('usage: r0 witness --key FILE --state FILE --name NAME'); return 2; }
+      if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, bytesToHex(randomBytes(32)) + '\n', { mode: 0o600, flag: 'wx' });
+      const secretKey = fs.readFileSync(keyFile, 'utf8').trim();
+      if (!/^[0-9a-f]{64}$/.test(secretKey)) { out('error: key file must hold 64 hex characters'); return 1; }
+      const seen = fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : undefined;
+      // Written (and flushed to disk) before the cosignature is sent, whatever r0 answers (review 96a).
+      const persist = (accept: unknown) => { const tmp = state + '.tmp'; const fd = fs.openSync(tmp, 'w', 0o600); fs.writeSync(fd, JSON.stringify(accept) + '\n'); fs.fsyncSync(fd); fs.closeSync(fd); fs.renameSync(tmp, state); };
+      const res = await witnessRound({ ...net, secretKey, name, seen, persist });
+      if (json) out(JSON.stringify(res, null, 1));
+      else {
+        printChecks([res.check], out);
+        out(res.ok ? `cosigned size ${res.head.size}, root ${res.head.root}${res.ok && res.cosignature.v === 2 ? ' (standard checkpoint cosignature)' : ''}` : 'NOT cosigned: the log failed a check (keep this output as evidence)');
+        out(res.ok && res.cosignature.v === 2 ? `witness key (pin this): ${res.cosignature.vkey}` : `witness ${name}:${witnessPublicKey(secretKey)}`);
+      }
+      return res.ok ? 0 : 1;
+    }
+    if (cmd === 'status') {
+      const s = await status({ ...net });
+      if (json) { out(JSON.stringify(s, null, 1)); return 0; }
+      out(`mode ${s.mode}, last round ${s.lastRun ?? 'not yet'}`);
+      const day = Date.now() - 24 * 3600_000;
+      for (const t of s.targets) {
+        const pts = t.points.filter((p) => Date.parse(p.t) >= day);
+        const last = t.points.at(-1);
+        out(`${(last?.state ?? 'none').padEnd(11)} ${t.name} (${t.provider}): verified in ${pts.filter((p) => p.state === 'verified').length} of ${pts.length} checks in 24 h${last?.why ? `; last issue: ${last.why}` : ''}`);
+        for (const c of [...(t.changes ?? [])].reverse().slice(0, 10)) out(`            changed ${c.t.slice(0, 16).replace('T', ' ')} UTC: ${c.what} ${c.from.slice(0, 24)} -> ${c.to.slice(0, 24)}`);
+      }
+      return 0;
+    }
+    if (cmd === 'verify-download') {
+      if (!pos[0]) { out('usage: r0 verify-download <file>'); return 2; }
+      // Review 105a: with --state, the log must only have grown since this computer last looked (as r0 keylog --state).
+      const state = typeof flags.state === 'string' ? flags.state : undefined;
+      const seen = state && fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : undefined;
+      const res = await verifyDownload({ ...net, bytes: fs.readFileSync(pos[0]), keyLogSeen: seen });
+      if (state && res.keyLog.ok && res.keyLog.accept) fs.writeFileSync(state, JSON.stringify(res.keyLog.accept) + '\n');
+      if (json) out(JSON.stringify({ ok: res.ok, sha256: res.sha256, check: res.check, keyLog: res.keyLog.check }, null, 1));
+      else {
+        printChecks([res.keyLog.check, ...(res.keyLog.witness ? [res.keyLog.witness] : []), res.check], out);
+        if (res.ok) out('Note: this shows the file is in the log r0 showed you. Until independent witnesses cosign the log, compare your head code (r0 keylog) with someone else to be sure everyone sees the same log.');
+      }
+      return res.ok ? 0 : 1;
+    }
+    if (cmd === 'sync-delete') {
+      // The code is never taken from the command line: it would stay in shell history and in the process list.
+      const file = typeof flags['code-file'] === 'string' ? flags['code-file'] : undefined;
+      if (!file && pos[0] !== '-') { out('usage: r0 sync-delete - (reads the sync code from standard input) | r0 sync-delete --code-file FILE'); return 2; }
+      const code = file ? fs.readFileSync(file, 'utf8') : await stdin();
+      let res;
+      const state = typeof flags.state === 'string' ? flags.state : undefined;
+      const seen = state && fs.existsSync(state) ? JSON.parse(fs.readFileSync(state, 'utf8')) : undefined;
+      try { res = await syncDelete({ ...net, code, keyLogSeen: seen }); } catch (e: any) { if (String(e?.message).startsWith('That is not a sync code')) { out(e.message); return 2; } throw e; }
+      // Review 106: save the head as keylog and verify-download do, so the next run proves the log only grew.
+      if (state && res.keyLog.ok && res.keyLog.accept) fs.writeFileSync(state, JSON.stringify(res.keyLog.accept) + '\n');
+      if (json) out(JSON.stringify({ deleted: res.deleted, sent: res.sent, gone: 'gone' in res ? res.gone : undefined, error: 'error' in res ? res.error : undefined, keyLog: res.keyLog.check }, null, 1));
+      else out(res.deleted ? "Deleted: r0's server no longer has the encrypted synced copy for this code. Devices that still have sync on will upload their chats again; turn sync off on them too."
+        : 'gone' in res ? "Nothing to delete: r0's server has no synced copy for this code."
+        : `Not deleted: ${res.error}`);
+      return res.deleted || 'gone' in res ? 0 : 1;
+    }
+    if (cmd === 'advisories') {
+      // Built into this CLI, the same table the app uses: no network request.
+      if (json) { out(JSON.stringify([...advisoryTable(), ...ENGINE_ADVISORIES.map((a) => ({ vendor: a.kind, ...a, url: advisoryUrl(a), reviewed: ENGINE_REVIEWED, how: 'engine-version' }))], null, 1)); return 0; }
+      for (const l of advisoryLines()) out(l);
+      for (const l of engineAdvisoryLines()) out(l);
+      return 0;
+    }
+    if (cmd === 'models') {
+      const c = await (await (fetchImpl ?? fetch)(api + '/config')).json() as any;
+      if (json) { out(JSON.stringify(c.models, null, 1)); return 0; }
+      out(`mode ${c.mode}`);
+      for (const m of c.models) out(`${m.id}  ${m.name} via ${m.provider}, ${m.credits} credit(s) per message`);
+      return 0;
+    }
+    out(USAGE);
+    return cmd && cmd !== 'help' && !flags.help ? 2 : 0;
+  } catch (e: any) {
+    out(`error: ${e?.message ?? e}`);
+    const doc = errorDoc(String(e?.message ?? e)); // item 78
+    if (doc) out(`what this means: ${doc}`);
+    return 1;
+  }
+}
+
+if (process.argv[1] && /(^|[\\/])r0(\.m?js|\.ts)?$/.test(process.argv[1])) {
+  main(process.argv.slice(2)).then((code) => process.exit(code));
+}

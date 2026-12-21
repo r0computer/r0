@@ -1,0 +1,33 @@
+# r0 own enclave: one small open model in an Intel TDX confidential VM (see docs/own-enclave.md).
+# Deployed as-is; its SHA-256 is bound into every attestation quote and must be on r0's published list.
+# Image digests are pinned by scripts/pin.sh before a release; "PIN-ME" makes a deploy fail on purpose.
+services:
+  model:
+    # OpenAI-compatible server for GGUF models, built from r0's fork of the MIT-licensed llama.cpp (r0-llama.cpp).
+    image: ghcr.io/r0computer/r0-llama-server@sha256:PIN-ME
+    command: ["--host", "127.0.0.1", "--port", "8000", "--model", "/models/model.gguf", "--ctx-size", "8192", "--threads", "0"]
+    volumes: ["models:/models:ro"]
+    network_mode: host
+    restart: always
+  fetch-model:
+    # Downloads the weights once and refuses them unless their SHA-256 matches (pinned below).
+    image: ghcr.io/r0computer/r0-enclave@sha256:PIN-ME
+    command: ["node", "/app/fetch-model.mjs"]
+    environment:
+      MODEL_URL: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
+      MODEL_SHA256: "PIN-ME"
+      MODEL_PATH: "/models/model.gguf"
+    volumes: ["models:/models"]
+    restart: "no"
+  enclave:
+    image: ghcr.io/r0computer/r0-enclave@sha256:PIN-ME
+    environment:
+      R0_MODEL: "qwen3-4b"
+      R0_MODEL_URL: "http://127.0.0.1:8000/v1/chat/completions"
+      R0_COMPOSE_FILE: "/app/docker-compose.yml"
+      PORT: "8443"
+    volumes: ["/sys/kernel/config:/sys/kernel/config", "./docker-compose.yml:/app/docker-compose.yml:ro"]
+    network_mode: host
+    restart: always
+volumes:
+  models: {}

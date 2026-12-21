@@ -1,0 +1,206 @@
+// P4: the payment wallet that buys credits (test USDC on Base Sepolia, through x402). Two kinds:
+//  - local:   created in this browser (or imported under Advanced). Its private key is kept only inside the encrypted
+//             vault, so it is locked by the same passkey, wallet signature or device key as the chat history. It is
+//             not in backups or sync: the user exports it under Advanced.
+//  - browser: a browser wallet the user connected (an extension or in-app browser wallet); r0 keeps only its address.
+// Credits themselves are blinded tokens: r0 cannot link a payment to the chats it pays for (see credits.ts).
+import * as vault from './vault.ts';
+import { relayRpc, relayTransport } from './chainRelay.ts';
+import { loadConfig } from './api.ts';
+
+export type PayWallet =
+  | { kind: 'local'; key: `0x${string}`; address: `0x${string}`; createdAt: string; imported?: boolean; exportedAt?: string;
+      /** P4c: the key was derived from a 12-word recovery phrase (BIP-39, path m/44'/60'/0'/0/0). The phrase itself is
+       *  never stored: it is shown once at creation. */
+      fromPhrase?: boolean; backup?: 'phrase' | 'key' }
+  | { kind: 'browser'; address: `0x${string}`; connectedAt: string }
+  /** P4d: a smart account on Base Sepolia (Coinbase Smart Wallet contracts v1.1, through viem) whose only owner is a
+   *  passkey (P-256) on this device. r0 keeps the passkey's id and public key; the private key never leaves the
+   *  authenticator. Its address is counterfactual: the contract is deployed only with its first transaction. */
+  | { kind: 'smart'; address: `0x${string}`; credentialId: string; publicKey: `0x${string}`; createdAt: string };
+
+const REC = 'pay-wallet';
+/** Base Sepolia test USDC (Circle). Read-only balance lookups go to the public Base Sepolia RPC. */
+export const USDC_BASE_SEPOLIA = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
+/** W3: Base Sepolia reads go through r0's relay (lib/chainRelay.ts); no RPC origin is allowed by the page's policy. */
+type Rpc = (method: string, params?: unknown[]) => Promise<unknown>;
+const sepoliaRpc = (): Rpc => relayRpc(() => loadConfig(), 'base-sepolia');
+
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const KEY = /^0x[0-9a-fA-F]{64}$/;
+
+export function validWallet(w: any): w is PayWallet {
+  if (!w || typeof w !== 'object' || !ADDR.test(w.address)) return false;
+  if (w.kind === 'local') return KEY.test(w.key) && typeof w.createdAt === 'string';
+  if (w.kind === 'smart') return typeof w.credentialId === 'string' && w.credentialId.length > 0 && /^0x[0-9a-fA-F]{128,130}$/.test(w.publicKey) && typeof w.createdAt === 'string';
+  return w.kind === 'browser' && typeof w.connectedAt === 'string';
+}
+
+export async function getWallet(): Promise<PayWallet | undefined> {
+  const w = await vault.get<PayWallet>(REC);
+  return validWallet(w) ? w : undefined;
+}
+export async function forgetWallet(): Promise<void> { await vault.del(REC); }
+
+/** Normalises a pasted private key: optional 0x, 64 hex digits, inside the secp256k1 range. Throws a plain sentence. */
+export function parseKey(text: string): `0x${string}` {
+  const t = text.trim().replace(/^0x/i, '');
+  if (!/^[0-9a-fA-F]{64}$/.test(t)) throw new Error('Paste a private key (64 hexadecimal characters, optionally starting with 0x) or a recovery phrase of 12 to 24 words.');
+  const n = BigInt('0x' + t);
+  const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  if (n === 0n || n >= N) throw new Error('This is not a valid private key.');
+  return `0x${t.toLowerCase()}`;
+}
+
+async function addressOf(key: `0x${string}`): Promise<`0x${string}`> {
+  const { privateKeyToAccount } = await import('viem/accounts');
+  return privateKeyToAccount(key).address;
+}
+
+/** Normalises a typed recovery phrase: lower case, single spaces. */
+export function normPhrase(text: string): string { return text.trim().toLowerCase().split(/\s+/).filter(Boolean).join(' '); }
+export function looksLikePhrase(text: string): boolean { return /^[a-z]+( [a-z]+){11,23}$/.test(normPhrase(text)); }
+
+/** Derives the account key of a BIP-39 phrase (first account of the standard Ethereum path). Throws a plain sentence. */
+export async function keyFromPhrase(text: string): Promise<`0x${string}`> {
+  const phrase = normPhrase(text);
+  const n = phrase.split(' ').length;
+  const [{ validateMnemonic }, { english, mnemonicToAccount }] = await Promise.all([import('@scure/bip39'), import('viem/accounts')]);
+  if (![12, 15, 18, 21, 24].includes(n)) throw new Error('A recovery phrase has 12, 15, 18, 21 or 24 words.');
+  if (!validateMnemonic(phrase, english)) throw new Error('This recovery phrase is not valid: check each word and their order.');
+  const hd = mnemonicToAccount(phrase).getHdKey();
+  if (!hd.privateKey) throw new Error('This recovery phrase is not valid.');
+  return `0x${Array.from(hd.privateKey, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Creates a new wallet in this browser from a fresh 12-word recovery phrase. The key goes straight into the encrypted
+ *  vault; the phrase is returned once for the user to write down and is not stored anywhere. */
+export async function createWallet(): Promise<{ wallet: PayWallet; phrase: string }> {
+  const { generateMnemonic, english } = await import('viem/accounts');
+  const phrase = generateMnemonic(english);
+  const key = await keyFromPhrase(phrase);
+  const w: PayWallet = { kind: 'local', key, address: await addressOf(key), createdAt: new Date().toISOString(), fromPhrase: true };
+  await vault.put(REC, w);
+  return { wallet: w, phrase };
+}
+
+/** P4c: the backup check after creation asks for a few words of the phrase, by position (1-based, sorted). */
+export function pickCheckPositions(words: number, count = 3, rnd: (n: number) => number = randomBelow): number[] {
+  const out = new Set<number>();
+  while (out.size < Math.min(count, words)) out.add(rnd(words) + 1);
+  return [...out].sort((a, b) => a - b);
+}
+function randomBelow(n: number): number {
+  const lim = Math.floor(0x100000000 / n) * n, b = new Uint32Array(1);
+  do crypto.getRandomValues(b); while (b[0] >= lim);
+  return b[0] % n;
+}
+/** True when every asked position holds the right word (case and surrounding spaces ignored). */
+export function checkWords(phrase: string, answers: Record<number, string>): boolean {
+  const w = normPhrase(phrase).split(' ');
+  const ks = Object.keys(answers);
+  return ks.length > 0 && ks.every((k) => { const i = Number(k); return Number.isInteger(i) && i >= 1 && i <= w.length && normPhrase(answers[i] ?? '') === w[i - 1]; });
+}
+
+/** Advanced: imports a private key or a recovery phrase (test network only). */
+export async function importWallet(text: string): Promise<PayWallet> {
+  const phrase = looksLikePhrase(text);
+  const key = phrase ? await keyFromPhrase(text) : parseKey(text);
+  const w: PayWallet = { kind: 'local', key, address: await addressOf(key), createdAt: new Date().toISOString(), imported: true,
+    ...(phrase ? { fromPhrase: true, backup: 'phrase' as const, exportedAt: new Date().toISOString() } : {}) };
+  await vault.put(REC, w);
+  return w;
+}
+
+/** Smart-account factory (v1.1) on Base Sepolia, read once to learn the account's address. */
+export const SMART_FACTORY = '0xba5ed110efdba3d005bfc882d75358acbbb85842';
+
+async function smartAccount(credential: { id: string; publicKey: `0x${string}` }) {
+  const [{ createPublicClient }, { baseSepolia }, aa] = await Promise.all([import('viem'), import('viem/chains'), import('viem/account-abstraction')]);
+  const client = createPublicClient({ chain: baseSepolia, transport: await relayTransport(() => loadConfig(), 'base-sepolia') });
+  const owner = aa.toWebAuthnAccount({ credential });
+  return aa.toCoinbaseSmartAccount({ client, owners: [owner], version: '1.1' });
+}
+
+/** P4d: creates a passkey and the Base Sepolia smart account it owns. Asking the factory for the address is one public
+ *  read, made through r0's relay (W3): the node sees r0's server, not this device's IP. */
+export async function createPasskeyAccount(): Promise<PayWallet> {
+  const { createWebAuthnCredential } = await import('viem/account-abstraction');
+  const cred = await createWebAuthnCredential({ name: 'r0 payment account' }).catch((e: any) => {
+    throw new Error(e?.name === 'NotAllowedError' || /NotAllowed|not allowed|cancel/i.test(String(e?.message ?? e)) ? 'The passkey prompt was closed or timed out. Nothing was created.' : `The passkey could not be created: ${e?.shortMessage ?? e?.message ?? e}`);
+  });
+  const sa = await smartAccount({ id: cred.id, publicKey: cred.publicKey });
+  const address = await sa.getAddress();
+  if (!ADDR.test(address)) throw new Error('The Base Sepolia network did not give an account address. Try again later.');
+  const w: PayWallet = { kind: 'smart', address, credentialId: cred.id, publicKey: cred.publicKey, createdAt: new Date().toISOString() };
+  await vault.put(REC, w);
+  return w;
+}
+export const SMART_PAY_OFF = 'This r0 server cannot take payments from a passkey account right now. Create a wallet in Account to pay.';
+
+/** Connects the browser's wallet (asks it for an account). */
+export async function connectWallet(): Promise<PayWallet> {
+  const eth = (globalThis as any).ethereum;
+  if (!eth) throw new Error('No browser wallet found on this device. Create a wallet here instead.');
+  const [address] = await eth.request({ method: 'eth_requestAccounts' });
+  if (!ADDR.test(address)) throw new Error('The browser wallet did not give an address.');
+  const w: PayWallet = { kind: 'browser', address, connectedAt: new Date().toISOString() };
+  await vault.put(REC, w);
+  return w;
+}
+
+/** Notes that the user backed the wallet up: wrote down the phrase and passed the check, or saw the key under Advanced
+ *  (the Account screen then stops warning about a backup). */
+export async function markExported(how: 'phrase' | 'key' = 'key'): Promise<void> {
+  const w = await getWallet();
+  if (w?.kind === 'local') await vault.put(REC, { ...w, exportedAt: new Date().toISOString(), backup: w.backup === 'phrase' ? 'phrase' : how });
+}
+
+/** ABI-encodes balanceOf(address) (selector 0x70a08231). */
+export function balanceOfCall(address: string): string {
+  if (!ADDR.test(address)) throw new Error('bad address');
+  return '0x70a08231' + address.slice(2).toLowerCase().padStart(64, '0');
+}
+/** Formats a 6-decimal USDC amount. */
+export function formatUsdc(raw: bigint): string {
+  const whole = raw / 1_000_000n, frac = (raw % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac.slice(0, 2).padEnd(2, '0')}` : `${whole}.00`;
+}
+
+/** Test USDC balance, read on request through r0's relay (W3): the public node sees r0's server, not this device's IP;
+ *  the relay sees the IP but not the address. */
+export async function usdcBalance(address: string, rpc: Rpc = sepoliaRpc()): Promise<string> {
+  const data = balanceOfCall(address);
+  let res: unknown;
+  try { res = await rpc('eth_call', [{ to: USDC_BASE_SEPOLIA, data }, 'latest']); } catch { throw new Error('Could not read the balance right now.'); }
+  if (typeof res !== 'string' || !/^0x[0-9a-fA-F]*$/.test(res)) throw new Error('Could not read the balance right now.');
+  return formatUsdc(BigInt(res === '0x' ? 0 : res));
+}
+
+/** The signer x402 needs (address, EIP-712 typed-data signing, contract reads) for the chosen wallet. */
+export async function x402Signer(w: PayWallet): Promise<{ address: `0x${string}`; signTypedData: (m: any) => Promise<`0x${string}`>; readContract: (a: any) => Promise<unknown> }> {
+  const { createWalletClient, custom, publicActions } = await import('viem');
+  const { baseSepolia } = await import('viem/chains');
+  if (w.kind === 'smart') {
+    // P4e: the passkey signs (one prompt per payment). Before the first payment the account is not deployed yet, so the
+    // signature carries the factory call (ERC-6492) and r0's server deploys the account when it settles (no ETH needed).
+    const sa = await smartAccount({ id: w.credentialId, publicKey: w.publicKey });
+    if ((await sa.getAddress()).toLowerCase() !== w.address.toLowerCase()) throw new Error('This passkey account does not match its saved address. Remove it in Account and create it again.');
+    const { createPublicClient } = await import('viem');
+    const pc = createPublicClient({ chain: baseSepolia, transport: await relayTransport(() => loadConfig(), 'base-sepolia') });
+    return { address: w.address, signTypedData: (m: any) => sa.signTypedData(m), readContract: (a: any) => pc.readContract(a) };
+  }
+  if (w.kind === 'local') {
+    const { privateKeyToAccount } = await import('viem/accounts');
+    const account = privateKeyToAccount(w.key);
+    const wc = createWalletClient({ account, chain: baseSepolia, transport: await relayTransport(() => loadConfig(), 'base-sepolia') }).extend(publicActions);
+    return { address: account.address, signTypedData: (m: any) => account.signTypedData(m), readContract: (a: any) => wc.readContract(a) };
+  }
+  const eth = (globalThis as any).ethereum;
+  if (!eth) throw new Error('The connected browser wallet is not available in this browser. Connect it again or create a wallet in Account.');
+  const [address] = await eth.request({ method: 'eth_requestAccounts' });
+  if (String(address).toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account.`);
+  try { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x14a34' }] }); } catch { /* user may add it */ }
+  const wc = createWalletClient({ account: address, chain: baseSepolia, transport: custom(eth) }).extend(publicActions);
+  return { address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: address }), readContract: (a: any) => wc.readContract(a) };
+}

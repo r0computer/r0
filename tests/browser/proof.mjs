@@ -1,0 +1,99 @@
+// X1: the Proof Explorer with simulated public nodes (no live chain): totals, failover, a batch that lands while the page
+// is open, a click on a tree, replay, a second visit, nodes that fail, reduced motion. Usage: proof.mjs <url> [out dir]
+import { chromium, browserName } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const [U = 'http://127.0.0.1:14190/', OUT = '/tmp/pf'] = process.argv.slice(2);
+fs.mkdirSync(OUT, { recursive: true });
+const A = '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', T = '0xe3a84efc575d00cb7416d7846cd945a021d9ea50abadeebe3ca430471eaf5694', DEPLOY = 74406676;
+const w = (n) => '0x' + BigInt(n).toString(16).padStart(64, '0');
+const root = (i) => '0x' + (0xa1b2c3d4 + i * 7777).toString(16).repeat(8);
+
+function chain() {
+  const c = { block: DEPLOY + 300_000, t0: Math.floor(Date.now() / 1000), batches: [], down: new Set(), hide: false, seen: [] };
+  c.time = (b) => c.t0 - Math.round((DEPLOY + 300_000 - b) / 5);
+  c.add = (back, n) => c.batches.push({ i: c.batches.length, block: c.block - back, n });
+  for (const [b, n] of [[290_000, 3], [289_990, 1], [120_000, 40], [60_000, 0], [9_000, 5], [900, 2]]) c.add(b, n);
+  c.answer = (m, p) => {
+    if (m === 'eth_getBlockByNumber') return { number: '0x' + c.block.toString(16), timestamp: '0x' + c.time(c.block).toString(16) };
+    if (m === 'eth_call') {
+      const d = p[0].data;
+      if (d === '0xcfdf677e') return w(c.batches.length);
+      if (d === '0x06661abd') return w(0);
+      const b = c.batches.find((x) => root(x.i) === '0x' + d.slice(10)); return w(b ? c.time(b.block) : 0);
+    }
+    const [lo, hi] = [Number(p[0].fromBlock), Number(p[0].toBlock)];
+    return c.batches.filter((b) => b.block >= lo && b.block <= hi && !(c.hide && b.i === 0)).map((b) => ({ address: A, topics: [T, w(b.i), root(b.i)], data: w(b.n), blockNumber: '0x' + b.block.toString(16), transactionHash: w(900 + b.i) }));
+  };
+  return c;
+}
+async function open(b, c, o = {}) {
+  const ctx = o.ctx ?? await b.newContext({ viewport: { width: 390, height: 844 }, ...o });
+  const page = await ctx.newPage(), errors = [], other = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|access control/i.test(m.text())) errors.push(m.text()); });
+  await page.route((u) => u.origin !== new URL(U).origin, async (r) => {
+    const h = new URL(r.request().url()).hostname;
+    if (!/^(sepolia\.base\.org|base-sepolia-rpc\.publicnode\.com|base-sepolia\.gateway\.tenderly\.co)$/.test(h)) { other.push(h); return r.abort(); }
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    if (c.down.has(h)) return r.fulfill({ status: 429, headers: cors, body: 'busy' });
+    const q = JSON.parse(r.request().postData()); c.seen.push([h, q.length, q[0].method]);
+    return r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(q.map((x) => ({ jsonrpc: '2.0', id: x.id, result: c.answer(x.method, x.params) }))) });
+  });
+  await page.clock.install(); // the page's minute can be skipped
+  await page.goto(U);
+  return { ctx, page, errors, other };
+}
+const text = (p, s) => p.textContent(s).then((x) => x.trim());
+const status = (p, re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector('#status').textContent), re.source, { timeout: 15000 });
+const b = await chromium.launch();
+try {
+  { // totals, a new batch, click, replay, second visit
+    const c = chain(), { ctx, page, errors, other } = await open(b, c);
+    await status(page, /^Complete/);
+    assert.equal(await text(page, '#s-batches'), '5'); assert.equal(await text(page, '#s-receipts'), '51');
+    assert.equal(await page.locator('#batches .row').count(), 5); // the key log head is not a batch of receipts
+    assert.equal(await page.locator('.tree').count(), 5); assert.equal(await page.locator('.keylog').count(), 1);
+    assert.match(await text(page, '#picked h3'), /Batch 5/);
+    assert.match(await page.locator('.tree.new').getAttribute('aria-label'), /Batch 5/);
+    c.block += 300; c.add(10, 7);
+    await page.clock.runFor(66_000);
+    await page.waitForSelector('.tree[data-id="6"].new.grow', { timeout: 10000 });
+    assert.equal(await text(page, '#s-receipts'), '58'); assert.match(await text(page, '#picked h3'), /Batch 6/);
+    await page.locator('.tree[data-id="2"]').press('Enter');
+    assert.match(await text(page, '#picked'), /Batch 2.*Receipts40/s);
+    assert.match(await page.locator('#picked a').getAttribute('href'), /sepolia\.basescan\.org\/tx\/0x/);
+    c.block += 300; await page.clock.runFor(66_000);
+    assert.match(await text(page, '#picked h3'), /Batch 2/, 'a refresh keeps the chosen batch');
+    await page.click('#replay'); assert.equal(await text(page, '#replay'), 'Stop');
+    assert.ok(await page.locator('.tree.wait').count() > 0);
+    await page.clock.runFor(9000);
+    assert.equal(await page.locator('.tree.wait').count(), 0); assert.equal(await text(page, '#replay'), 'Replay 24 h');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
+    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390.png`, fullPage: true });
+    c.seen.length = 0; await page.close();
+    const again = await open(b, c, { ctx }); await status(again.page, /^Complete/);
+    assert.equal(await text(again.page, '#s-receipts'), '58');
+    assert.equal(c.seen.filter((x) => x[2] === 'eth_getLogs').reduce((a, x) => a + x[1], 0), 1, 'a second visit asks only for new blocks');
+    assert.deepEqual([errors, other, again.errors, again.other], [[], [], [], []]); await ctx.close();
+  }
+  { // one node down: the others are used; then all down: the numbers stay, the page says so
+    const c = chain(); c.down.add('sepolia.base.org').add('base-sepolia-rpc.publicnode.com');
+    const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
+    assert.equal(await text(page, '#s-receipts'), '51'); assert.match(await text(page, '#nodes'), /tenderly/);
+    c.down.add('base-sepolia.gateway.tenderly.co');
+    await page.clock.runFor(70_000); await status(page, /last refresh failed/);
+    assert.equal(await text(page, '#s-receipts'), '51'); assert.equal(await text(page, '#live-text'), 'No connection');
+    c.down.clear(); await page.clock.runFor(66_000); await status(page, /^Complete/); assert.equal(await text(page, '#live-text'), 'Live');
+    assert.deepEqual(errors, []); await ctx.close();
+  }
+  { // a node that leaves out a batch: no total is shown; and less motion
+    const c = chain(); c.hide = true;
+    const { ctx, page } = await open(b, c, { reducedMotion: 'reduce', viewport: { width: 1280, height: 900 } });
+    await status(page, /Found 5 of the 6/); assert.equal(await text(page, '#s-receipts'), '…');
+    await page.click('#replay'); assert.equal(await page.locator('line.play').count(), 0); await page.clock.runFor(4000); assert.equal(await page.locator('.tree.wait').count(), 0);
+    await ctx.close();
+  }
+  console.log('proof: ok', browserName);
+} finally { await b.close(); }

@@ -1,0 +1,204 @@
+// Unlinkable credits: blind-signed Privacy Pass tokens kept in the encrypted vault.
+import { checkPaymentRequest, PACK_PRICES } from '../../../attest/src/payCheck.ts';
+import { b64url, b64urlDecode } from '../../../attest/src/bytes.ts';
+import * as vault from './vault.ts';
+import { API, ohttp, type Config } from './api.ts';
+import { oneAtATime } from './keyQueue.ts';
+import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../../attest/src/creditSettle.ts';
+import { append, USAGE_KEY, type UsageEntry, type UsageKind } from './usage.ts';
+import { getWallet, connectWallet, x402Signer, SMART_PAY_OFF } from './wallet.ts';
+
+interface Wallet { issuerKey: string; tokens: string[] }
+
+async function load(c: Config): Promise<Wallet> {
+  const w = (await vault.get<Wallet>('credits')) ?? { issuerKey: c.issuerKey, tokens: [] };
+  if (w.issuerKey !== c.issuerKey) return { issuerKey: c.issuerKey, tokens: [] }; // issuer key rotated: old tokens are void
+  return w;
+}
+export async function balance(c: Config): Promise<number> { return (await load(c)).tokens.length; }
+
+// Read-modify-write of the token list is serialized: two answers running at once (compare mode) must never
+// take the same token, and a refund must not overwrite a concurrent take.
+// U-credtabs: the lock also holds between tabs (Web Locks), so two tabs cannot take the same token or drop new ones.
+const locked = <T>(f: () => Promise<T>): Promise<T> => oneAtATime('credits', f);
+
+/** Usage history lives next to the wallet and is written under the same lock. */
+async function log(kind: UsageKind, n: number, model?: string) {
+  if (!n) return;
+  const e: UsageEntry = { at: new Date().toISOString(), kind, credits: n, ...(model ? { model } : {}) };
+  // The history is a convenience: when it cannot be written (full disk), the credits just taken or added must not be lost.
+  try { await vault.put(USAGE_KEY, append((await vault.get<UsageEntry[]>(USAGE_KEY)) ?? [], e)); } catch { /* not logged */ }
+}
+export async function usage(): Promise<UsageEntry[]> { return (await vault.get<UsageEntry[]>(USAGE_KEY)) ?? []; }
+export function clearUsage(): Promise<void> { return locked(() => vault.put(USAGE_KEY, [])); }
+
+function addTokens(c: Config, t: string[], kind: UsageKind | undefined, model?: string) {
+  return locked(async () => { const w = await load(c); w.tokens.push(...t); await vault.put('credits', w); if (kind) await log(kind, t.length, model); });
+}
+
+/** Unspent tokens, for an encrypted backup. */
+export function snapshot(c: Config): Promise<Wallet> { return locked(async () => { const w = await load(c); return { issuerKey: w.issuerKey, tokens: [...w.tokens] }; }); }
+/** Adds tokens from a backup that are not here yet. Returns how many were added. */
+export function importTokens(c: Config, t: string[]): Promise<number> {
+  return locked(async () => {
+    const w = await load(c);
+    const have = new Set(w.tokens);
+    const add = t.filter((x) => typeof x === 'string' && !have.has(x) && (have.add(x), true));
+    if (add.length) { w.tokens.push(...add); await vault.put('credits', w); }
+    return add.length;
+  });
+}
+
+/** quiet: an incognito message; the spend is not written to usage history (review 97c), so no time or model of it stays. */
+export function take(c: Config, n: number, model?: string, quiet = false): Promise<string[]> {
+  return locked(async () => {
+    const w = await load(c);
+    if (w.tokens.length < n) throw Object.assign(new Error('Not enough credits'), { code: 'no-credits' });
+    const out = w.tokens.splice(0, n);
+    await vault.put('credits', w);
+    if (!quiet) await log('spend', n, model);
+    return out;
+  });
+}
+// U-refund: tokens of a request that got no answer. Whether the gateway received it is asked later, once per request,
+// naming one of its tokens only: a request spends all of its tokens or none.
+interface Doubt { tokens: string[]; quiet?: boolean; /** ask about every token: the gateway said one was used before */ each?: boolean; /** issuer key of the tokens: after a key change they are void */ key?: string; /** may still be released until then (ms): "spent" is not the last word before */ until?: number }
+const DOUBT_KEY = 'credits-doubt';
+const fresh = new Map<string, number>(); // first token -> time it became doubtful (in this page only)
+
+/** Settles the credits of a request that failed: back at once when the gateway surely did not spend them, checked later
+ *  when that is unknown. An answer that started (status 200) has spent them. */
+export async function afterFailure(c: Config, tokens: string[], e: any, model?: string, quiet = false, until?: number): Promise<'back' | 'later' | 'spent'> {
+  if (!tokens.length) return 'back';
+  const k = creditsAfter(e);
+  if (k === 'spent') return k;
+  if (k === 'back') { await giveBack(c, tokens, model, quiet); return k; }
+  fresh.set(tokens[0], Date.now());
+  await locked(async () => vault.put(DOUBT_KEY, [...((await vault.get<Doubt[]>(DOUBT_KEY)) ?? []), { tokens, key: c.issuerKey, ...(quiet ? { quiet } : {}), ...(until ? { until } : {}), ...(e?.status === 402 ? { each: true } : {}) }].slice(-200)));
+  return 'later';
+}
+
+/** Asks about doubtful tokens and takes the unspent ones back. Returns how many came back. */
+export async function checkDoubt(c: Config, wait = DOUBT_WAIT_MS): Promise<number> {
+  const list = (await vault.get<Doubt[]>(DOUBT_KEY)) ?? [];
+  const due = list.filter((d) => Date.now() - (fresh.get(d.tokens[0]) ?? 0) >= wait);
+  if (!due.length) return 0;
+  let n = 0;
+  for (const d of due) {
+    let back: string[] = [];
+    try {
+      if (d.key && d.key !== c.issuerKey) { /* void since the issuer key changed: dropped below */ }
+      else back = await unspentOf(ohttp(c), d.tokens, d.each);
+    } catch { continue; } // still offline: asked again later
+    if (!back.length && d.until && Date.now() < d.until) continue; // the gateway is still reading that answer: asked again
+    // The entry is removed under the lock first; a second tab that settled it meanwhile finds nothing to add.
+    const mine = await locked(async () => {
+      const now = (await vault.get<Doubt[]>(DOUBT_KEY)) ?? [];
+      const rest = now.filter((x) => x.tokens[0] !== d.tokens[0]);
+      if (rest.length === now.length) return false;
+      const w = await load(c);
+      if (back.length) { w.tokens.push(...back); await vault.put('credits', w); if (!d.quiet) await log('refund', back.length); }
+      await vault.put(DOUBT_KEY, rest);
+      return true;
+    });
+    fresh.delete(d.tokens[0]);
+    if (mine) n += back.length;
+  }
+  return n;
+}
+export async function giveBack(c: Config, t: string[], model?: string, quiet = false) { await addTokens(c, t, quiet ? undefined : 'refund', model); }
+
+async function prepare(c: Config, n: number, onProgress?: (i: number) => void) {
+  const pk = b64urlDecode(c.issuerKey);
+  const out = [];
+  const { prepareToken } = await import('../../../attest/src/credits.ts'); // U4: token libraries load when credits are made
+  for (let i = 0; i < n; i++) { out.push(await prepareToken(pk)); if (i % 10 === 0) { onProgress?.(i); await new Promise((r) => setTimeout(r, 0)); } }
+  return out;
+}
+
+export async function claimFree(c: Config, n: number): Promise<number> {
+  const pend = await prepare(c, n);
+  const r = await fetch(API + '/credits/free', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error ?? 'could not get free credits');
+  await addTokens(c, await Promise.all(pend.map((p, i) => p.finalize(b64urlDecode(j.responses[i])))), 'free');
+  return n;
+}
+
+/** Buys a pack with USDC on Base Sepolia via x402. The payment wallet (lib/wallet.ts) signs an EIP-3009 authorization. */
+interface PendingBuy { pack: string; credits: number; issuerKey: string; header: string; body: string; saved: import('../../../attest/src/credits.ts').SavedPending[]; at: string }
+const BUY_KEY = 'credits-buying';
+/** Every open purchase: two tabs can each have one. (A single object is the format of 2026-12-21, 08:24 UTC.) */
+const buys = async (): Promise<PendingBuy[]> => { const x = await vault.get<PendingBuy | PendingBuy[]>(BUY_KEY); return x ? [x].flat() : []; };
+/** Removes this purchase only; false when it was already settled elsewhere. Call it under the credits lock. */
+async function dropBuy(p: PendingBuy): Promise<boolean> {
+  const all = await buys(), rest = all.filter((x) => x.header !== p.header);
+  if (rest.length) await vault.put(BUY_KEY, rest); else await vault.del(BUY_KEY);
+  return rest.length < all.length;
+}
+
+/** Sends the signed payment and turns the answer into credits. The purchase is in the vault before it is sent, so a
+ *  closed tab or a lost answer costs nothing: it is asked for again (the gateway answers a settled purchase again). */
+async function finishBuy(c: Config, p: PendingBuy, first = false): Promise<{ credits: number; tx?: string }> {
+  const pending = (why: string) => new Error(`Your purchase is not confirmed yet (${why}). It is asked for again on its own; no new payment is made meanwhile.`);
+  const r = await fetch(`${API}/credits/buy?pack=${p.pack}`, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json', 'payment-signature': p.header }, body: p.body }).catch(() => { throw pending('no answer from r0'); });
+  const j = await r.json().catch(() => { throw pending('no complete answer from r0'); });
+  if (!r.ok) {
+    const why = String(j.error ?? 'payment failed');
+    if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); throw Object.assign(new Error(why), { dropped: true }); }
+    throw pending(why);
+  }
+  const { finalizeSaved } = await import('../../../attest/src/credits.ts');
+  const tokens = await finalizeSaved(b64urlDecode(p.issuerKey), p.saved, j.responses.map((x: string) => b64urlDecode(x)));
+  await locked(async () => {
+    if (!(await buys()).some((x) => x.header === p.header)) return; // another tab finished it
+    const w = await load(c), have = new Set(w.tokens), add = tokens.filter((t) => !have.has(t)); // already there after a crash right here
+    w.tokens.push(...add); await vault.put('credits', w); await log('buy', add.length);
+    await dropBuy(p);
+  });
+  return { credits: p.credits, tx: j.tx };
+}
+/** Finishes purchases that were interrupted. Undefined when there are none. An error marked `dropped` means the
+ *  purchase is over without a payment. */
+export async function resumeBuy(c: Config): Promise<{ credits: number; tx?: string } | undefined> {
+  if (!(await buys()).length) return undefined;
+  return oneAtATime('credits-buy', async () => {
+    let got: { credits: number; tx?: string } | undefined, err: any;
+    for (const p of await buys()) {
+      if (p.issuerKey !== c.issuerKey) continue;
+      try { const r = await finishBuy(c, p); got = got ? { ...r, credits: got.credits + r.credits } : r; } catch (e: any) { if (!err || err.dropped) err = e; }
+    }
+    if (!got && err) throw err;
+    return got;
+  });
+}
+
+export async function buy(c: Config, packId: string, onProgress?: (msg: string) => void): Promise<{ credits: number; tx?: string }> {
+  const pack = c.packs.find((p) => p.id === packId)!;
+  if ((await getWallet())?.kind === 'smart' && !c.smartPay) throw new Error(SMART_PAY_OFF); // refuse before any request
+  const before = await resumeBuy(c).catch((e) => { if (e.dropped) return undefined; throw e; }); // an interrupted purchase first: never pay twice for one
+  if (before) return before;
+  onProgress?.('Preparing blinded credits…');
+  const pend = await prepare(c, pack.credits, (i) => onProgress?.(`Preparing blinded credits ${i}/${pack.credits}…`));
+  const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
+  const url = `${API}/credits/buy?pack=${packId}`;
+  const r1 = await fetch(url, { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body });
+  if (r1.status !== 402) throw new Error((await r1.json()).error ?? 'unexpected response');
+  const { x402Client } = await import('@x402/core/client');
+  const { decodePaymentRequiredHeader, encodePaymentSignatureHeader } = await import('@x402/core/http');
+  const { ExactEvmScheme } = await import('@x402/evm/exact/client');
+  // P4: the payment wallet chosen in Account (created here, imported, or a connected browser wallet). Without one, a
+  // browser wallet is connected on the spot, as before.
+  const w = (await getWallet()) ?? (await connectWallet().catch(() => { throw new Error('Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC.'); }));
+  const signer = await x402Signer(w);
+  const client = new x402Client().register('eip155:84532', new ExactEvmScheme(signer as any));
+  const pr = decodePaymentRequiredHeader(r1.headers.get('payment-required')!);
+  checkPaymentRequest(pr, packId, new URL(API, location.href).hostname);
+  if (pack.credits !== PACK_PRICES[packId].credits) throw new Error('the pack does not hold the number of credits this app knows; nothing was signed');
+  onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} test USDC with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} test USDC with your passkey…` : `Approve the payment of ${pack.price} test USDC in your wallet…`);
+  const payload = await client.createPaymentPayload(pr);
+  onProgress?.('Settling payment on Base Sepolia…');
+  const p: PendingBuy = { pack: packId, credits: pack.credits, issuerKey: c.issuerKey, header: encodePaymentSignatureHeader(payload), body, saved: pend.map((x) => x.save()), at: new Date().toISOString() };
+  await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));
+  return oneAtATime('credits-buy', () => finishBuy(c, p, true));
+}

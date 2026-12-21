@@ -1,0 +1,69 @@
+import type { OhttpClientOpts } from '../../../attest/src/client.ts';
+
+export interface Model { id: string; name: string; provider: string; credits: number; context: number; maxOutput: number; note?: string;
+  /** Open weights id: models with equal weights at two providers can stand in for each other (failover). */ weights?: string;
+  /** NEAR E2EE v4 (default) or EHBP (sealed bodies, hybrid post-quantum key). */ e2ee?: 'near-v4' | 'ehbp' | 'chutes-v1';
+  /** Extra credits per started 64 KiB of request beyond the first (default 1). */ creditsPer64k?: number;
+  /** U-websearch: extra credits for a message with web search. */ webSearch?: number;
+  /** U-effort: the least thinking this model takes. */ quick?: 'none' | 'low';
+  /** Takes images as input. */ images?: boolean; /** Family for grouping (publisher). */ family?: string;
+  /** When the gateway's own full attestation check last passed (the browser still checks before sending). */ checkedAt?: string; /** P3c: it passed only partly */ checkedPartly?: boolean }
+export interface ProviderInfo { id: string; name: string; status: 'live' | 'demo' | 'attest-only'; models: number }
+export interface ChainInfo { network: 'base-sepolia' | 'anvil-fork' | 'none'; chainId: number; explorer?: string; registry?: string; anchor?: string; note: string }
+export interface Config {
+  mode: 'demo' | 'live'; provider: string; models: Model[]; issuerKey: string; gatewayKeyConfig: string; gatewayKeyConfigs?: string; gatewayKeys?: { id: number; kem: string; notBefore: string; currentUntil: string; expires: string }[]; /** item 85: application/ohttp-keys-ext-00, hex */ gatewayKeysExt?: string; freeCreditsPerDay: number;
+  chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];
+  paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean;
+  providers?: ProviderInfo[];
+}
+
+// Web: same-origin '/api'. Capacitor build sets VITE_R0_API=https://app.r0.computer/api (bundled assets, remote gateway).
+export const API: string = (import.meta.env.VITE_R0_API as string | undefined) || '/api';
+let cfg: Config | undefined;
+
+async function fetchConfig(): Promise<Config> {
+  const r = await fetch(API + '/config', { cache: 'no-store', credentials: 'omit' });
+  if (!r.ok) throw new Error('r0 gateway unreachable');
+  return r.json();
+}
+function keepConfig(n: Config): Config {
+  cfg = n;
+  try { localStorage.setItem('r0-config', JSON.stringify(cfg)); } catch { /* storage blocked */ } // non-secret, for offline shell
+  return n;
+}
+export async function loadConfig(force = false): Promise<Config> {
+  if (cfg && !force) return cfg;
+  return keepConfig(await fetchConfig());
+}
+export function cachedConfig(): Config | undefined {
+  try { return cfg ?? JSON.parse(localStorage.getItem('r0-config') ?? 'null') ?? undefined; } catch { return undefined; }
+}
+let rotation: Promise<Config> | undefined;
+/** OHTTP options for this configuration. `retry: false` is for the key log check of a rotated key itself, which must
+ *  not trigger another rotation. */
+export function ohttp(c: Config, retry = true): OhttpClientOpts {
+  return {
+    relayUrl: API + '/relay', gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live',
+    // The gateway rotates its relay keys daily. A rejected key means this tab's configuration is old: reload it and
+    // retry once, but only after the new key is found in r0's public key log (item 75). Otherwise a gateway could
+    // reject the key to move one user onto a key of its own for that message.
+    onKeyRejected: retry ? async () => {
+      rotation ??= (async () => {
+        // Review 80a: the new configuration is kept (and used by the rest of the app) only after it passed the check.
+        const n = await fetchConfig();
+        const { checkRotatedKey } = await import('./keyLog.ts');
+        await checkRotatedKey(n, c);
+        return keepConfig(n);
+      })().finally(() => { rotation = undefined; });
+      const n = await rotation;
+      c.gatewayKeyConfig = n.gatewayKeyConfig; c.gatewayKeyConfigs = n.gatewayKeyConfigs; c.gatewayKeys = n.gatewayKeys; c.gatewayKeysExt = n.gatewayKeysExt;
+      return n;
+    } : undefined,
+  };
+}
+
+/** Display name of a provider id ("near-ai" -> "NEAR AI"). */
+export function providerName(c: Config | undefined, id: string | undefined): string {
+  if (!id) return '';
+  return c?.providers?.find((p) => p.id === id)?.name ?? ({ 'near-ai': 'NEAR AI', tinfoil: 'Tinfoil', 'r0-demo': 'Demo provider', 'r0-demo-b': 'Demo provider B' } as Record<string, string>)[id] ?? id;
+}

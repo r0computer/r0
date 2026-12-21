@@ -1,0 +1,202 @@
+// Model picker: lists only open models whose enclave attestation verified in this browser, each with a hardware badge.
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { ComponentChildren } from 'preact';
+import { onlyNotes, notes } from '../lib/plainChecks.ts';
+import type { Model } from '../lib/api.ts';
+import { bestOf, oneRowPerModel, sameModelKey } from '../lib/sameModel.ts';
+import { pickable, pickerModels, groupByFamily, contextLabel, type Verified } from '../lib/verify.ts';
+import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId } from '../lib/modelFilter.ts';
+import { Icon } from './icons.tsx';
+import { useTextField } from './useTyping.ts';
+import { isPhone, useOutsidePress, useSwipeClose } from './dismiss.ts';
+import type { LastCheck } from '../lib/lastChecks.ts';
+import { summary, speedLabel, type SpeedLog } from '../lib/speed.ts';
+
+const agoShort = (at: string, now = Date.now()) => {
+  const m = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
+  return m < 60 ? `${m || 1} min ago` : m < 48 * 60 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} days ago`;
+};
+
+/** U-picker: one short status chip. While this browser is still checking, the chip says "Checking…"; what is already
+ *  known (this device's last passing check, or r0's server check: the gateway lists only models that pass its full
+ *  check) goes in `why`, shown as the chip's tooltip and spoken by screen readers. The sheet explains each state. */
+export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partly?: boolean): { cls: string; text: string; why?: string } {
+  if (!v && last) return { cls: 'prev', text: 'Checking…', why: `${last.state === 'verified' ? 'Verified' : 'Partly verified'} on this device ${agoShort(last.at)}, checking again` };
+  if (!v && serverAt) return { cls: 'idle', text: 'Checking…', why: partly ? "Partly passed r0's server check, now checking in your browser" : "Passed r0's server check, now checking in your browser" };
+  if (!v) return { cls: 'idle', text: 'Checking…', why: 'Your browser is checking the hardware' };
+  // U-notecount: the count is the one the sheet gives, on every verified row, so rows can be compared.
+  if (v.state === 'verified' || (v.state === 'degraded' && onlyNotes(v))) { const n = notes(v).length; return { cls: 'ok', text: n ? `Verified · ${n} note${n === 1 ? '' : 's'}` : 'Verified' }; }
+  if (v.state === 'degraded') return { cls: 'warn', text: 'Partly verified' };
+  if (v.unreached) return { cls: 'idle', text: 'Not checked yet', why: 'The check could not run just now (busy or offline). It is tried again before anything is sent' };
+  if (v.state === 'demo') return { cls: 'demo', text: 'Demo: not in hardware' };
+  return { cls: 'bad', text: 'Not verified' };
+}
+/** The chip text with what is known while checking, for screen readers and tooltips. */
+export const badgeSpoken = (b: { text: string; why?: string }) => b.why ? `${b.text.replace('…', '')}: ${b.why}` : b.text;
+
+/** A model can be picked once it passed this browser's check, or while that check is still running if it passed before
+ *  on this device or on r0's server. Picking never sends anything: a message waits for this browser's own check and is
+ *  blocked if it fails. A model that failed here cannot be picked. */
+export function canPick(v: Verified | undefined, last?: LastCheck, serverAt?: string): boolean {
+  return pickable(v) || ((!v || !!v.unreached) && (!!last || !!serverAt));
+}
+
+export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  const [phone, setPhone] = useState(false);
+  // U-badge: the model whose verification sheet is open over the list. The sheet is rendered inside the picker, so
+  // the list stays as it was (search, position) and is there again when the sheet is closed without choosing.
+  const [info, setInfo] = useState<string>();
+  // Shown: verified (or demo) models, models still being checked, and the current one whatever its state.
+  const picked = pickerModels(models, vmap, current);
+  // U-picker: one row per model (same open weights at several providers count once; the row is the provider r0
+  // would use). P2: grouped by family; the keyboard walks the same order the list shows.
+  const rows = oneRowPerModel(picked.shown, vmap, last, speeds, current);
+  const curKey = sameModelKey(models.find((m) => m.id === current) ?? { id: current });
+  // U-find: a search field and filter chips once the list is long; they only narrow what is shown.
+  const [q, setQ] = useState('');
+  const [on, setOn] = useState<FilterId[]>([]);
+  const search = useRef<HTMLInputElement>(null);
+  const tf = useTextField();
+  const all = rows.map((r) => r.row);
+  const long = all.length >= SEARCH_FROM;
+  const groups = groupByFamily(long ? narrow(all, q, on, vmap) : all);
+  const shown = groups.flatMap((g) => g.models);
+  const hidden = new Set(models.map(sameModelKey)).size - rows.length;
+  const isCur = (m: Model) => sameModelKey(m) === curKey;
+  const cur = models.find((m) => m.id === current) ?? models[0];
+  const cb = hwBadge(vmap[cur?.id], cur && last[cur.id], cur?.checkedAt, cur?.checkedPartly);
+  const checking = models.some((m) => !vmap[m.id]);
+
+  // Layout effect, not effect + rAF: a deferred focus() could land after the user has already moved on
+  // (pressed Escape, clicked the message box) and steal focus from them.
+  useLayoutEffect(() => {
+    if (!open) return;
+    onOpen?.();
+    setQ(''); setOn([]); setInfo(undefined);
+    setHi(Math.max(0, groupByFamily(all).flatMap((g) => g.models).findIndex(isCur)));
+    setPhone(isPhone());
+    list.current?.focus();
+  }, [open]);
+  // U-dismiss: a press anywhere outside closes it without picking (pointerdown: iOS sends no mousedown for a tap on
+  // the page background). On phones it is a bottom sheet over a scrim that closes on its own click, so the tap cannot
+  // fall through to what lies under it, and on a swipe down.
+  useOutsidePress(open, (t) => !!root.current?.contains(t), () => close()); // the scrim counts as inside: closing on its pointerdown would let the click reach the model button under it and reopen the list
+  useSwipeClose(pop, open && phone, () => close());
+
+  /** Close and give focus back to the button, unless the user already put it somewhere else. */
+  const close = () => {
+    setOpen(false); setInfo(undefined);
+    const a = document.activeElement;
+    if (!a || a === document.body || root.current?.contains(a)) btn.current?.focus();
+  };
+  const usable = (m: Model) => canPick(vmap[m.id], last[m.id], m.checkedAt) || isCur(m);
+  const choose = (m: Model) => { if (!usable(m)) return; onPick(m.id); close(); };
+  const find = (text: string) => { setQ(text); setHi(0); };
+  const toggle = (id: FilterId) => { setOn(on.includes(id) ? on.filter((x) => x !== id) : [...on, id]); setHi(0); };
+  const onKey = (e: KeyboardEvent) => {
+    const typing = e.currentTarget === search.current;
+    // U-badge: on a status chip, Enter and Space are the chip's own; the arrows go back to the list.
+    const onChip = !typing && !!(e.target as Element).closest?.('.hw-btn');
+    if (onChip && (e.key === 'Enter' || e.key === ' ')) return;
+    if (onChip && /^Arrow(Up|Down|Left)$/.test(e.key)) list.current?.focus();
+    if (!typing && !onChip && e.key === 'ArrowRight') { e.preventDefault(); list.current?.querySelector<HTMLElement>(`#mp-${hi} .hw-btn`)?.focus(); return; }
+    if (typing && e.key === ' ') return;
+    // Typing while the list has focus starts a search with that letter.
+    if (!typing && long && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); find(q + e.key); search.current?.focus(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(shown.length - 1, h + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (shown[hi]) choose(shown[hi]); }
+  };
+
+  // The same row the list shows: with several providers it follows the best check result, also while the sheet is open.
+  const infoRow = info === undefined ? [] : models.filter((m) => sameModelKey(m) === info);
+  const infoM = infoRow.length ? bestOf(infoRow, vmap, last, speeds, current) : undefined;
+
+  return (
+    <div class="picker" ref={root} onKeyDown={(e) => { if (open && e.key === 'Escape' && e.target === btn.current) { e.stopPropagation(); close(); } }}
+      onFocusOut={(e) => { /* Safari gives a tapped button no focus: no related target means focus went nowhere, not away */ if (open && e.relatedTarget && !root.current?.contains(e.relatedTarget as Node)) { setOpen(false); setInfo(undefined); } }}>
+      <button ref={btn} class="model-btn" disabled={disabled} aria-haspopup="grid" aria-expanded={open} onClick={() => setOpen(!open)} aria-label={`Model: ${cur?.name}, ${badgeSpoken(cb)}`}>
+        <span class={`hwdot ${cb.cls}`} aria-hidden="true" />
+        <span class="model-name">{cur?.name}</span>
+        {cur?.images && <span class="tag img small" title="Reads images">img</span>}
+        <span class="muted small model-btn-price">{cur?.credits} cr</span>
+      </button>
+      {open && phone && <div class="picker-scrim" aria-hidden="true" onClick={close} />}
+      {open && (
+        <div class={`picker-pop ${phone ? 'as-sheet' : ''}`} ref={pop}>
+          <div class="picker-head">
+            {phone && <span class="grab" aria-hidden="true" />}
+            <span class="picker-title small muted" id="mp-title">Choose a model</span>
+            <button type="button" class="x" onClick={close} aria-label="Close model list"><Icon name="close" size={16} /></button>
+          </div>
+          {long && <div class="picker-find">
+            <div class="search">
+              <Icon name="search" size={14} />
+              <input ref={search} type="search" {...tf} value={q} placeholder="Find a model" aria-label="Find a model" aria-controls="mp-list" maxLength={60}
+                onInput={(e) => find((e.target as HTMLInputElement).value)}
+                onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); find(''); } else onKey(e); }} />
+            </div>
+            <div class="picker-filters" role="group" aria-label="Show only">
+              {FILTERS.map((f) => <button type="button" key={f.id} class={`seg ${on.includes(f.id) ? 'on' : ''}`} aria-pressed={on.includes(f.id)} onClick={() => toggle(f.id)}>{f.label}</button>)}
+            </div>
+            <span class="sr-only" role="status">{q || on.length ? `${shown.length} of ${all.length} models` : ''}</span>
+          </div>}
+          <ul id="mp-list" class="picker-list" role="grid" tabIndex={-1} ref={list} aria-label="Models" aria-activedescendant={shown[hi] ? `mp-${hi}` : undefined} onKeyDown={onKey}>
+            {groups.map((g) => [
+              groups.length > 1 && <li key={'g-' + g.family} role="row" class="picker-group"><span role="gridcell">{g.family}</span></li>,
+              ...g.models.map((m) => {
+              const i = shown.indexOf(m);
+              const b = hwBadge(vmap[m.id], last[m.id], m.checkedAt, m.checkedPartly);
+              const can = usable(m);
+              const sp = summary(speeds[m.id]);
+              return (
+                <li key={sameModelKey(m)} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${can ? '' : 'off'}`}
+                  aria-label={`${m.name}, ${badgeSpoken(b)}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
+                  onMouseMove={() => { /* not on enter: a list opening under a resting pointer must keep the current model highlighted */ if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
+                  <div class="opt-main" role="presentation">
+                    <span class="opt-name" role="gridcell" aria-disabled={!can /* not on the row: that would mark the status chip as disabled too */}>{m.name}</span>
+                    <span role="gridcell">
+                      <button type="button" class="hw-btn" tabIndex={i === hi ? 0 : -1} aria-haspopup="dialog" aria-label={`Verification details for ${m.name}: ${badgeSpoken(b)}`}
+                        onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); setHi(i); setInfo(sameModelKey(m)); }}>
+                        <span class={`hw ${b.cls}`} title={b.why}>{b.cls === 'ok' && <Icon name="shield" size={13} />}{b.text}</span>
+                      </button>
+                    </span>
+                  </div>
+                  <div class="opt-tags" role="gridcell">
+                    <span class="tag">{contextLabel(m.context)} context</span>
+                    <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
+                    {m.images && <span class="tag img">Reads images</span>}
+                    {sp && <span class="tag speed" title={`Measured on this device over your last ${sp.n} answer${sp.n === 1 ? '' : 's'} from this model. Not sent anywhere.`}>{speedLabel(sp)}</span>}
+                    {postQuantum(m) && <span class="tag">Post-quantum encryption</span>}
+                  </div>
+                </li>
+              );
+            })])}
+            {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}
+          </ul>
+          <details class="picker-foot small muted">
+            <summary>{shown.some((m) => vmap[m.id]?.state === 'demo') ? 'Demo mode: simulated, not in sealed hardware' : 'Only open models in sealed hardware'}</summary>
+            <p>
+            {shown.some((m) => vmap[m.id]?.state === 'demo')
+              ? "Demo mode: these models are simulated on r0's server, not in sealed hardware."
+              : checking
+                ? "Only open models in sealed hardware are listed. Your browser is still checking some of them. A message is sent only after its model passes this browser's check."
+                : "Only open models in sealed hardware are listed. Your device checked each one's attestation."}
+            {shown.some((m) => vmap[m.id]?.unreached) && ' Some checks could not run just now (busy or offline); they are tried again.'}
+            {hidden > 0 && ` ${hidden} model${hidden > 1 ? 's are' : ' is'} hidden because ${hidden > 1 ? 'their' : 'its'} attestation did not verify.`}
+            {' '}When several providers run the same model, r0 uses the one with the best check result, then the fastest; the verification sheet names it. Closed models served through proxies are never offered.
+            </p>
+          </details>
+        </div>
+      )}
+      {open && infoM && details({ m: infoM, close: () => setInfo(undefined), use: usable(infoM) ? () => choose(infoM) : undefined })}
+    </div>
+  );
+}

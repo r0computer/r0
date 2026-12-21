@@ -1,0 +1,6 @@
+{
+ "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+ "nonce": "59d4e237380f36ee54eb7c1a0da80b51170f80e1c0f2be0836e9411b10e8393c",
+ "capturedAt": "2026-12-20T12:34:01Z",
+ "note": "NEAR AI Cloud /v1/attestation/report, model_attestations only; VCEK/CRL/chain from AMD KDS (Turin) fetched 2026-12-20"
+}

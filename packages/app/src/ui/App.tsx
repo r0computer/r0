@@ -1,0 +1,1494 @@
+import { paced } from '../lib/paced.ts';
+import { Brand } from './Brand.tsx';
+import { isPhone, useSwipeClose } from './dismiss.ts';
+import { errorDoc } from '../../../attest/src/checkDocs.ts';
+import { padLast30, formatBytes } from '../lib/padUsage.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { CHECK_MAX_AGE_MS } from '../lib/freshness.ts';
+import type { ComponentChildren } from 'preact';
+import { loadConfig, cachedConfig, providerName, type Config } from '../lib/api.ts';
+import * as vault from '../lib/vault.ts';
+import * as chats from '../lib/chats.ts';
+import { recheckDue, revokedCount } from '../lib/revocation.ts';
+import { strictMode, setStrictMode } from '../lib/strict.ts';
+import { spellcheckOn, setSpellcheckOn } from '../lib/typing.ts';
+import { useTextField } from './useTyping.ts';
+import { TEXT_SIZES, setTextSize, textSize } from '../lib/textSize.ts';
+import { OptsRow } from './OptsRow.tsx';
+import { PageWarning } from './PageWarning.tsx';
+import { quickOn, setQuickOn, effortFor } from '../lib/quick.ts';
+import { paceOn, setPaceOn, paceChoice, saveDataRequested } from '../lib/pace.ts';
+import { cacheSaltOn, setCacheSaltOn } from '../lib/cacheSalt.ts';
+import { pinned, setPinned, waitingBuild, useWaiting, type WaitingBuild } from '../lib/pin.ts';
+import { loadEvidence } from '../lib/evidence.ts';
+import { makeBundle } from '../../../attest/src/proofBundle.ts';
+import type { Evidence } from '../../../attest/src/evidence.ts';
+import * as credits from '../lib/credits.ts';
+import * as backup from '../lib/backup.ts';
+import * as sync from '../lib/sync.ts';
+import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, type Verified } from '../lib/verify.ts';
+import { openModelsOnly } from '../../../attest/src/modelPolicy.ts';
+import { ModelPicker } from './ModelPicker.tsx';
+import { useTtlPicker } from './TtlPicker.tsx';
+import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
+import { Account } from './Account.tsx';
+import { getWallet, type PayWallet } from '../lib/wallet.ts';
+import { lastChecks } from '../lib/lastChecks.ts';
+import { loadSpeeds, type SpeedLog } from '../lib/speed.ts';
+import { History } from './History.tsx';
+import { panicWipe, listenForPanic, checkOnResume, erasedHere } from '../lib/panic.ts';
+import { runTurn } from '../lib/send.ts';
+import { DOUBT_WAIT_MS } from '../../../attest/src/creditSettle.ts';
+import { SearchNotice, SearchElsewhere, SearchRecord } from './WebSearch.tsx';
+import { readDocument, docSummary, MAX_PDF_BYTES, MAX_TEXT_BYTES } from '../lib/docs.ts';
+import { isAudioFile, audioModel, transcribe, sizeText } from '../lib/transcribe.ts';
+import { imageModel } from '../lib/imagegen.ts';
+import { GuardPanel } from './GuardPanel.tsx';
+import { ImagePanel } from './ImagePanel.tsx';
+import { ReadAloud } from './ReadAloud.tsx';
+import { readImage, isImageFile, dataUrl, imageCredits, IMAGE_TYPES, type ImageAttachment } from '../lib/images.ts';
+import { KIND_TEXT, stripInvisible, type HiddenReport } from '../lib/hiddenText.ts';
+import { visible as visibleChars } from '../lib/linkCheck.ts';
+import { cleanPaste, pasteNote } from '../lib/paste.ts';
+import { findInstructions } from '../lib/docInstructions.ts';
+import { Badge, VerifySheet, stateLabel, DocLink } from './Badge.tsx';
+import { HowKnowCard } from './HowKnowCard.tsx';
+import { Markdown } from './md.tsx';
+import { Icon } from './icons.tsx';
+// U-social: r0's public accounts (plain links, opened in a new tab; nothing is loaded from them).
+import { AccountMenu, PanicButton } from './AccountMenu.tsx';
+import { Onboarding } from './Onboarding.tsx';
+import { MessageVerify } from './MessagePanel.tsx';
+import { copyChat } from './md.tsx';
+import { COPY_NOTE } from '../lib/clipboard.ts';
+import { clipClearOn, setClipClearOn, disposeClip, onClipResult } from '../lib/clipboard.ts';
+import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compareOptions, compareTarget, keepEarlier, replacementFor } from '../lib/turns.ts';
+import { roughTokens } from '../lib/limits.ts';
+import { plainEnter, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
+import { isOnboarded, introRoute } from '../lib/onboarding.ts';
+import * as personas from '../lib/personas.ts';
+import { PersonasSheet } from './Personas.tsx';
+import { WalletSheet } from './WalletInsight.tsx';
+import { SwapChip, SwapSheet } from './Swap.tsx';
+import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
+const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
+import { Usage } from './Usage.tsx';
+import { isLow } from '../lib/usage.ts';
+import { keepQuietly, keptState, askToKeep, deletesUnused, type Kept } from '../lib/keepStorage.ts';
+import { VoiceButton, VoicePanel, VoiceSettings, useVoice } from './Voice.tsx';
+import { scan, redact, describe as describeFindings, guardEnabled, setGuardEnabled, type Finding } from '../lib/promptGuard.ts';
+import type { Receipt } from '../../../attest/src/receipt.ts';
+import { anchorWords, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
+import { LinkSheet } from './LinkSheet.tsx';
+import { useFollow } from './follow.ts';
+import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
+import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
+import { Select } from './Select.tsx';
+
+function useHash() {
+  const [h, setH] = useState(location.hash);
+  useEffect(() => { const f = () => setH(location.hash); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, []);
+  return h;
+}
+
+const FOCUSABLE = 'a[href], button:not([disabled]), textarea, input:not([type=hidden]), select, [tabindex]:not([tabindex="-1"])';
+
+/** Keeps keyboard focus inside `el` while active, focuses it on open and gives focus back on close. */
+export function useFocusTrap(el: { current: HTMLElement | null }, active = true) {
+  useLayoutEffect(() => { // layout effect: focus moves and Tab is trapped as soon as the dialog is in the DOM
+    if (!active) return;
+    const before = document.activeElement as HTMLElement | null;
+    const first = el.current?.querySelector<HTMLElement>('[data-autofocus]') ?? el.current?.querySelector<HTMLElement>(FOCUSABLE);
+    (first ?? el.current)?.focus();
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !el.current) return;
+      const f = [...el.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
+      if (!f.length) return;
+      const [a, z] = [f[0], f[f.length - 1]];
+      if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
+      else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
+    };
+    addEventListener('keydown', k);
+    return () => { removeEventListener('keydown', k); before?.focus?.(); };
+  }, [active]);
+}
+
+/** U4: the info pages load when opened, so the first screen needs less code. */
+/** While loading, the page already has its real heading (one h1 per page, as the a11y test requires). */
+function lazyPage<P>(title: string, load: () => Promise<(p: P) => any>) {
+  let loaded: ((p: P) => any) | undefined;
+  return function Lazy(props: P & {}) {
+    const [C, setC] = useState(() => loaded);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => { if (!C) load().then((c) => { loaded = c; setC(() => c); }).catch(() => setFailed(true)); }, []);
+    if (C) return <C {...props} />;
+    return <div class="page" aria-busy={!failed}><h1>{title}</h1><p class="muted" role="status">{failed ? 'This page could not be loaded. Check the connection and reload.' : 'Loading…'}</p></div>;
+  };
+}
+const VerifyPage = lazyPage<{}>('Verify an answer receipt', () => import('./VerifyPage.tsx').then((m) => m.VerifyPage as any));
+const HowPage = lazyPage<{}>('How r0 keeps your chats private', () => import('./HowPage.tsx').then((m) => m.HowPage as any));
+const IntegrityPage = lazyPage<{ cfg?: Config }>('Verify this app', () => import('./IntegrityPage.tsx').then((m) => m.IntegrityPage as any));
+const StatusPage = lazyPage<{}>('Status', () => import('./StatusPage.tsx').then((m) => m.StatusPage as any));
+
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
+  useLayoutEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
+  // U-dismiss: on phones the sheet also closes on a swipe down (from its head, or anywhere once its content is at the top)
+  const [phone] = useState(isPhone);
+  useSwipeClose(ref, phone, onClose);
+  return (
+    <div class="sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div class="sheet" role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
+        <div class="sheet-head"><span class="grab" aria-hidden="true" /><h2 class="sheet-title">{title}</h2><button class="x" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>
+        <div class="sheet-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function download(name: string, blob: Blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export function App() {
+  const hash = useHash();
+  const [cfg, setCfg] = useState<Config | undefined>(cachedConfig());
+  const [err, setErr] = useState('');
+  const [phase, setPhase] = useState<'loading' | 'setup' | 'locked' | 'ready' | 'wiped'>('loading');
+  const [wipe, setWipe] = useState<{ removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean }>();
+  const [intro, setIntro] = useState(!isOnboarded());
+  useEffect(() => {
+    // U4: once the first screen is up, fetch the verifier code (then the credit token code) in the background, so the
+    // check after unlock does not wait for the download. Nothing runs until a check starts.
+    const idle = (f: () => void) => ((globalThis as any).requestIdleCallback ? (globalThis as any).requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 300));
+    idle(() => { void prefetchVerifier().then(() => import('../../../attest/src/credits.ts')).catch(() => {}); });
+    loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : 'You are offline. Your chats are on this device; sending needs a connection.'));
+    vault.getMeta().then((m) => setPhase(m ? 'locked' : 'setup'));
+    // Review 105a: a panic in another tab erases this tab too; an upgrade in another tab locks this one.
+    const stop = listenForPanic(() => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); });
+    // Review 110: a deletion by another tab (even one this tab blocked while frozen) is an erase, not a lock.
+    const off = vault.onClosedElsewhere((why) => {
+      if (why === 'erased') erasedHere(() => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); });
+      else { chats.dropSearchCache(); setPhase((p) => (p === 'ready' ? 'locked' : p)); }
+    });
+    return () => { stop(); off(); };
+  }, []);
+  // Item 107: a tab coming back from the background or the back-forward cache checks that its vault still exists.
+  useEffect(() => {
+    const check = () => { if (document.visibilityState === 'visible') void checkOnResume(phase === 'ready' || phase === 'locked', () => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); }); };
+    const evs = ['visibilitychange', 'pageshow', 'resume', 'focus'] as const;
+    for (const e of evs) (e === 'visibilitychange' || e === 'resume' ? document : window).addEventListener(e, check);
+    return () => { for (const e of evs) (e === 'visibilitychange' || e === 'resume' ? document : window).removeEventListener(e, check); };
+  }, [phase]);
+  if (hash.startsWith('#/verify')) return <VerifyPage />;
+  if (hash.startsWith('#/how')) return <HowPage />;
+  if (hash.startsWith('#/integrity')) return <IntegrityPage cfg={cfg} />;
+  if (hash.startsWith('#/status')) return <StatusPage />;
+  if (hash.startsWith('#/intro')) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => { location.hash = '#/'; }} />;
+  // U4: while the lock (or first-run) screen is up, check the model a new chat starts with, so the first message
+  // does not wait for the check after unlock. Reads nothing from the vault; the result is only kept in memory (and in
+  // the existing last-check labels), exactly as the check after unlock would.
+  useEffect(() => {
+    if (!cfg || (phase !== 'locked' && phase !== 'setup')) return;
+    const first = openModelsOnly(cfg.models)[0]?.id;
+    if (first) void verifyModel(cfg, first).catch(() => {});
+  }, [cfg, phase]);
+  if (phase === 'wiped') return <Wiped w={wipe} />;
+  if (phase === 'loading' && !(intro && introRoute(hash))) return <div class="center"><Brand size={28} /></div>;
+  if (phase === 'loading' || (phase === 'setup' && intro)) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => setIntro(false)} />;
+  if (phase === 'setup') return <Setup cfg={cfg} onDone={() => setPhase('ready')} />;
+  if (phase === 'locked') return <Unlock onDone={() => setPhase('ready')} onReset={() => setPhase('setup')} />;
+  if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p>{err || 'Connecting…'}</p></div>;
+  return <Main cfg={cfg} onLock={() => { void disposeClip(); chats.dropSearchCache(); vault.lock(); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
+}
+
+/** U3: first run. A passkey is recommended where the browser offers one (it can also be chosen later in Account); the
+ *  live count of models that passed r0's hardware check shows what the app gives before anything is set up. */
+function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
+  const [busy, setBusy] = useState(''); const [e, setE] = useState('');
+  const [pk, setPk] = useState<boolean>();
+  const [more, setMore] = useState(false);
+  useEffect(() => { vault.passkeySupported().then(setPk).catch(() => setPk(false)); }, []);
+  const go = async (m: 'passkey' | 'wallet' | 'device') => {
+    setBusy(m); setE('');
+    try { await (m === 'passkey' ? vault.setupPasskey() : m === 'wallet' ? vault.setupWallet() : vault.setupDevice()); onDone(); }
+    catch (x: any) { setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Try again, or start with a device key and add a passkey later in Account.' : x.message ?? String(x)); } finally { setBusy(''); }
+  };
+  const live = cfg && cfg.mode !== 'demo' ? new Set(openModelsOnly(cfg.models).map((m) => sameModelKey(m))).size : 0; // one per model, not per provider
+  return (
+    <div class="onboard">
+      <Brand as="h1" size={28} />
+      <p class="lead">Verifiable privacy for AI. No account. Your messages are encrypted to a sealed hardware enclave, and your history stays encrypted on this device.</p>
+      {live > 0 && <p class="live-count"><span class="hwdot ok" aria-hidden="true" />{live} open model{live === 1 ? '' : 's'} in verified hardware right now. Your device checks each one again before it sends anything.</p>}
+      <h3>Lock your history on this device</h3>
+      {pk !== false && (
+        <button class="btn block" disabled={!!busy || pk === undefined} onClick={() => go('passkey')}>
+          {busy === 'passkey' ? 'Waiting for passkey…' : <>Use a passkey <span class="tag rec">Recommended</span></>}
+        </button>
+      )}
+      {pk !== false && <p class="small muted choice-note">Your fingerprint, face or device PIN unlocks it. The key is derived on this device each time and never stored.</p>}
+      <button class={`btn block ${pk === false ? '' : 'ghost'}`} disabled={!!busy} onClick={() => go('device')}>Device key only{pk === false ? '' : ' (no extra lock)'}</button>
+      <p class="small muted choice-note">Starts at once. The key stays in this browser; you can switch to a passkey later in Account.{pk === false ? ' This browser offers no passkey with the needed extension.' : ''}</p>
+      {!more ? <button class="link muted" onClick={() => setMore(true)}>Other options</button>
+        : <><button class="btn block ghost" disabled={!!busy} onClick={() => go('wallet')}>{busy === 'wallet' ? 'Waiting for wallet…' : 'Use a wallet signature'}</button>
+            <p class="small muted choice-note">Your Ethereum wallet signs a fixed message; the signature never leaves this browser.</p></>}
+      {e && <p class="error">{e}</p>}
+      <p class="small muted">If you lose the key, your history cannot be recovered, by you or by us. <a href="#/intro">Replay intro</a> · <a href="#/how">How it works</a> · <a href="#/verify">Verify a receipt</a></p>
+    </div>
+  );
+}
+
+function Unlock({ onDone, onReset }: { onDone: () => void; onReset: () => void }) {
+  const [e, setE] = useState(''); const [m, setM] = useState<string>();
+  useEffect(() => { vault.getMeta().then((x) => { setM(x?.method); if (x?.method === 'device') vault.unlock().then(onDone).catch((er) => setE(er.message)); }); }, []);
+  return (
+    <div class="onboard">
+      <Brand as="h1" size={28} />
+      <p>Your history is locked{m ? ` with a ${m === 'wallet' ? 'wallet signature' : m}` : ''}.</p>
+      <button class="btn block" onClick={() => vault.unlock().then(onDone).catch((x) => setE(x.message))}>Unlock</button>
+      {e && <p class="error">{e}</p>}
+      <button class="link danger" onClick={async () => { if (confirm('Delete all local chats, credits and receipts on this device? This cannot be undone.')) { await panicWipe(); onReset(); } }}>Forgot it? Erase this device's vault</button>
+    </div>
+  );
+}
+
+/** Item 136: an answer that contains invisible Unicode says so; Copy leaves the characters out (clipboard.ts). */
+function InvisibleNote({ text }: { text: string }) {
+  const inv = useMemo(() => stripInvisible(text), [text]);
+  if (!inv.count) return null;
+  return <details class="small invisible-note">
+    <summary>This answer contains {inv.count} invisible character{inv.count === 1 ? '' : 's'}. Copy leaves {inv.count === 1 ? 'it' : 'them'} out.</summary>
+    <p class="mono wrap">{visibleChars(inv.removed).slice(0, 2000)}</p>
+  </details>;
+}
+
+/** Item 138: lines in the attached document that address an AI model, quoted; nothing removed. */
+function DocInstructions({ text }: { text: string }) {
+  const r = useMemo(() => findInstructions(stripInvisible(text).clean), [text]);
+  if (!r.total) return null;
+  return <details class="chip notice doc-instructions">
+    <summary>This document seems to have {r.total === 1 ? 'a line' : `${r.total} lines`} written to an AI model. The model may follow {r.total === 1 ? 'it' : 'them'}; read the answer with that in mind.</summary>
+    <ul class="small">{r.hits.map((h) => <li key={h.at} class="mono wrap">{visibleChars(h.line)}</li>)}</ul>
+    {r.total > r.hits.length && <p class="small muted">and {r.total - r.hits.length} more.</p>}
+    <p class="small muted">Nothing was removed. Found on this device by common English phrases, so an ordinary sentence can match now and then; other wording and other languages are not recognised.</p>
+  </details>;
+}
+
+/** Item 131: the visible text again after "Put back" (kept in visibleText when the document was read). */
+const stripHiddenAgain = (d: { visibleText?: string; text: string }) => d.visibleText ?? d.text;
+
+function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLock: () => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
+  const [list, setList] = useState<chats.ChatIndexItem[]>([]);
+  const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
+  const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(models[0]?.id ?? ''));
+  const curModel = models.find((m) => m.id === chat.model);
+  const [vmap, setVmap] = useState<Record<string, Verified | undefined>>({});
+  const [last] = useState(() => lastChecks(models.map((m) => m.id))); // P3: labels only, read once at start
+  const [speeds, setSpeeds] = useState<SpeedLog>({}); // U1: measured on this device
+  const note1 = (id: string, x: Verified) => setVmap((m) => ({ ...m, [id]: x }));
+  // The check shown in the header, kept with the model it is for: a slow check that ends after another model was picked
+  // must not appear under that one's name.
+  const [vOf, setVOf] = useState<{ id: string; v?: Verified }>({ id: chat.model, v: cachedVerification(chat.model) });
+  const v = vOf.id === chat.model ? vOf.v : vmap[chat.model];
+  const setV = (id: string, x: Verified) => setVOf((o) => (id === modelNow.current ? { id, v: x } : o));
+  const modelNow = useRef(chat.model); modelNow.current = chat.model;
+  const [busyOf, setBusyOf] = useState<string[]>([]);
+  const vBusy = busyOf.includes(chat.model);
+  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'wallet' | 'swap'>('');
+  const [swapIntent, setSwapIntent] = useState<import('../lib/swap.ts').Intent>();
+  const [plist, setPlist] = useState<personas.Persona[]>(personas.BUILTIN);
+  const loadPersonas = async () => setPlist(await personas.all());
+  const [receipt, setReceipt] = useState<Receipt>();
+  const [receiptNonce, setReceiptNonce] = useState<string>();
+  const [drawer, setDrawer] = useState(false);
+  const [bal, setBal] = useState(0);
+  const [streaming, setStreaming] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [img, setImg] = useState<ImageAttachment>();
+  // P6f: an audio file waiting to be transcribed (never sent to the chat model itself)
+  const [imgTool, setImgTool] = useState(false); // P6g: the "Image" tool panel is open
+  const [audio, setAudio] = useState<{ name: string; type: string; bytes: Uint8Array; busy?: boolean }>();
+  const [doc, setDoc] = useState<{ name: string; text: string; truncated: boolean; pages?: number; sheets?: number; encoding?: string; hidden?: HiddenReport; fullText?: string; putBack?: boolean; visibleText?: string; /** W1: a wallet report made on this device */ wallet?: string }>();
+  const [showHidden, setShowHidden] = useState(false);
+  const [guard, setGuard] = useState<{ msg: Finding[]; doc: Finding[] }>();
+  const [compare, setCompare] = useState(false);
+  // U-websearch: on for the next message only, because each one costs extra and sends words out of the enclave.
+  const [web, setWeb] = useState(false), [webElse, setWebElse] = useState(false);
+  // P3e: the other models are checked in this browser when the user looks at them (picker, Compare), at most once per
+  // check lifetime; until then the picker shows r0's server check for them.
+  const restAt = useRef(0);
+  const [restBusy, setRestBusy] = useState(false);
+  const checkRest = () => {
+    if (!cfg || Date.now() - restAt.current < CHECK_MAX_AGE_MS) return;
+    restAt.current = Date.now();
+    setRestBusy(true);
+    // Rows that could not be reached (relay busy, offline) are checked again when the list is opened next.
+    void verifyAll(cfg, checkRows(models), note1, chat.model).then((n) => { if (n) restAt.current = 0; }).finally(() => setRestBusy(false));
+  };
+  const sameCount = (m: (typeof models)[number]) => models.filter((x) => sameModelKey(x) === sameModelKey(m)).length;
+  // U-badge: "Re-verify now" in the sheet of a listed model; the chat's own model also updates the header.
+  const [rowBusy, setRowBusy] = useState('');
+  const recheckRow = (id: string) => {
+    if (id === chat.model) { void doVerify(true); }
+    setRowBusy(id);
+    void verifyModel(cfg, id, id !== chat.model).then((x) => note1(id, x)).catch(() => {}).finally(() => setRowBusy((b) => (b === id ? '' : b)));
+  };
+  const [compareWith, setCompareWith] = useState<string>();
+  const cmpOpts = compareOptions(models, (id) => pickable(vmap[id]), chat.model);
+  const cmpAny = cmpOpts.length > 0 || compareOptions(models, () => true, chat.model).length > 0; // P3e: checked on click
+  const cmpModel = compare ? compareTarget(cmpOpts, compareWith) : undefined;
+  // Compare is on but no second model has passed its check yet: the message is held, not sent to one model only.
+  const [held, setHeld] = useState<{ go: 'send'; force: boolean } | { go: 'again' }>();
+  useEffect(() => {
+    if (!held) return;
+    if (!compare) setHeld(undefined); // turned off while waiting: the text stays in the box, nothing is sent
+    else if (cmpModel) { setHeld(undefined); if (held.go === 'send') void send(held.force); else void regenerate(); }
+    else if (!restBusy) { setHeld(undefined); setAnnounce('No other verified model right now, so nothing was sent. Turn Compare off to ask one model.'); }
+  }, [held, compare, cmpModel, restBusy]);
+  /** True when a send has to wait for the second model (and is now held). */
+  const holdForCompare = (h: NonNullable<typeof held>) => {
+    if (!compare || cmpModel) return false;
+    checkRest(); setHeld(h); setAnnounce('Checking the second model. Your message is sent when it has passed.');
+    return true;
+  };
+  const [quick, setQuick] = useState(quickOn());
+  const canQuick = !!curModel && !!effortFor(curModel, true);
+  const webAny = models.some((m) => m.webSearch);
+  const webOn = web && !compare && !!curModel?.webSearch;
+  // The same open weights at a provider with web search come first, then the cheapest model that has it. Its enclave is
+  // checked when the user asks for web search (the picker checks only one provider per model).
+  const webCand = webTarget(models, chat.model);
+  const [webBusy, setWebBusy] = useState(false);
+  const checkWeb = () => {
+    if (!cfg || !webCand || pickable(vmap[webCand.id])) return;
+    setWebBusy(true);
+    void verifyModel(cfg, webCand.id).then((x) => note1(webCand.id, x)).catch(() => {}).finally(() => setWebBusy(false));
+  };
+  useEffect(() => { setWeb(false); setWebElse(false); }, [chat.id]);
+  const modelName = (id?: string) => models.find((m) => m.id === id)?.name ?? id ?? '';
+  const [dragging, setDragging] = useState(false);
+  const [note, setNote] = useState('');
+  const [howKnow, setHowKnow] = useState(false);
+  useEffect(() => onClipResult((r) => { if (r === 'failed') setNote('Could not clear the clipboard: this browser does not let a page write to it without a click. Clear it yourself if the copied text was sensitive.'); }), []);
+  const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
+  const [announce, setAnnounce] = useState('');
+  const [booted, setBooted] = useState(false);
+  const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished
+  const drawerRef = useRef<HTMLElement>(null);
+  useSwipeClose(drawerRef, drawer && isPhone(), () => setDrawer(false), 'left'); // U-dismiss: swipe the side menu away on phones
+  const mobileDrawer = drawer && typeof matchMedia !== 'undefined' && matchMedia('(max-width: 760px)').matches;
+  useFocusTrap(drawerRef, mobileDrawer);
+  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 3500); return () => clearTimeout(t); }, [note]);
+  const abort = useRef<AbortController | undefined>(undefined);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const tf = useTextField();
+  const searchBox = useRef<HTMLInputElement>(null);
+  const startup = useRef<Promise<void>>(Promise.resolve()); // sweep + today's free-credit claim; a first message waits for it
+  const [editing, setEditing] = useState<number | undefined>(undefined);
+  const model = models.find((m) => m.id === chat.model) ?? models[0];
+
+  const refresh = async () => { setList(await chats.index()); setBal(await credits.balance(cfg)); };
+  useEffect(() => {
+    startup.current = (async () => {
+      const n = await chats.sweep();
+      if (n) setNote(`${n} disappearing chat${n > 1 ? 's' : ''} deleted.`);
+      await refresh();
+      loadPersonas().catch(() => {});
+      loadSpeeds().then(setSpeeds).catch(() => {});
+      if ((await credits.balance(cfg)) === 0 && !localStorage.getItem('r0-free-' + new Date().toISOString().slice(0, 10))) {
+        try { await credits.claimFree(cfg, cfg.freeCreditsPerDay); localStorage.setItem('r0-free-' + new Date().toISOString().slice(0, 10), '1'); setBal(await credits.balance(cfg)); } catch { /* limit reached */ }
+      }
+    })().catch(() => {}).finally(() => setBooted(true));
+    // P3e: only the current model's row is checked at start; the others when the picker or Compare is opened (checkRest).
+    verifyAll(cfg, [checkRows(models).find((g) => g.includes(chat.model)) ?? [chat.model]], note1, chat.model);
+    // Revocation watch: re-judge kept evidence once a day, a little after start so it never delays the first message.
+    const rw = setTimeout(() => recheckDue(cfg).then((s) => { const n = revokedCount(s); if (n) setNote(`${n} earlier check${n > 1 ? 's' : ''} no longer pass${n > 1 ? '' : 'es'}: see the answer's checks or the status page.`); }).catch(() => {}), 30_000);
+    // U-refund, U-payresume: credits of a request that never arrived come back; an interrupted purchase is finished.
+    const settle = async () => {
+      const bought = await credits.resumeBuy(cfg).catch((e) => { if (e.dropped) setNote(`An earlier purchase of credits did not go through, and nothing was paid for it (${e.message}).`); return undefined; }), n = await credits.checkDoubt(cfg).catch(() => 0);
+      if (!bought && !n) return;
+      await refresh();
+      setNote(bought ? `Your interrupted purchase is complete: ${bought.credits} credits added.` : `${n} credit${n > 1 ? 's' : ''} returned: they had not been used.`);
+    };
+    void startup.current.then(settle).catch(() => {});
+    const online = () => { void settle().catch(() => {}); };
+    addEventListener('online', online);
+    const t = setInterval(async () => { void settle().catch(() => {}); setUnsaved((l) => (l.some(expired) ? l.filter((u) => !expired(u)) : l)); const n = await chats.sweep(); if (n) { await refresh(); setChat((c) => (c.expiresAt && Date.parse(c.expiresAt) <= Date.now() ? chats.newChat(c.model) : c)); } }, 60_000);
+    return () => { clearInterval(t); clearTimeout(rw); removeEventListener('online', online); };
+  }, []);
+  // Encrypted sync (if turned on): after local changes (debounced), every 2 minutes and when the tab comes back.
+  const syncTimer = useRef<any>(undefined);
+  const streamingRef = useRef(false);
+  streamingRef.current = streaming;
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const syncNow = async () => {
+    if (streamingRef.current) { kickSync(); return; } // never swap data under an answer being written
+    const r = await sync.run(cfg).catch((e) => { if (e.message === sync.WAITS) kickSync(); return undefined; }); // another tab is answering
+    if (r) await showSynced(r);
+  };
+  /** After a round (automatic, or from Settings): the list, and the open chat if another device changed it. */
+  const showSynced = async (r: sync.SyncRound) => {
+    if (!r.applied && !r.kept) return;
+    await refresh(); await loadPersonas();
+    if (r.kept) setNote(`${r.kept.length === 1 ? 'A chat was' : `${r.kept.length} chats were`} continued on two devices. Both versions are kept: look for "(other copy)".`);
+    const cur = chatRef.current;
+    if (cur.incognito || !cur.messages.length) return;
+    const fresh = await chats.load(cur.id).catch(() => undefined);
+    // the open chat was changed on another device: show the newer copy; deleted there: start a new chat here
+    if (fresh && chats.hasMore(fresh.messages, cur.messages)) setEditing(undefined); // the edited message is not the last one any more; its text stays in the box
+    setChat((c) => (c.id !== cur.id || streamingRef.current ? c : fresh ? (fresh.updatedAt > c.updatedAt ? fresh : c) : (r.deletedNames.includes('chat:' + c.id) ? chats.newChat(c.model) : c)));
+  };
+  // U-twotabs: the same chat may be open in another tab. When this tab comes to the front, show what is stored now.
+  const listRef = useRef(list);
+  listRef.current = list;
+  /** Shows the stored copy when another tab changed this chat. Returns what happened, or undefined when this copy is current. */
+  const adoptStored = async (cur: chats.Chat): Promise<'newer' | 'gone' | undefined> => {
+    const x = await chats.changedElsewhere(cur, listRef.current.some((i) => i.id === cur.id));
+    if (!x) return undefined;
+    setEditing(undefined); // an edit started on the older copy would replace the wrong message; the typed text stays in the box
+    if (x === 'gone') { setChat((c) => (c.id === cur.id ? chats.newChat(c.model) : c)); await refresh(); return 'gone'; }
+    setChat((c) => (c.id === cur.id ? x : c));
+    await refresh();
+    return 'newer';
+  };
+  useEffect(() => {
+    let busy = false;
+    const look = async () => {
+      if (busy || document.visibilityState !== 'visible' || streamingRef.current || !vault.isUnlocked()) return;
+      busy = true;
+      try { if (!(await adoptStored(chatRef.current))) setList(await chats.index()); } catch { /* locked meanwhile */ } finally { busy = false; }
+    };
+    addEventListener('focus', look); document.addEventListener('visibilitychange', look);
+    return () => { removeEventListener('focus', look); document.removeEventListener('visibilitychange', look); };
+  }, []);
+  /** Before anything is added to a stored chat: false (with a note) when another tab is ahead of this one. */
+  const storing = useRef<Promise<unknown> | undefined>(undefined);
+  const inStep = async (): Promise<boolean> => {
+    if (chat.incognito || !chat.messages.length) return true;
+    await storing.current; // U-tooquick: this tab's own last answer is on screen a moment before it is stored
+    if (await chats.answeredElsewhere(chat.id)) { setNote('This chat is being answered in another tab. Wait for that answer, then send again.'); return false; }
+    const x = await adoptStored(chat);
+    if (x) setNote(x === 'gone' ? 'This chat was deleted in another tab, so nothing was sent.' : 'This chat was continued in another tab. The newer messages are shown now; nothing was sent yet.');
+    return !x;
+  };
+  const kickSync = () => { clearTimeout(syncTimer.current); syncTimer.current = setTimeout(syncNow, 4000); };
+  useEffect(() => { kickSync(); }, [list]);
+  useEffect(() => {
+    const t = setInterval(syncNow, 120_000);
+    const vis = () => { if (document.visibilityState === 'visible') kickSync(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(t); clearTimeout(syncTimer.current); document.removeEventListener('visibilitychange', vis); };
+  }, []);
+  // Browsers without field-sizing (Safari before 26.2, older Firefox) kept a long message in a one-line box.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || CSS.supports('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    if (draft) el.style.height = `${el.scrollHeight + 2}px`; // + borders; CSS min/max-height still apply
+  }, [draft]);
+  const follow = useFollow(chat.messages, chat.id);
+  // U-midanswer: the answer being written belongs to one chat, which need not be the one on screen.
+  const live = useRef<{ id: string; messages: chats.Msg[]; incognito?: boolean } | undefined>(undefined);
+  const answeringHere = streaming && live.current?.id === chat.id;
+  useEffect(() => { if (live.current?.incognito && live.current.id !== chat.id) abort.current?.abort(); }, [chat.id]); // an incognito chat is gone once left
+  useEffect(() => () => abort.current?.abort(), []); // locked or erased: stop
+  // U-draft: restore the unsent text once, then keep it up to date (encrypted; not for incognito or disappearing chats).
+  const draftReady = useRef(false);
+  const privateDraft = useRef(false);
+  privateDraft.current = draftIsPrivate(privateDraft.current, draft, chat);
+  const keep = privateDraft.current ? '' : draftToKeep(draft, chat, editing !== undefined);
+  const kept = useRef('');
+  const flushDraft = useRef(() => {});
+  flushDraft.current = () => { if (!draftReady.current || kept.current === keep) return; kept.current = keep; keepDraft(keep).catch(() => {}); };
+  useEffect(() => {
+    loadDraft().then((t) => { kept.current = t; if (t) setDraft((d) => d || t); }).catch(() => {}).finally(() => { draftReady.current = true; flushDraft.current(); /* text typed while the stored one was read */ });
+    const vis = () => { if (document.visibilityState === 'hidden') flushDraft.current(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => document.removeEventListener('visibilitychange', vis);
+  }, []);
+  useEffect(() => {
+    if (!keep) { flushDraft.current(); return; } // sent, cleared or now incognito: gone at once
+    const t = setTimeout(() => flushDraft.current(), 500);
+    return () => clearTimeout(t);
+  }, [keep]);
+  useEffect(() => { doVerify(false); }, [chat.model]);
+  // U-editswitch: an edit belongs to the chat it was started in; in another chat it would replace that chat's last message.
+  const editChat = useRef('');
+  useLayoutEffect(() => { if (editing !== undefined && editChat.current !== chat.id) { cancelEdit(); setGuard(undefined); } }, [chat.id]);
+  // U-gonemodel: a chat whose model is not offered any more continues with another one, and says so.
+  const [moved, setMoved] = useState<{ chat: string; from: string; to: string }>();
+  useEffect(() => {
+    if (streaming || !models.length || models.some((m) => m.id === chat.model)) return;
+    const to = replacementFor(models, chat.model)!;
+    if (chat.messages.length) setMoved({ chat: chat.id, from: chat.model, to: to.id });
+    setChat((c) => (c.id === chat.id ? { ...c, model: to.id } : c));
+  }, [chat.id, chat.model, streaming]);
+  // U-fulldisk: chats whose last messages could not be written to the vault; kept in this tab until they can be.
+  const [unsaved, setUnsaved] = useState<{ chat: chats.Chat; stored: boolean; why: string }[]>([]);
+  const expired = (u: { chat: chats.Chat }) => !!u.chat.ttl && Date.parse(chats.expiryOf(u.chat.createdAt, u.chat.ttl)) <= Date.now();
+  const unsavedRef = useRef(unsaved);
+  unsavedRef.current = unsaved;
+  useEffect(() => {
+    if (!unsaved.length) return;
+    const f = (e: BeforeUnloadEvent) => { if (vault.isUnlocked()) e.preventDefault(); }; // never holds up a panic wipe
+    addEventListener('beforeunload', f);
+    return () => removeEventListener('beforeunload', f);
+  }, [unsaved.length > 0]);
+  useEffect(() => { // renaming, pins, folders and the like on a full disk: say why nothing changed
+    const f = (e: PromiseRejectionEvent) => { if (e.reason instanceof vault.StorageFull) { e.preventDefault(); setNote(`Not saved. ${e.reason.message} Delete old chats or free some space.`); } };
+    addEventListener('unhandledrejection', f);
+    return () => removeEventListener('unhandledrejection', f);
+  }, []);
+  async function saveAgain() {
+    let ok = true;
+    for (const u of unsavedRef.current) {
+      const c = u.chat;
+      try {
+        // a chat deleted meanwhile is not brought back (saveAnswer writes only into a stored one)
+        if (u.stored) await chats.saveAnswer(c.id, c.messages, c.model); else await chats.save({ ...c });
+        setUnsaved((l) => l.filter((x) => x !== u));
+      } catch (e: any) { setNote(`Still not saved. ${e?.message ?? e}`); ok = false; break; }
+    }
+    if (ok) setNote('Saved on this device.');
+    await refresh();
+  }
+  // U-regenkeep: why a new try brought nothing (the earlier answer is back on screen).
+  const [noNew, setNoNew] = useState<{ chat: string; error?: string; edit: boolean }>();
+  const ttlUi = useTtlPicker({ ttl: chat.ttl ?? null, left: chat.expiresAt ? timeLeft(chat.expiresAt) : undefined, onPick: setTtl });
+  // U-picker: the same model at another provider passed a better check than the one this chat uses (for example this
+  // one failed its check here): use that one. Never while answering; the receipt and the sheet name the provider.
+  useEffect(() => {
+    if (streaming || web) return; // web search needs the provider the user just picked
+    const b = betterSibling(models, chat.model, vmap, last);
+    if (b) setChat((c) => (c.model === chat.model ? { ...c, model: b.id } : c));
+  }, [vmap, chat.model, streaming, web]);
+
+  async function doVerify(force: boolean) {
+    const id = chat.model;
+    setBusyOf((b) => [...b, id]);
+    try { const x = await verifyModel(cfg, id, force); setV(id, x); note1(id, x); } finally { setBusyOf((b) => { const i = b.indexOf(id); return i < 0 ? b : b.filter((_, k) => k !== i); }); }
+  }
+
+  const starting = useRef(false); // a second press while the stored copy is looked up does nothing
+  /** Looks at the stored copy first (inStep). The button changes at once, as for the answer that follows. */
+  const begin = async (): Promise<boolean> => {
+    if (chat.incognito || !chat.messages.length) return true;
+    const stop = (abort.current = new AbortController()); // Stop works from the first moment
+    starting.current = true; setStreaming(true);
+    let ok = false;
+    try { ok = await inStep(); if (ok && stop.signal.aborted) { ok = false; setNote('Stopped. Nothing was sent.'); } } finally { starting.current = false; if (!ok) setStreaming(false); }
+    return ok;
+  };
+  async function send(force = false) {
+    const text = draft.trim();
+    if ((!text && !doc && !img) || streaming) return;
+    if (!force && guardEnabled()) {
+      // Local check only: nothing leaves the device until the user picks an option.
+      const msg = scan(draft), inDoc = doc && !doc.wallet ? scan(doc.text) : [];
+      if (msg.length || inDoc.length) { setGuard({ msg, doc: inDoc }); setAnnounce('Warning: this message looks like it contains ' + describeFindings([...msg, ...inDoc])); return; }
+    }
+    setGuard(undefined);
+    if (holdForCompare({ go: 'send', force: true })) return;
+    if (starting.current || !(await begin())) return;
+    const c = withUserMessage(chat, text, doc, editing, img);
+    const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
+    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, doc, img } };
+    setDraft(''); setDoc(undefined); setImg(undefined); setEditing(undefined);
+    await turn(c, cmpModel, isNew, back);
+  }
+
+  /** Streams an answer for a chat that ends with a user message, then saves it. */
+  /** With altModel (compare mode) a second model answers the same question in parallel, with its own checks and receipt. */
+  /** saveFirst: store the question before asking, so closing the page during the answer does not lose it. */
+  function turn(...a: Parameters<typeof answerTurn>) {
+    // before the lock, which the browser grants a moment later: the button and Stop must work at once
+    abort.current = new AbortController();
+    setStreaming(true);
+    const p = a[0].incognito ? answerTurn(...a) : chats.whileAnswering(a[0].id, () => answerTurn(...a));
+    storing.current = p.catch(() => {});
+    return p;
+  }
+  const [checked, setChecked] = useState<{ main?: boolean; alt?: boolean }>({}); // U-thinking: whose enclave check is done, for the line shown before the first word
+  async function answerTurn(c: chats.Chat, altModel?: string, saveFirst = false, back?: { messages: chats.Msg[]; edit?: { index: number; text: string; doc: typeof doc; img: typeof img } }) {
+    setNoNew(undefined); setMoved(undefined);
+    const search = webOn && !altModel; setWeb(false);
+    setAnnounce(altModel ? 'Two models are answering…' : 'Answering…');
+    const at = new Date().toISOString();
+    let a: chats.Msg = { role: 'assistant', content: '', at, model: c.model, ...(search ? { search: { queries: [], sources: [] } } : {}) };
+    let b: chats.Msg | undefined = altModel ? { role: 'assistant', content: '', at, model: altModel } : undefined;
+    // Only the messages of this chat change here: the user may open another chat, or set a timer or title, meanwhile.
+    const put = (messages: chats.Msg[]) => { live.current = { id: c.id, messages, incognito: c.incognito }; setChat((x) => (x.id === c.id ? { ...x, messages } : x)); };
+    const show = () => put([...c.messages, b ? { ...a, alt: b } : a]);
+    const later = paced(show); // U-longchat: words are drawn together, so the page stays responsive
+    show(); follow.toEnd();
+    const signal = abort.current!.signal;
+    let stored = false;
+    if (!c.incognito) {
+      // a stored chat keeps the title and timer it has now (another tab may have set them)
+      if (saveFirst) stored = await chats.saveAnswer(c.id, c.messages, c.model, c.saltSecret).then((s) => !!s || chats.save({ ...c }).then(() => true)).catch(() => chats.exists(c.id).catch(() => false));
+      else stored = await chats.exists(c.id).catch(() => false);
+      if (saveFirst && stored) void refresh().catch(() => {});
+    }
+    await startup.current; // a fast first message must not race the free-credit claim
+    setChecked({});
+    const run = (model: string, main: boolean, onText: (t: string) => void) => runTurn(cfg, { ...c, model }, {
+      onReasoning: (t) => { if (main) a = { ...a, reasoning: t }; else b = { ...b!, reasoning: t }; later.changed(); },
+      onVerified: (x) => { setChecked((s) => ({ ...s, [main ? 'main' : 'alt']: true })); if (main) setV(x.model, x); note1(x.model, x); },
+      onDelta: onText,
+      onSearch: (x) => { if (main) { a = { ...a, search: x }; later.changed(); } },
+      onFailover: (to, why) => { setAnnounce(`The first provider could not answer (${why}). Trying the same model at another provider…`); if (main) { a = { ...a, model: to.id, reasoning: undefined }; setChecked({}); later.changed(); } },
+    }, signal, search && main).catch((e) => ({ role: 'assistant', content: '', at, model, error: e.message }) as chats.Msg);
+    const [ans, alt] = await Promise.all([
+      run(c.model, true, (t) => { a = { ...a, content: t }; later.changed(); }),
+      altModel ? run(altModel, false, (t) => { b = { ...b!, content: t }; later.changed(); }) : Promise.resolve(undefined),
+    ]);
+    later.stop();
+    if (back && keepEarlier(back.messages, ans, alt)) {
+      put(back.messages); live.current = undefined; setStreaming(false);
+      const e = back.edit, here = chatRef.current.id === c.id && !box.current?.value;
+      if (e && here) { editChat.current = c.id; setEditing(e.index); setDraft(e.text); setDoc(e.doc); setImg(e.img); }
+      setNoNew({ chat: c.id, error: ans.error, edit: !!e && here });
+      setAnnounce(`${ans.error ? `No new answer: ${ans.error.replace(/[.\s]*$/, '.')}` : 'Stopped before any text arrived.'} Your earlier answer is kept.`);
+      await refresh();
+      return;
+    }
+    const messages = [...c.messages, alt ? { ...ans, alt } : ans];
+    put(messages); live.current = undefined; setStreaming(false);
+    setAnnounce(alt ? `Both answers complete${ans.error || alt.error ? ', with an error' : ''}.` : ans.error ? `Error: ${ans.error}` : ans.stopped ? 'Answer stopped.' : 'Answer complete.');
+    if (!c.incognito) {
+      try {
+        // A chat deleted while it was being answered stays deleted (saveAnswer writes only into a stored chat).
+        const full = { ...c, messages };
+        const s = stored ? await chats.saveAnswer(c.id, messages, c.model) : await chats.save(full).then(() => full);
+        if (s) {
+          if (unsavedRef.current.some((u) => u.chat.id === c.id)) setUnsaved((l) => l.filter((u) => u.chat.id !== c.id)); // this copy has the earlier messages too
+          void keepQuietly();
+          setChat((x) => (x.id === c.id ? { ...x, title: s.title, updatedAt: s.updatedAt, ...(x.ttl === s.ttl ? { expiresAt: s.expiresAt } : {}) } : x));
+          if (chatRef.current.id !== c.id) setNote(`${ans.error ? 'No answer' : ans.stopped ? 'Answer stopped' : 'Answer ready'} in "${s.title}".`);
+        }
+      } catch (e: any) {
+        if (!vault.isUnlocked()) return; // locked meanwhile: the question is stored, the answer is not
+        setUnsaved((l) => [...l.filter((u) => u.chat.id !== c.id), { chat: { ...c, title: c.title === 'New chat' ? chats.titleFor(c.messages.find((m) => m.role === 'user')!) : c.title, messages }, stored, why: e?.message ?? 'unknown error' }]);
+        setAnnounce('This chat could not be saved on this device.');
+      }
+    }
+    await refresh();
+    // the model did not search: the gateway released those credits; they are asked about once the wait is over
+    if (search && !ans.search?.queries.some((q) => q.ok)) setTimeout(() => { void credits.checkDoubt(cfg).then((n) => { if (n) { void credits.balance(cfg).then(setBal); setNote(`${n} credits returned: the model did not search the web.`); } }).catch(() => {}); }, DOUBT_WAIT_MS + 1000);
+    setTimeout(() => loadSpeeds().then(setSpeeds).catch(() => {}), 500); // the sample is written just after the answer
+  }
+
+  async function regenerate() {
+    if (streaming) return;
+    const c = forRegenerate(chat);
+    if (!c || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
+    await turn(c, cmpModel, false, { messages: chat.messages });
+  }
+  /** The model stopped at its length limit: ask for the rest as an ordinary, visible message. */
+  async function continueCut() {
+    if (streaming || starting.current || !(await begin())) return;
+    await turn(withUserMessage(chat, 'Continue exactly where you stopped.'), undefined, true);
+  }
+
+  function startEdit() {
+    if (streaming) return;
+    const d = editDraft(chat);
+    if (!d) return;
+    editChat.current = chat.id; setEditing(d.index); setDraft(d.text); setDoc(d.doc ? { ...d.doc, truncated: !!d.doc.truncated } : undefined); setImg(d.image);
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(d.text.length, d.text.length); });
+  }
+  function cancelEdit() { setEditing(undefined); setDraft(''); setDoc(undefined); setImg(undefined); }
+
+  /** Item 136: pasted text loses invisible Unicode (hidden instructions copied from a web page or a file), with a note. */
+  function pasteClean(e: ClipboardEvent) {
+    const f = [...(e.clipboardData?.files ?? [])]; // a screenshot or copied files; text wins when both are there (Word, Excel)
+    if (f.length && !e.clipboardData!.getData('text/plain')) { e.preventDefault(); void attachAll(f); return; }
+    const r = cleanPaste(e, e.currentTarget as HTMLTextAreaElement, (v) => { setDraft(v); setGuard(undefined); });
+    if (r) setNote(pasteNote(r));
+  }
+
+  async function useAnswer(i: number) {
+    if (streaming) return;
+    const c = useAlt(chat, i);
+    setChat(c);
+    if (!(await inStep())) return; // another tab is ahead: its copy is on screen now, and nothing is saved over it
+    setNote('Follow-up questions now build on this answer.');
+    if (!c.incognito) await chats.saveAnswer(c.id, c.messages, c.model, c.saltSecret);
+  }
+
+  /** One answer with its text, status, checks and actions. In compare mode it is one of two columns. */
+  function answer(m: chats.Msg, i: number, col?: 'main' | 'alt') {
+    const live = answeringHere && i === chat.messages.length - 1;
+    return <>
+      {typeof m.reasoning === 'string' && m.reasoning && <Reasoning text={m.reasoning} thinking={!!live && !m.content} />}
+      <Markdown text={m.content} />
+      {live && !m.content && !m.reasoning && <p class="small muted waiting">{checked[col ?? 'main'] ? 'Waiting for the model…' : 'Checking the enclave…'}</p>}
+      <SearchRecord m={m} live={!!live} />
+      {!live && m.content && <InvisibleNote text={m.content} />}
+      {!live && !m.content && !m.error && !m.stopped && typeof m.reasoning === 'string' && m.reasoning && <div class="small muted no-answer">The model used its output on reasoning and gave no answer. Try again{canQuick && !quick && m.model === chat.model ? ' with Quick turned on under the message box' : ', or ask for a shorter answer'}.</div>}
+      {m.error && <div class="error" role="alert">{m.error}{errorDoc(m.error) && <> <DocLink href={errorDoc(m.error)} what="why this message was not sent" /></>}{!live && m.content && col === undefined && i === chat.messages.length - 1 && !streaming && <> The part above is kept. <button class="link" onClick={continueCut}>Continue</button></>}</div>}
+      {!live && m.cut && m.content && <div class="small muted cut-note">The model reached its length limit, so this answer ends early.{col === undefined && i === chat.messages.length - 1 && !streaming && <> <button class="link" onClick={continueCut}>Continue</button></>}</div>}
+      {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
+      {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
+      {m.verify && !live && (
+        <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
+          {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
+          {m.content && <ReadAloud cfg={cfg} text={m.content} incognito={!!chat.incognito} onSpent={() => { void credits.balance(cfg).then(setBal); }} onNote={setNote} />}
+          {col === 'alt' && i === chat.messages.length - 1 && !m.error && <button class="act" onClick={() => useAnswer(i)} aria-label={`Continue with the answer from ${modelName(m.model)}`}><Icon name="next" size={13} />Continue with this</button>}
+          {col !== 'alt' && i === chat.messages.length - 1 && !streaming && forRegenerate(chat) && <button class="act" onClick={regenerate} aria-label={m.error ? 'Try again' : 'Regenerate answer'}><Icon name="redo" size={13} />{m.error ? 'Try again' : 'Regenerate'}</button>}
+        </MessageVerify>
+      )}
+    </>;
+  }
+
+  async function copyLast() {
+    const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && m.content);
+    if (last && await copyChat(last.content)) setNote(answerCopiedNote());
+  }
+
+  useLayoutEffect(() => { // re-bound synchronously after every render so it never acts on stale state (e.g. a just-closed sheet)
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && drawer) { setDrawer(false); return; }
+      if (sheet || document.querySelector('.picker .sheet')) return; // the open sheet handles its own keys (Esc closes it, and must not also stop an answer)
+      const a = globalAction(e);
+      if (!a) return;
+      if (a === 'stop') { if (streaming) { abort.current?.abort(); e.preventDefault(); } else if (editing !== undefined && !sheet) { cancelEdit(); e.preventDefault(); } return; }
+      e.preventDefault();
+      if (a === 'newChat') fresh();
+      else if (a === 'focus') box.current?.focus();
+      else if (a === 'search') { setDrawer(true); searchBox.current?.focus(); requestAnimationFrame(() => searchBox.current?.focus()); } // again after the mobile drawer opens
+      else if (a === 'copyLast') copyLast();
+      else if (a === 'regenerate') regenerate();
+      else if (a === 'models') (document.querySelector('.model-btn') as HTMLButtonElement | null)?.click();
+      else if (a === 'help') setSheet('keys');
+      else if (a === 'panic') { if (panicArmed) onPanic(); else { setPanicArmed(true); setDrawer(true); } }
+    };
+    addEventListener('keydown', k);
+    return () => removeEventListener('keydown', k);
+  });
+
+  const leaveOk = () => !chat.incognito || chat.messages.length === 0 || confirm('Leave this incognito chat? It is not saved, so it will be gone.');
+  async function open(id: string) { if (id === chat.id || !leaveOk()) return; const c = await chats.load(id); if (c) { const u = unsaved.find((x) => x.chat.id === id); setChat(live.current?.id === id ? { ...c, messages: live.current.messages } : u ? { ...c, messages: u.chat.messages } : c); setDrawer(false); } }
+  /** A new chat keeps the persona choice, with the persona's current text (or none if it was deleted). */
+  const carryPersona = () => personas.forChat(chat.persona && plist.find((x) => x.id === chat.persona!.id));
+  /** U-newfocus: type on at once after New chat or Stop. Not on a phone, where it would open the keyboard. */
+  const toBox = () => { if (!isPhone()) requestAnimationFrame(() => box.current?.focus()); };
+  function fresh() { if (!leaveOk()) return; const c = chats.newChat(chat.model, chat.messages.length === 0 && !chat.incognito ? chat.ttl : undefined); if (chat.incognito) c.incognito = true; c.persona = carryPersona(); setChat(c); setDrawer(false); toBox(); }
+  function setIncognito(on: boolean) {
+    if (!on && chat.incognito && chat.messages.length && !confirm('Turn off incognito? This chat is not saved and will be gone.')) return;
+    const c = chats.newChat(chat.model); if (on) c.incognito = true; c.persona = carryPersona(); setChat(c);
+  }
+  async function setTtl(t: chats.Ttl) {
+    const id = chat.id;
+    setChat((c) => (c.id === id ? { ...c, ttl: t, expiresAt: t && c.messages.length ? chats.expiryOf(c.createdAt, t) : undefined } : c));
+    if (chat.messages.length) { await chats.setTimer(id, t); await refresh(); }
+  }
+  /** A message holds one document, one image and one audio file; of several files the first of each kind is taken, and the rest are named. */
+  async function attachAll(files: File[]) {
+    setNote('');
+    const kinds = new Set<string>(), left: string[] = [];
+    for (const f of files) {
+      const k = isAudioFile(f) ? 'audio' : isImageFile(f) ? 'image' : 'document';
+      if (kinds.has(k)) { left.push(f.name); continue; }
+      kinds.add(k);
+      await attach(f);
+    }
+    if (left.length) setNote((n) => `${n ? n + ' ' : ''}Not attached: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A message can hold one document and one image.`);
+  }
+  async function attach(f: File) {
+    if (isAudioFile(f)) {
+      const am = audioModel(cfg);
+      if (!am) { setNote('Speech to text is not available right now.'); return; }
+      if (f.size > am.maxBytes) { setNote(`This audio file is ${sizeText(f.size)}; the limit is ${sizeText(am.maxBytes)} (about 6 minutes of a voice recording). Shorten it, or record a shorter clip.`); return; }
+      setAudio({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }); setAnnounce('Audio file ready to transcribe.');
+      return;
+    }
+    if (isImageFile(f)) {
+      // P2: only models that read images get one; the picture is re-drawn here (metadata dropped) and sent encrypted.
+      if (!curModel?.images) { setNote(`${curModel?.name ?? 'This model'} does not read images. Pick a model tagged "Reads images" in the model list.`); return; }
+      try { setImg(await readImage(f)); setAnnounce('Image attached.'); box.current?.focus(); } catch (x: any) { setNote(x.message); }
+      return;
+    }
+    try { const d = await readDocument(f); setShowHidden(false); setDoc({ ...d, visibleText: d.text }); box.current?.focus(); } catch (x: any) { setNote(x.message); }
+  }
+  async function pickFile(e: Event) {
+    const f = [...((e.target as HTMLInputElement).files ?? [])];
+    (e.target as HTMLInputElement).value = '';
+    await attachAll(f);
+  }
+
+  const s = stateLabel(v);
+  const tokens = roughTokens(chat, draft.length + (doc?.text.length ?? 0));
+  const tooLong = !!curModel?.context && (!!draft.trim() || !!doc) && tokens > curModel.context - Math.min(curModel.maxOutput ?? 0, curModel.context / 2);
+  // Item 128: the link sheet compares a link with this chat. Review 130: set in an effect and cleared on unmount
+  // (lock, panic), so no decrypted text stays reachable after the vault is closed.
+  useEffect(() => { setLinkTexts(() => conversationTexts(chat.messages, chat.persona)); return () => setLinkTexts(() => []); }, [chat]);
+  return (
+    <div class="app">
+      <LinkSheet />
+      <aside class={`drawer ${drawer ? 'open' : ''}`} aria-label="Chats and settings" ref={drawerRef}>
+        <div class="drawer-head"><Brand size={22} /><button class="x mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><Icon name="close" /></button></div>
+        <button class="btn block" onClick={fresh}><Icon name="plus" />New chat</button>
+        <History modelName={modelName} list={list} current={chat.id} onOpen={open} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
+          onDeleted={(id) => { setUnsaved((l) => l.filter((u) => u.chat.id !== id)); if (id === live.current?.id) abort.current?.abort(); if (id === chat.id) setChat(chats.newChat(chat.model)); }}
+          onRenamed={(id, title) => setChat((c) => (c.id === id ? { ...c, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) } : c))} />
+        <div class="drawer-foot">
+          <AccountMenu credits={bal} keys={!isPhone()} onPanic={onPanic} panicArmed={panicArmed} setPanicArmed={setPanicArmed}
+            onSheet={(k) => { if (k !== 'keys') setDrawer(false); setSheet(k); }} onPage={() => setDrawer(false)} />
+        </div>
+      </aside>
+      {drawer && <div class="scrim" onClick={() => setDrawer(false)} />}
+      <div class="sr-only" role="status" aria-live="polite">{announce}</div>
+      <main class="main">
+        <h1 class="sr-only">r0 chat</h1>
+        <header class="top">
+          <button class="icon mobile" onClick={() => setDrawer(true)} aria-label="Menu"><Icon name="menu" size={18} /></button>
+          <ModelPicker models={models} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
+            details={({ m, close, use }) => <Sheet title={`Verification: ${m.name}`} onClose={close}><VerifySheet key={m.id} v={vmap[m.id] ?? (m.id === chat.model ? v : undefined)} cfg={cfg} busy={rowBusy === m.id || !vmap[m.id]} onReverify={() => recheckRow(m.id)} same={sameCount(m)} pick={{ use }} /></Sheet>} />
+          <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />
+        </header>
+        {cfg.mode === 'demo' && <div class="banner">DEMO MODE: simulated enclave with canned answers. Not private. No real provider is connected yet.</div>}
+        {offlineMsg && <div class="banner">{offlineMsg}</div>}
+        {chat.incognito && <div class="banner incog" role="status"><Icon name="incognito" size={14} />Incognito: this chat is not saved on this device. It is gone when you leave it.</div>}
+        <section class="msgs" ref={follow.ref} onScroll={follow.onScroll}>
+          {chat.messages.length === 0 && (
+            <div class="empty">
+              <h2>What's on your mind?</h2>
+              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "Messages are encrypted in your browser to a verified enclave. r0 can't read them."}</p>
+              <p class="small muted">Model: {model?.name} · {model?.credits} credit{model?.credits === 1 ? '' : 's'} per message · balance {booted ? bal : '…'}</p>
+              <div class="persona-pick small">
+                <label for="persona-sel">Persona</label>
+                <Select id="persona-sel" label="Persona" value={chat.persona?.id ?? ''} onChange={(id) => { const p = plist.find((x) => x.id === id); setChat({ ...chat, persona: personas.forChat(p) }); }}
+                  options={[{ value: '', label: 'None' }, ...(chat.persona && !plist.some((x) => x.id === chat.persona!.id) ? [{ value: chat.persona.id, label: chat.persona.name }] : []), ...plist.map((p) => ({ value: p.id, label: p.name }))]} />
+                <button class="link" onClick={() => setSheet('personas')}>Manage personas</button>
+              </div>
+              {chat.persona && <p class="small muted persona-preview">{chat.persona.prompt}</p>}
+              <div class="starters" role="group" aria-label="Example prompts">
+                {STARTERS.map((t) => <button key={t} class="starter" aria-expanded={t === HOW_KNOW ? howKnow : undefined}
+                  onClick={() => { if (t === HOW_KNOW) { setHowKnow(true); return; } setDraft(t); box.current?.focus(); }}>{t}</button>)}
+              </div>
+              {howKnow && <HowKnowCard v={v} modelName={model?.name ?? chat.model} incognito={chat.incognito} onClose={() => setHowKnow(false)}
+                onVerify={() => setSheet('verify')}
+                onReceipt={(r) => { setReceipt(r.msg.receipt); setReceiptNonce(r.msg.verify?.nonce); setSheet('receipt'); }} />}
+            </div>
+          )}
+          {chat.persona && chat.messages.length > 0 && (
+            <details class="persona-chip small"><summary>Persona: <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
+          )}
+          {chat.messages.map((m, i) => (
+            <div key={i} class={`msg ${m.role}`}>
+              {m.doc && <div class="doc"><Icon name="doc" size={14} />{m.doc.name} <span class="small muted">({docSummary(m.doc)}, read on this device, sent encrypted)</span></div>}
+              {m.image && <figure class="msg-image"><img src={dataUrl(m.image)} alt={`Attached image: ${m.image.name}`} width={m.image.w} height={m.image.h} loading="lazy" /><figcaption class="small muted">{m.image.name} · {m.image.w}×{m.image.h}, re-drawn on this device, sent encrypted</figcaption></figure>}
+              {m.role === 'user' && m.content && <div class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
+              {m.role === 'assistant' && !m.alt && answer(m, i)}
+              {m.role === 'assistant' && m.alt && (
+                <div class="compare" role="group" aria-label="Two answers to compare">
+                  {([[m, 'main'], [m.alt, 'alt']] as const).map(([x, col]) => (
+                    <div key={col} class={`cmp-col ${col}`}>
+                      <div class="cmp-head"><b>{modelName(x.model)}</b>{col === 'main' && <span class="small muted">follow-ups use this</span>}</div>
+                      {answer(x, i, col)}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {m.role === 'user' && i === lastUserIndex(chat) && editing === undefined && ( /* there while answering too (off), so nothing above the reader moves when it ends */
+                <div class="msg-actions"><button class="act" disabled={streaming} onClick={startEdit} aria-label="Edit your last message"><Icon name="edit" size={13} />Edit</button></div>
+              )}
+            </div>
+          ))}
+          {!answeringHere && chat.messages.at(-1)?.role === 'user' && (
+            <div class="msg no-reply small muted">This message has no saved answer. <button class="link" disabled={streaming} onClick={regenerate}>Ask again</button></div>
+          )}
+        </section>
+        {note && <div class="toast" role="status" onClick={() => setNote('')}>{note}</div>}
+        <PinnedUpdate cfg={cfg} />
+        <footer class={`composer ${dragging ? 'dragging' : ''}`}
+          onDragEnter={(e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+          onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }}
+          onDragLeave={(e) => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDragging(false); }}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); const f = [...(e.dataTransfer?.files ?? [])]; if (f.length) void attachAll(f); }}>
+          {follow.away && <button class="to-end" onClick={follow.toEnd} aria-label="Go to the latest message" title="Go to the latest message"><Icon name="down" /></button>}
+          {streaming && live.current && !answeringHere && <div class="chip live-chip"><span>Still answering in "{list.find((x) => x.id === live.current!.id)?.title ?? 'another chat'}".</span><button class="link" onClick={() => open(live.current!.id)}>Open</button></div>}
+          {dragging && <div class="drop-hint" aria-hidden="true">Drop a document{curModel?.images ? ' or an image' : ''}. It is read on this device.</div>}
+          {booted && !streaming && isLow(bal, (models.find((m) => m.id === chat.model)?.credits ?? 1) + (cmpModel ? models.find((m) => m.id === cmpModel)?.credits ?? 0 : 0)) && <div class="chip notice low" role="status"><span>{bal} credit{bal === 1 ? '' : 's'} left.</span><button class="link" onClick={() => setSheet('credits')}>Credits</button></div>}
+          {booted && bal === 0 && !streaming && <div class="chip notice" role="status"><span>You are out of credits.</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>}
+          {unsaved.length > 0 && !streaming && <div class="chip notice unsaved" role="alert"><span>{unsaved.length === 1 ? `"${unsaved[0].chat.title}" is` : `${unsaved.length} chats are`} not saved. {unsaved[0].why.replace(/[.\s]*$/, '.')} The newest messages exist only in this tab. Delete old chats or free some space, then save again.
+            {' '}<button class="link" onClick={saveAgain}>Save again</button>{unsaved[0].chat.id !== chat.id && <> <button class="link" onClick={() => { if (leaveOk()) setChat(unsaved[0].chat); }}>Open</button></>}</span></div>}
+          {noNew?.chat === chat.id && !streaming && <div class="chip notice kept-chip"><span>{noNew.error ? <>No new answer: {noNew.error.replace(/[.\s]*$/, '.')}{errorDoc(noNew.error) && <> <DocLink href={errorDoc(noNew.error)} what="why this message was not sent" /></>}</> : 'Stopped before any text arrived.'} Your earlier answer is kept{noNew.edit ? '; your edited text is back in the box' : ''}.</span><button class="x" onClick={() => setNoNew(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
+          {moved?.chat === chat.id && !streaming && <div class="chip notice moved-chip" role="status"><span>{moved.from.split('/').pop()} is not offered right now, so this chat continues with {modelName(moved.to)} ({curModel?.credits} credit{curModel?.credits === 1 ? '' : 's'} per message). You can pick another model at the top.</span><button class="x" onClick={() => setMoved(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
+          {!streaming && tooLong && <div class="chip notice long-chip" role="status"><span>This is about {Math.round(tokens / 1000)}k tokens. {curModel!.name} reads {contextLabel(curModel!.context)} at once, so it will probably refuse. Pick a model with a larger context, or start a new chat.</span></div>}
+          {editing !== undefined && <div class="chip editing-chip"><span><Icon name="edit" size={14} />Editing your last message. Sending replaces it and its answer.</span><button class="x" onClick={cancelEdit} aria-label="Cancel editing"><Icon name="close" size={14} /></button></div>}
+          <VoicePanel v={voice} />
+          {!streaming && <SwapChip draft={draft} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
+          <PageWarning />
+          {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}
+          {webElse && !curModel?.webSearch && <SearchElsewhere cfg={cfg} to={webCand} same={!!webCand && !!curModel && sameModelKey(webCand) === sameModelKey(curModel)} v={webCand && vmap[webCand.id]} busy={webBusy} name={curModel?.name ?? 'This model'}
+            onClose={() => setWebElse(false)} onSwitch={() => { setChat((x) => ({ ...x, model: webCand!.id })); setWebElse(false); setWeb(true); setCompare(false); }} />}
+          {guard && <GuardPanel guard={guard} incognito={!!chat.incognito} demo={cfg.mode === 'demo'}
+            onRedact={() => { const t = redact(draft, guard.msg); setDraft(t); setGuard(guard.doc.length ? { msg: [], doc: guard.doc } : undefined); box.current?.focus(); setAnnounce('Removed from the message.'); }}
+            onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
+            onRemoveDoc={() => { setDoc(undefined); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
+            onSend={() => send(true)} />}
+          {img && (
+            <div class="chip doc-chip img-chip">
+              <span><img class="img-thumb" src={dataUrl(img)} alt="" width={48} height={Math.max(1, Math.round(48 * img.h / img.w))} /><span><b>{img.name}</b> <span class="muted">· {img.w}×{img.h}{curModel?.creditsPer64k !== undefined ? ` · about +${imageCredits(img, curModel.creditsPer64k)} credit${imageCredits(img, curModel.creditsPer64k) === 1 ? '' : 's'}` : ''}</span><br /><span class="small muted">Re-drawn on this device, which removes location and camera data. Sent only inside the encrypted message to the enclave; never stored by r0. The prompt guard cannot read text inside images.</span>{!curModel?.images && <><br /><span class="small warn-text">{curModel?.name ?? 'This model'} does not read images: it will be told an image was left out. Pick a model tagged "Reads images" to send it.</span></>}</span></span>
+              <button class="x" onClick={() => setImg(undefined)} aria-label="Remove image"><Icon name="close" size={14} /></button>
+            </div>
+          )}
+          {imgTool && imageModel(cfg) && <ImagePanel cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
+          {audio && (() => { const am = audioModel(cfg); return (
+            <div class="chip doc-chip audio-chip">
+              <span><Icon name="mic" size={14} /><span><b>{audio.name}</b> <span class="muted">· {sizeText(audio.bytes.length)}</span><br />
+                <span class="small muted">Turns speech into text in the message box, where you can read and edit it before sending. {am ? `${am.name} at ${providerName(cfg, am.provider)}, ${am.credits} credits. ` : ''}{am?.provider.startsWith('r0-demo') ? 'Demo mode: a simulator on r0\'s server answers with a canned text and could read the file. Do not use real recordings.' : 'The file is encrypted on this device to the provider\'s checked enclave; r0 cannot hear it.'}</span></span></span>
+              <button class="btn small" disabled={!am || audio.busy || streaming} onClick={async () => {
+                if (!am) return;
+                setAudio({ ...audio, busy: true }); setNote('');
+                try {
+                  const r = await transcribe(cfg, am, audio, { incognito: !!chat.incognito });
+                  setDraft((d) => (d.trim() ? d.replace(/\s+$/, '') + '\n\n' : '') + r.text);
+                  setAudio(undefined); void credits.balance(cfg).then(setBal);
+                  setAnnounce('Transcript added to the message box.'); box.current?.focus();
+                } catch (x: any) { setAudio({ ...audio, busy: false }); setNote(x.message); void credits.balance(cfg).then(setBal); }
+              }}>{audio.busy ? 'Transcribing…' : 'Transcribe'}</button>
+              <button class="x" onClick={() => setAudio(undefined)} aria-label="Remove audio file" disabled={audio.busy}><Icon name="close" size={14} /></button>
+            </div>); })()}
+          {doc && (
+            <div class="chip doc-chip">
+              <span><Icon name={doc.wallet ? 'wallet' : 'doc'} size={14} /><span><b>{doc.name}</b> <span class="muted">· {doc.wallet ?? docSummary(doc)}</span><br /><span class="small muted">{doc.wallet ? 'Public data read through r0\'s relay (read-only). ' : 'Read on this device. '}Sent only inside the encrypted message to the enclave; never stored by r0.</span></span></span>
+              <button class="x" onClick={() => setDoc(undefined)} aria-label="Remove document"><Icon name="close" size={14} /></button>
+            </div>
+          )}
+          {doc?.hidden && (
+            <div class="chip notice hidden-text" role="status">
+              <span>{doc.putBack
+                ? <>Hidden text put back: the model will read {doc.hidden.chars.toLocaleString('en')} characters you cannot see in this document.</>
+                : <>Removed {doc.hidden.chars.toLocaleString('en')} hidden character{doc.hidden.chars === 1 ? '' : 's'} ({doc.hidden.kinds.map((k) => KIND_TEXT[k]).join(', ')}). Hidden text is a known way to give a model instructions you do not see.</>}</span>
+              <button class="link" onClick={() => setShowHidden(true)}>Show</button>
+              {doc.putBack
+                ? <button class="link" onClick={() => setDoc({ ...doc, text: stripHiddenAgain(doc), putBack: false })}>Remove again</button>
+                : <button class="link" onClick={() => setDoc({ ...doc, text: doc.fullText ?? doc.text, putBack: true })}>Put back</button>}
+            </div>
+          )}
+          {doc && <DocInstructions text={doc.text} />}
+          {showHidden && doc?.hidden && (
+            <Sheet title="Hidden text in this document" onClose={() => setShowHidden(false)}>
+              <p class="small">Found on this device when the file was attached: {doc.hidden.kinds.map((k) => KIND_TEXT[k]).join(', ')}. Invisible Unicode tag characters are shown as the letters they encode.</p>
+              <pre class="mono hidden-dump">{visibleChars(doc.hidden.text) || '(only invisible formatting characters)'}</pre>
+            </Sheet>
+          )}
+          <div class="row">
+            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach a PDF, Word or Excel file (up to ${MAX_PDF_BYTES / 1e6} MB) or a text file (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? ', or an image' : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
+              <Icon name="attach" size={18} /><input type="file" accept={`.pdf,.docx,.xlsx,.xlsm,.txt,.md,.markdown,.csv,.tsv,.json,.log,.xml,.yaml,.yml,.toml,text/*,application/pdf${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} hidden />
+            </label>
+            <VoiceButton v={voice} disabled={streaming} />
+            <textarea ref={box} rows={1} {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
+              onKeyDown={(e) => {
+                if (plainEnter(e)) { e.preventDefault(); send(); }
+                else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }
+              }} />
+            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !doc && !img) || !!held} aria-label="Send"><Icon name="send" size={18} /></button>}
+          </div>
+          <OptsRow>
+            {(cmpAny || compare) && <>
+              <button class={`seg cmp-toggle ${compare ? 'on' : ''}`} aria-pressed={compare} onClick={() => { if (!compare) checkRest(); setCompare(!compare); setWeb(false); }} disabled={streaming} title="Ask two verified models at once. Uses credits for both."><Icon name="compare" size={12} />Compare</button>
+              {compare && (cmpOpts.length
+                ? <Select class="cmp-select" label="Compare with model" value={cmpModel ?? ''} disabled={streaming} onChange={(id) => setCompareWith(id)}
+                    options={cmpOpts.map((o) => ({ value: o.id, label: `with ${o.name} (+${o.credits} cr)` }))} />
+                : <span class="cmp-state">{held ? 'checking the second model, then both answer…' : restBusy ? 'checking the other models…' : 'no other verified model right now'}</span>)}
+            </>}
+            {webAny && <button class={`seg web-toggle ${webOn ? 'on' : ''}`} aria-pressed={webOn} disabled={streaming} onClick={() => { if (webOn) { setWeb(false); return; } if (!curModel?.webSearch) { checkWeb(); setWebElse(!webElse); return; } setCompare(false); setWeb(true); }} title="Search the web for the next message. The search words leave the enclave; r0 does not see them."><Icon name="search" size={12} />Web search</button>}
+            {canQuick && <button class={`seg quick-toggle ${quick ? 'on' : ''}`} aria-pressed={quick} disabled={streaming} onClick={() => { setQuickOn(!quick); setQuick(!quick); setAnnounce(quick ? 'Quick answers off.' : 'Quick answers on: the model thinks less before it answers.'); }} title="Less thinking before the answer: faster, but weaker on hard questions. Stays on until you turn it off. r0 is not told."><Icon name="bolt" size={12} />Quick</button>}
+            {imageModel(cfg) && <button class={`seg image-toggle ${imgTool ? 'on' : ''}`} aria-pressed={imgTool} onClick={() => setImgTool(!imgTool)} title="Make an image from a description. The description is encrypted to the checked enclave."><Icon name="image" size={12} />Image</button>}
+            <button class="seg wallet-toggle" onClick={() => setSheet('wallet')} disabled={streaming} title="Check an address or a transaction and ask the model about it. Read-only: r0 never signs or sends."><Icon name="wallet" size={12} />Wallet</button>
+            <button class={`seg incog-toggle ${chat.incognito ? 'on' : ''}`} aria-pressed={!!chat.incognito} onClick={() => setIncognito(!chat.incognito)} title="Incognito chats are never saved"><Icon name="incognito" size={12} />Incognito</button>
+            {!chat.incognito && ttlUi.pill}
+          </OptsRow>
+          {!chat.incognito && ttlUi.menu}
+        </footer>
+      </main>
+      {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
+      {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
+      {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
+      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={() => { if (!unsaved.length || confirm('Lock now? Messages that could not be saved will be gone.')) onLock(); }} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
+        onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
+      {sheet === 'wallet' && <Sheet title="Wallet" onClose={() => setSheet('')}><WalletSheet cfg={cfg} onAttach={(r) => {
+        setDoc({ name: r.name, text: r.text, truncated: false, visibleText: r.text, wallet: r.summary });
+        if (!draft.trim()) setDraft(r.kind === 'tx' ? TX_QUESTION : WALLET_QUESTION);
+        setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : 'Wallet report attached.');
+        requestAnimationFrame(() => box.current?.focus()); // after the sheet gave focus back to the Wallet button
+      }} /></Sheet>}
+      {sheet === 'swap' && swapIntent && <Sheet title="Swap (test network)" onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} onExplain={(r) => {
+        setDoc({ name: r.name, text: r.text, truncated: false, visibleText: r.text, wallet: r.summary });
+        setDraft(TX_QUESTION); setSheet(''); setAnnounce('Swap check attached.');
+        requestAnimationFrame(() => box.current?.focus());
+      }} /></Sheet>}
+      {sheet === 'keys' && <Sheet title="Keyboard shortcuts" onClose={() => setSheet('')}><Keys /></Sheet>}
+      {sheet === 'receipt' && receipt && <Sheet title="Answer receipt" onClose={() => setSheet('')}><ReceiptView r={receipt} nonce={receiptNonce} /></Sheet>}
+    </div>
+  );
+}
+
+// U-starter: this one is answered by the app (HowKnowCard), never sent to the model.
+const HOW_KNOW = 'Explain how you know which model answered me';
+const STARTERS = [
+  HOW_KNOW,
+  'Summarize a document (attach it with the clip)',
+  'Review this code for bugs: ',
+  'Rewrite this email to sound friendlier: ',
+];
+
+function timeLeft(iso: string) {
+  const ms = Date.parse(iso) - Date.now();
+  if (ms <= 0) return 'now';
+  const h = ms / 3600_000;
+  return h >= 24 ? `${Math.round(h / 24)}d` : h >= 1 ? `${Math.round(h)}h` : `${Math.max(1, Math.round(ms / 60_000))}m`;
+}
+
+function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; bal: number; onChange: () => void; modelName: (id?: string) => string; onAccount: () => void }) {
+  const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  const [payW, setPayW] = useState<PayWallet | null>();
+  useEffect(() => { getWallet().then((x) => setPayW(x ?? null)); }, [busy]);
+  const free = async () => { setBusy(true); setMsg(''); try { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); setMsg(`Added ${n} free credits.`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  return (
+    <div>
+      <Usage bal={bal} modelName={modelName} />
+      <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {Math.min(...cfg.models.map((m) => m.credits))}–{Math.max(...cfg.models.map((m) => m.credits))} credits per message. Long chats, documents and images cost more: {Math.min(...cfg.models.map((m) => m.creditsPer64k ?? 1))}–{Math.max(...cfg.models.map((m) => m.creditsPer64k ?? 1))} credits for each further 64 KB, depending on the model.</p>
+      <h3>Free</h3>
+      <p class="small">{cfg.freeCreditsPerDay} free credits per day per connection.</p>
+      <button class="btn" disabled={busy} onClick={free}>Get today's free credits</button>
+      <h3>Buy with USDC (Base Sepolia testnet)</h3>
+      <p class="small muted">Test network only: payments use test USDC, no real money. Mainnet is switched off.</p>
+      {payW !== undefined && <p class="small">{payW
+        ? <>Pays from <span class="mono">{payW.address.slice(0, 6)}…{payW.address.slice(-4)}</span> ({payW.kind === 'browser' ? 'browser wallet' : payW.kind === 'smart' ? 'passkey account' : 'wallet on this device'}). <button class="link" onClick={onAccount}>Change in Account</button></>
+        : <>No payment wallet yet. <button class="link" onClick={onAccount}>Create or connect one in Account</button></>}</p>}
+      <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price}</button>)}</div>
+      {msg && <p class="small">{msg}</p>}
+      <h3>Why your payments can't be linked to your chats</h3>
+      <p class="small">Credits are blind-signed tokens (Privacy Pass). Your browser hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
+    </div>
+  );
+}
+
+function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onChanged, onSynced }: { cfg: Config; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
+  const [armed, setArmed] = useState(false);
+  const [m, setM] = useState<string>();
+  useEffect(() => { vault.getMeta().then((x) => setM(x?.method)); }, []);
+  return (
+    <div>
+      <p>History lock: <b>{m === 'wallet' ? 'wallet signature' : m}</b>. Stored on this device, encrypted (AES-256-GCM).</p>
+      {m !== 'device' && <button class="btn ghost" onClick={onLock}>Lock now</button>}
+      <h3>Text size</h3>
+      <TextSize />
+      <h3>Personas</h3>
+      <p class="small muted">Saved instructions for the model, stored on this device (and synced, encrypted, if sync is on).</p>
+      <button class="btn ghost" onClick={onPersonas}>Manage personas</button>
+      <h3>Voice input</h3>
+      <VoiceSettings />
+      <h3>Prompt guard</h3>
+      <GuardToggle />
+      <h3>Strict mode</h3>
+      <StrictToggle />
+      <h3>Typing and copying</h3>
+      <SpellToggle />
+      <ClipToggle />
+      <h3>Answer pace</h3>
+      <PaceToggle />
+      <h3>Prompt cache</h3>
+      <CacheSaltToggle />
+      <h3>App version</h3>
+      <PinSettings cfg={cfg} />
+      <h3>Your data</h3>
+      <KeepStorage />
+      <DefaultTimer />
+      <SyncSettings cfg={cfg} onSynced={onSynced} />
+      <Backup onChanged={onChanged} />
+      <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
+      <button class="btn ghost danger" onClick={async () => { if (confirm('Delete all chats on this device?')) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
+      <h3>Panic wipe</h3>
+      <p class="small muted">Erases everything r0 keeps in this browser right away: chats, folders, credits, receipts, the vault key, the offline copy of the app and r0's settings, plus the synced copy on r0's server if sync is on. Unspent credits are lost. Shortcut: {display('Mod+Shift+X')} twice.</p>
+      <PanicButton onPanic={onPanic} armed={armed} setArmed={setArmed} big />
+      <p class="small muted">r0 keeps no readable copy of your chats. If sync is on, panic wipe also deletes the encrypted synced copy on r0's server (your other devices keep their own chats).</p>
+    </div>
+  );
+}
+
+function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
+  const [base, setBase] = useState<AnchorOutcome | 'busy'>();
+  const ask = async (): Promise<AnchorOutcome> => {
+    const { checkOnBase } = await import('../lib/receiptVerify.ts');
+    try { return await checkOnBase(r); } catch (e: any) { return { state: 'unknown', why: String(e?.message ?? e).slice(0, 80) }; }
+  };
+  const onBase = async () => { setBase('busy'); setBase(await ask()); };
+  // X2: a file saved after its batch was anchored carries the proof. Waiting for it never holds up the download.
+  const save = async (name: string, make: (x: Receipt) => unknown, indent?: number) => {
+    let x = r;
+    if (!r.core.demo && !r.anchor) {
+      const o = base && base !== 'busy' ? base : await Promise.race([ask(), new Promise<undefined>((ok) => setTimeout(() => ok(undefined), 4000))]);
+      if (o?.state === 'anchored') x = { ...r, anchor: o.proof };
+    }
+    download(name, new Blob([JSON.stringify(make(x), null, indent)], { type: 'application/json' }));
+  };
+  const share = (x: Receipt) => ({ ...x, salt: undefined, content: undefined }) as Receipt;
+  const words = base && base !== 'busy' ? anchorWords(base) : undefined;
+  const [ev, setEv] = useState<Evidence>();
+  useEffect(() => { if (nonce) loadEvidence(nonce).then(setEv).catch(() => {}); }, [nonce]);
+  const name = `r0-proof-${r.receiptHash.slice(2, 10)}`;
+  return (
+    <div>
+      <p>This receipt proves which model and which attested enclave produced this answer, and when. It contains a <b>salted hash</b> of your conversation, not the text.</p>
+      <dl class="kv">
+        <dt>Model</dt><dd>{r.core.model}{r.core.demo ? ' (demo)' : ''}</dd>
+        <dt>Enclave measurement</dt><dd class="mono">{r.core.measurement}</dd>
+        <dt>Answered</dt><dd>{new Date(r.core.answeredAt).toLocaleString()}</dd>
+        <dt>Receipt hash</dt><dd class="mono">{r.receiptHash}</dd>
+        <dt>Enclave signature</dt><dd>{r.core.enclaveSig ? 'yes' : 'no'}</dd>
+      </dl>
+      <div class="on-base" role="status">
+        {words && base !== 'busy' && base && <p class={`callout ${base.state === 'anchored' ? 'ok' : base.state === 'mismatch' ? 'bad' : ''}`}><b>{words.title}</b><br />{words.text}{base.state === 'anchored' && base.proof.tx && <> <a href={`https://sepolia.basescan.org/tx/${base.proof.tx}`} target="_blank" rel="noopener noreferrer">Open on Basescan</a></>}</p>}
+        {base === 'busy' && <p class="small muted">Checking Base Sepolia…</p>}
+      </div>
+      {(!base || (base !== 'busy' && base.state !== 'anchored')) && <button class="btn ghost" onClick={onBase}>{base ? 'Check again' : 'Check on Base'}</button>}
+      <button class="btn" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}.json`, (x) => x, 2)}>Download with conversation (private)</button>
+      <button class="btn ghost" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}-hashes.json`, share, 2)}>Download shareable (hashes only)</button>
+      <p class="small muted">Once its batch is stored on Base (about every hour), a downloaded file also carries the proof, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>
+      {ev && <div class="proof">
+        <h3>Full proof</h3>
+        <p class="small">One file with this receipt and the attestation evidence your browser checked before sending. Anyone can check all of it later, offline, and that the two belong together.</p>
+        <button class="btn" onClick={() => save(`${name}.json`, (x) => makeBundle(x, ev))}>Download proof with conversation (private)</button>
+        <button class="btn ghost" onClick={() => save(`${name}-hashes.json`, (x) => makeBundle(share(x), ev))}>Download shareable proof (no chat text)</button>
+      </div>}
+      <p class="small"><a href="#/verify">Open the verify page</a> to check any receipt, or check a downloaded one from a terminal with the <a href="https://docs.r0.computer/cli.html" target="_blank" rel="noopener noreferrer">r0 command line</a>: <code>node r0.mjs verify receipt.json</code></p>
+    </div>
+  );
+}
+
+function Keys() {
+  return (
+    <table class="keys">
+      <tbody>
+        {SHORTCUTS.map((k) => (
+          <tr key={k.action}><td>{display(k.keys).split('+').map((p, i) => <><span class="plus">{i ? '+' : ''}</span><kbd>{p}</kbd></>)}</td><td>{k.label}{k.when && <span class="muted small"> ({k.when})</span>}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncRound) => void }) {
+  const [s, setS] = useState<sync.SyncInfo | undefined | null>(null);
+  const [mode, setMode] = useState<'' | 'join' | 'show'>('');
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [copied, setCopied] = useState(false);
+  const load = async () => setS((await sync.info()) ?? undefined);
+  useEffect(() => { load(); }, []);
+  const go = async (what: string, f: () => Promise<unknown>) => {
+    setBusy(what); setErr('');
+    try { await f(); } catch (e: any) { setErr(e.message); } finally { setBusy(''); await load(); }
+  };
+  const round = () => go('Syncing…', async () => { const r = await sync.run(cfg); if (r) onSynced(r); });
+  if (s === null) return null;
+  const last = s?.last;
+  return (
+    <div class="sync">
+      <h3>Sync between your devices</h3>
+      {!s ? <>
+        <p class="small muted">Your chats, folders and personas, end-to-end encrypted with a sync code that only your devices know. r0 stores ciphertext it cannot read, reached only through the relay. Disappearing chats, incognito chats and credits never sync.</p>
+        <div class="row">
+          <button class="btn ghost" disabled={!!busy} onClick={() => go('Turning on…', async () => { await sync.enable(); setMode('show'); await sync.run(cfg); })}>Turn on sync</button>
+          <button class="btn ghost" disabled={!!busy} aria-expanded={mode === 'join'} onClick={() => { setMode(mode === 'join' ? '' : 'join'); setErr(''); }}>I have a code from another device</button>
+        </div>
+        {mode === 'join' && <div class="backup-form">
+          <label class="small" for="sync-code">Sync code from your other device (Settings, Sync, Show sync code)</label>
+          <input id="sync-code" class="input mono" autocomplete="off" spellcheck={false} value={code} placeholder="r0sync-…" onInput={(e) => { setCode((e.target as HTMLInputElement).value); setErr(''); }} />
+          <button class="btn" disabled={!!busy || !code.trim()} onClick={() => go('Joining…', async () => { await sync.enable(code); setCode(''); setMode(''); const r = await sync.run(cfg); if (r) onSynced(r); })}>{busy || 'Join and sync'}</button>
+        </div>}
+      </> : <>
+        <p class="small" role="status">Sync is on{s.lastAt ? <>; last sync {new Date(s.lastAt).toLocaleTimeString()}{last ? ` (${last.applied} received, ${last.pushed} sent)` : ''}</> : ''}.{s.lastError ? <span class="error"> Last attempt failed: {s.lastError}</span> : ''}</p>
+        {last?.tooLarge.length ? <p class="small muted">{last.tooLarge.length} chat{last.tooLarge.length === 1 ? ' is' : 's are'} over 1 MB (large documents) and stay on this device only.</p> : null}
+        <div class="row">
+          <button class="btn ghost" disabled={!!busy} onClick={round}>{busy === 'Syncing…' ? busy : 'Sync now'}</button>
+          <button class="btn ghost" aria-expanded={mode === 'show'} onClick={() => setMode(mode === 'show' ? '' : 'show')}>{mode === 'show' ? 'Hide sync code' : 'Show sync code'}</button>
+        </div>
+        {mode === 'show' && <div class="backup-form">
+          <p class="small">Enter this code on your other device (Settings, Sync, I have a code). Anyone who has it can read your synced chats: keep it like a password, and only type it into r0.</p>
+          <p class="mono sync-code" aria-label="Sync code">{s.code}</p>
+          <button class="btn ghost" onClick={async () => { if (await copyChat(s.code)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }} title={COPY_NOTE}>{copied ? 'Copied' : 'Copy code'}</button>
+        </div>}
+        <div class="row">
+          <button class="btn ghost" disabled={!!busy} onClick={() => go('', async () => { await sync.disable(cfg, false); setMode(''); })}>Turn off on this device</button>
+          <button class="btn ghost danger" disabled={!!busy} onClick={() => { if (confirm('Delete the encrypted synced copy on r0\'s server and turn sync off here? Chats on your devices stay.')) go('', async () => { await sync.disable(cfg, true); setMode(''); }); }}>Turn off and delete the synced copy</button>
+        </div>
+        <p class="small muted">Lost a device? With the sync code you can delete the synced copy from any computer: <code>node r0.mjs sync-delete -</code> (see the <a href="https://docs.r0.computer/cli.html#delete-the-synced-copy-from-another-computer" target="_blank" rel="noopener noreferrer">command line</a>).</p>
+      </>}
+      {err && <p class="error" role="alert">{err}</p>}
+    </div>
+  );
+}
+
+function DefaultTimer() {
+  const [t, setT] = useState<chats.Ttl>(chats.defaultTtl());
+  return (
+    <div class="default-ttl">
+      <p class="small" id="dttl">New chats disappear after:</p>
+      <div class="row" role="group" aria-labelledby="dttl">
+        {([null, '1h', '1d', '1w'] as chats.Ttl[]).map((x) => <button key={String(x)} class={`seg ${t === x ? 'on' : ''}`} aria-pressed={t === x} onClick={() => { chats.setDefaultTtl(x); setT(x); }}>{x ?? 'never'}</button>)}
+      </div>
+      <p class="small muted">Applies to chats you start from now on; each chat can still change its own timer. Disappearing chats are deleted on this device when the time is up and are never put in a backup.</p>
+    </div>
+  );
+}
+
+function Backup({ onChanged }: { onChanged: () => void }) {
+  const cfg = cachedConfig();
+  const [mode, setMode] = useState<'' | 'save' | 'restore'>('');
+  const [pass, setPass] = useState('');
+  const [show, setShow] = useState(false);
+  const [withCredits, setWithCredits] = useState(false);
+  const [bal, setBal] = useState(0);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [file, setFile] = useState<{ name: string; text: string; kind: 'encrypted' | 'plain' }>();
+  useEffect(() => { if (cfg) credits.balance(cfg).then(setBal).catch(() => {}); }, [mode]);
+  const progress = (what: string) => (p: number) => setBusy(`${what} ${Math.round(p * 100)}%`);
+  const reset = () => { setPass(''); setShow(false); setFile(undefined); setErr(''); };
+  async function save() {
+    const problem = backup.passphraseProblem(pass);
+    if (problem) { setErr(problem); return; }
+    setErr(''); setMsg('');
+    try {
+      setBusy('Collecting…');
+      const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list() };
+      const data = backup.pick({ ...src, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined }, withCredits);
+      const { skipped, ...body } = data;
+      const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
+      download(`r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, new Blob([JSON.stringify(f)], { type: 'application/json' }));
+      setMsg(`Backup saved: ${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${body.credits.tokens.length} credits` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}. Keep the passphrase: without it nobody, including r0, can open the file.`);
+      reset(); setMode('');
+    } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
+  }
+  async function restore() {
+    if (!file || !cfg) return;
+    setErr(''); setMsg('');
+    try {
+      setBusy('Opening…');
+      const data = await backup.open(file.text, pass, progress('Unlocking'));
+      const book = await import('../lib/addressBook.ts');
+      const src = { ...(await chats.backupSource()), addresses: await book.list() };
+      const m = backup.merge({ ...src, credits: await credits.snapshot(cfg) }, data, cfg.issuerKey);
+      await chats.applyRestore(m);
+      if (m.addresses) await book.putList(m.addresses);
+      if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
+      setMsg('Restored: ' + backup.describe(m.report));
+      reset(); setMode(''); onChanged();
+    } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
+  }
+  return (
+    <div class="backup">
+      <div class="row">
+        <button class="btn ghost" aria-expanded={mode === 'save'} onClick={() => { reset(); setMsg(''); setMode(mode === 'save' ? '' : 'save'); }}>Back up (encrypted file)</button>
+        <button class="btn ghost" aria-expanded={mode === 'restore'} onClick={() => { reset(); setMsg(''); setMode(mode === 'restore' ? '' : 'restore'); }}>Restore from a backup</button>
+      </div>
+      {mode === 'save' && <div class="backup-form">
+        <p class="small">The file is encrypted on this device with a passphrase you choose (scrypt, then AES-256-GCM). r0 never sees the file or the passphrase, and cannot recover either.</p>
+        <label class="small" for="bk-pass">Passphrase (at least {backup.MIN_PASSPHRASE} characters)</label>
+        <input id="bk-pass" class="input mono" type={(show ? 'text' : 'password') as 'text'} autocomplete="new-password" spellcheck={false} value={pass} onInput={(e) => { setPass((e.target as HTMLInputElement).value); setErr(''); }} />
+        <div class="row">
+          <button class="btn ghost" onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
+          <button class="btn ghost" onClick={() => { setPass(backup.generatePassphrase()); setShow(true); setErr(''); }}>Generate a passphrase</button>
+        </div>
+        {show && pass && <p class="small muted">Write this passphrase down or keep it in a password manager before you continue.</p>}
+        {bal > 0 && <label class="check"><input type="checkbox" checked={withCredits} onChange={(e) => setWithCredits((e.target as HTMLInputElement).checked)} />
+          Include my {bal} unspent credit{bal === 1 ? '' : 's'}. Each credit works once: if you spend the same credit on two devices, the second use is refused.</label>}
+        <button class="btn" disabled={!!busy} onClick={save}>{busy || 'Download encrypted backup'}</button>
+      </div>}
+      {mode === 'restore' && <div class="backup-form">
+        <p class="small">Choose an r0 backup file. Chats you do not have here are added; a chat on both keeps the newer copy. Nothing on this device is deleted.</p>
+        <input type="file" aria-label="Backup file" accept="application/json,.json" onChange={async (e) => {
+          const f = (e.target as HTMLInputElement).files?.[0]; setErr('');
+          if (!f) return;
+          if (f.size > 200_000_000) { setErr('This file is too large to be an r0 backup.'); return; }
+          const text = await f.text(); const kind = backup.kindOf(text);
+          if (!kind) { setErr('This is not an r0 backup file.'); setFile(undefined); return; }
+          setFile({ name: f.name, text, kind });
+        }} />
+        {file?.kind === 'encrypted' && <>
+          <label class="small" for="bk-open">Passphrase for {file.name}</label>
+          <input id="bk-open" class="input mono" type="password" autocomplete="current-password" spellcheck={false} value={pass} onInput={(e) => setPass((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') restore(); }} />
+        </>}
+        {file?.kind === 'plain' && <p class="small muted">{file.name} is a readable (not encrypted) export. It will be added to your encrypted history here; you can then delete the file.</p>}
+        {file && <button class="btn" disabled={!!busy || (file.kind === 'encrypted' && !pass)} onClick={restore}>{busy || 'Restore'}</button>}
+      </div>}
+      {err && <p class="error" role="alert">{err}</p>}
+      {msg && <p class="small note-ok" role="status">{msg}</p>}
+    </div>
+  );
+}
+
+function KeepStorage() {
+  const [k, setK] = useState<Kept>();
+  const [asked, setAsked] = useState(false);
+  useEffect(() => { void keptState().then(setK); }, []);
+  const old = deletesUnused(navigator.userAgent, matchMedia('(display-mode: standalone)').matches || !!(navigator as any).standalone);
+  if (!k) return null;
+  return (<div class="keep-storage">
+    <p class="small muted">{k === 'kept' ? 'This browser has agreed not to delete your history on its own when the device runs low on space.' : 'Your history exists only in this browser, and the browser may delete it when the device runs low on space.'}
+      {old && ' Safari can also delete it when you use Safari for seven days without opening r0; adding r0 to your Home Screen avoids that.'}{(k !== 'kept' || old) && ' Keep a backup of chats you need.'}</p>
+    {k === 'may-go' && <button class="btn ghost" onClick={async () => { setK(await askToKeep()); setAsked(true); }}>Ask the browser to keep it</button>}
+    {asked && k === 'may-go' && <p class="small" role="status">The browser did not agree. Some browsers agree only after you have used or installed r0 for a while.</p>}
+  </div>);
+}
+
+function GuardToggle() {
+  const [on, setOn] = useState(guardEnabled());
+  return (
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setGuardEnabled(v); setOn(v); }} />
+      Warn before sending keys, recovery phrases, passwords, card numbers, email addresses, phone numbers, bank account numbers, wallet addresses and similar personal data (checked on this device only)</label>
+  );
+}
+
+function answerCopiedNote(): string {
+  return 'Answer copied. The clipboard is outside r0\'s protection: other apps, clipboard history and clipboard sync can read it.' + (clipClearOn() ? ' r0 will try to clear it in one minute (see Settings for when it can).' : '');
+}
+
+function ClipToggle() {
+  const [on, setOn] = useState(clipClearOn());
+  return (<>
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setClipClearOn(v); setOn(v); }} />
+      Clear copied answers and code from the clipboard after one minute</label>
+    <p class="small muted clip-note">If your browser already lets r0 read the clipboard, r0 clears it only when it still holds what r0 copied. Otherwise r0 clears it only if this tab stayed in front the whole minute and nothing was copied or right-clicked in the page; something that reached the clipboard from outside the page in that minute (clipboard sync from another device, a clipboard manager, a screenshot tool) can be overwritten. If you left the tab, r0 leaves the clipboard alone unless it can read it. It cannot remove copies that clipboard history or clipboard sync already keep. Some browsers (Firefox, Safari) do not let a page write to the clipboard without a click; there nothing is cleared, and the app says so. Panic clears it at once by the same rules.</p>
+  </>);
+}
+
+function SpellToggle() {
+  const [on, setOn] = useState(spellcheckOn());
+  return (<>
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setSpellcheckOn(v); setOn(v); }} />
+      Let the browser check spelling in r0's text fields (message box, personas, search, names)</label>
+    <p class="small muted spell-note">Off by default. Some browsers send what you type to their maker to check it (Chrome's Enhanced spell check sends it to Google, Edge's Microsoft Editor to Microsoft), outside r0's encryption. Basic spell check stays on your device, but r0 cannot see which one your browser uses. Writing suggestions stay off either way.</p>
+  </>);
+}
+
+function TextSize() {
+  const [v, setV] = useState(textSize());
+  return (<>
+    <Select label="Text size" value={v} options={TEXT_SIZES} onChange={(x) => { setTextSize(x); setV(x); }} />
+    <p class="small muted">For this device. r0 also follows the text size set in your browser.</p>
+  </>);
+}
+
+function StrictToggle() {
+  const [on, setOn] = useState(strictMode());
+  return (
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setStrictMode(v); setOn(v); }} />
+      Check the enclave again before every message, with a new nonce, and send only when every check passes (no warnings). Slower: each message waits for a full check.</label>
+  );
+}
+
+/** The model's reasoning (item 70): collapsed, plain text (never parsed as markdown or HTML). */
+function Reasoning({ text, thinking }: { text: string; thinking?: boolean }) {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return (
+    <details class="reasoning">
+      <summary>{thinking ? 'Thinking…' : 'Reasoning'} ({words.toLocaleString('en-US')} {words === 1 ? 'word' : 'words'})</summary>
+      <div class="reasoning-text" tabIndex={0} aria-label="Reasoning text">{text.trim()}</div>
+    </details>
+  );
+}
+
+function CacheSaltToggle() {
+  const [on, setOn] = useState(cacheSaltOn());
+  return (
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setCacheSaltOn(v); setOn(v); }} />
+      Start each request with a random tag for its chat, so other users of the model cannot practically match your chat in its shared prompt cache (they could otherwise time requests to learn what was asked). The model sees the tag as one short line, about 30 to 40 tokens per request. This applies to every chat on this device from its next message; turns sent while it was off stay matchable until the provider's cache drops them.</label>
+  );
+}
+
+function PaceToggle() {
+  const [on, setOn] = useState(paceOn());
+  const [saved, setSaved] = useState(paceChoice() === undefined && saveDataRequested());
+  const [padUsed, setPadUsed] = useState<number>();
+  useEffect(() => { padLast30().then(setPadUsed).catch(() => {}); }, []);
+  return (<>
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setPaceOn(v); setOn(v); setSaved(false); }} />
+      Send answers at a steady pace, with padding while the model is quiet, so the relay cannot see when words were written. Uses more data: about 160 KB per second while the model is quiet, more for fast answers (4 MB of padding at that rate, then about 20 KB per second, at most 16 MB per answer; a longer answer goes on without padding and its panel says so).</label>
+      {saved && <p class="small muted pace-savedata">Off by default here because your browser asks to save data. Turn it on to hide answer timing anyway.</p>}
+      {padUsed !== undefined && <p class="small muted pad-used">Padding used {formatBytes(padUsed)} of data on this device in the last 30 days (counted here, never sent).</p>}
+    </>
+  );
+}
+
+const short = (h: string) => h.slice(0, 16) + '…';
+
+function WaitingInfo({ w }: { w: WaitingBuild }) {
+  return (
+    <div class="pin-waiting" role="status">
+      <p><b>{w.ok ? 'A new app version is ready.' : 'A new app version is waiting, and this browser keeps the current one.'}</b>{' '}
+        Build root <code>{short(w.root || 'unknown')}</code>{w.commit ? <> from commit <code>{w.commit.slice(0, 12)}</code></> : null}: {w.detail}.</p>
+      {w.ok && <button class="btn" onClick={() => useWaiting(w.worker).catch((e) => alert(String(e?.message ?? e)))}>Use the new version</button>}
+    </div>
+  );
+}
+
+/** While pinned, checks once (a minute after start) for a build waiting behind this one and says what it found. */
+function PinnedUpdate({ cfg }: { cfg?: Config }) {
+  const [w, setW] = useState<WaitingBuild>();
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    if (!cfg) return;
+    const t = setTimeout(async () => { try { if (await pinned()) setW(await waitingBuild(cfg)); } catch { /* no worker */ } }, Number(localStorage.getItem('r0-pin-delay-ms') ?? 60_000));
+    return () => clearTimeout(t);
+  }, [cfg]);
+  if (!w || hidden) return null;
+  return <div class="pin-bar"><WaitingInfo w={w} /><button class="link" onClick={() => setHidden(true)}>Not now</button></div>;
+}
+
+function PinSettings({ cfg }: { cfg: Config }) {
+  const [on, setOn] = useState<boolean>();
+  const [root, setRoot] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [w, setW] = useState<WaitingBuild | null>();
+  const supported = 'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+  useEffect(() => {
+    pinned().then(setOn);
+    fetch('/build-manifest.json', { credentials: 'omit' }).then((r) => r.json()).then((m) => setRoot(typeof m.root === 'string' ? m.root : undefined)).catch(() => {});
+  }, []);
+  return (
+    <div>
+      <label class="check"><input type="checkbox" checked={!!on} disabled={!supported} onChange={async (e) => { const v = (e.target as HTMLInputElement).checked; await setPinned(v); setOn(v); setW(undefined); }} />
+        Keep this app version until I accept a new one. A new version is offered only when its files match its manifest and its build root is in r0's public key log.</label>
+      <p class="small muted">This guards against a build that r0 did not log, or one deployed by mistake, replacing yours unnoticed. It cannot stop a hostile server: browsers let a site replace its own offline worker and storage, so a server set on cheating can get around it. For that case, compare the build root on another device or with the published list.</p>
+      {!supported && <p class="small muted">Needs the offline copy of the app (a service worker), which this browser has not installed yet. Reload once to install it.</p>}
+      <p class="small muted">This version: build root <code>{root ? short(root) : 'unknown'}</code> (compare it on the <a href="#/integrity">Verify this app</a> page).</p>
+      {on && <button class="btn ghost" disabled={busy} onClick={async () => { setBusy(true); try { setW((await waitingBuild(cfg)) ?? null); } finally { setBusy(false); } }}>{busy ? 'Checking…' : 'Check for a new version'}</button>}
+      {w === null && <p class="small" role="status">No new version is waiting.</p>}
+      {w && <WaitingInfo w={w} />}
+    </div>
+  );
+}
+
+
+function Wiped({ w }: { w?: { removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean } }) {
+  const server = w?.elsewhere ? 'The erase was started in another r0 tab; that tab shows what happened to the synced copy, if sync was on.'
+    : w?.syncLeft
+    ? "r0 keeps no readable copy. Sync was on, but r0's server did not confirm deleting the encrypted synced copy in time: it stays until a device with the sync code deletes it, or until nobody uses it for 90 days."
+    : w?.removed.includes('synced copy') ? "r0 keeps no readable copy, and the encrypted synced copy on r0's server was deleted too. A device that still has sync on will upload its chats again: turn sync off there as well." : "r0's servers had no copy.";
+  return (
+    <div class="onboard">
+      <Brand as="h1" size={28} />
+      <p class="lead">Erased.</p>
+      <p>Chats, folders, credits, receipts, the vault key, the offline app copy and r0's settings are gone from this browser. {server}</p>
+      {w?.dbBlocked && <p class="small">The vault's records were cleared, but another open r0 tab kept the empty database from being deleted. Close the other r0 tabs so it can be deleted too.</p>}
+      <p class="small muted">Your browser's own history may still list this site. Close this tab when you are done.</p>
+      <button class="btn" onClick={() => location.replace('/')}>Start again</button>
+    </div>
+  );
+}

@@ -1,0 +1,141 @@
+// W7: swap from chat on Base Sepolia. The amount comes from the user's words; quotes through the relay reader;
+// exact approvals only; the user's cap, slippage and network checks block the sign button.
+import { describe, it, expect } from 'vitest';
+import { decodeFunctionData, encodeFunctionData, encodeFunctionResult, parseAbi, parseUnits, maxUint256 } from 'viem';
+import { parseIntent, getQuote, buildPlan, blockers, cardLines, usdcValue, UNI, TOKENS, ROUTER_ABI, type Reader } from '../src/lib/swap.ts';
+import { parseInput, sortedFlags } from '../src/lib/txExplain.ts';
+
+const OWNER = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
+const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)']);
+const ERC20 = parseAbi(['function approve(address,uint256)', 'function allowance(address,address) view returns (uint256)', 'function balanceOf(address) view returns (uint256)']);
+
+/** Fake Base Sepolia: 1 USDC = 0.0004 ETH at the 0.05% pool (best), worse at 0.3%; no pool at 0.01% and 1%. */
+function fakeChain(o: { allowance?: bigint; balance?: bigint } = {}) {
+  const seen: any[] = [];
+  const read: Reader = async (chain, calls) => {
+    seen.push({ chain, calls });
+    return calls.map((c) => {
+      if (c.method === 'eth_gasPrice') return { result: '0x' + (1_000_000n).toString(16) };
+      if (c.method === 'eth_getBalance') return { result: '0x' + (o.balance ?? 10n ** 18n).toString(16) };
+      const { to, data } = (c.params as any)[0];
+      if (to === UNI.quoter) {
+        const d = decodeFunctionData({ abi: Q, data }) as any;
+        const p = d.args[0];
+        if (p.fee !== 500 && p.fee !== 3000) return { error: 'execution reverted' };
+        const rate = p.fee === 500 ? 1n : 2n; // 0.3% pool gives half
+        const out = p.tokenIn === TOKENS.USDC.address ? (p.amountIn * 4n * 10n ** 8n) / rate : (p.amountIn * 2500n) / 10n ** 12n / rate;
+        return { result: encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [out, 0n, 1, 90_000n] }) };
+      }
+      const d = decodeFunctionData({ abi: ERC20, data }) as any;
+      if (d.functionName === 'allowance') return { result: encodeFunctionResult({ abi: ERC20, functionName: 'allowance', result: o.allowance ?? 0n }) };
+      return { result: encodeFunctionResult({ abi: ERC20, functionName: 'balanceOf', result: o.balance ?? 1_000n * 10n ** 6n }) };
+    });
+  };
+  return { read, seen };
+}
+
+describe('W7 intent from the user\'s words', () => {
+  it('reads the amount and tokens the user wrote', () => {
+    expect(parseIntent('buy 100 USDC of ETH')).toEqual({ intent: { pay: 'USDC', receive: 'ETH', amount: '100', amountIn: 100_000_000n } });
+    expect(parseIntent('Buy ETH with 2.5 usdc.')).toMatchObject({ intent: { pay: 'USDC', receive: 'ETH', amountIn: 2_500_000n } });
+    expect(parseIntent('swap 0.01 ETH to USDC')).toMatchObject({ intent: { pay: 'ETH', receive: 'USDC', amountIn: 10n ** 16n } });
+    expect(parseIntent('sell 0,5 eth for usdc')).toMatchObject({ intent: { pay: 'ETH', amountIn: 5n * 10n ** 17n } });
+  });
+  it('is not a swap: questions, and amounts not written as numbers', () => {
+    for (const t of ['what is ETH?', 'should I buy ETH?', 'buy all my USDC of ETH', 'swap half ETH to USDC', 'buy max ETH', 'Explain this wallet']) expect(parseIntent(t), t).toBeUndefined();
+  });
+  it('refuses other tokens, the same token, zero, too many decimals and amounts out', () => {
+    expect(parseIntent('buy 100 USDC of PEPE')).toMatchObject({ error: expect.stringMatching(/Only ETH and USDC/) });
+    expect(parseIntent('swap 1 USDC.e to ETH')).toBeUndefined();
+    expect(parseIntent('swap 5 USDC to USDC')).toMatchObject({ error: expect.stringMatching(/different/) });
+    expect(parseIntent('swap 0 ETH to USDC')).toMatchObject({ error: expect.stringMatching(/more than zero/) });
+    expect(parseIntent('swap 1.1234567 USDC to ETH')).toMatchObject({ error: expect.stringMatching(/6 decimals/) });
+    expect(parseIntent('buy 0.1 ETH with USDC')).toMatchObject({ error: expect.stringMatching(/how much you pay/) });
+  });
+});
+
+describe('W7 quote and plan', () => {
+  it('picks the best pool in one relay trip on Base Sepolia, with gas price, allowance and balance', async () => {
+    const { read, seen } = fakeChain();
+    const q = await getQuote(read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].chain).toBe('base-sepolia');
+    expect(new Set(seen[0].calls.map((c: any) => c.method))).toEqual(new Set(['eth_call', 'eth_gasPrice']));
+    expect(q.fee).toBe(500);
+    expect(q.amountOut).toBe(4n * 10n ** 16n); // 0.04 ETH
+    expect(q.allowance).toBe(0n);
+    expect(q.balance).toBe(1_000_000_000n);
+    expect(usdcValue(q)).toBe(100_000_000n);
+  });
+
+  it('USDC -> ETH: exact approval first, then a swap to the router and an unwrap to the user; slippage applied', async () => {
+    const q = await getQuote(fakeChain().read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
+    const plan = buildPlan(q, OWNER, 50, 1_800_000_000);
+    expect(plan.txs).toHaveLength(2);
+    const ap = decodeFunctionData({ abi: ERC20, data: plan.txs[0].data }) as any;
+    expect(plan.txs[0].to).toBe(TOKENS.USDC.address);
+    expect(ap.functionName).toBe('approve');
+    expect(ap.args).toEqual([UNI.router, 100_000_000n]); // exactly the amount, never unlimited
+    expect(ap.args[1]).not.toBe(maxUint256);
+    expect(plan.minOut).toBe((4n * 10n ** 16n * 9950n) / 10000n);
+    const mc = decodeFunctionData({ abi: ROUTER_ABI, data: plan.txs[1].data }) as any;
+    expect(mc.functionName).toBe('multicall');
+    expect(mc.args[0]).toBe(1_800_000_000n + 1200n);
+    const [swap, unwrap] = mc.args[1].map((d: `0x${string}`) => decodeFunctionData({ abi: ROUTER_ABI, data: d }) as any);
+    expect(swap.args[0]).toMatchObject({ tokenIn: TOKENS.USDC.address, tokenOut: TOKENS.ETH.address, fee: 500, recipient: '0x0000000000000000000000000000000000000002', amountIn: 100_000_000n, amountOutMinimum: plan.minOut });
+    expect(unwrap.args).toEqual([plan.minOut, OWNER]);
+    expect(plan.txs[1].value).toBe(0n);
+  });
+
+  it('no approval when the allowance already covers it; ETH -> USDC pays with value and sends USDC to the user', async () => {
+    const q = await getQuote(fakeChain({ allowance: 10n ** 12n }).read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
+    expect(buildPlan(q, OWNER, 50).txs).toHaveLength(1);
+    const e = await getQuote(fakeChain().read, (parseIntent('swap 0.01 ETH to USDC') as any).intent, OWNER);
+    const plan = buildPlan(e, OWNER, 100);
+    expect(plan.txs).toHaveLength(1);
+    expect(plan.txs[0].value).toBe(10n ** 16n);
+    const mc = decodeFunctionData({ abi: ROUTER_ABI, data: plan.txs[0].data }) as any;
+    expect(mc.args[1]).toHaveLength(1);
+    expect((decodeFunctionData({ abi: ROUTER_ABI, data: mc.args[1][0] }) as any).args[0].recipient).toBe(OWNER);
+    expect(usdcValue(e)).toBe(e.amountOut);
+  });
+
+  it('limits: cap required and enforced, slippage bounded, balance, network, stale quote', async () => {
+    const q = await getQuote(fakeChain({ balance: 50_000_000n }).read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
+    expect(blockers(q, { slippageBps: 50 })).toContain('Set your per-trade limit first.');
+    const b = blockers(q, { capUsdc: 20, slippageBps: 50, walletChainId: 8453, ageMs: 90_000 });
+    expect(b.join(' ')).toMatch(/above your per-trade limit of 20 USDC/);
+    expect(b.join(' ')).toMatch(/less than 100/);
+    expect(b.join(' ')).toMatch(/not on Base Sepolia/);
+    expect(b.join(' ')).toMatch(/more than a minute old/);
+    expect(() => buildPlan(q, OWNER, 301)).toThrow(/Slippage/);
+    expect(() => buildPlan(q, OWNER, 0)).toThrow(/Slippage/);
+    const ok = await getQuote(fakeChain().read, (parseIntent('buy 10 USDC of ETH') as any).intent, OWNER);
+    expect(blockers(ok, { capUsdc: 20, slippageBps: 50, walletChainId: 84532, ageMs: 1000 })).toEqual([]);
+  });
+
+  it('card lines say pay, receive, price, slippage, fees and route; the W2 decoder reads the swap and flags nothing dangerous', async () => {
+    const q = await getQuote(fakeChain().read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
+    const plan = buildPlan(q, OWNER, 50);
+    const lines = Object.fromEntries(cardLines(q, plan, 50));
+    expect(lines['You pay']).toBe('100 USDC');
+    expect(lines['You receive (quoted)']).toBe('0.04 ETH');
+    expect(lines['Price']).toMatch(/^1 ETH = 2500\.00 USDC/);
+    expect(lines['Pool fee']).toBe('0.05% (Uniswap v3)');
+    expect(lines['Network']).toMatch(/Base Sepolia/);
+    const swap = parseInput(JSON.stringify({ to: plan.txs[1].to, data: plan.txs[1].data, value: '0x0', chainId: 84532 }));
+    expect(swap.steps.map((s) => s.fn)).toEqual(['multicall (several calls in one)', 'exactInputSingle (Uniswap v3 swap)', 'unwrapWETH9 (turn WETH into ETH)']);
+    expect(sortedFlags(swap).filter((f) => f.level === 'danger')).toEqual([]);
+    const approve = parseInput(JSON.stringify({ to: plan.txs[0].to, data: plan.txs[0].data, chainId: 84532 }));
+    expect(approve.steps[0].args).toContainEqual(['amount', '100 USDC']);
+    expect(sortedFlags(approve).some((f) => /Unlimited/.test(f.text))).toBe(false);
+  });
+});
+
+describe('W2 flags a swap that accepts any price', () => {
+  it('amountOutMinimum 0 is a caution', () => {
+    const data = encodeFunctionData({ abi: ROUTER_ABI, functionName: 'exactInputSingle', args: [{ tokenIn: TOKENS.USDC.address, tokenOut: TOKENS.ETH.address, fee: 500, recipient: OWNER, amountIn: parseUnits('1', 6), amountOutMinimum: 0n, sqrtPriceLimitX96: 0n }] });
+    const e = parseInput(JSON.stringify({ to: UNI.router, data, chainId: 84532 }));
+    expect(sortedFlags(e).some((f) => /minimum amount out is 0/.test(f.text))).toBe(true);
+  });
+});

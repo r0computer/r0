@@ -1,0 +1,181 @@
+// W1: wallet insight sheet. Reads public data for one address through r0's relay and attaches a plain report to the
+// message. Read-only: nothing is signed or sent, and no key or recovery phrase is ever asked for.
+import { useEffect, useState } from 'preact/hooks';
+import type { Config } from '../lib/api.ts';
+import { getWallet } from '../lib/wallet.ts';
+import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, type Reader } from '../lib/walletInsight.ts';
+import { Icon } from './icons.tsx';
+import type { SourceChecker } from '../lib/txExplain.ts';
+import { Select } from './Select.tsx';
+
+export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' }
+
+export function WalletSheet({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
+  const [mode, setMode] = useState<'address' | 'tx' | 'book'>('address');
+  const [pre, setPre] = useState<string>();
+  const tab = (m: typeof mode, label: string) => <button role="tab" class={`seg ${mode === m ? 'on' : ''}`} aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>;
+  return (
+    <div class="wallet-sheet">
+      <div class="seg-row" role="tablist" aria-label="What to check">
+        {tab('address', 'An address')}{tab('tx', 'A transaction or signature')}{tab('book', 'Address book')}
+      </div>
+      {mode === 'address' ? <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
+        : mode === 'tx' ? <TxForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
+        : <BookTab onCheck={(a) => { setPre(a); setMode('address'); }} />}
+    </div>
+  );
+}
+
+// W2: decode a pasted transaction or signature request on this device; show the device's checks right away, then
+// attach the report so the model can explain it. Never signs or sends.
+function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
+  const [text, setText] = useState('');
+  const [chain, setChain] = useState<import('../lib/txExplain.ts').Chain>('base');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [res, setRes] = useState<{ report: WalletReport; flags: import('../lib/txExplain.ts').Flag[]; chainName?: string; note?: string; addrs: { a: string; role: string; what: string; name?: string; label?: string }[] }>();
+
+  async function check(e?: Event) {
+    e?.preventDefault();
+    setErr(''); setRes(undefined);
+    const tx = await import('../lib/txExplain.ts');
+    let x;
+    try { x = tx.parseInput(text, chain); } catch (y: any) { setErr(y.message); return; }
+    setBusy(true);
+    try {
+      const f = await tx.lookUp(x, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
+      f.labels = await (await import('../lib/addressBook.ts')).labels().catch(() => ({}));
+      const flags = tx.sortedFlags(x);
+      setRes({ report: { name: `check ${x.kind === 'typed-data' || x.kind === 'message' || x.kind === 'blind-hash' ? 'signature' : 'transaction'}`, text: tx.explainText(x, f), summary: tx.explainSummary(x), kind: 'tx' },
+        flags, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: f.readError ? `Address checks missing: ${f.readError}.` : x.chainNote,
+        addrs: [...new Map(x.addresses.map(([a, role]) => [a.toLowerCase(), role])).entries()].slice(0, 8).map(([a, role]) => ({ a, role,
+          what: f.code[a] === 'contract' ? (f.source[a] === 'none' ? 'contract, source not published' : f.source[a] === 'exact' || f.source[a] === 'match' ? 'contract, source published' : 'contract') : f.code[a] === 'plain' ? 'plain address' : f.code[a] === 'delegated' ? 'delegated account' : 'not checked',
+          name: f.names?.[a]?.name, label: f.labels?.[a] })) });
+    } catch (y: any) { setErr(y.message || 'Checking failed.'); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <form class="tx-form" onSubmit={check}>
+      <p class="small">Paste what a site or wallet asks you to sign: a transaction, calldata, typed data (EIP-712), a message, or a signed raw transaction. Your device decodes it; the model then explains it. r0 never signs or sends anything.</p>
+      <label for="tx-in">Transaction or signature request</label>
+      <textarea id="tx-in" class="mono" rows={6} autocomplete="off" autocapitalize="off" spellcheck={false} placeholder='0x… or {"method":"eth_signTypedData_v4", …}' value={text}
+        onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setErr(''); setRes(undefined); }} aria-invalid={!!err} aria-describedby={err ? 'tx-err' : undefined} />
+      <label for="tx-chain">Network (used when the request does not name one)</label>
+      <Select id="tx-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); setRes(undefined); }}
+        options={[{ value: 'base', label: 'Base' }, { value: 'ethereum', label: 'Ethereum' }, { value: 'base-sepolia', label: 'Base Sepolia (test network)' }]} />
+      {err && <p id="tx-err" class="error" role="alert">{err}</p>}
+      {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !text.trim()}><Icon name="shield" size={14} />{busy ? 'Checking…' : 'Check on this device'}</button></div>}
+      {res && (
+        <div class="tx-result" role="status">
+          <p><b>{res.report.summary}</b>{res.chainName && <span class="muted"> · {res.chainName}</span>}</p>
+          {res.flags.length ? <ul class="tx-flags">{res.flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : f.level === 'warn' ? 'Caution' : 'Note'}</span> {f.text}</li>)}</ul>
+            : <p class="small muted">Nothing flagged by the device checks. They cover known patterns only; read the explanation too.</p>}
+          {res.addrs.length > 0 && <ul class="tx-addrs small">{res.addrs.map((x) => <li><span class="muted">{x.role}</span> <span class="mono" title={x.a}>{short(x.a)}</span>{x.label && <> · <b>{x.label}</b> <span class="muted">(your label)</span></>}{x.name && <> · <b>{x.name}</b></>} <span class="muted">· {x.what}</span></li>)}</ul>}
+          {res.addrs.some((x) => x.name) && <p class="small muted">Names are shown only when they point back to the same address. A name says who set it up, not that it is safe.</p>}
+          {res.note && <p class="small muted">{res.note}</p>}
+          <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>
+        </div>
+      )}
+      <ul class="small muted plain-list">
+        <li>Decoding happens on your device with a fixed list of well-known functions; nothing is looked up in outside signature databases.</li>
+        <li>Your device asks through r0's relay whether the addresses involved are contracts and whether their source is published. The relay sees your IP but not the addresses; the node and the source registry see r0's server, not you.</li>
+        <li>A single 32-byte value (hash or private key) and recovery phrases are refused before anything is read. Never paste a key.</li>
+        <li>Requests from a connected wallet: wallets do not pass another site's pending request to r0, so copy it from the site or the wallet's details view.</li>
+      </ul>
+    </form>
+  );
+}
+
+function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; initial?: string }) {
+  const [addr, setAddr] = useState(initial ?? '');
+  const [saved, setSaved] = useState<import('../lib/addressBook.ts').Entry[]>([]);
+  useEffect(() => { import('../lib/addressBook.ts').then((b) => b.list()).then(setSaved).catch(() => {}); }, []);
+  const [mine, setMine] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => { getWallet().then((w) => setMine(w?.address)).catch(() => {}); }, []);
+
+  async function read(e?: Event) {
+    e?.preventDefault();
+    setErr('');
+    let a: string;
+    try { a = await parseAddress(addr); } catch (x: any) { setErr(x.message); return; }
+    setBusy(true);
+    try {
+      const x = await gatherInsight(reader ?? relayReader(cfg), a);
+      x.labels = Object.fromEntries(saved.map((e) => [e.address.toLowerCase(), e.label]));
+      if (!x.chains.some((c) => c.ok)) { setErr('No chain could be read right now. Try again in a minute.'); return; }
+      onAttach({ name: `wallet ${x.labels?.[a.toLowerCase()] ?? x.names?.[a.toLowerCase()]?.name ?? short(a)}`, text: insightText(x), summary: insightSummary(x), kind: 'address' });
+    } catch (x: any) { setErr(x.message || 'Reading the chain failed.'); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <form class="wallet-form" onSubmit={read}>
+      <p class="small">Ask the model about any address: balances, activity, approvals and risks. Read-only: r0 never asks for a private key or recovery phrase, and nothing is signed or sent.</p>
+      <label for="w-addr">Address (Base and Ethereum)</label>
+      <input id="w-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" value={addr} maxLength={60}
+        onInput={(e) => { setAddr((e.target as HTMLInputElement).value); setErr(''); }} aria-invalid={!!err} aria-describedby={err ? 'w-err' : undefined} />
+      {(mine || saved.length > 0) && <div class="quick-picks">
+        {mine && <button type="button" class="link" onClick={() => { setAddr(mine); setErr(''); }}>Use my r0 wallet ({short(mine)})</button>}
+        {saved.slice(0, 8).map((e) => <button type="button" class="link" onClick={() => { setAddr(e.address); setErr(''); }}>{e.label} ({short(e.address)})</button>)}
+      </div>}
+      {err && <p id="w-err" class="error" role="alert">{err}</p>}
+      <div class="row">
+        <button class="btn" type="submit" disabled={busy || !addr.trim()}><Icon name="wallet" size={14} />{busy ? 'Reading…' : 'Read and attach'}</button>
+      </div>
+      <ul class="small muted plain-list">
+        <li>Your device asks through r0's relay: the public node that answers sees r0's server, not your IP; the relay sees your IP but not the address.</li>
+        <li>The report is attached to your message and reaches the model only inside the encrypted message to the enclave. r0 does not store it.</li>
+        <li>The numbers come from a public node and are not proven onchain on this device. Only a fixed list of common tokens and recent approvals are checked.</li>
+      </ul>
+    </form>
+  );
+}
+
+// W5: address book. Kept in the encrypted vault and passed on by encrypted sync and backups. Labels appear in wallet
+// reports and transaction checks as "your label"; notes stay on your devices.
+function BookTab({ onCheck }: { onCheck: (address: string) => void }) {
+  type Entry = import('../lib/addressBook.ts').Entry;
+  const [items, setItems] = useState<Entry[]>();
+  const [edit, setEdit] = useState<{ id?: string; address: string; label: string; note: string }>();
+  const [err, setErr] = useState('');
+  const [confirm, setConfirm] = useState<string>();
+  const book = () => import('../lib/addressBook.ts');
+  const load = async () => setItems(await (await book()).list());
+  useEffect(() => { load().catch(() => setItems([])); }, []);
+  async function save(e: Event) {
+    e.preventDefault(); setErr('');
+    try { await (await book()).save(edit!); setEdit(undefined); await load(); } catch (x: any) { setErr(x.message); }
+  }
+  if (!items) return <p class="small muted">Loading…</p>;
+  if (edit) return (
+    <form class="book-form" onSubmit={save}>
+      <label for="bk-addr">Address</label>
+      <input id="bk-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" maxLength={60} value={edit.address} onInput={(e) => { setEdit({ ...edit, address: (e.target as HTMLInputElement).value }); setErr(''); }} />
+      <label for="bk-label">Label</label>
+      <input id="bk-label" maxLength={60} value={edit.label} placeholder="For example: cold wallet" onInput={(e) => { setEdit({ ...edit, label: (e.target as HTMLInputElement).value }); setErr(''); }} />
+      <label for="bk-note">Note (stays on your devices)</label>
+      <textarea id="bk-note" rows={3} maxLength={1000} value={edit.note} onInput={(e) => setEdit({ ...edit, note: (e.target as HTMLTextAreaElement).value })} />
+      {err && <p class="error" role="alert">{err}</p>}
+      <div class="row"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" onClick={() => { setEdit(undefined); setErr(''); }}>Cancel</button></div>
+    </form>
+  );
+  return (
+    <div class="book">
+      <p class="small">Your saved addresses, encrypted in this device's vault (and on your other devices through encrypted sync, if it is on). Labels show up in wallet reports and transaction checks; notes stay with you.</p>
+      {items.length === 0 ? <p class="small muted">No saved addresses yet.</p> : (
+        <ul class="book-list">{items.map((e) => (
+          <li>
+            <div><b>{e.label}</b> <span class="mono small" title={e.address}>{short(e.address)}</span></div>
+            {e.note && <div class="small muted book-note">{e.note}</div>}
+            {confirm === e.id
+              ? <div class="row small">Delete this address? <button class="link danger" onClick={async () => { await (await book()).remove(e.id); setConfirm(undefined); await load(); }}>Delete</button><button class="link" onClick={() => setConfirm(undefined)}>Keep</button></div>
+              : <div class="row small"><button class="link" onClick={() => onCheck(e.address)}>Check</button><button class="link" onClick={() => setEdit({ id: e.id, address: e.address, label: e.label, note: e.note ?? '' })}>Edit</button><button class="link danger" onClick={() => setConfirm(e.id)} aria-label={`Delete ${e.label}`}>Delete</button></div>}
+          </li>))}
+        </ul>)}
+      <div class="row"><button class="btn" onClick={() => setEdit({ address: '', label: '', note: '' })}><Icon name="wallet" size={14} />Add an address</button></div>
+    </div>
+  );
+}

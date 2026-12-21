@@ -1,0 +1,44 @@
+// E2E: public key log. "Verify this app" shows the key log check passing (keys from /config are logged, this app
+// build too) and lists entries. A device whose saved head disagrees with the log (history rewritten) sees the check
+// fail there, and the model badge fails, so nothing can be sent. Usage: node tests/browser/keylog.mjs <appUrl> <outDir>
+import { chromium } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
+const out = process.argv[3] ?? '/tmp/r0-keylog';
+fs.mkdirSync(out, { recursive: true });
+const b = await chromium.launch();
+const res = {};
+for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['mobile', { width: 390, height: 844 }]]) {
+  const ctx = await b.newContext({ viewport, serviceWorkers: 'block' });
+  const p = await ctx.newPage();
+  const errors = [];
+  p.on('pageerror', (e) => errors.push(String(e)));
+  p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await p.goto(url + '#/integrity');
+  await p.getByText("Keys r0 gave this device are in r0's public key log").waitFor({ timeout: 30000 });
+  const t = await p.locator('.page').innerText();
+  assert.match(t, /listed: relay encryption key, credit signing key, receipt key, post-quantum receipt key, (attestation result key, )?(checkpoint key, )?this app build/);
+  assert.doesNotMatch(t, /not listed yet/);
+  await p.getByText('All entries').click();
+  assert.match(await p.locator('.page').innerText(), /credit-issuer-key[\s\S]*app-build/);
+  await p.getByRole('heading', { name: 'Public key log' }).scrollIntoViewIfNeeded();
+  await p.screenshot({ path: `${out}/66-keylog-${name}.png`, fullPage: false });
+  const saved = await p.evaluate(() => JSON.parse(localStorage.getItem('r0-keylog-head')));
+  assert.ok(saved.size >= 5);
+  assert.deepEqual(errors, []);
+
+  // a device that saw a different history
+  await p.evaluate(() => localStorage.setItem('r0-keylog-head', JSON.stringify({ size: 2, root: 'cd'.repeat(32) })));
+  await p.reload();
+  await p.getByText(/log history was rewritten since this device last checked/).waitFor({ timeout: 30000 });
+  if (name === 'desktop') await p.screenshot({ path: `${out}/67-keylog-rewritten.png`, fullPage: false });
+  await p.goto(url + '#/');
+  await p.getByText('Skip intro').click();
+  await p.getByText('Device key only').click();
+  await p.locator('.badge').filter({ hasText: /Not verified: blocked|^Blocked$/ }).waitFor({ timeout: 60000 });
+  res[name] = { saved: saved.size, tampered: 'blocked' };
+  await ctx.close();
+}
+console.log(JSON.stringify(res));
+await b.close();

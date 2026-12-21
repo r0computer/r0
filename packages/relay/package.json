@@ -1,0 +1,1 @@
+{"name":"r0-relay","version":"0.1.0","type":"module","private":true,"license":"Apache-2.0","description":"Third-party relay for r0: forwards opaque Oblivious HTTP requests to the r0 gateway without client IPs.","bin":{"r0-relay":"dist/r0-relay.mjs"}}

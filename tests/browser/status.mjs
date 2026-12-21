@@ -1,0 +1,66 @@
+// E2E: public status page (#/status), no unlock needed. Lists each model and the attest-only provider with a
+// 24-hour strip (colour + bar height + words), 24 h / 7 d summaries, a table view, and a "Check now in this browser"
+// button that runs the browser's own attestation check. Usage: node tests/browser/status.mjs <appUrl> <outDir>
+import { chromium } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
+const out = process.argv[3] ?? '/tmp/r0-status';
+fs.mkdirSync(out, { recursive: true });
+const b = await chromium.launch();
+const r = {};
+
+// wait until the gateway has finished its first status round
+for (let i = 0; i < 60; i++) {
+  const j = await (await fetch(new URL('/api/status', url))).json().catch(() => ({}));
+  if (j.lastRun) { r.firstRound = `${j.targets.length} targets`; break; }
+  await new Promise((res) => setTimeout(res, 2000));
+}
+
+async function open(viewport, touch) {
+  const ctx = await b.newContext({ viewport, hasTouch: touch });
+  const p = await ctx.newPage();
+  p.errors = [];
+  p.on('pageerror', (e) => p.errors.push(String(e)));
+  p.on('console', (m) => { if (m.type() === 'error') p.errors.push(m.text()); });
+  await p.goto(url + '#/status');
+  await p.getByRole('heading', { name: 'Status', exact: true }).waitFor();
+  await p.locator('.scard').first().waitFor({ timeout: 30000 });
+  return p;
+}
+
+const p = await open({ width: 1280, height: 900 }, false);
+const cards = p.locator('.scard');
+const demo = cards.filter({ hasText: 'Demo model (simulated)' }).first();
+assert.match(await demo.innerText(), /Demo \(simulated\)[\s\S]*Demo \(simulated\) in all \d+ checks? in the last 24 hours/);
+assert.equal(await demo.locator('.strip .cell').count(), 48);
+assert.ok(await demo.locator('.strip .cell.warn').count() >= 1);
+assert.match(await demo.locator('.strip').getAttribute('aria-label'), /^Last 24 hours: /);
+const tin = cards.filter({ hasText: 'Tinfoil' });
+assert.match(await tin.innerText(), /router attestation \(answers soon\)[\s\S]*Verified/);
+r.cards = await cards.count();
+
+// table view
+await demo.getByRole('button', { name: 'Show as table' }).click();
+assert.ok(await demo.locator('table tbody tr').count() >= 1);
+assert.match(await demo.locator('table').innerText(), /Time \(your clock\)\s+Result\s+Measurement/);
+r.table = 'ok';
+
+// own check in this browser
+await tin.getByRole('button', { name: 'Check now in this browser' }).click();
+await tin.locator('.hw').waitFor({ timeout: 60000 });
+assert.match(await tin.innerText(), /(Verified|Partly verified)[\s\S]*Sigstore[\s\S]*(AMD-SB-3059|Intel TDX)/);
+await demo.getByRole('button', { name: 'Check now in this browser' }).click();
+await demo.locator('.hw').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });
+r.ownCheck = 'Tinfoil verified in hardware; demo labelled demo';
+await p.screenshot({ path: `${out}/53-status-desktop.png`, fullPage: true });
+assert.deepEqual(p.errors, []);
+
+const m = await open({ width: 390, height: 844 }, true);
+assert.ok(await m.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no horizontal scroll');
+await m.screenshot({ path: `${out}/54-status-mobile.png`, fullPage: true });
+assert.deepEqual(m.errors, []);
+r.mobile = 'ok';
+
+console.log(JSON.stringify(r, null, 1));
+await b.close();

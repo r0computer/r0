@@ -1,0 +1,61 @@
+// X2: the receipt checker. The file is read and checked here; requests go to public nodes, and to this site for one
+// file that is the same for everyone (/batches.json).
+import { checkAnchor, anchorWords, type AnchorOutcome } from '../../attest/src/anchorCheck.ts';
+import type { Receipt } from '../../attest/src/receipt.ts';
+import { EXPLORER, type Reader } from './chain.ts';
+import { h, out } from './dom.ts';
+import { utc } from './format.ts';
+
+const MAX = 20_000_000;
+
+/** The receipt in a receipt file or a full proof file; throws a sentence for anything else. */
+export function receiptIn(text: string): Receipt {
+  let j: any;
+  try { j = JSON.parse(text); } catch { throw new Error('This is not a receipt file: it is not JSON.'); }
+  if (j?.kind === 'r0-answer-proof') j = j.receipt;
+  if (j?.kind === 'r0-chat-proof') throw new Error('This file covers a whole chat. Open it on the verify page of the app, which checks every answer in it.');
+  if (j?.core?.kind !== 'r0-answer-receipt') throw new Error('This is not an r0 receipt. Download one from an answer in the app: Receipt, then Download.');
+  return j;
+}
+
+export function mountCheck(box: HTMLElement, reader: Reader) {
+  const file = h('input', { type: 'file', id: 'rc-file', accept: 'application/json,.json' }) as HTMLInputElement;
+  const paste = h('textarea', { id: 'rc-text', rows: '4', spellcheck: 'false', autocomplete: 'off' }) as HTMLTextAreaElement;
+  const go = h('button', { type: 'button' }, 'Check on Base') as HTMLButtonElement;
+  const res = h('div', { class: 'result', role: 'status' });
+  box.append(h('label', { for: 'rc-file' }, 'Receipt file'), file, h('label', { for: 'rc-text' }, 'or paste its text'), paste, go, res);
+
+  let run = 0;
+  const show = (cls: string, ...kids: (Node | string)[]) => { res.className = 'result ' + cls; res.replaceChildren(...kids); };
+  const check = async (text: string) => {
+    const me = ++run;
+    let r: Receipt;
+    try { r = receiptIn(text); } catch (e: any) { show('warn', h('h3', {}, 'Cannot read this file'), h('p', {}, e.message)); return; }
+    show('', h('p', {}, 'Checking Base Sepolia…'));
+    let o: AnchorOutcome;
+    try {
+      o = await checkAnchor(r, { rpc: (m, p) => reader.rpc(m, p), list: async () => {
+        const f = await fetch('/batches.json', { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
+        if (!f.ok) throw new Error(`status ${f.status}`);
+        return f.json();
+      } });
+    } catch (e: any) { o = { state: 'unknown', why: String(e?.message ?? e).slice(0, 100) }; }
+    if (me !== run) return; // another file was chosen meanwhile
+    const w = anchorWords(o);
+    show(o.state === 'anchored' ? 'ok' : o.state === 'mismatch' ? 'bad' : 'warn', h('h3', {}, w.title), h('p', {}, w.text), ...(o.state === 'anchored' ? [h('dl', { class: 'kv' },
+      h('dt', {}, 'Model'), h('dd', {}, String(r.core.model).slice(0, 128)),
+      h('dt', {}, 'Stored'), h('dd', {}, utc(o.time)),
+      h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, o.proof.root),
+      h('dt', {}, 'Proof'), h('dd', {}, o.proof.proof.length ? `${o.proof.proof.length} ${o.proof.proof.length === 1 ? 'step' : 'steps'} from the receipt to the root` : 'the only receipt in its batch'),
+      ...(o.proof.tx ? [h('dt', {}, 'Transaction'), h('dd', {}, out(`${EXPLORER}/tx/${o.proof.tx}`, 'Open on Basescan'))] : []))] : []));
+  };
+  const take = async (f?: File) => {
+    if (!f) return;
+    if (f.size > MAX) { show('warn', h('h3', {}, 'Cannot read this file'), h('p', {}, 'It is larger than 20 MB, so it is not a receipt.')); return; }
+    paste.value = ''; await check(await f.text());
+  };
+  file.addEventListener('change', () => { take(file.files?.[0]); file.value = ''; });
+  go.addEventListener('click', () => { if (paste.value.trim()) check(paste.value); else show('warn', h('p', {}, 'Choose a receipt file or paste its text first.')); });
+  box.addEventListener('dragover', (e) => e.preventDefault());
+  box.addEventListener('drop', (e) => { e.preventDefault(); take(e.dataTransfer?.files?.[0]); });
+}

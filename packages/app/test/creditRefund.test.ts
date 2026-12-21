@@ -1,0 +1,209 @@
+// U-refund, U-payresume: credits of a request without an answer, and an interrupted purchase, against the real gateway code.
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const store = new Map<string, string>();
+vi.mock('../src/lib/vault.ts', () => ({
+  get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : undefined),
+  put: async (k: string, v: unknown) => { store.set(k, JSON.stringify(v)); },
+  del: async (k: string) => { store.delete(k); },
+}));
+const credits = await import('../src/lib/credits.ts');
+const { createApp } = await import('../../gateway/src/app.ts');
+const { createPayments } = await import('../../gateway/src/x402.ts');
+const { MockUpstream } = await import('../../gateway/src/upstream/mock.ts');
+const { CreditIssuer } = await import('../../gateway/src/credits.ts');
+const { loadOrCreateGatewayKey } = await import('../../gateway/src/ohttpLayer.ts');
+const { setLogSink } = await import('../../gateway/src/log.ts');
+const { inProcessFetch } = await import('../../gateway/test/helpers.ts');
+const { prepareToken, spentId } = await import('../../attest/src/credits.ts');
+const { ohttpFetch, setRelayBusyWait } = await import('../../attest/src/client.ts');
+const { b64url, b64urlDecode } = await import('../../attest/src/bytes.ts');
+const { encodePaymentSignatureHeader, decodePaymentRequiredHeader } = await import('@x402/core/http');
+
+let real: typeof fetch, cfg: any, issuer: any;
+const mode = { net: 'ok' as 'ok' | 'down' | 'lost' | 'busy' | 'hang' };
+const net = (async (u: any, i?: any) => {
+  if (mode.net === 'down') throw new TypeError('Failed to fetch');
+  if (mode.net === 'hang') return new Promise((_, no) => i.signal?.addEventListener('abort', () => no(i.signal.reason)));
+  if (mode.net === 'busy') return new Response('{"error":"slow down"}', { status: 429 });
+  const r = await real(u, i);
+  if (mode.net === 'lost') { await r.arrayBuffer(); throw new TypeError('Failed to fetch'); }
+  return r;
+}) as typeof fetch;
+const mint = async (n: number) => {
+  const p = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes)));
+  const s = await issuer.issue(p.map((x) => x.request));
+  return Promise.all(p.map((x, i) => x.finalize(s[i])));
+};
+/** A chat request the gateway burns the credits of (or refuses), as send.ts makes it. */
+const spend = async (tokens: string[]) => {
+  const r = await ohttpFetch({ relayUrl: '/api/relay', gatewayKeyConfig: cfg.gatewayKeyConfig, gatewayKeyConfigs: cfg.gatewayKeyConfigs }, 'POST', '/v1/test-spend', [['x-r0-credits', tokens.join(',')]]);
+  for await (const _ of r.body) { /* read to the end */ }
+};
+const failure = async (f: () => Promise<unknown>) => { try { await f(); } catch (e) { return e as any; } throw new Error('should have failed'); };
+const usage = () => JSON.parse(store.get('usage') ?? '[]') as { kind: string; credits: number }[];
+
+beforeAll(async () => {
+  setLogSink(() => {}); setRelayBusyWait(1);
+  issuer = await CreditIssuer.create();
+  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 20, relayLimitPerMin: 10000, maxBody: 1_500_000,
+    extraRoutes: { 'POST /v1/test-spend': async (r: any) => { await issuer.redeem(r.headers['x-r0-credits'].split(',')); return { status: 200, headers: {}, body: { ok: true } }; } } } as any);
+  real = inProcessFetch(app.handle);
+  cfg = await (await real('/api/config')).json();
+  vi.stubGlobal('fetch', net);
+});
+beforeEach(() => { store.clear(); mode.net = 'ok'; });
+
+describe('U-refund', () => {
+  it('a request that never left: the credits come back after a check that names one of them', async () => {
+    await credits.importTokens(cfg, await mint(5));
+    const t = await credits.take(cfg, 3, 'm');
+    mode.net = 'down';
+    const e = await failure(() => spend(t));
+    expect(e.noResponse).toBe(true);
+    expect(await credits.afterFailure(cfg, t, e, 'm')).toBe('later');
+    expect(await credits.balance(cfg)).toBe(2);
+    expect(await credits.checkDoubt(cfg)).toBe(0); // too soon
+    expect(await credits.checkDoubt(cfg, 0)).toBe(0); // still offline: kept
+    mode.net = 'ok';
+    expect(await credits.checkDoubt(cfg, 0)).toBe(3);
+    expect(await credits.balance(cfg)).toBe(5);
+    expect(usage().at(-1)).toMatchObject({ kind: 'refund', credits: 3 });
+    expect(await credits.checkDoubt(cfg, 0)).toBe(0); // once only
+  });
+  it('a request that arrived and lost its answer: the credits stay spent', async () => {
+    await credits.importTokens(cfg, await mint(3));
+    const t = await credits.take(cfg, 2, 'm');
+    mode.net = 'lost';
+    const e = await failure(() => spend(t));
+    expect(await credits.afterFailure(cfg, t, e, 'm')).toBe('later');
+    mode.net = 'ok';
+    expect(await credits.checkDoubt(cfg, 0)).toBe(0);
+    expect(await credits.balance(cfg)).toBe(1);
+    expect(store.get('credits-doubt')).toBe('[]');
+  });
+  it('refused by the relay limit, by the gateway, or for the wrong price: back at once; an answer that started: spent', async () => {
+    await credits.importTokens(cfg, await mint(2));
+    mode.net = 'busy';
+    let t = await credits.take(cfg, 2, 'm');
+    const e = await failure(() => spend(t));
+    expect(e.notSent).toBe(true);
+    for (const err of [e, { status: 502, message: 'provider unavailable' }, { status: 402, message: 'this message needs 4 credit(s)' }]) {
+      expect(await credits.afterFailure(cfg, t, err, 'm')).toBe('back');
+      expect(await credits.balance(cfg)).toBe(2);
+      t = await credits.take(cfg, 2, 'm');
+    }
+    expect(await credits.afterFailure(cfg, t, { status: 502, started: true, message: 'x' }, 'm')).toBe('spent');
+    expect(await credits.balance(cfg)).toBe(0);
+  });
+  it('"token already spent": each token is asked about and only the good ones come back', async () => {
+    const t = await mint(3);
+    await issuer.redeem([t[1]]);
+    expect(await credits.afterFailure(cfg, t, { status: 402, message: 'token already spent' }, 'm')).toBe('later');
+    expect(await credits.checkDoubt(cfg, 0)).toBe(2);
+    expect(JSON.parse(store.get('credits')!).tokens).toEqual([t[0], t[2]]);
+  });
+  it('U-stop: Stop ends a hanging request at once and the credits come back; a stopped wait or an already stopped send is not sent', async () => {
+    const opts = { relayUrl: '/api/relay', gatewayKeyConfig: cfg.gatewayKeyConfig, gatewayKeyConfigs: cfg.gatewayKeyConfigs };
+    await credits.importTokens(cfg, await mint(2));
+    const t = await credits.take(cfg, 2, 'm'), ac = new AbortController();
+    mode.net = 'hang';
+    const p = failure(() => ohttpFetch(opts, 'POST', '/v1/test-spend', [['x-r0-credits', t.join(',')]], undefined, false, ac.signal));
+    setTimeout(() => ac.abort(), 20);
+    const e = await p;
+    expect(e.noResponse).toBe(true);
+    expect(await credits.afterFailure(cfg, t, e, 'm')).toBe('later');
+    mode.net = 'ok';
+    expect(await credits.checkDoubt(cfg, 0)).toBe(2);
+    expect((await failure(() => ohttpFetch(opts, 'POST', '/v1/test-spend', [], undefined, false, ac.signal))).notSent).toBe(true);
+    mode.net = 'busy'; setRelayBusyWait(60_000);
+    const ac2 = new AbortController(); setTimeout(() => ac2.abort(), 20);
+    expect((await failure(() => ohttpFetch(opts, 'POST', '/v1/test-spend', [], undefined, false, ac2.signal))).notSent).toBe(true);
+    setRelayBusyWait(1);
+  });
+  it('a connection lost before the status of the answer is unknown, not spent; tokens of an old issuer key are dropped', async () => {
+    const t = await mint(2);
+    expect(await credits.afterFailure(cfg, t, new Error('empty response'), 'm')).toBe('later');
+    expect(await credits.checkDoubt(cfg, 0)).toBe(2);
+    store.set('credits-doubt', JSON.stringify([{ tokens: await mint(1), key: 'old-key' }]));
+    expect(await credits.checkDoubt(cfg, 0)).toBe(0);
+    expect(await credits.balance(cfg)).toBe(2); expect(store.get('credits-doubt')).toBe('[]');
+  });
+  it('an incognito message leaves no time, model or usage entry', async () => {
+    const t = await mint(1);
+    await credits.afterFailure(cfg, t, { noResponse: true }, 'secret-model', true);
+    expect(JSON.parse(store.get('credits-doubt')!)).toEqual([{ tokens: t, key: cfg.issuerKey, quiet: true }]);
+    expect(await credits.checkDoubt(cfg, 0)).toBe(1);
+    expect(usage()).toEqual([]);
+  });
+  it('the check works only through the relay and only for well-formed ids', async () => {
+    const [t] = await mint(1);
+    expect((await real('/api/v1/credits/spent', { method: 'POST', body: JSON.stringify({ id: spentId(t) }) })).status).toBe(403);
+    const r = await ohttpFetch({ relayUrl: '/api/relay', gatewayKeyConfig: cfg.gatewayKeyConfig, gatewayKeyConfigs: cfg.gatewayKeyConfigs }, 'POST', '/v1/credits/spent', [], new TextEncoder().encode('{"id":"zz"}'));
+    expect(r.status).toBe(400);
+  });
+});
+
+describe('U-payresume', () => {
+  const settledFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0-settled-')), 'settled.txt');
+  const fac = { settles: 0, async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} }; },
+    async verify() { return this.settles ? { isValid: false, invalidReason: 'nonce_used' } : { isValid: true, payer: '0xabc' }; },
+    async settle() { this.settles++; return { success: true, transaction: '0xtx', network: 'eip155:84532', payer: '0xabc' }; } };
+  const shop = () => { const { routes } = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any, settledFile });
+    const f = inProcessFetch(((r: any) => routes['POST /credits/buy'](r)) as any); return f; };
+  it('a purchase whose answer was lost is finished later: paid once, credits once, also after a gateway restart', async () => {
+    const pend = await Promise.all(Array.from({ length: 100 }, () => prepareToken(issuer.publicKeyBytes)));
+    const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
+    real = shop();
+    const q = await net('/api/credits/buy?pack=p100', { method: 'POST', body });
+    const pr = decodePaymentRequiredHeader(q.headers.get('payment-required')!);
+    const header = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} } } as any);
+    store.set('credits-buying', JSON.stringify({ pack: 'p100', credits: 100, issuerKey: cfg.issuerKey, header, body, saved: pend.map((p) => p.save()), at: new Date().toISOString() }));
+    mode.net = 'lost';
+    await expect(credits.resumeBuy(cfg)).rejects.toThrow(/not confirmed yet/);
+    expect(fac.settles).toBe(1); expect(await credits.balance(cfg)).toBe(0);
+    mode.net = 'ok'; real = shop(); // restarted: knows the purchase from its file
+    expect(await credits.resumeBuy(cfg)).toMatchObject({ credits: 100, tx: '0xtx' });
+    expect(fac.settles).toBe(1); expect(await credits.balance(cfg)).toBe(100);
+    expect(await credits.resumeBuy(cfg)).toBeUndefined();
+    expect(await issuer.redeem(JSON.parse(store.get('credits')!).tokens.slice(0, 2))).toMatchObject({ ok: true }); // real tokens
+  });
+  it('two tabs buying at once: both purchases are kept and both are credited', async () => {
+    const one = async (n: number) => {
+      const pend = await Promise.all(Array.from({ length: 2 }, () => prepareToken(issuer.publicKeyBytes)));
+      return { pack: 'p' + n, credits: 2, issuerKey: cfg.issuerKey, header: 'h' + n, body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }), saved: pend.map((p) => p.save()), at: new Date().toISOString() };
+    };
+    const [a, b2] = [await one(1), await one(2)];
+    let down = 'h2';
+    real = (async (_u: any, i: any) => i.headers['payment-signature'] === down ? new Response('{"error":"later"}', { status: 503 })
+      : new Response(JSON.stringify({ responses: (await issuer.issue(JSON.parse(i.body).requests.map(b64urlDecode))).map(b64url), tx: '0x1' }))) as any;
+    store.set('credits-buying', JSON.stringify([a, b2]));
+    expect(await credits.resumeBuy(cfg)).toMatchObject({ credits: 2 });
+    expect(JSON.parse(store.get('credits-buying')!).map((x: any) => x.header)).toEqual(['h2']); // the other one is still there
+    down = '';
+    expect(await credits.resumeBuy(cfg)).toMatchObject({ credits: 2 });
+    expect(await credits.balance(cfg)).toBe(4); expect(store.has('credits-buying')).toBe(false);
+  });
+  it('an old purchase ends only when the gateway says it was not paid, never on an outage or a stray error', async () => {
+    const old = { pack: 'p100', credits: 1, issuerKey: cfg.issuerKey, header: 'h', body: '{}', saved: [], at: new Date(Date.now() - 3600_000).toISOString() };
+    store.set('credits-buying', JSON.stringify(old)); // also the single-object format
+    for (const status of [503, 429, 403, 404]) {
+      real = (async () => new Response('{"error":"x"}', { status })) as any;
+      await expect(credits.resumeBuy(cfg)).rejects.toThrow(/not confirmed yet/);
+      expect(store.has('credits-buying')).toBe(true);
+    }
+    real = (async () => new Response('{"error":"payment invalid: expired"}', { status: 402 })) as any;
+    await expect(credits.resumeBuy(cfg)).rejects.toMatchObject({ dropped: true });
+    expect(store.has('credits-buying')).toBe(false);
+  });
+  it('the same payment with other token requests gets nothing', async () => {
+    const pend = await Promise.all(Array.from({ length: 100 }, () => prepareToken(issuer.publicKeyBytes)));
+    const f = shop(), body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
+    const pr = decodePaymentRequiredHeader((await f('/api/credits/buy?pack=p100', { method: 'POST', body })).headers.get('payment-required')!);
+    const r = await f('/api/credits/buy?pack=p100', { method: 'POST', body, headers: { 'payment-signature': encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} } } as any) } });
+    expect(r.status).toBe(402); expect(fac.settles).toBe(1);
+  });
+});
+void b64urlDecode;

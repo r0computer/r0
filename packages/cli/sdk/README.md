@@ -1,0 +1,71 @@
+# @r0computer/sdk
+
+Call open models that run in verified hardware. The client looks like the OpenAI client; the difference is what happens
+before a request leaves your process. It checks the enclave's hardware report and r0's public key log, encrypts the
+conversation to that enclave, and only then sends it. The answer comes back with a signed receipt.
+
+Status: test network. Payment uses test USDC on Base Sepolia, which has no value.
+
+## Install
+
+```sh
+npm install @r0computer/sdk
+```
+
+Node.js 22 or newer, or a current browser. No dependencies: everything is in one file per platform.
+
+## Quick start
+
+```js
+import { R0 } from '@r0computer/sdk';
+
+const r0 = new R0({ free: true });               // a few requests a day, no wallet
+const res = await r0.chat.completions.create({
+  messages: [{ role: 'user', content: 'What is a Merkle tree?' }],
+});
+console.log(res.choices[0].message.content);
+console.log(res.r0.verification.state, res.r0.receipt?.receiptHash);
+```
+
+Streaming works as usual; the last chunk holds the receipt:
+
+```js
+for await (const chunk of await r0.chat.completions.create({ messages, stream: true }))
+  process.stdout.write(chunk.choices[0].delta.content ?? '');
+```
+
+## Paying
+
+Give exactly one of these:
+
+- `privateKey`: a Base Sepolia **test** wallet key. It signs a USDC authorization for a pack of credits when they run
+  out, in your process, and nothing else.
+- `wallet`: `{ address, signTypedData }`, for a wallet that signs itself. Use this in web pages.
+- `free: true`: the public free tier, for programs only. It does not work in web pages.
+- `tokens`: your own source of credits.
+
+Unspent credits are kept in `~/.r0/sdk-credits.json` (Node.js), or where `creditsStore: { load, save }` puts them.
+Whoever can read them can spend them.
+
+## API
+
+- `r0.chat.completions.create({ model?, messages, max_tokens?, stream? }, { signal? })`
+- `r0.models.list()`: the models r0 lists now, with their price in credits.
+- `r0.models.verify(id)`: a fresh check of that model's enclave. Sends no text and costs nothing.
+- `r0.receipts.verify(receipt)`: signatures, conversation and the record on Base Sepolia.
+- `R0Error` with `type`: `r0_verification_failed` (a check failed, **nothing was sent**), `invalid_request_error` or
+  `r0_error`.
+
+Full guide: https://docs.r0.computer/build.html
+
+## Security notes
+
+- Receipts hold the conversation. Keep them private.
+- r0 runs both its relay and its gateway today. Neither can read the conversation, but you trust r0 not to combine what
+  they record about your address and your use. `relayUrl` sends through someone else's relay.
+- In a web page, visitors trust the page: it sees the conversation and holds the credits.
+- `browser.mjs` is the same file as `r0-browser.mjs` on docs.r0.computer, and its SHA-256 is in r0's public key log.
+
+## Licence
+
+Apache-2.0 (see LICENSE). Bundled third-party code keeps its own licences: see THIRD-PARTY-LICENSES.txt.

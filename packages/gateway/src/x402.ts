@@ -1,0 +1,131 @@
+// Paid credits via x402 (USDC, EIP-3009 "exact" scheme). Base Sepolia only; mainnet needs X402_ALLOW_MAINNET=true,
+// which stays off. The buyer sends blinded token requests together with the payment; r0 learns "address X paid
+// for N credits" but the credits it signs are blinded, so later chats cannot be linked to this payment.
+import { x402ResourceServer, HTTPFacilitatorClient, type FacilitatorClient } from '@x402/core/server';
+import { encodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentResponseHeader } from '@x402/core/http';
+import { ExactEvmScheme } from '@x402/evm/exact/server';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { json, type Handler, type Req, type Res } from './types.ts';
+import type { CreditIssuer } from './credits.ts';
+import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
+import { log } from './log.ts';
+import type { PaidLookup } from './x402Paid.ts';
+import { routeSmartPayments, smartFacilitator } from './x402Smart.ts';
+
+export interface Pack { id: string; credits: number; price: string; usd: number }
+export const PACKS: Pack[] = [
+  { id: 'p100', credits: 100, price: '$0.10', usd: 0.1 },
+  { id: 'p500', credits: 500, price: '$0.50', usd: 0.5 },
+  { id: 'p1000', credits: 1000, price: '$1.00', usd: 1 },
+];
+export const MAX_TOKENS_PER_REQUEST = 1000;
+
+export interface X402Opts { payTo: string; network: string; facilitatorUrl?: string; facilitator?: FacilitatorClient; allowMainnet?: boolean;
+  /** P4e: r0's own settlement for passkey (smart) accounts; given only with the Base Sepolia testnet key */ smart?: FacilitatorClient | `0x${string}`;
+  /** U-payresume: file that remembers settled purchases (a hash of payment and token requests, and the transaction) */ settledFile?: string;
+  /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup }
+
+export function createPayments(issuer: CreditIssuer, o: X402Opts) {
+  if (o.network !== 'eip155:84532' && !o.allowMainnet) throw new Error('x402: only Base Sepolia (eip155:84532) is enabled');
+  const pub = o.facilitator ?? new HTTPFacilitatorClient({ url: o.facilitatorUrl ?? 'https://x402.org/facilitator' });
+  const smart = typeof o.smart === 'string' ? smartFacilitator(o.smart) : o.smart;
+  const fac = smart && o.network === 'eip155:84532' ? routeSmartPayments(pub, smart) : pub;
+  const server = new x402ResourceServer(fac).register(o.network as any, new ExactEvmScheme());
+  // U-payresume: the same payment with the same blinded requests gets the same signatures again (blind signing is
+  // deterministic), so a device that lost the answer can ask once more. Never more credits than were paid for.
+  const settled = new Map<string, string>();
+  // Written after a payment verified and before it is settled: authorization -> the one request it may pay for. Someone
+  // who sees the used authorization onchain cannot claim credits with it, and one payment never pays for two requests.
+  const tried = new Map<string, { id: string; block: bigint }>();
+  if (o.settledFile && fs.existsSync(o.settledFile)) for (const l of fs.readFileSync(o.settledFile, 'utf8').split('\n')) {
+    const [k, a, b, c] = l.split(' ');
+    if (k === 'try') tried.set(a, { id: b, block: BigInt(c || 0) }); else if (k) settled.set(k, a ?? '');
+  }
+  const running = new Map<string, Promise<Res>>();
+  const purchaseId = (sig: string, body: Uint8Array) => createHash('sha256').update(sig).update('\n').update(body).digest('hex');
+  let ready: Promise<void> | undefined;
+  const init = () => (ready ??= server.initialize().catch((e) => { ready = undefined; throw e; }));
+
+  const routes: Record<string, Handler> = {
+    'GET /credits/packs': async () => json(200, { packs: PACKS, network: o.network, payTo: o.payTo, asset: 'USDC', smartAccounts: !!smart && o.network === 'eip155:84532' }),
+    // POST /credits/buy?pack=p100  body {requests:[b64url TokenRequest...]}  header PAYMENT-SIGNATURE (x402 v2)
+    'POST /credits/buy': async (r) => {
+      const pack = PACKS.find((p) => p.id === r.query.get('pack'));
+      if (!pack) return json(400, { error: 'unknown pack' });
+      let reqs: string[];
+      try { reqs = JSON.parse(new TextDecoder().decode(r.body)).requests; } catch { return json(400, { error: 'bad json' }); }
+      if (!Array.isArray(reqs) || reqs.length !== pack.credits) return json(400, { error: `send exactly ${pack.credits} blinded token requests` });
+      try { await init(); } catch { return json(503, { error: 'payment facilitator unreachable, try later' }); }
+      const requirements = await server.buildPaymentRequirements({ scheme: 'exact', payTo: o.payTo, price: pack.price, network: o.network as any, maxTimeoutSeconds: 300 });
+      const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
+      if (!sigHeader) {
+        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api/credits/buy?pack=${pack.id}`, description: `${pack.credits} r0 credits`, mimeType: 'application/json' });
+        return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required' }, body: pr };
+      }
+      const id = purchaseId(sigHeader, r.body);
+      const again = running.get(id);
+      if (again) return again;
+      const job = settle(r, pack, reqs, sigHeader, requirements, id).finally(() => running.delete(id));
+      running.set(id, job);
+      return job;
+    },
+  };
+  async function settle(r: Req, pack: Pack, reqs: string[], sigHeader: string, requirements: Awaited<ReturnType<typeof server.buildPaymentRequirements>>, id: string): Promise<Res> {
+      const done = settled.get(id);
+      if (done !== undefined) {
+        try { return json(200, { responses: (await issuer.issue(reqs.map(b64urlDecode))).map(b64url), tx: done || undefined }); } catch { return json(400, { error: 'invalid token request' }); }
+      }
+      let payload: any;
+      try { payload = decodePaymentSignatureHeader(sigHeader); } catch { return json(400, { error: 'bad payment header' }); }
+      const req = server.findMatchingRequirements(requirements, payload);
+      if (!req) return json(402, { error: 'payment does not match this pack' });
+      const auth = payload?.payload?.authorization ?? {};
+      const authKey = typeof auth.from === 'string' && typeof auth.nonce === 'string' ? `${req.asset}:${auth.from}:${auth.nonce}`.toLowerCase().replace(/\s/g, '') : undefined;
+      const before = authKey ? tried.get(authKey) : undefined;
+      if (before && before.id !== id) return json(402, { error: 'this payment was sent with another request' });
+      const onchain = async () => {
+        const t = authKey ? tried.get(authKey) : undefined;
+        return t && o.lookup ? o.lookup.paid({ from: auth.from, nonce: auth.nonce, asset: req.asset, payTo: req.payTo, amount: String(req.amount), block: t.block }) : undefined;
+      };
+      const issued = async (tx: string, paymentResponse?: string): Promise<Res> => {
+        const resps = await issuer.issue(reqs.map(b64urlDecode));
+        settled.set(id, tx);
+        if (o.settledFile) fs.appendFileSync(o.settledFile, `${id} ${tx}\n`, { mode: 0o600 });
+        log({ event: 'credits_paid', credits: pack.credits, chain: o.network });
+        return { status: 200, headers: { 'content-type': 'application/json', ...(paymentResponse ? { 'payment-response': paymentResponse, 'access-control-expose-headers': 'payment-response' } : {}) }, body: { responses: resps.map(b64url), tx: tx || undefined } };
+      };
+      // U-lookup: a lookup that failed is not "not paid". The device drops a purchase it is told was not paid.
+      const unknown = () => json(503, { error: 'this payment could not be looked up on Base Sepolia just now' });
+      if (before) { // tried before: did it go through?
+        let tx: string | undefined;
+        try { tx = await onchain(); } catch { return unknown(); }
+        if (tx) return issued(tx);
+      }
+      const v = await server.verifyPayment(payload, req);
+      if (!(v as any).isValid) return json(402, { error: 'payment invalid: ' + ((v as any).invalidReason ?? 'unknown') });
+      // Sign first (cheap, deterministic), settle second; if settlement fails nothing is returned.
+      try { await issuer.issue(reqs.map(b64urlDecode)); } catch { return json(400, { error: 'invalid token request' }); }
+      if (authKey && !before) {
+        // Two requests with one authorization at the same time: the first one to get here has it.
+        // Without the chain height a lost result could never be looked up, so nothing is settled then.
+        let block = 0n;
+        if (o.lookup) { try { block = await o.lookup.height(); } catch { return json(503, { error: 'Base Sepolia could not be reached just now, so nothing was paid yet' }); } }
+        const now = tried.get(authKey);
+        if (now && now.id !== id) return json(402, { error: 'this payment was sent with another request' });
+        tried.set(authKey, { id, block });
+        if (o.settledFile) fs.appendFileSync(o.settledFile, `try ${authKey} ${id} ${block}\n`, { mode: 0o600 });
+      }
+      let s: any;
+      try { s = await server.settlePayment(payload, req); } catch (e: any) { s = { success: false, errorReason: String(e?.name ?? 'error') }; }
+      if (!s.success) {
+        let tx: string | undefined;
+        try { tx = await onchain(); } catch { log({ event: 'x402_lookup_fail' }); return unknown(); }
+        if (tx) return issued(tx);
+        log({ event: 'x402_settle_fail', reason: String(s.errorReason ?? '').slice(0, 80) });
+        return json(402, { error: 'payment settlement failed' });
+      }
+      return issued(String(s.transaction ?? ''), encodePaymentResponseHeader(s));
+  }
+  return { routes, server };
+}

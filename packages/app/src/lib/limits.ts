@@ -1,0 +1,43 @@
+// U-long: what fits into one message. The gateway takes at most 1.5 MB of encrypted body, and a model reads at most its
+// context size. Pure functions, no network: the app says what does not fit instead of leaving a chat that only fails.
+import type { Chat, Msg } from './chats.ts';
+
+export const MAX_BODY = 1_500_000;
+/** Bytes of readable request that fit into MAX_BODY. NEAR's envelope is hex (two characters a byte), the others are not. */
+export const plainBudget = (e2ee?: string): number => (e2ee === 'ehbp' || e2ee === 'chutes-v1' ? 1_450_000 : 730_000);
+
+const bytes = (s: string) => new TextEncoder().encode(JSON.stringify(s)).length;
+
+/** Pictures that do not fit any more, oldest first out. The picture of the last question is always kept. */
+export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
+  const out = new Set<Msg>();
+  const withImage = messages.filter((m) => m.role === 'user' && m.image && !m.error);
+  if (!withImage.length) return out;
+  let used = messages.reduce((n, m) => n + (m.error && !m.content ? 0 : bytes(m.content) + (m.doc ? bytes(m.doc.text) + 200 : 0) + 100), 2000);
+  const last = [...messages].reverse().find((m) => m.role === 'user');
+  let full = false;
+  for (const m of withImage.reverse()) {
+    const n = m.image!.data.length + 100;
+    if (m !== last && (full || used + n > budget)) { full = true; out.add(m); } else used += n;
+  }
+  return out;
+}
+
+/** Rough number of tokens in what would be sent (about four characters each; pictures not counted). */
+export function roughTokens(c: Pick<Chat, 'messages' | 'persona'>, more = 0): number {
+  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : m.content.length + (m.doc?.text.length ?? 0)), (c.persona?.prompt.length ?? 0) + more);
+  return Math.round(chars / 4);
+}
+
+export const TOO_BIG = 'This message is too large to send: the text, documents and pictures of this chat together are over the limit. Nothing was sent. Start a new chat, or attach a smaller file.';
+
+const CONTEXT_ERROR = /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input)[^.]{0,40}too long|longer than the maximum/i;
+const NO_CONNECTION = /^(failed to fetch|load failed|networkerror\b.*|network error)\.?$/i; // Chromium, Safari, Firefox
+/** A provider's "too long for this model" answer, or a browser's network error, in plain words; anything else unchanged. */
+export function plainLimitError(message: string, status: number | undefined, model: { name?: string; id: string }): string {
+  if (status === 413) return TOO_BIG;
+  if (status === 402 && /already spent/.test(message)) return 'One of your credits had been used before, so nothing was sent. Try again.';
+  if (NO_CONNECTION.test(message.trim())) return 'r0 could not be reached. Check your connection and try again.';
+  if (!CONTEXT_ERROR.test(message)) return message;
+  return `This chat is longer than ${model.name ?? model.id} can read at once. Start a new chat, attach a shorter document, or pick a model with a larger context in the model list.`;
+}
