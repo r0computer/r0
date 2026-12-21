@@ -29,6 +29,7 @@ import { MAX_BODY, TOO_BIG, imagesLeftOut, plainBudget, plainLimitError } from '
 import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import type { Chat, Msg, VerifySnap } from './chats.ts';
+import { block as memoryBlock, usable } from './memory.ts';
 
 const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'string' ? [{ type: 'text', text: c }] : c);
 /** The request messages. `salt` (item 147, review 149): a per-chat tag at the very start of the first system message
@@ -37,8 +38,10 @@ const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'str
  *  `now` adds today's date there (U-date). */
 export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<Msg>, now?: Date): ChatMessage[] {
   const out: ChatMessage[] = [];
-  const persona = chat.persona?.prompt;
-  if (persona) out.push({ role: 'system', content: persona });
+  // U-memory: the chat's notes go after the persona, in the same (single, first) system message. Never in incognito or
+  // disappearing chats, also when a timer was set after the notes were picked.
+  const system = [chat.persona?.prompt, usable(chat) ? memoryBlock(chat.memory ?? []) : ''].filter(Boolean).join('\n\n');
+  if (system) out.push({ role: 'system', content: system });
   for (const m of chat.messages) {
     if (m.error && !m.content) continue; // U-dropped: what is on screen of an answer that broke off is sent, so "go on" makes sense
     const said = [docsMessage(docsOf(m)), m.content].filter(Boolean).join('\n\n');
@@ -179,6 +182,8 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const leftOut = model.images ? imagesLeftOut(chat.messages, plainBudget(model.e2ee)) : undefined;
   if (leftOut?.size) base.imagesLeft = [...leftOut].reduce((n, m) => n + imagesOf(m).length, 0);
   const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date());
+  // U-memory: the notes in this request, kept with the answer for its check panel
+  const mem = usable(chat) && chat.memory?.length ? { memory: chat.memory.map((x) => x.text) } : {};
   let taken: string[] = [];
   let text = '', reasoning = '';
   let fin: any, cut = false;
@@ -218,7 +223,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     base.page = worsePage(page, pageSnapshot());
     // U-stop: also after Stop, because a request that never reached r0 must not cost its credits.
     const settled = settle(text || reasoning || base.search?.queries.length ? { started: true } : e);
-    if (signal?.aborted) { await settled.catch(() => {}); return { msg: { ...base, content: text, ...(reasoning ? { reasoning } : {}), stopped: true } }; }
+    if (signal?.aborted) { await settled.catch(() => {}); return { msg: { ...base, ...mem, content: text, ...(reasoning ? { reasoning } : {}), stopped: true } }; }
     await settled;
     // P6c: the provider moved the checked instance away before anything was sent; check the model again (a new
     // instance and key) and try once more.
@@ -226,11 +231,11 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
     // Provider trouble (5xx, network) before any text: another provider with the same model may answer.
     const providerDown = !text && e.code !== 'no-credits' && (e.status === undefined || e.status >= 500);
-    return { msg: { ...base, content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
+    return { msg: { ...base, ...(text ? mem : {}), content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
   }
   // The model chose not to search, or the search failed: r0 made those credits good again, and they are taken back.
   if (search) void settle({ started: true }).catch(() => {});
-  const answer: Msg = { ...base, content: text, ...(reasoning ? { reasoning } : {}), ...(cut ? { cut } : {}), at: new Date().toISOString() };
+  const answer: Msg = { ...base, ...mem, content: text, ...(reasoning ? { reasoning } : {}), ...(cut ? { cut } : {}), at: new Date().toISOString() };
   if (signal?.aborted) return { msg: { ...answer, stopped: true } }; // cut short by the user: no receipt for a partial answer
   if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined).catch(() => undefined);
   if (fin?.relay) answer.relay = fin.relay;

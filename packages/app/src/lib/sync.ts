@@ -1,11 +1,12 @@
 // Encrypted sync, app side: the sync code and state live in the vault; records travel through the OHTTP relay.
-// What syncs: chats (with receipts, pins, folder and title), the folder list, personas and the address book (W5).
+// What syncs: chats (with receipts, pins, folder and title), the folder list, personas, the address book (W5) and memory notes.
 // Also: the key log head each device last accepted, so your devices check each other's (deviceHeads.ts).
 // What never syncs: disappearing chats, incognito chats, credits (bearer tokens; spending one on two devices
 // would fail), settings.
 import * as vault from './vault.ts';
 import * as chats from './chats.ts';
 import * as personas from './personas.ts';
+import * as memory from './memory.ts';
 import * as book from './addressBook.ts';
 import { ohttpJson } from '../../../attest/src/client.ts';
 import { syncKeys, newSyncCode, parseCode, formatCode, sealRecord, type SyncPlain } from '../../../attest/src/sync.ts';
@@ -76,6 +77,7 @@ export const store: LocalStore = {
     out.push({ name: 'folders', data: listData(await chats.folders(), await chats.removedFolders()) });
     out.push({ name: 'personas', data: listData((await vault.get<personas.Persona[]>('personas')) ?? [], await personas.removedIds()) });
     out.push({ name: 'addressbook', data: listData((await vault.get<book.Entry[]>('addressbook')) ?? [], await book.removedIds()) });
+    out.push({ name: 'memories', data: listData((await vault.get<memory.Memory[]>('memories')) ?? [], await memory.removedIds()) });
     const mine = await myHead();
     const heads = (await others()).filter((x) => x.id !== mine?.id);
     out.push({ name: 'keylog-heads', data: listData(mine ? [...heads, mine] : heads, []) }); // older app versions read this
@@ -87,6 +89,7 @@ export const store: LocalStore = {
   async apply(p: SyncPlain, base?: { u: string }) {
     if (p.name === 'folders') return (await applyList<Folder>('folders', p.data, validFolder, (f) => f.at ?? '')) ? 'applied' : 'same';
     if (p.name === 'personas') return (await applyList<personas.Persona>('personas', p.data, (x: any) => typeof x?.id === 'string' && typeof x.prompt === 'string' && typeof x.name === 'string', (x) => x.updatedAt ?? '')) ? 'applied' : 'same';
+    if (p.name === 'memories') return (await applyList<memory.Memory>('memories', p.data, memory.valid, (x) => x.updatedAt, memory.MAX_MEMORIES)) ? 'applied' : 'same';
     if (p.name === 'addressbook') return (await applyList<book.Entry>('addressbook', p.data, book.valid, (x) => x.updatedAt, book.MAX_ENTRIES)) ? 'applied' : 'same';
     if (p.name === 'keylog-heads') {
       const mine = await myHead();

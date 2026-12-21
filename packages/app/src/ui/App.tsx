@@ -73,6 +73,8 @@ import { plainEnter, SHORTCUTS, display, globalAction } from '../lib/shortcuts.t
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
 import { PersonasSheet, FolderSheet } from './Personas.tsx';
+import { MemorySheet, type Draft as MemoryDraft } from './Memory.tsx';
+import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
 import { WalletSheet } from './WalletInsight.tsx';
 import { SwapChip, SwapSheet } from './Swap.tsx';
@@ -329,7 +331,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const modelNow = useRef(chat.model); modelNow.current = chat.model;
   const [busyOf, setBusyOf] = useState<string[]>([]);
   const vBusy = busyOf.includes(chat.model);
-  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap'>('');
+  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory'>('');
+  const [memSeed, setMemSeed] = useState<MemoryDraft>();
+  const [memCount, setMemCount] = useState(0); // U-memory: notes in use (0 when memory is off), for the empty chat's line
+  const memHeld = useRef<{ on: boolean; items: memory.Memory[] }>({ on: false, items: [] }); // picked from without awaiting
+  const loadMemCount = () => Promise.all([memory.list(), memory.isOn()]).then(([items, on]) => { memHeld.current = { on, items }; setMemCount(on ? items.length : 0); }).catch(() => {});
+  useEffect(() => { const f = () => { if (vault.isUnlocked()) void loadMemCount(); }; addEventListener('focus', f); return () => removeEventListener('focus', f); }, []);
   const [folderEdit, setFolderEdit] = useState<Folder>();
   const [swapIntent, setSwapIntent] = useState<import('../lib/swap.ts').Intent>();
   const [plist, setPlist] = useState<personas.Persona[]>(personas.BUILTIN);
@@ -433,7 +440,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       const n = await chats.sweep();
       if (n) setNote(`${n} disappearing chat${n > 1 ? 's' : ''} deleted.`);
       await refresh();
-      loadPersonas().catch(() => {});
+      loadPersonas().catch(() => {}); void loadMemCount();
       loadSpeeds().then(setSpeeds).catch(() => {});
       if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + new Date().toISOString().slice(0, 10))) {
         try { await claimToday(); setBal(await credits.balance(cfg)); } catch { /* limit reached, or no answer: settle() asks again */ }
@@ -496,7 +503,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   /** After a round (automatic, or from Settings): the list, and the open chat if another device changed it. */
   const showSynced = async (r: sync.SyncRound) => {
     if (!r.applied && !r.kept) return;
-    await refresh(); await loadPersonas();
+    await refresh(); await loadPersonas(); void loadMemCount();
     if (r.kept) setNote(`${r.kept.length === 1 ? 'A chat was' : `${r.kept.length} chats were`} continued on two devices. Both versions are kept: look for "(other copy)".`);
     const cur = chatRef.current;
     if (cur.incognito || !cur.messages.length) return;
@@ -682,7 +689,17 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setGuard(undefined);
     if (holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
-    const c = withUserMessage(chat, text, docs, editing, imgs);
+    let c = withUserMessage(chat, text, docs, editing, imgs);
+    // U-memory: a chat's notes are picked on this device from its first question (again when that one is edited)
+    if (c.messages.filter((m) => m.role === 'user').length === 1 && !c.memoryOff && memory.usable(c)) {
+      const folder = chat.startIn?.id ?? list.find((l) => l.id === chat.id)?.folder;
+      const picked = memory.chosen(c, text, folder, memHeld.current);
+      if (JSON.stringify(picked) !== JSON.stringify(chat.memory)) {
+        c = { ...c, memory: picked };
+        setChat((x) => (x.id === c.id ? { ...x, memory: picked } : x));
+        if (!c.incognito && list.some((l) => l.id === c.id)) void chats.setMemory(c.id, picked).catch(() => {}); // an edited first question of a stored chat
+      }
+    }
     const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
     const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs, imgs } };
     setDraft(''); setDocs([]); setImgs([]); setEditing(undefined);
@@ -770,6 +787,14 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setTimeout(() => loadSpeeds().then(setSpeeds).catch(() => {}), 500); // the sample is written just after the answer
   }
 
+  /** U-memory: this chat's notes are not sent from the next message on. */
+  async function leaveOutMemory() {
+    const id = chat.id;
+    // stored first, so a reload right after cannot bring them back
+    if (!chat.incognito) { try { await chats.setMemory(id, undefined, true); } catch (e: any) { setNote(`Could not change this chat: ${e?.message ?? e}`); return; } }
+    setChat((x) => (x.id === id ? { ...x, memory: undefined, memoryOff: true } : x));
+    setNote('Memory notes are left out of this chat from the next message on.');
+  }
   async function regenerate() {
     if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
     const c = forRegenerate(chat);
@@ -1063,6 +1088,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
               </div>
               {chat.startIn && <p class="small muted start-in">This chat will be in the folder {chat.startIn.name}.</p>}
               {chat.persona && <p class="small muted persona-preview">{chat.persona.prompt}</p>}
+              {memCount > 0 && <p class="small muted memory-line">{memory.usable(chat) ? `Memory is on: notes that match your first question go with it (${memCount} saved).` : chat.incognito ? 'Memory is not used in incognito chats.' : 'Memory is not used in disappearing chats.'} <button class="link" onClick={() => { setMemSeed(undefined); setSheet('memory'); }}>Memory</button></p>}
               <div class="starters" role="group" aria-label="Example prompts">
                 {STARTERS.map((t) => <button key={t} class="starter" aria-expanded={t === HOW_KNOW ? howKnow : undefined}
                   onClick={() => { if (t === HOW_KNOW) { setHowKnow(true); return; } setDraft(t); box.current?.focus(); }}>{t}</button>)}
@@ -1075,6 +1101,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {chat.persona && chat.messages.length > 0 && (
             <details class="persona-chip small"><summary>{chat.persona.id.startsWith('f-') ? 'Instructions of the folder' : 'Persona:'} <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
           )}
+          {chat.memory?.length && chat.messages.length > 0 && memory.usable(chat) ? (
+            <details class="persona-chip memory-chip small"><summary>Memory: <b>{chat.memory.length === 1 ? '1 note' : `${chat.memory.length} notes`}</b> sent with this chat</summary>
+              <ul class="muted">{chat.memory.map((x) => <li key={x.id}>{x.text}</li>)}</ul>
+              <button class="link" disabled={streaming} onClick={() => void leaveOutMemory()}>Leave them out from the next message on</button>
+            </details>
+          ) : null}
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role} ${found.msg === i ? 'found' : ''}`}>
               {docsOf(m).map((d, k) => <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
@@ -1097,6 +1129,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                   {i === lastUserIndex(chat)
                     ? <button class="act" disabled={streaming} onClick={startEdit} aria-label="Edit your last message"><Icon name="edit" size={13} />Edit</button>
                     : <button class="act" disabled={streaming} onClick={() => void editEarlier(i)} aria-label="Edit this message in a new chat" title="Edit in a new chat (this one stays as it is)"><Icon name="edit" size={13} /></button>}
+                  {m.content && memory.usable(chat) && <button class="act remember" onClick={() => { setMemSeed({ text: memory.clean(m.content).slice(0, memory.MAX_TEXT), fromMessage: true, folder: list.find((l) => l.id === chat.id)?.folder }); setSheet('memory'); }} aria-label="Remember this message" title="Remember this (you edit and confirm the note first)"><Icon name="memory" size={13} /></button>}
                 </div>
               )}
             </div>
@@ -1186,8 +1219,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
-      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
       {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
+      {sheet === 'memory' && <Sheet title="Memory" onClose={() => { setSheet(''); setMemSeed(undefined); }}><MemorySheet seed={memSeed} onChanged={loadMemCount} /></Sheet>}
       {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
         onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
       {sheet === 'wallet' && <Sheet title="Wallet" onClose={() => setSheet('')}><WalletSheet cfg={cfg} onAttach={(r) => {
@@ -1256,7 +1290,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
   );
 }
 
-function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onChanged, onSynced }: { cfg: Config; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
+function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onChanged, onSynced }: { cfg: Config; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
   const [armed, setArmed] = useState(false);
   const [m, setM] = useState<string>();
   useEffect(() => { vault.getMeta().then((x) => setM(x?.method)); }, []);
@@ -1270,6 +1304,9 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onChanged, o
       <h3>Personas</h3>
       <p class="small muted">Saved instructions for the model, stored on this device (and synced, encrypted, if sync is on).</p>
       <button class="btn ghost" onClick={onPersonas}>Manage personas</button>
+      <h3>Memory</h3>
+      <p class="small muted">Notes you write for models to know, picked on this device for each new chat. Stored only in your encrypted history.</p>
+      <button class="btn ghost" onClick={onMemory}>Manage memory</button>
       <h3>Voice input</h3>
       <VoiceSettings />
       <h3>Prompt guard</h3>
@@ -1464,7 +1501,7 @@ function Backup({ onChanged }: { onChanged: () => void }) {
     setErr(''); setMsg('');
     try {
       setBusy('Collecting…');
-      const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list() };
+      const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list(), memories: await memory.list() };
       const data = backup.pick({ ...src, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined }, withCredits);
       const { skipped, ...body } = data;
       const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
@@ -1480,10 +1517,11 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       setBusy('Opening…');
       const data = await backup.open(file.text, pass, progress('Unlocking'));
       const book = await import('../lib/addressBook.ts');
-      const src = { ...(await chats.backupSource()), addresses: await book.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds() } };
+      const src = { ...(await chats.backupSource()), addresses: await book.list(), memories: await memory.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds(), memories: await memory.removedIds() } };
       const m = backup.merge({ ...src, credits: await credits.snapshot(cfg) }, data, cfg.issuerKey);
       await chats.applyRestore(m);
       if (m.newAddresses) await book.addEntries(m.newAddresses);
+      if (m.newMemories) await memory.addEntries(m.newMemories);
       if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
       setMsg('Restored: ' + backup.describe(m.report));
       reset(); setMode(''); onChanged();

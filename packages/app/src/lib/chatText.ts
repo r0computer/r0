@@ -20,6 +20,7 @@ function answer(m: Msg, name: (id?: string) => string, title: string): string {
 export function chatText(c: Chat, name: (id?: string) => string = (x) => x ?? '', now = new Date()): string {
   const out = [`# ${one(c.title)}`, `*Saved from r0 on ${when(now.toISOString())}. This file is not encrypted.*`];
   if (c.persona?.prompt) out.push(`## Instructions\n\n${c.persona.prompt}`);
+  if (c.memory?.length) out.push(`## Memory notes sent with this chat\n\n${c.memory.map((x) => `- ${one(x.text)}`).join('\n')}`);
   for (const m of c.messages) {
     if (m.role === 'user') {
       const files = [...docsOf(m).map((d) => `*Attached: ${one(d.name)} (its text is not in this file)*`), ...imagesOf(m).map((i) => `*Attached picture: ${one(i.name)} (not in this file)*`)].filter(Boolean);

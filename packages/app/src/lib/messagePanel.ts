@@ -136,6 +136,10 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     : m.page.changes === 0
       ? { id: 'page', title: 'This page', status: 'pass', sentence: 'Nothing outside r0 changed this page before this message was sent or while its answer arrived. A browser extension that only reads the page leaves no trace, so this cannot rule one out.' }
       : { id: 'page', title: 'This page', status: 'warn', sentence: `Something outside r0 changed this page before this message was sent or while its answer arrived (${m.page.first ?? 'details not kept'}${m.page.changes > 1 ? `, and ${m.page.changes - 1} more` : ''}). A browser extension, or the browser's translation, may have read this chat in plain text.` });
+  // 7c. U-memory: which saved notes went with this request (inside the encrypted body, covered by the receipt's hash)
+  if (m.memory?.length) rows.push({ id: 'memory', title: 'Memory', status: 'skip',
+    sentence: `${m.memory.length === 1 ? 'One note' : `${m.memory.length} notes`} from your memory went with this request, encrypted like your message. Picked on this device; they are part of what the receipt's hash covers.`,
+    detail: m.memory.map((t) => `- ${t}`).join('\n') });
   // 8. Later re-check of the kept evidence with fresh Intel data (lib/revocation.ts)
   if (m.restored) rows.push({ id: 'restored', title: 'Restored from a file', status: 'skip', sentence: `This answer came from ${m.restored.kind === 'backup' ? 'an encrypted backup' : m.restored.kind === 'export' ? 'a readable export' : 'another app'} restored on ${m.restored.at.slice(0, 10)}. The checks shown here were run by the browser that made the file, not by this one; anyone who could edit the file could have changed them. A receipt is checked again by this browser.` });
   if (later) {

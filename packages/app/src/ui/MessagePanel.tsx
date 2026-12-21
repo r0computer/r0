@@ -66,7 +66,7 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
                 <div>
                   <div class="vtitle">{r.title}</div>
                   <div>{r.sentence}</div>
-                  {r.detail && <div class="mono small muted">{r.detail}</div>}
+                  {r.detail && <div class={`mono small muted ${r.id === 'memory' ? 'pre-line' : ''}`}>{r.detail}</div>}
                   {r.href && <div class="small"><a href={r.href} target="_blank" rel="noopener noreferrer">{r.hrefText ?? 'Open'}</a></div>}
                   {r.id === 'anchor' && m.receipt && (!anchor || (anchor !== 'busy' && anchor.status !== 'pass')) && <button class="link small" onClick={checkAnchor}>Check on Base</button>}
                   {r.id === 'anchor' && anchor === 'busy' && <div class="small muted" role="status">Checking Base Sepolia…</div>}

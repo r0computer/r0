@@ -48,6 +48,7 @@ function cleanMsg(m: any, now: number, depth = 0): Msg | undefined {
     search: (x) => isObj(x) && Array.isArray(x.queries) && x.queries.length <= 50 && x.queries.every((q: any) => isObj(q) && isStr(q.asked, 10_000) && (q.sent === undefined || isStr(q.sent, 10_000)) && typeof q.ok === 'boolean' && (q.cut === undefined || typeof q.cut === 'boolean')) && (x.more === undefined || Number.isSafeInteger(x.more) && x.more > 0) && Array.isArray(x.sources) && x.sources.length <= 100 && x.sources.every((q: any) => isObj(q) && isStr(q.url, 4000) && /^https?:\/\//i.test(q.url) && isStr(q.title, 1000)),
     failover: (x) => isObj(x) && isStr(x.from, 200) && isStr(x.fromProvider, 200) && isStr(x.reason, 1000),
     restored: (x) => isObj(x) && okDate(x.at, now) && ['backup', 'export', 'chatgpt', 'claude'].includes(x.kind),
+    memory: (x) => Array.isArray(x) && x.length <= 20 && x.every((t: unknown) => isStr(t, 2000)),
     page: (x) => isObj(x) && Number.isSafeInteger(x.changes) && x.changes >= 0 && typeof x.watched === 'boolean' && (x.first === undefined || isStr(x.first, 300)),
   }) };
   const verify = cleanVerify(m.verify);
@@ -78,6 +79,8 @@ export function cleanChat(c: any, now = Date.now(), restored?: { kind: 'backup' 
     createdAt: okDate(c.createdAt, now) ? c.createdAt : c.updatedAt, updatedAt: c.updatedAt, ttl, ...(ttl ? { expiresAt } : {}), messages,
     ...pickTyped<Chat>(c, {
       persona: (x) => isObj(x) && isStr(x.id, 100) && isStr(x.name, 200) && isStr(x.prompt, 100_000),
+      memory: (x) => Array.isArray(x) && x.length <= 20 && x.every((m: any) => isObj(m) && isStr(m.id, 40) && isStr(m.text, 2000)),
+      memoryOff: (x) => x === true,
       cacheSecret: (x) => isStr(x, 64) && /^[0-9a-f]{64}$/.test(x),
       saltSecret: (x) => isStr(x, 64) && /^[0-9a-f]{64}$/.test(x),
     }),

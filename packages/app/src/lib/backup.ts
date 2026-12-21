@@ -11,6 +11,7 @@ import type { Chat, ChatIndexItem } from './chats.ts';
 import { validFolder, type Folder } from './organize.ts';
 import type { Persona } from './personas.ts';
 import { valid as validEntry, MAX_ENTRIES, type Entry } from './addressBook.ts';
+import { valid as validMemory, MAX_MEMORIES, type Memory } from './memory.ts';
 import { cleanChat, cleanIndexItem } from './chatSchema.ts';
 
 export interface BackupData {
@@ -22,6 +23,8 @@ export interface BackupData {
   credits?: { issuerKey: string; tokens: string[] };
   /** W5: address book entries (labels and notes) */
   addresses?: Entry[];
+  /** U-memory: the user's memory notes */
+  memories?: Memory[];
 }
 export interface BackupFile {
   kind: 'r0-vault-backup'; v: 1;
@@ -103,17 +106,19 @@ function validate(d: any, kind: 'backup' | 'export', now = Date.now()): BackupDa
     folders: Array.isArray(d.folders) ? d.folders.filter(validFolder) : [],
     personas: Array.isArray(d.personas) ? d.personas.filter((p: any) => p && str(p.id) && str(p.name) && str(p.prompt) && p.prompt.length <= 100_000) : [],
     ...(Array.isArray(d.addresses) && d.addresses.some(validEntry) ? { addresses: d.addresses.filter(validEntry).slice(0, MAX_ENTRIES) } : {}),
+    ...(Array.isArray(d.memories) && d.memories.some(validMemory) ? { memories: d.memories.filter(validMemory).slice(0, MAX_MEMORIES) } : {}),
     credits: d.credits && str(d.credits.issuerKey) && Array.isArray(d.credits.tokens) ? { issuerKey: d.credits.issuerKey, tokens: d.credits.tokens.filter((t: unknown) => str(t) && (t as string).length <= 1000) } : undefined,
   };
 }
 
 /** What goes into a backup: everything except disappearing chats (and credits unless asked). */
-export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; credits?: { issuerKey: string; tokens: string[] } }, withCredits: boolean, now = new Date()): BackupData & { skipped: number } {
+export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; memories?: Memory[]; credits?: { issuerKey: string; tokens: string[] } }, withCredits: boolean, now = new Date()): BackupData & { skipped: number } {
   const keep = all.chats.filter((c) => !c.ttl && !c.expiresAt);
   const ids = new Set(keep.map((c) => c.id));
   return {
     exportedAt: now.toISOString(), chats: keep, index: all.index.filter((i) => ids.has(i.id)), folders: all.folders, personas: all.personas,
     ...(all.addresses?.length ? { addresses: all.addresses } : {}),
+    ...(all.memories?.length ? { memories: all.memories } : {}),
     ...(withCredits && all.credits?.tokens.length ? { credits: all.credits } : {}), skipped: all.chats.length - keep.length,
   };
 }
@@ -122,11 +127,13 @@ export interface MergeResult {
   index: ChatIndexItem[]; write: Chat[]; folders: Folder[]; personas: Persona[];
   /** U-restorerace: only the folders and personas this restore adds (applyRestore writes just these) */
   newFolders: Folder[]; newPersonas: Persona[]; newAddresses?: Entry[];
+  /** U-memory: notes this restore adds */
+  newMemories?: Memory[];
   /** W5: the address book after the merge (undefined: unchanged) */
   addresses?: Entry[];
   /** credit tokens to add (not already on this device) */
   tokens?: string[];
-  report: { added: number; updated: number; kept: number; expired: number; folders: number; personas: number; credits: number; creditsSkipped: number; addresses?: number };
+  report: { added: number; updated: number; kept: number; expired: number; folders: number; personas: number; credits: number; creditsSkipped: number; addresses?: number; memories?: number };
 }
 
 /** U-restoresync: sync keeps the ids of deleted folders, personas and addresses, and would delete a restored one again.
@@ -137,14 +144,14 @@ export function nextId(id: string, removed: Set<string>): string {
 }
 /** Merges a backup into what this device has. Pure: the caller writes the result. `removed`: ids deleted here or on a
  *  synced device. */
-export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; credits?: { issuerKey: string; tokens: string[] }; removed?: { folders: string[]; personas: string[]; addresses?: string[] } }, b: BackupData, issuerKey: string, now = Date.now()): MergeResult {
+export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; memories?: Memory[]; credits?: { issuerKey: string; tokens: string[] }; removed?: { folders: string[]; personas: string[]; addresses?: string[]; memories?: string[] } }, b: BackupData, issuerKey: string, now = Date.now()): MergeResult {
   const r: MergeResult['report'] = { added: 0, updated: 0, kept: 0, expired: 0, folders: 0, personas: 0, credits: 0, creditsSkipped: 0 };
   const index = new Map(cur.index.map((i) => [i.id, i]));
   const bIndex = new Map(b.index.map((i) => [i.id, i]));
   const write: Chat[] = [];
   const folderIds = new Set(cur.folders.map((f) => f.id));
   const folders = [...cur.folders], newFolders: Folder[] = [], newPersonas: Persona[] = [];
-  const gone = { folders: new Set(cur.removed?.folders), personas: new Set(cur.removed?.personas), addresses: new Set(cur.removed?.addresses) };
+  const gone = { folders: new Set(cur.removed?.folders), personas: new Set(cur.removed?.personas), addresses: new Set(cur.removed?.addresses), memories: new Set(cur.removed?.memories) };
   for (const f of b.folders) { const id = nextId(f.id, gone.folders); if (!folderIds.has(id)) { folders.push({ ...f, id }); newFolders.push({ ...f, id }); folderIds.add(id); r.folders++; } }
   for (const c of b.chats) {
     if (c.expiresAt && Date.parse(c.expiresAt) <= now) { r.expired++; continue; } // never bring back an expired chat
@@ -175,6 +182,16 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
     const add = b.addresses.map((e) => ({ ...e, id: nextId(e.id, gone.addresses) })).filter((e) => !have.has(e.address.toLowerCase()) && !ids.has(e.id) && (have.add(e.address.toLowerCase()), true));
     if (add.length) { addresses = [...(cur.addresses ?? []), ...add].slice(0, MAX_ENTRIES); newAddresses = add; r.addresses = add.length; }
   }
+  // U-memory: notes this device does not have (same id or same text in the same place) are added.
+  let newMemories: Memory[] | undefined;
+  if (b.memories?.length) {
+    const key = (x: Memory) => x.text + '|' + (x.folder ? nextId(x.folder, gone.folders) : '');
+    const ids = new Set((cur.memories ?? []).map((x) => x.id)), have = new Set((cur.memories ?? []).map(key));
+    const room = Math.max(0, MAX_MEMORIES - (cur.memories?.length ?? 0));
+    const add = b.memories.map((x) => ({ ...x, id: nextId(x.id, gone.memories), ...(x.folder ? { folder: nextId(x.folder, gone.folders) } : {}) }))
+      .filter((x) => !ids.has(x.id) && !have.has(key(x)) && (have.add(key(x)), true)).slice(0, room);
+    if (add.length) { newMemories = add; r.memories = add.length; }
+  }
   let tokens: string[] | undefined;
   if (b.credits?.tokens.length) {
     if (b.credits.issuerKey !== issuerKey) r.creditsSkipped = b.credits.tokens.length; // from an older credit key: not valid any more
@@ -184,7 +201,7 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
       for (const t of b.credits.tokens) if (!have.has(t)) { have.add(t); tokens.push(t); r.credits++; }
     }
   }
-  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, newAddresses, addresses, tokens, report: r };
+  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, newAddresses, addresses, newMemories, tokens, report: r };
 }
 
 export function describe(r: MergeResult['report']): string {
@@ -194,6 +211,7 @@ export function describe(r: MergeResult['report']): string {
   if (r.expired) parts.push(`${r.expired} expired disappearing chat${r.expired === 1 ? '' : 's'} left out`);
   if (r.folders) parts.push(`${r.folders} folder${r.folders === 1 ? '' : 's'}`);
   if (r.personas) parts.push(`${r.personas} persona${r.personas === 1 ? '' : 's'}`);
+  if (r.memories) parts.push(`${r.memories} memory note${r.memories === 1 ? '' : 's'}`);
   if (r.addresses) parts.push(`${r.addresses} address${r.addresses === 1 ? '' : 'es'}`);
   if (r.credits) parts.push(`${r.credits} credit${r.credits === 1 ? '' : 's'}`);
   if (r.creditsSkipped) parts.push(`${r.creditsSkipped} credits from an older credit key left out`);

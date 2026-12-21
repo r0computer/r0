@@ -7,6 +7,7 @@ import type { Receipt } from '../../../attest/src/receipt.ts';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
 import { upsertIndex, cleanName, type Folder } from './organize.ts';
 import type { ChatPersona, Persona } from './personas.ts';
+import type { ChatMemory } from './memory.ts';
 
 export type Ttl = '1h' | '1d' | '1w' | null;
 export const TTL_MS: Record<Exclude<Ttl, null>, number> = { '1h': 3600_000, '1d': 86400_000, '1w': 7 * 86400_000 };
@@ -56,9 +57,12 @@ export interface Msg {
   restored?: { kind: 'backup' | 'export' | 'chatgpt' | 'claude'; at: string };
   /** Item 112: what the page watch had seen when this answer was requested (DOM changes r0 did not make). */
   page?: { changes: number; first?: string; watched: boolean };
+  /** U-memory: the memory notes that went with the request for this answer (shown in its check panel). */
+  memory?: string[];
 }
 export interface Chat { /** U-folderprompt: the folder a chat that has no message yet will be put in; never stored */ startIn?: { id: string; name: string }; id: string; title: string; model: string; createdAt: string; updatedAt: string; ttl: Ttl; expiresAt?: string; messages: Msg[]; /** never written to the vault */ incognito?: boolean;
   /** System prompt this chat started with (a copy, so later edits to the persona do not change it). */ persona?: ChatPersona;
+  /** U-memory: notes picked for this chat from its first question (a copy); memoryOff: the user left them out here. */ memory?: ChatMemory[]; memoryOff?: boolean;
   /** Random per-chat secret sent inside sealed bodies so a provider's prompt cache is scoped to this chat only. */ cacheSecret?: string;
   /** Item 147 (review 149): independent random secret for the prompt-cache tag (never sent anywhere; only its hash, as the tag). */ saltSecret?: string }
 export interface ChatIndexItem { id: string; title: string; updatedAt: string; expiresAt?: string; ttl: Ttl; pinned?: boolean; folder?: string; /** last pin/folder/rename change (for sync) */ metaAt?: string }
@@ -173,6 +177,19 @@ export async function setTimer(id: string, ttl: Ttl): Promise<Chat | undefined> 
   dropSearchCache();
   return c;
 }
+/** U-memory: changes only a stored chat's memory notes (picked again for an edited first question, or left out). */
+export async function setMemory(id: string, memory: ChatMemory[] | undefined, off = false): Promise<void> {
+  let out: Chat | undefined;
+  await vault.update<Chat>('chat:' + id, (old) => {
+    if (!old) return undefined;
+    const { memory: _m, memoryOff: _o, ...rest } = old;
+    return (out = { ...rest, ...(memory?.length ? { memory } : {}), ...(off ? { memoryOff: true } : {}), updatedAt: new Date().toISOString() });
+  });
+  const c = out;
+  if (!c) return;
+  await updateIndex((l) => (l.some((x) => x.id === id) ? upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }) : l));
+  dropSearchCache();
+}
 export const expiryOf = (createdAt: string, ttl: Exclude<Ttl, null>) => new Date(Date.parse(createdAt) + TTL_MS[ttl]).toISOString();
 export async function exists(id: string): Promise<boolean> { return !!(await vault.get('chat:' + id)); }
 
@@ -224,7 +241,7 @@ export function newChatIn(f: Folder, model: string): Chat {
  *  and the start time of the original: its timer must not give a copy a longer life. */
 export function branchAt(c: Chat, i: number, titles: string[] = [], folder?: { id: string; name: string }): Chat {
   const n = newChat(c.model, c.ttl);
-  const out: Chat = { ...n, ...(c.ttl ? { createdAt: c.createdAt } : {}), messages: c.messages.slice(0, i), ...(c.persona ? { persona: c.persona } : {}), ...(c.incognito ? { incognito: true } : {}), ...(folder ? { startIn: { id: folder.id, name: folder.name } } : {}) };
+  const out: Chat = { ...n, ...(c.ttl ? { createdAt: c.createdAt } : {}), messages: c.messages.slice(0, i), ...(c.persona ? { persona: c.persona } : {}), ...(c.memory && i > 0 ? { memory: c.memory } : {}), ...(c.memoryOff ? { memoryOff: true } : {}), ...(c.incognito ? { incognito: true } : {}), ...(folder ? { startIn: { id: folder.id, name: folder.name } } : {}) };
   if (!out.messages.length) return out; // named after its own first message
   const base = c.title.replace(/ \(\d+\)$/, '');
   let k = 2;

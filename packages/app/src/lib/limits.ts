@@ -25,8 +25,8 @@ export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
 }
 
 /** Rough number of tokens in what would be sent (about four characters each; pictures not counted). */
-export function roughTokens(c: Pick<Chat, 'messages' | 'persona'>, more = 0): number {
-  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : m.content.length + docsOf(m).reduce((k, d) => k + d.text.length, 0)), (c.persona?.prompt.length ?? 0) + more);
+export function roughTokens(c: Pick<Chat, 'messages' | 'persona'> & Partial<Pick<Chat, 'memory'>>, more = 0): number {
+  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : m.content.length + docsOf(m).reduce((k, d) => k + d.text.length, 0)), (c.persona?.prompt.length ?? 0) + (c.memory ?? []).reduce((k, x) => k + x.text.length + 3, 0) + more);
   return Math.round(chars / 4);
 }
 

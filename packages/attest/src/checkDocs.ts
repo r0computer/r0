@@ -39,7 +39,7 @@ export const ANSWER_DOC: Record<string, string> = {
   code: 'verify.html#checks-on-each-answer', nvidia: 'verify.html#checks-on-each-answer', engine: 'verify.html#checks-on-each-answer',
   encryption: 'verify.html#checks-on-each-answer', signature: 'verify.html#checks-on-each-answer', receipt: 'verify.html#checks-on-each-answer',
   anchor: 'receipts.html#onchain-records', later: 'verify.html#checked-again-later', restored: 'how-it-works.html#6-keep-nothing-on-the-server',
-  page: 'security.html#browser-extensions',
+  page: 'security.html#browser-extensions', memory: 'how-it-works.html#memory',
 };
 
 const own = (m: Record<string, string>, id: string) => (Object.hasOwn(m, id) ? DOCS_BASE + m[id] : undefined);

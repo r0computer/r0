@@ -427,6 +427,12 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 .persona-form input { padding: 8px 10px; }
 .persona-form textarea { background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); font: inherit; padding: 8px 10px; resize: vertical; }
 .persona-form .warn { color: var(--warn); }
+/* U-memory */
+.pre-line { white-space: pre-line; }
+.memory-chip ul { margin: 6px 0; padding-left: 1.2em; }
+.memory-chip li { margin: 2px 0; }
+.memory-on { display: flex; gap: var(--sp-2); align-items: center; }
+.memory-folder { color: var(--mut); }
 .row-btns { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-2); }
 @media (max-width: 520px) { .persona { flex-direction: column; gap: 4px; } }
 @media (pointer: coarse) { .persona-pick select { min-height: 44px; } }

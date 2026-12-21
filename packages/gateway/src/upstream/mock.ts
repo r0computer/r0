@@ -101,14 +101,20 @@ export function demoAnswer(body: any): string {
   const persona = msgs.map((m: any) => (m === msgs[0] && first ? { ...m, content: m.content.slice(first[0].length) } : m)).map((m: any, i: number) => (i === 0 && m.role === 'system' && typeof m.content === 'string' ? { ...m, content: m.content.replace(DATE_RE, '') } : m)).find((m: any) => m.role === 'system' && typeof m.content === 'string' && m.content && !m.content.includes('<document'));
   const day = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? DATE_RE.exec(msgs[0].content.replace(SALT_RE, '')) : null;
   const dateDemo = /date test/i.test(text) ? (day ? `\n\nThe request says: ${day[0].trim()}` : '\n\nThe request does not say what day it is.') : '';
+  // U-memory (tests): which memory notes reached the simulated model (the block the app puts in the system message).
+  const sysText = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? msgs[0].content : '';
+  const noteLines = sysText.includes('Notes the user saved in r0 memory') ? sysText.split('Notes the user saved in r0 memory')[1].split('\n').slice(1).filter((l: string) => l.startsWith('- ')).map((l: string) => l.slice(2)) : [];
+  // the persona alone (the memory block is reported on its own line)
+  const personaText = typeof persona?.content === 'string' ? persona.content.split('Notes the user saved in r0 memory')[0].trim() : '';
+  const memoryDemo = noteLines.length ? `\n\nMemory notes that reached the simulated model: ${noteLines.join(' | ')}` : '';
   const cacheDemo = /cache test/i.test(text) ? (first ? `\n\nThe request started with this chat's cache tag ${first[1]}.` : '\n\nThe request did not start with a cache tag.') : '';
   return [
     `This is **demo mode**. No real model and no real enclave are connected right now, so this answer is canned.`,
     ``,
-    `Your message had ${words} word${words === 1 ? '' : 's'}${docCount > 1 ? ` and ${docCount} attached documents` : hasDoc ? ' and an attached document' : ''}${persona ? ` and persona instructions (${persona.content.length} characters)` : ''}. It reached this simulated enclave end-to-end encrypted and through the r0 relay, the same way it will reach a real attested enclave once r0 connects a confidential-inference provider. In demo mode the simulated enclave runs on the r0 server, so this chat is NOT private.`,
+    `Your message had ${words} word${words === 1 ? '' : 's'}${docCount > 1 ? ` and ${docCount} attached documents` : hasDoc ? ' and an attached document' : ''}${personaText ? ` and persona instructions (${personaText.length} characters)` : ''}. It reached this simulated enclave end-to-end encrypted and through the r0 relay, the same way it will reach a real attested enclave once r0 connects a confidential-inference provider. In demo mode the simulated enclave runs on the r0 server, so this chat is NOT private.`,
     ``,
     `What you can try: open the badge to see the verification details, download a receipt for this answer, or set a disappearing-chat timer.`,
-  ].join('\n') + sample + essay + mathDemo + linkDemo + probeDemo + imageDemo + invisibleDemo + inbound + lookalikeDemo + cacheDemo + dateDemo;
+  ].join('\n') + sample + essay + mathDemo + linkDemo + probeDemo + imageDemo + invisibleDemo + inbound + lookalikeDemo + cacheDemo + dateDemo + memoryDemo;
 }
 
 /** U-markdown (tests): layout as models write it: code in steps, deep lists, task lists, links with brackets, <br> in a table. */
