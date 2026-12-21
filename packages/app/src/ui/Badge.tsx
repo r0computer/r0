@@ -19,8 +19,9 @@ export function DocLink({ href, what }: { href?: string; what: string }) {
   return <a class="small doclink" href={href} target="_blank" rel="noopener noreferrer" aria-label={`What this means: ${what} (opens the docs)`}>What this means</a>;
 }
 
-export function stateLabel(v?: { state: string; checks?: { id: string; label?: string; status: any; detail?: string }[] }) {
+export function stateLabel(v?: { state: string; unreached?: boolean; checks?: { id: string; label?: string; status: any; detail?: string }[] }) {
   if (!v) return { cls: 'idle', text: 'Not verified yet', short: 'Not checked' };
+  if (v.unreached) return { cls: 'warn', text: 'Not checked: r0 could not be reached', short: 'Not checked' }; // U-offline: no check failed
   switch (v.state) {
     case 'verified': return { cls: 'ok', text: 'Verified: sealed enclave', short: 'Verified' };
     // U-panel: "Verified, 1 note" when only provider-side notes remain; any check r0 could not complete keeps "Partly".

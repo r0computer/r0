@@ -19,6 +19,8 @@ export interface VerifySnap {
   nonce?: string;
   /** Set for providers whose bodies are sealed with EHBP (HPKE): which KEM the message was sealed with. */
   kem?: 'xwing' | 'x25519';
+  /** The check could not run (offline, relay busy): nothing was found wrong, and nothing was sent. */
+  unreached?: boolean;
 }
 export interface Msg {
   role: 'user' | 'assistant';

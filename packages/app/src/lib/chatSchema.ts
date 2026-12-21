@@ -29,7 +29,7 @@ function cleanVerify(v: any): Msg['verify'] | undefined {
   return {
     state: v.state, summary: v.summary, provider: v.provider, verifiedAt: v.verifiedAt,
     ...(checks ? { checks } : {}),
-    ...pickTyped(v, { measurement: (x) => isStr(x, 400), gpuCount: Number.isSafeInteger, teeType: (x) => isStr(x, 200), nonce: (x) => isStr(x, 200), kem: (x) => x === 'xwing' || x === 'x25519' }),
+    ...pickTyped(v, { measurement: (x) => isStr(x, 400), gpuCount: Number.isSafeInteger, teeType: (x) => isStr(x, 200), nonce: (x) => isStr(x, 200), kem: (x) => x === 'xwing' || x === 'x25519', unreached: (x) => x === true }),
   } as Msg['verify'];
 }
 

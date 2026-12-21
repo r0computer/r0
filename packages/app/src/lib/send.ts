@@ -151,7 +151,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const snap: VerifySnap = {
     state: v.state, summary: v.summary, measurement: v.identity?.measurement, verifiedAt: v.verifiedAt, provider: v.provider,
     checks: v.checks.map((c) => ({ id: c.id, status: c.status, label: c.label, detail: c.detail?.slice(0, 200) })),
-    gpuCount: v.identity?.gpuCount, teeType: v.identity?.teeType, nonce: v.nonce,
+    gpuCount: v.identity?.gpuCount, teeType: v.identity?.teeType, nonce: v.nonce, ...(v.unreached ? { unreached: true } : {}),
     ...(model.e2ee === 'ehbp' && v.identity?.e2eeKem ? { kem: v.identity.e2eeKem } : {}),
   };
   const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, verify: snap, page, ...(search ? { search: { queries: [], sources: [] } } : {}) };

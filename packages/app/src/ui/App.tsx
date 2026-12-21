@@ -85,6 +85,7 @@ import { useFollow } from './follow.ts';
 import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
+import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -167,6 +168,8 @@ function infoPage(hash: string, cfg?: Config) {
   return undefined;
 }
 
+const OFFLINE = 'You are offline. Your chats are on this device; sending needs a connection.';
+
 export function App() {
   const hash = useHash();
   const [cfg, setCfg] = useState<Config | undefined>(cachedConfig());
@@ -179,7 +182,9 @@ export function App() {
     // check after unlock does not wait for the download. Nothing runs until a check starts.
     const idle = (f: () => void) => ((globalThis as any).requestIdleCallback ? (globalThis as any).requestIdleCallback(f, { timeout: 2000 }) : setTimeout(f, 300));
     idle(() => { void prefetchVerifier().then(() => import('../../../attest/src/credits.ts')).catch(() => {}); });
-    loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : 'You are offline. Your chats are on this device; sending needs a connection.'));
+    const load = () => { void loadConfig().then((c) => { setCfg(c); setErr(''); }).catch((e) => setErr(navigator.onLine ? e.message : OFFLINE)); };
+    load();
+    addEventListener('online', load); // started offline: the configuration is fetched once there is a connection
     vault.getMeta().then((m) => setPhase(m ? 'locked' : 'setup'));
     // Review 105a: a panic in another tab erases this tab too; an upgrade in another tab locks this one.
     const stop = listenForPanic(() => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); });
@@ -188,7 +193,7 @@ export function App() {
       if (why === 'erased') erasedHere(() => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); });
       else { chats.dropSearchCache(); setPhase((p) => (p === 'ready' ? 'locked' : p)); }
     });
-    return () => { stop(); off(); };
+    return () => { stop(); off(); removeEventListener('online', load); };
   }, []);
   // Item 107: a tab coming back from the background or the back-forward cache checks that its vault still exists.
   useEffect(() => {
@@ -220,7 +225,7 @@ export function App() {
   if (phase === 'loading' || (phase === 'setup' && intro)) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => setIntro(false)} />;
   if (phase === 'setup') return <Setup cfg={cfg} onDone={() => setPhase('ready')} />;
   if (phase === 'locked') return <Unlock onDone={() => setPhase('ready')} onReset={() => setPhase('setup')} />;
-  if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p>{err || 'Connecting…'}</p></div>;
+  if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p role="status">{err || 'Connecting…'}</p>{err && <button class="btn ghost" onClick={() => { setErr(''); void loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : OFFLINE)); }}>Try again</button>}</div>;
   return <Main cfg={cfg} onLock={() => { void disposeClip(); chats.dropSearchCache(); vault.lock(); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
   }
 }
@@ -613,6 +618,27 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     try { const x = await verifyModel(cfg, id, force); setV(id, x); note1(id, x); } finally { setBusyOf((b) => { const i = b.indexOf(id); return i < 0 ? b : b.filter((_, k) => k !== i); }); }
   }
 
+  // U-offline: say it while it is so; a message is not tried, its text stays in the box. Back online, the model is checked again.
+  const [offline, setOffline] = useState(false);
+  const again = useRef(() => {});
+  again.current = () => { if (!v || v.unreached) void doVerify(true); };
+  useEffect(() => {
+    let t: any;
+    // The browser's event can come a moment before the connection is really gone: look again a few times.
+    const look = (waits = [1000, 4000, 15000]) => { clearTimeout(t); void offlineNow().then((no) => { setOffline(no); if (!no && !navigator.onLine && waits.length) t = setTimeout(() => look(waits.slice(1)), waits[0]); }); };
+    const gone = () => look();
+    const on = () => { clearTimeout(t); setOffline(false); again.current(); };
+    look();
+    addEventListener('offline', gone); addEventListener('online', on);
+    return () => { clearTimeout(t); removeEventListener('offline', gone); removeEventListener('online', on); };
+  }, []);
+  const asking = useRef(false);
+  /** True when there is no connection (and says so). Nothing is awaited while the browser says it is online. */
+  const heldOffline = async (note: string): Promise<boolean> => {
+    if (asking.current) return true; // a second press while the first one is looked up
+    asking.current = true;
+    try { const no = await offlineNow(); setOffline(no); if (no) { setNote(note); setAnnounce(note); } return no; } finally { asking.current = false; }
+  };
   const starting = useRef(false); // a second press while the stored copy is looked up does nothing
   /** Looks at the stored copy first (inStep). The button changes at once, as for the answer that follows. */
   const begin = async (): Promise<boolean> => {
@@ -626,6 +652,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   async function send(force = false) {
     const text = draft.trim();
     if ((!text && !doc && !img) || streaming) return;
+    if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
     if (!force && guardEnabled()) {
       // Local check only: nothing leaves the device until the user picks an option.
       const msg = scan(draft), inDoc = doc && !doc.wallet ? scan(doc.text) : [];
@@ -723,14 +750,14 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   }
 
   async function regenerate() {
-    if (streaming) return;
+    if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
     const c = forRegenerate(chat);
     if (!c || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
     await turn(c, cmpModel, false, { messages: chat.messages });
   }
   /** The model stopped at its length limit: ask for the rest as an ordinary, visible message. */
   async function continueCut() {
-    if (streaming || starting.current || !(await begin())) return;
+    if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW)) || starting.current || !(await begin())) return;
     await turn(withUserMessage(chat, 'Continue exactly where you stopped.'), undefined, true);
   }
 
@@ -893,7 +920,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />
         </header>
         {cfg.mode === 'demo' && <div class="banner">DEMO MODE: simulated enclave with canned answers. Not private. No real provider is connected yet.</div>}
-        {offlineMsg && <div class="banner">{offlineMsg}</div>}
+        {offline ? <div class="banner offline" role="status">{OFFLINE}</div> : offlineMsg && offlineMsg !== OFFLINE && <div class="banner">{offlineMsg}</div>}
         {chat.incognito && <div class="banner incog" role="status"><Icon name="incognito" size={14} />Incognito: this chat is not saved on this device. It is gone when you leave it.</div>}
         <section class="msgs" ref={follow.ref} onScroll={follow.onScroll}>
           {chat.messages.length === 0 && (
