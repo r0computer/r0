@@ -43,7 +43,7 @@ function cleanMsg(m: any, now: number, depth = 0): Msg | undefined {
     relay: (x) => isObj(x) && Number.isSafeInteger(x.requestBytes) && Number.isSafeInteger(x.responseBytes) && Number.isFinite(x.ms) && Array.isArray(x.pieces) && x.pieces.every((p: any) => isObj(p) && Number.isSafeInteger(p.size) && Number.isSafeInteger(p.count)),
     search: (x) => isObj(x) && Array.isArray(x.queries) && x.queries.length <= 50 && x.queries.every((q: any) => isObj(q) && isStr(q.asked, 10_000) && (q.sent === undefined || isStr(q.sent, 10_000)) && typeof q.ok === 'boolean' && (q.cut === undefined || typeof q.cut === 'boolean')) && (x.more === undefined || Number.isSafeInteger(x.more) && x.more > 0) && Array.isArray(x.sources) && x.sources.length <= 100 && x.sources.every((q: any) => isObj(q) && isStr(q.url, 4000) && /^https?:\/\//i.test(q.url) && isStr(q.title, 1000)),
     failover: (x) => isObj(x) && isStr(x.from, 200) && isStr(x.fromProvider, 200) && isStr(x.reason, 1000),
-    restored: (x) => isObj(x) && okDate(x.at, now) && (x.kind === 'backup' || x.kind === 'export'),
+    restored: (x) => isObj(x) && okDate(x.at, now) && ['backup', 'export', 'chatgpt', 'claude'].includes(x.kind),
     page: (x) => isObj(x) && Number.isSafeInteger(x.changes) && x.changes >= 0 && typeof x.watched === 'boolean' && (x.first === undefined || isStr(x.first, 300)),
   }) };
   const verify = cleanVerify(m.verify);

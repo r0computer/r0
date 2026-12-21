@@ -52,7 +52,7 @@ export interface Msg {
   failover?: { from: string; fromProvider: string; reason: string };
   /** Review 97e: this answer came from a backup file or a readable export; its checks were run by the browser that
    *  made the file, not by this one (the receipt is checked again here). */
-  restored?: { kind: 'backup' | 'export'; at: string };
+  restored?: { kind: 'backup' | 'export' | 'chatgpt' | 'claude'; at: string };
   /** Item 112: what the page watch had seen when this answer was requested (DOM changes r0 did not make). */
   page?: { changes: number; first?: string; watched: boolean };
 }
@@ -276,6 +276,25 @@ export async function applyRestore(m: { index: ChatIndexItem[]; write: Chat[]; f
   await putFolders(m.folders);
   await vault.put('personas', m.personas);
   await updateIndex(() => m.index);
+}
+
+/** U-import: adds chats from another app's export, all in one folder. A chat that is already here stays as it is. The
+ *  list is written once at the end, so a tab closed halfway leaves only unlisted records, which the next import writes
+ *  again. `deleted`: ids sync knows as deleted; such a chat comes back under its next id, or sync would drop it. */
+export async function addImported(list: Chat[], folderName: string, nextId: (c: Chat, n: number) => string, deleted: (id: string) => boolean, onProgress?: (done: number) => void): Promise<{ added: number; already: number }> {
+  const have = new Set((await index()).map((i) => i.id));
+  const add: Chat[] = []; let already = 0;
+  for (const c of list) {
+    let id = c.id, n = 0;
+    while (deleted(id) && !have.has(id)) id = nextId(c, ++n);
+    if (have.has(id)) already++; else add.push({ ...c, id });
+  }
+  if (!add.length) return { added: 0, already };
+  for (const [i, c] of add.entries()) { await vault.put('chat:' + c.id, c); if (i % 20 === 0) onProgress?.(i); }
+  const folder = (await folders()).find((f) => f.name === folderName) ?? await addFolder(folderName);
+  await updateIndex((l) => { const known = new Set(l.map((x) => x.id)); return [...l, ...add.filter((c) => !known.has(c.id)).map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, ttl: null, ...(folder ? { folder: folder.id } : {}) }))]; });
+  dropSearchCache();
+  return { added: add.length, already };
 }
 
 /** Writes a chat that came from another device (sync), with its list entry. */

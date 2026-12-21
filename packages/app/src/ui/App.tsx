@@ -60,6 +60,8 @@ import { Icon } from './icons.tsx';
 import { AccountMenu, PanicButton } from './AccountMenu.tsx';
 import { Onboarding } from './Onboarding.tsx';
 import { MessageVerify } from './MessagePanel.tsx';
+import { ImportChats } from './ImportChats.tsx';
+import { SOURCE_NAME } from '../lib/importChats.ts';
 import { copyChat } from './md.tsx';
 import { COPY_NOTE } from '../lib/clipboard.ts';
 import { clipClearOn, setClipClearOn, disposeClip, onClipResult } from '../lib/clipboard.ts';
@@ -801,6 +803,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {!live && m.cut && m.content && <div class="small muted cut-note">The model reached its length limit, so this answer ends early.{col === undefined && i === chat.messages.length - 1 && !streaming && <> <button class="link" onClick={continueCut}>Continue</button></>}</div>}
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
       {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
+      {!m.verify && !live && (m.restored?.kind === 'chatgpt' || m.restored?.kind === 'claude') && <div class="small muted imported">From {SOURCE_NAME[m.restored.kind]}, imported on {m.restored.at.slice(0, 10)}. Not checked by r0. <button class="act" aria-label="Copy answer" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }}><Icon name="copy" size={13} />Copy</button></div>}
       {m.verify && !live && (
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
@@ -1176,6 +1179,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onChanged, o
       <DefaultTimer />
       <SyncSettings cfg={cfg} onSynced={onSynced} />
       <Backup onChanged={onChanged} />
+      <ImportChats model={cfg?.models[0]?.id ?? ''} onChanged={onChanged} />
       <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
       <button class="btn ghost danger" onClick={async () => { if (confirm('Delete all chats on this device?')) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
       <h3>Panic wipe</h3>
