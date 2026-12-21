@@ -26,5 +26,9 @@ describe('downloads in the key log (item 99)', () => {
     fs.writeFileSync(path.join(dist, 'cli', 'r0.mjs'), 'cli 4');
     expect(logDownloads(dist, add, 'abcdef0123456789', true)).toBe(1);
     expect(added[4]).toMatch(/commit abcdef012345 with uncommitted changes\)$/);
+    // the npm package's Node file, so an installed copy can be checked as well
+    fs.mkdirSync(path.join(dist, 'sdk')); fs.writeFileSync(path.join(dist, 'sdk', 'node.mjs'), 'sdk');
+    expect(logDownloads(dist, add)).toBe(1);
+    expect(added[5]).toMatch(/ node\.mjs \(npm package @r0computer\/sdk, client for Node\.js\)$/);
   });
 });

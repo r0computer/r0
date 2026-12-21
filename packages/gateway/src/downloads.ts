@@ -1,4 +1,4 @@
-// Item 99: the files people download to check r0 (the command line and the relay) are entries in r0's public key
+// Item 99: the files people download to check r0 (the command line, the relay, the clients, npm's Node file included) are entries in r0's public key
 // log, by SHA-256. The gateway logs the files next to its own bundle when it starts; the deploy script restarts the
 // gateway before it copies them to the download folder, so each file is in the log before it is served. Someone given
 // a changed file can find out: its hash is not in the log everyone sees (`r0 verify-download`).
@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 export const DOWNLOADS = [
   { file: 'cli/r0.mjs', name: 'r0.mjs', what: 'command line' },
   { file: 'cli/r0-browser.mjs', name: 'r0-browser.mjs', what: 'client for web pages' },
+  { file: 'sdk/node.mjs', name: 'node.mjs', what: 'npm package @r0computer/sdk, client for Node.js' },
   { file: 'relay/r0-relay.mjs', name: 'r0-relay.mjs', what: 'relay' },
 ] as const;
 

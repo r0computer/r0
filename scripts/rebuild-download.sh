@@ -1,5 +1,5 @@
 #!/bin/bash
-# Item 109: rebuilds the command line (r0.mjs), the client for web pages (r0-browser.mjs) and the relay (r0-relay.mjs) from one commit in a clean temporary
+# Item 109: rebuilds the command line (r0.mjs), the client for web pages (r0-browser.mjs), the npm package's Node file (node.mjs) and the relay (r0-relay.mjs) from one commit in a clean temporary
 # worktree and compares their SHA-256 with the `download` entries of r0's public key log that name that commit.
 # Usage: scripts/rebuild-download.sh <commit> [key log URL, default http://127.0.0.1:8787]
 # Limits: npm packages come from this checkout's node_modules (refused if package-lock.json differs from the commit's),
@@ -19,9 +19,10 @@ git worktree add -q --detach "$W" "$C"
 cp -a node_modules "$W/node_modules"   # a copy, not a link: a link would change the paths in the bundle
 (cd "$W" && node scripts/bundle-node.mjs packages/cli/src/r0.ts "$OUT/r0.mjs" --all >/dev/null \
          && { [ ! -f packages/cli/src/browser.ts ] || node scripts/bundle-node.mjs packages/cli/src/browser.ts "$OUT/r0-browser.mjs" --browser >/dev/null; } \
+         && { [ ! -f packages/cli/src/client.ts ] || node scripts/bundle-node.mjs packages/cli/src/client.ts "$OUT/node.mjs" --all >/dev/null; } \
          && node scripts/bundle-node.mjs packages/relay/src/relay.ts "$OUT/r0-relay.mjs" >/dev/null)
 fail=0
-for f in r0.mjs r0-browser.mjs r0-relay.mjs; do
+for f in r0.mjs r0-browser.mjs node.mjs r0-relay.mjs; do
   [ -f "$OUT/$f" ] || continue   # a commit from before the browser client
   h=$(sha256sum "$OUT/$f" | cut -d' ' -f1)
   rc=0; note=$(node scripts/keylog-download.mjs "$h" "$API") || rc=$?

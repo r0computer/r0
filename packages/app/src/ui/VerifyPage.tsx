@@ -51,7 +51,7 @@ export function VerifyPage() {
       <details><summary class="small">or paste JSON</summary><textarea class="paste" aria-label="Receipt JSON" onChange={(e) => check((e.target as HTMLTextAreaElement).value)} /></details>
       <p class="small">You can also drop a chat's audit file (every answer of a chat, from the chat's menu), a full proof file (receipt and evidence, from an answer's receipt) or an attestation evidence file (from an answer's checks). Your browser then redoes that attestation check offline, as at the time of the answer, using only what is in the file.</p>
       <h2 id="download">Check a downloaded r0 file</h2>
-      <p class="small">The command line (<code>r0.mjs</code>) and the relay (<code>r0-relay.mjs</code>) are listed by SHA-256 in r0's public key log. Choose the file you downloaded: your browser computes its hash, checks the log, and looks for the hash there. The file does not leave this device.</p>
+      <p class="small">The command line (<code>r0.mjs</code>), the relay (<code>r0-relay.mjs</code>) and the two files of the npm package <code>@r0computer/sdk</code> (<code>node.mjs</code>, <code>browser.mjs</code>) are listed by SHA-256 in r0's public key log. Choose the file you have: your browser computes its hash, checks the log, and looks for the hash there. The file does not leave this device.</p>
       <FilePick label="Choose downloaded r0 file" accept=".mjs,text/javascript,application/javascript" onFile={checkFile} />
       {dl && (
         <div class="download-result">
