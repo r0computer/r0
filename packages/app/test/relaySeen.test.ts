@@ -7,11 +7,12 @@ describe('what the relay saw', () => {
     const v = relayView({ requestBytes: 3192, chunks: [32, 52, ...Array(112).fill(532), 19], startedAt: 0, lastAt: 4321 });
     expect(v.pieces[0]).toEqual({ size: 532, count: 112 });
     expect(v.responseBytes).toBe(32 + 52 + 112 * 532 + 19);
-    expect(relaySeen(v)).toBe('What the relay saw (it also sees your IP address): your request as 3,192 bytes, padded to a size class, and the answer as encrypted pieces (112 of 532 bytes, 1 of 52 bytes, 1 of 32 bytes and 1 of 19 bytes; 59,687 bytes in all) over 4.3 seconds. It could read neither.');
+    expect(relaySeen(v)).toBe('What the relay saw (it also sees your IP address; r0 runs this relay and also the gateway, so keeping your IP address apart from your messages relies on r0. An independent relay: soon): your request as 3,192 bytes, padded to a size class, and the answer as encrypted pieces (112 of 532 bytes, 1 of 52 bytes, 1 of 32 bytes and 1 of 19 bytes; 59,687 bytes in all) over 4.3 seconds. It could read neither.');
   });
   it('one kind of piece, short answers, and bad or missing data', () => {
     expect(relaySeen({ requestBytes: 2168, responseBytes: 532, pieces: [{ size: 532, count: 1 }], ms: 200 })).toMatch(/pieces \(1 of 532 bytes; 532 bytes in all\) in under a second\./);
     expect(relaySeen(undefined)).toBeUndefined();
+    expect(relaySeen({ requestBytes: 2168, responseBytes: 532, pieces: [{ size: 532, count: 1 }], ms: 200 }, 'Example Relays')).toMatch(/^What the relay saw \(it also sees your IP address; this relay is run by Example Relays, not r0\)/);
     expect(relaySeen({ requestBytes: 1, responseBytes: 1, pieces: [], ms: 1 })).toBeUndefined();
     expect(relaySeen({ requestBytes: 1, responseBytes: 1, pieces: [{ size: -1, count: 1 }], ms: 1 } as any)).toBeUndefined();
     expect(relaySeen({ requestBytes: NaN, responseBytes: 1, pieces: [{ size: 1, count: 1 }], ms: 1 })).toBeUndefined();
