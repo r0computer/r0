@@ -45,14 +45,14 @@ because the AMD firmware lacks the AMD-SB-3059 fix (see security.md). Generated 
 
 | r0 id | Weights | Kind | Context | Credits per message | Credits per extra 64 KiB |
 |---|---|---|---|---|---|
-| `tinfoil/deepseek-v4-1-flash-1214` | deepseek-ai/DeepSeek-V4.1-Flash-1214 | chat | 128K | 3 | 1 |
-| `tinfoil/gpt-oss-120b` | openai/gpt-oss-120b | chat | 128K | 1 | 1 |
-| `tinfoil/gemma4-31b` | google/gemma-4-31B-it | chat | 128K | 2 | 1 |
-| `tinfoil/deepseek-v4-1-flash` | deepseek-ai/DeepSeek-V4.1-Flash-1017 | chat | 128K | 3 | 1 |
-| `tinfoil/glm-5-3` | zai-org/GLM-5.3 | chat | 128K | 13 | 1 |
-| `tinfoil/kimi-k3-1-pro` | moonshotai/Kimi-K3.1-Pro | chat | 128K | 38 | 1 |
+| `tinfoil/deepseek-v4-1-flash-1214` | deepseek-ai/DeepSeek-V4.1-Flash-1214 | chat | 128K | 3 | 10 |
+| `tinfoil/gpt-oss-120b` | openai/gpt-oss-120b | chat | 128K | 1 | 3 |
+| `tinfoil/gemma4-31b` | google/gemma-4-31B-it | chat | 128K | 2 | 7 |
+| `tinfoil/deepseek-v4-1-flash` | deepseek-ai/DeepSeek-V4.1-Flash-1017 | chat | 128K | 3 | 10 |
+| `tinfoil/glm-5-3` | zai-org/GLM-5.3 | chat | 128K | 13 | 30 |
+| `tinfoil/kimi-k3-1-pro` | moonshotai/Kimi-K3.1-Pro | chat | 128K | 38 | 66 |
 | `tinfoil/inkling-2-small` | thinkingmachines/Inkling-2-Small | chat, reads images, **experimental** | 128K | 3 | 5 |
-| `tinfoil/llama3-3-70b` | meta-llama/Llama-3.3-70B-Instruct | chat | 128K | 8 | 1 |
+| `tinfoil/llama3-3-70b` | meta-llama/Llama-3.3-70B-Instruct | chat | 128K | 8 | 29 |
 
 Inkling 2 Small is listed since 2026-12-22 after two live checks (a text and an image answer). Tinfoil marks it
 experimental; the picker shows that word next to it. Not listed: `gpt-oss-safeguard-120b` (a classifier, not a chat

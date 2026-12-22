@@ -5,7 +5,7 @@ import { MockUpstream } from '../src/upstream/mock.ts';
 import { MockEhbpUpstream, MOCK_B_MODELS } from '../src/upstream/mockEhbp.ts';
 import { MultiUpstream } from '../src/upstream/multi.ts';
 import { idleUpstream } from '../src/upstream/idle.ts';
-import { TinfoilUpstream } from '../src/upstream/tinfoil.ts';
+import { TinfoilUpstream, TINFOIL_CANDIDATES } from '../src/upstream/tinfoil.ts';
 import { CreditIssuer } from '../src/credits.ts';
 import { loadOrCreateGatewayKey } from '../src/ohttpLayer.ts';
 import { setLogSink } from '../src/log.ts';
@@ -139,6 +139,10 @@ describe('TinfoilUpstream (recorded attestation, no network)', () => {
     const t = new TinfoilUpstream('KEY', f, undefined, () => new Date(meta.fetchedAt));
     await t.refresh(meta.nonce);
     expect(Object.fromEntries(t.models().map((m) => [m.id.slice(8), m.quick]))).toEqual({ 'gpt-oss-120b': 'low', 'gemma4-31b': 'none', 'glm-5-3': undefined, 'llama3-3-70b': undefined, 'kimi-k3-1-pro': undefined });
+  });
+  it('U-tinfoil64k: each Tinfoil model charges its input price for every extra 64 KiB, not a flat 1', () => {
+    expect(Object.fromEntries(TINFOIL_CANDIDATES.map((m) => [m.id.slice(8), m.creditsPer64k]))).toEqual({
+      'deepseek-v4-1-flash-1214': 10, 'gpt-oss-120b': 3, 'gemma4-31b': 7, 'deepseek-v4-1-flash': 10, 'glm-5-3': 30, 'kimi-k3-1-pro': 66, 'inkling-2-small': 5, 'llama3-3-70b': 29 });
   });
   it('U-inkling2: Inkling 2 Small is offered when listed, marked experimental, reads images, priced from Tinfoil', async () => {
     const f = (async (url: string, init: any) => url.endsWith('/v1/models') ? new Response(JSON.stringify({ data: [{ id: 'gpt-oss-120b' }, { id: 'inkling-2-small', experimental: true, multimodal: true }] })) : fake(url, init)) as any;
