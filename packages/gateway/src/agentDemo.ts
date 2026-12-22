@@ -2,8 +2,8 @@
 // (GET /v1/demo/agent) and may start a new one (POST /v1/demo/agent/run), served under api.r0.computer/v1/ (no new
 // web server route). The agent is a separate program (cli/src/demoAgent.ts, bundled to r0-demo-agent.mjs) with its own
 // Base Sepolia test wallet; it is started with a question NUMBER only, so no visitor input ever reaches it.
-// Limits: one run at a time, RUNS_PER_DAY live runs per UTC day (each is one live model request, also counted in the
-// day's live-request file shared with the operator's own tests), two starts per caller address per day.
+// Limits (owner decision k, 2026-12-22): one run at a time, RUNS_PER_DAY live runs per UTC day on the demo's OWN counter
+// (agent-demo/live.json; never the operator's grant for their own tests), RUNS_PER_CALLER starts per caller address per day.
 // Kept on disk (data dir, agent-demo/): the last successful run (shown by default), the latest try, the day's counts.
 // Caller addresses are counted in memory only, for the day, and never written anywhere.
 import fs from 'node:fs';
@@ -11,8 +11,8 @@ import path from 'node:path';
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { json, type Handler, type Req } from './types.ts';
 
-export const RUNS_PER_DAY = 5;
-export const RUNS_PER_CALLER = 2;
+export const RUNS_PER_DAY = 20;
+export const RUNS_PER_CALLER = 3;
 export const RUN_TIMEOUT_MS = 180_000;
 export const STEP_IDS = ['wallet', 'enclave', 'pay', 'ask', 'answer'] as const;
 type StepId = typeof STEP_IDS[number];
@@ -26,7 +26,6 @@ export interface AgentDemoOpts {
   dir: string;                 // data dir for agent-demo/*.json
   script: string;              // the bundled agent program
   keyFile: string;             // .secrets/agent-demo.env with R0_DEMO_KEY=
-  counterFile: string;         // the day's live-request counter file, shared with the operator's own live tests
   progressFile?: string;       // one line per live run, without text
   model?: string;
   api?: string;
@@ -63,7 +62,7 @@ export class AgentDemo {
   state() {
     const d = this.day();
     const why = !this.ready() ? 'not_set_up' : this.current ? 'running' : d.runs >= RUNS_PER_DAY ? 'daily_limit' : undefined;
-    return { network: 'Base Sepolia (testnet)', limit: RUNS_PER_DAY, used: d.runs, canRun: !why, ...(why ? { why } : {}), current: this.current, last: this.last(), latest: this.latest() };
+    return { network: 'Base Sepolia (testnet)', limit: RUNS_PER_DAY, used: d.runs, left: Math.max(0, RUNS_PER_DAY - d.runs), perVisitor: RUNS_PER_CALLER, canRun: !why, ...(why ? { why } : {}), current: this.current, last: this.last(), latest: this.latest() };
   }
 
   /** Starts a run, or says why not. `caller` is the address the request came from (only counted, never stored with a run). */
@@ -80,7 +79,7 @@ export class AgentDemo {
     const model = this.o.model ?? 'Qwen/Qwen3.6-35B-A3B-FP8';
     const run: Run = { id, startedAt: new Date(this.now()).toISOString(), model, steps: STEP_IDS.map((s) => ({ id: s, state: 'wait', text: '' })) };
     this.current = run;
-    const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', R0_DEMO_KEY: readKey(this.o.keyFile)!, R0_DEMO_QUESTION: String(id - 1), R0_DEMO_MODEL: model, R0_LIVE_COUNTER: this.o.counterFile, R0_LIVE_LIMIT: '20', ...(this.o.api ? { R0_API: this.o.api } : {}), ...(this.o.rpc ? { R0_RPC_BASE_SEPOLIA: this.o.rpc } : {}) };
+    const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/tmp', R0_DEMO_KEY: readKey(this.o.keyFile)!, R0_DEMO_QUESTION: String(id - 1), R0_DEMO_MODEL: model, R0_LIVE_COUNTER: this.f('live.json'), R0_LIVE_LIMIT: String(RUNS_PER_DAY), ...(this.o.api ? { R0_API: this.o.api } : {}), ...(this.o.rpc ? { R0_RPC_BASE_SEPOLIA: this.o.rpc } : {}) };
     let child: ReturnType<NonNullable<AgentDemoOpts['spawn']>>;
     try { child = (this.o.spawn ?? ((c, a, o) => nodeSpawn(c, a, { env: o.env, stdio: ['ignore', 'pipe', 'ignore'] })))(process.execPath, [this.o.script], { env }); }
     catch { this.finish(run, false); return { status: 500, body: { error: 'The example agent could not start.' } }; }

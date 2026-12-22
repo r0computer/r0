@@ -392,6 +392,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
     const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(b64urlDecode(c.issuerKey))));
     const r = await f((p.api ?? DEFAULT_API) + '/credits/free', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: pend.map((t) => b64url(t.request)) }) });
     const j: any = await r.json().catch(() => ({}));
+    if (r.status === 429) throw Object.assign(new Error('the free tier of this address (IP) is used up for today; it starts again at 00:00 UTC. Nothing was sent. Try again then, or pay with a Base Sepolia test wallet'), { status: 429 });
     if (!r.ok) throw new Error(`could not get free credits: ${j.error ?? r.status}`);
     return (held = await Promise.all(pend.map((t, i) => t.finalize(b64urlDecode(j.responses[i])))));
   };

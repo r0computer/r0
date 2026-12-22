@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { runDemoAgent, DEMO_QUESTIONS, type StepEvent } from '../src/demoAgent.ts';
+import { runDemoAgent, enclaveSentence, DEMO_QUESTIONS, type StepEvent } from '../src/demoAgent.ts';
 
 const ADDR = '0x1234567890abcdef1234567890abcdef12345678', TX = '0x' + 'cd'.repeat(32), HASH = '0x' + 'ab'.repeat(32);
 function fake(o: { balance?: bigint | undefined; verify?: any; answer?: string; receipt?: boolean; buy?: boolean; capped?: boolean; throwOnAsk?: string } = {}) {
@@ -55,5 +55,16 @@ describe('example agent (X7)', () => {
   it('questions come from the fixed list only', async () => {
     const f = fake(); await f.run(-1); await f.run(7);
     expect(f.asked.map((a) => a.messages[0].content)).toEqual([DEMO_QUESTIONS[4], DEMO_QUESTIONS[2]]);
+  });
+  it('says in plain words that the checks that did not pass are notes, not failures (X7-runs)', () => {
+    const checks = [...Array.from({ length: 12 }, (_, i) => ({ id: 'p' + i, status: 'pass' })),
+      { id: 'engine-advisory', status: 'warn' }, { id: 'containers', status: 'skip' }, { id: 'operator', status: 'skip' }];
+    const t = enclaveSentence(checks, 'Verified: running in a sealed enclave.');
+    expect(t).toMatch(/^12 of 15 checks passed on this computer and none failed: Verified: running in a sealed enclave\. The other 3 are notes, not failures: /);
+    expect(t).toContain('cannot be checked against known flaws');
+    expect(t).toContain('the provider can update helper software after boot');
+    expect(t).toContain('physical attacks on the server are not covered');
+    expect(enclaveSentence([{ id: 'a', status: 'pass' }], 'Verified.')).toBe('1 of 1 checks passed on this computer and none failed: Verified.');
+    expect(enclaveSentence([{ id: 'a', status: 'pass' }, { id: 'operator', status: 'skip' }], 'Verified')).toMatch(/The other one is a note, not a failure: the data centre/);
   });
 });

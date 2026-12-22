@@ -15,6 +15,7 @@ describe('agents.r0.computer (X7)', () => {
     expect(showing({ ...base, latest: run(4, false) }, 'latest')).toMatch(/^No complete run yet\. This is the latest try/);
     expect(showing(undefined, 'replay')).toMatch(/could not be loaded/);
     expect(quota(base)).toBe('4 of 5 live runs left today. Each one pays 0.10 test USDC on Base Sepolia.');
+    expect(quota({ ...base, limit: 20, used: 2, left: 18, perVisitor: 3 })).toBe('18 of 20 live runs left today, at most 3 per visitor. Each one pays 0.10 test USDC on Base Sepolia.');
     expect(quota({ ...base, used: 5, canRun: false, why: 'daily_limit' })).toMatch(/used up/);
     expect(quota({ ...base, canRun: false, why: 'not_set_up' })).toMatch(/once the example agent is set up/);
     expect(refused(429, { error: 'Today is done.' })).toBe('Today is done.');

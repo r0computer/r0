@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { AgentDemo, RUNS_PER_DAY } from '../src/agentDemo.ts';
+import { AgentDemo, RUNS_PER_DAY, RUNS_PER_CALLER } from '../src/agentDemo.ts';
 
 const KEY = '0x' + '11'.repeat(32);
 function setup(lines: string[] | ((env: Record<string, string>) => string[]), code = 0) {
@@ -14,7 +14,7 @@ function setup(lines: string[] | ((env: Record<string, string>) => string[]), co
   const envs: Record<string, string>[] = [];
   let t = Date.parse('2026-12-22T15:00:00Z');
   const demo = new AgentDemo({
-    dir, script, keyFile, counterFile: path.join(dir, 'grant.json'), progressFile: progress, now: () => t,
+    dir, script, keyFile, progressFile: progress, now: () => t,
     spawn: (_c, _a, o) => {
       envs.push(o.env);
       const stdout = new EventEmitter() as any; stdout.setEncoding = () => {};
@@ -53,9 +53,12 @@ describe('agents.r0.computer example agent (X7)', () => {
     expect(st.last!.steps.find((x) => x.id === 'pay')!.links).toEqual([{ text: 'Payment', href: `https://sepolia.basescan.org/tx/${TX}` }]);
     expect(Object.keys(s.envs[0]).sort()).toEqual(['HOME', 'PATH', 'R0_DEMO_KEY', 'R0_DEMO_MODEL', 'R0_DEMO_QUESTION', 'R0_LIVE_COUNTER', 'R0_LIVE_LIMIT']);
     expect(s.envs[0].R0_DEMO_QUESTION).toBe('0');
+    // the demo's own live counter (decision k), never the operator's grant file
+    expect(s.envs[0].R0_LIVE_COUNTER).toBe(path.join(s.dir, 'agent-demo', 'live.json'));
+    expect(s.envs[0].R0_LIVE_LIMIT).toBe(String(RUNS_PER_DAY));
     // one line per live run, without the answer or the caller's address
     const log = fs.readFileSync(s.progress, 'utf8');
-    expect(log).toMatch(/example agent run 1 \(1\/5 today\).*ok, paid and answered/);
+    expect(log).toMatch(/example agent run 1 \(1\/20 today\).*ok, paid and answered/);
     expect(log).not.toContain('1.2.3.4'); expect(log).not.toContain('enclave protects');
     // nothing on disk holds the caller's address
     for (const f of fs.readdirSync(path.join(s.dir, 'agent-demo'))) expect(fs.readFileSync(path.join(s.dir, 'agent-demo', f), 'utf8')).not.toContain('1.2.3.4');
@@ -63,15 +66,18 @@ describe('agents.r0.computer example agent (X7)', () => {
 
   it('caps runs per day and per caller, and starts again the next day', async () => {
     const s = setup(good);
-    for (let i = 0; i < 2; i++) { expect(s.demo.start('9.9.9.9').status).toBe(202); await settle(); }
+    expect(RUNS_PER_DAY).toBe(20); expect(RUNS_PER_CALLER).toBe(3); // owner decision k
+    for (let i = 0; i < RUNS_PER_CALLER; i++) { expect(s.demo.start('9.9.9.9').status).toBe(202); await settle(); }
     expect(s.demo.start('9.9.9.9')).toMatchObject({ status: 429, body: { why: 'caller_limit' } });
-    for (let i = 2; i < RUNS_PER_DAY; i++) { expect(s.demo.start('10.0.0.' + i).status).toBe(202); await settle(); }
+    expect(s.demo.state()).toMatchObject({ used: RUNS_PER_CALLER, left: RUNS_PER_DAY - RUNS_PER_CALLER, perVisitor: RUNS_PER_CALLER, canRun: true });
+    for (let i = RUNS_PER_CALLER; i < RUNS_PER_DAY; i++) { expect(s.demo.start('10.0.0.' + i).status).toBe(202); await settle(); }
     expect(s.demo.start('10.1.1.1')).toMatchObject({ status: 429, body: { why: 'daily_limit' } });
     expect(s.demo.state()).toMatchObject({ canRun: false, why: 'daily_limit', used: RUNS_PER_DAY });
-    expect(s.envs.map((e) => e.R0_DEMO_QUESTION)).toEqual(['0', '1', '2', '3', '4']);
+    expect(s.demo.state()).toMatchObject({ left: 0 });
+    expect(s.envs.map((e) => e.R0_DEMO_QUESTION)).toEqual(Array.from({ length: RUNS_PER_DAY }, (_, i) => String(i)));
     s.setNow(Date.parse('2026-12-23T00:01:00Z'));
     expect(s.demo.start('9.9.9.9').status).toBe(202); await settle();
-    expect(s.envs[5].R0_DEMO_QUESTION).toBe('5'); // the questions keep turning across days
+    expect(s.envs[RUNS_PER_DAY].R0_DEMO_QUESTION).toBe(String(RUNS_PER_DAY)); // the questions keep turning across days
   });
 
   it('a failed run is shown as the latest try, but the last good run stays the default', async () => {

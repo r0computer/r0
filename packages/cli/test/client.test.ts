@@ -149,3 +149,13 @@ describe('X3 client', () => {
     }
   });
 });
+
+describe('free tier used up (X7, found by a fresh agent following agent.md)', () => {
+  it('says so plainly with status 429, not as a server fault', async () => {
+    const used: typeof fetch = (async (u: any, o?: any) => String(u).endsWith('/credits/free') ? new Response(JSON.stringify({ error: 'free credits for today are used up' }), { status: 429 }) : f(u, o)) as any;
+    const e: any = await new R0({ free: true, api: API, fetchImpl: used }).chat.completions.create({ messages: ask }).catch((x) => x);
+    expect(e).toBeInstanceOf(R0Error);
+    expect(e.status).toBe(429);
+    expect(e.message).toMatch(/free tier of this address \(IP\) is used up for today; it starts again at 00:00 UTC\. Nothing was sent/);
+  });
+});

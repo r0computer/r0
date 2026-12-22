@@ -227,7 +227,7 @@ async function main() {
   // X7: the example agent of agents.r0.computer (its own test wallet in .secrets/agent-demo.env; off without it).
   const agentDemo = new AgentDemo({
     dir: DATA, script: path.join(import.meta.dirname, '../agent-demo/r0-demo-agent.mjs'), keyFile: path.join(SECRETS, 'agent-demo.env'),
-    counterFile: path.join(DATA, 'operator-grant.json'), progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
+    progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
   });
   const app = createApp({

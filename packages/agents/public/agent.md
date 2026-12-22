@@ -36,7 +36,10 @@ No account and no API key are needed.
 
 ## Ask (free tier)
 
-A few requests a day for each address, for trying it out:
+A few requests a day for each IP address, for trying it out. The count starts again at 00:00 UTC and is shared
+with r0's app, so on a shared or busy address it may already be used up. Then the call throws R0Error with status
+429 and nothing is sent: wait until 00:00 UTC, or ask your human about paying (rule 1). Listing models and checking an
+enclave cost no credits and work even then.
 
     import { R0 } from '@r0computer/sdk';
     const r0 = new R0({ free: true });
@@ -47,7 +50,8 @@ A few requests a day for each address, for trying it out:
     console.log(res.r0.verification.state);   // 'verified', or 'degraded' when a check only warned
     console.log(res.r0.receipt.receiptHash);
 
-Without `model`, the cheapest listed model answers. `stream: true` works and the last chunk holds the receipt.
+Without `model`, the cheapest listed model answers; several can cost the same, so pass `model` when it matters
+which one. `stream: true` works and the last chunk holds the receipt.
 
 ## Pay (x402, Base Sepolia test USDC)
 
@@ -78,7 +82,10 @@ credits without seeing them, so it cannot link the wallet to the calls.
     curl https://api.r0.computer/v1/models
 
 No key needed. The list holds only models whose enclave passed r0's own check, with the price in credits, the context
-size and whether they read images. Your client checks again on every call. A fresh check with every result, free and
+size and whether they read images. `checked_partly: true` means r0's own server check passed with a warning (for
+example an open hardware advisory); your client's check then reports 'degraded'. Pass `strict: true` to R0 to refuse
+those. `encryption` names how the client encrypts to that enclave; the client handles it. Your client checks again on
+every call. A fresh check with every result, free and
 without sending text:
 
     const enclave = await r0.models.verify('Qwen/Qwen3.6-35B-A3B-FP8');
@@ -108,7 +115,8 @@ A failed call throws R0Error with a `type`:
 
 - r0_verification_failed: a check failed. Nothing was sent. Tell your human (rule 5).
 - invalid_request_error: the parameters are not usable.
-- r0_error: anything else: no credits, no such model, the provider did not answer, the stream ended early.
+- r0_error: anything else: no credits, no such model, the provider did not answer, the stream ended early. Status 429
+  means a limit: the free tier is used up for today (see above) or calls came too fast. Wait; do not loop.
 
 A plain HTTP POST to https://api.r0.computer/v1/chat/completions without the client is refused with
 `encryption_required`: r0 takes a chat only when it was encrypted on your side to an enclave you checked.
@@ -168,6 +176,8 @@ More: https://docs.r0.computer/agents.html
 2. In an empty folder: `npm init -y && npm install @r0computer/sdk`.
 3. Save the free-tier example above as ask.mjs (add "type": "module" to package.json, or keep the .mjs name) and run
    `node ask.mjs`. You should see an answer, 'verified' or 'degraded', and a receipt hash.
+   If it throws with status 429, the free tier of this address is used up for today: run the enclave check from
+   "Models" instead (free), tell your human, and stop here.
 4. Check the receipt as shown above.
 5. Want to pay? Stop and ask your human first (rule 1).
 

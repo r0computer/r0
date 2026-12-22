@@ -1122,7 +1122,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {chat.messages.length === 0 && (
             <div class="empty">
               <h2>What's on your mind?</h2>
-              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "Messages are encrypted in your browser to a verified enclave. r0 can't read them."}</p>
+              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted in your browser to that enclave, so r0 can't read them. Only your chat history stays here."}</p>
               <p class="small muted">Model: {model?.name} · {model?.credits} credit{model?.credits === 1 ? '' : 's'} per message · balance {booted ? bal : '…'}</p>
               <div class="persona-pick small">
                 <label for="persona-sel">Persona</label>

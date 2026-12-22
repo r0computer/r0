@@ -5,6 +5,7 @@
 // Output: one JSON object per line (a step as it starts or ends), read by the gateway (gateway/src/agentDemo.ts).
 // The wallet key comes from the environment and is never printed; errors are reduced to plain sentences.
 import type { R0 } from './client.ts';
+import { plainNote } from '../../app/src/lib/plainChecks.ts';
 
 export const DEMO_QUESTIONS = [
   'In two short sentences: what does a hardware enclave protect?',
@@ -42,6 +43,15 @@ const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const usdc = (u: bigint) => `${u / 1_000_000n}.${String(u % 1_000_000n).padStart(6, '0').slice(0, 2)}`;
 /** A plain sentence for any failure, without key material or long dumps. */
 export const plain = (e: unknown) => String((e as any)?.message ?? e).replace(/0x[0-9a-fA-F]{64,}/g, '0x…').replace(/\s+/g, ' ').slice(0, 200);
+/** Plain words for "12 of 15 checks passed": that none failed, and what each other check is (a note or something no
+ *  hardware report can prove), in the same words as the app's check panel. */
+export function enclaveSentence(checks: { id: string; status: string; label?: string; detail?: string }[], summary: string): string {
+  const pass = checks.filter((c) => c.status === 'pass').length, rest = checks.filter((c) => c.status !== 'pass' && c.status !== 'fail');
+  const head = `${pass} of ${checks.length} checks passed on this computer and none failed: ${summary.replace(/\.$/, '')}.`;
+  if (!rest.length) return head;
+  const what = [...new Set(rest.map((c) => plainNote(c as any) ?? c.id))].slice(0, 4).join('; ');
+  return `${head} The other ${rest.length === 1 ? 'one is a note' : `${rest.length} are notes`}, not ${rest.length === 1 ? 'a failure' : 'failures'}: ${what}.`;
+}
 const isTx = (t?: string) => !!t && /^0x[0-9a-fA-F]{64}$/.test(t);
 
 /** Runs the five steps; resolves true when an answer with a receipt came back. Never throws. */
@@ -62,7 +72,7 @@ export async function runDemoAgent(d: DemoDeps): Promise<boolean> {
     const v = await d.r0.models.verify(model);
     const pass = v.checks.filter((c) => c.status === 'pass').length, fails = v.checks.filter((c) => c.status === 'fail');
     if (v.state === 'failed' || fails.length) { say('enclave', 'fail', `The enclave check failed (${fails[0]?.label ?? v.summary}), so nothing was sent or paid.`); return false; }
-    say('enclave', 'ok', `${pass} of ${v.checks.length} checks passed on this computer: ${v.summary}.`);
+    say('enclave', 'ok', enclaveSentence(v.checks, v.summary));
   } catch (e) { say('enclave', 'fail', `The enclave could not be checked (${plain(e)}), so nothing was sent or paid.`); return false; }
 
   try { d.takeLive(); } catch { say('pay', 'fail', "Today's live runs are used up, so it stopped before paying. The last run is shown instead."); return false; }

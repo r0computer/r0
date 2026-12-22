@@ -68,3 +68,11 @@ describe('onboarding content', () => {
     expect(all).not.toMatch(/!/);
   });
 });
+
+describe('U-notlocal', () => {
+  it('the first screen says the model runs remotely and only the history stays on the device', async () => {
+    const { STEPS } = await import('../src/lib/onboarding.ts');
+    expect(STEPS[0].note).toMatch(/does not run on your device: it runs on a remote server, inside that enclave/);
+    expect(STEPS[0].note).toMatch(/Only your chat history stays on your device/);
+  });
+});

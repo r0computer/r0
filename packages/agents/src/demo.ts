@@ -2,7 +2,7 @@
 export type StepState = 'wait' | 'run' | 'ok' | 'fail';
 export interface Step { id: 'wallet' | 'enclave' | 'pay' | 'ask' | 'answer'; state: StepState; text: string; links?: { text: string; href: string }[] }
 export interface Run { id: number; startedAt: string; endedAt?: string; ok?: boolean; model: string; steps: Step[]; answer?: string; receiptHash?: string }
-export interface DemoState { network: string; limit: number; used: number; canRun: boolean; why?: string; current?: Run; last?: Run; latest?: Run }
+export interface DemoState { network: string; limit: number; used: number; left?: number; perVisitor?: number; canRun: boolean; why?: string; current?: Run; last?: Run; latest?: Run }
 
 export const API = 'https://api.r0.computer/v1';
 export const NAMES: Record<Step['id'], string> = { wallet: 'Wallet', enclave: 'Hardware check', pay: 'Payment', ask: 'Question', answer: 'Answer' };
@@ -34,11 +34,11 @@ export function showing(s: DemoState | undefined, mode: 'replay' | 'live' | 'lat
 /** Next to the live button: how many runs are left, or why none can start. */
 export function quota(s: DemoState | undefined): string {
   if (!s) return '';
-  const left = Math.max(0, s.limit - s.used);
+  const left = Math.max(0, s.left ?? s.limit - s.used);
   if (s.why === 'not_set_up') return 'Live runs start once the example agent is set up.';
   if (s.why === 'running') return 'A live run is going on.';
   if (s.why === 'daily_limit' || !left) return `Today's ${s.limit} live runs are used up. New ones from 00:00 UTC.`;
-  return `${left} of ${s.limit} live runs left today. Each one pays 0.10 test USDC on Base Sepolia.`;
+  return `${left} of ${s.limit} live runs left today${s.perVisitor ? `, at most ${s.perVisitor} per visitor` : ''}. Each one pays 0.10 test USDC on Base Sepolia.`;
 }
 
 /** What to show first: a run going on, else the last good run, else the latest try. */

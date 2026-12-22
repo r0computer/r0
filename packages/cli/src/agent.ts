@@ -371,7 +371,7 @@ export function agentHandler(o: ServeOptions) {
         return Response.json({ id, object: 'chat.completion', created, model: res.model,
           choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: ended(res) }],
           usage: res.usage, r0: r0Of(res) }, { headers: res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {} });
-      } catch (e: any) { const m = plainError(e); log(`error ${m}`); return err(502, m, 'r0_error'); }
+      } catch (e: any) { const m = plainError(e); log(`error ${m}`); return err(e?.status === 429 ? 429 : 502, m, 'r0_error'); }
     }
 
     // Streaming: OpenAI chunk format; the last chunk carries the r0 receipt, then [DONE].
