@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from './icons.tsx';
 import { startRecording, MAX_SECONDS, type Recording } from '../lib/voice/record.ts';
 
-type Phase = 'idle' | 'consent' | 'downloading' | 'recording' | 'transcribing';
+type Phase = 'idle' | 'consent' | 'downloading' | 'starting' | 'recording' | 'transcribing';
 // The model code is loaded only when voice is used, so the app stays small for everyone else.
 const whisper = () => import('../lib/voice/whisper.ts');
 const MB = 56; // sum of the pinned file sizes in whisper.ts (DOWNLOAD_MB); a unit test keeps them in step
@@ -19,20 +19,30 @@ export function useVoice(onText: (t: string) => void, onNote: (s: string) => voi
   const [secs, setSecs] = useState(0);
   const [error, setError] = useState('');
   const rec = useRef<Recording | undefined>(undefined);
+  // U-micrace: a tap while the browser asks for the microphone used to open a second stream that nothing closed.
+  // busy blocks a second start synchronously; gen changes on Cancel and unmount, so a stream granted after the
+  // user gave up is closed at once.
+  const busy = useRef(false);
+  const gen = useRef(0);
   useEffect(() => {
     if (phase !== 'recording') return;
     const t = setInterval(() => setSecs(Math.floor((Date.now() - (rec.current?.startedAt ?? Date.now())) / 1000)), 250);
     return () => clearInterval(t);
   }, [phase]);
-  useEffect(() => () => rec.current?.cancel(), []);
+  useEffect(() => () => { gen.current++; rec.current?.cancel(); rec.current = undefined; }, []);
 
   async function record() {
     setError(''); setSecs(0);
+    const my = ++gen.current;
+    setPhase('starting');
     try {
-      rec.current = await startRecording(() => finish());
+      const r = await startRecording(() => finish());
+      if (my !== gen.current) { r.cancel(); return; } // cancelled (or gone) while access was being asked for
+      rec.current?.cancel();
+      rec.current = r;
       setPhase('recording');
       (await whisper()).load().catch(() => {}); // warm up while the user speaks
-    } catch (e: any) { setError(e.message); setPhase('idle'); }
+    } catch (e: any) { if (my === gen.current) { setError(e.message); setPhase('idle'); } }
   }
   async function finish() {
     const r = rec.current; rec.current = undefined;
@@ -47,20 +57,26 @@ export function useVoice(onText: (t: string) => void, onNote: (s: string) => voi
     } catch (e: any) { setError(e.message || 'Transcription failed.'); setPhase('idle'); }
   }
   async function download() {
+    if (busy.current) return;
+    busy.current = true;
+    const my = gen.current;
     setPhase('downloading'); setProgress(0); setError('');
-    try { await (await whisper()).load((p) => setProgress(p)); await record(); }
-    catch (e: any) { setError(e.message || 'Could not load the voice model.'); setPhase('idle'); }
+    try { await (await whisper()).load((p) => setProgress(p)); if (my === gen.current) await record(); }
+    catch (e: any) { if (my === gen.current) { setError(e.message || 'Could not load the voice model.'); setPhase('idle'); } }
+    finally { busy.current = false; }
   }
   return {
     phase, progress, secs, error,
     async click() {
       if (phase === 'recording') return finish();
-      if (phase !== 'idle') return;
+      if (phase !== 'idle' || busy.current) return;
+      busy.current = true;
       setError('');
-      if (await (await whisper()).isDownloaded()) await record(); else setPhase('consent');
+      try { if (await (await whisper()).isDownloaded()) await record(); else setPhase('consent'); }
+      finally { busy.current = false; }
     },
     consent() { download(); },
-    cancel() { rec.current?.cancel(); rec.current = undefined; setPhase('idle'); setError(''); },
+    cancel() { gen.current++; rec.current?.cancel(); rec.current = undefined; setPhase('idle'); setError(''); },
     stop() { finish(); },
   };
 }
@@ -68,7 +84,7 @@ export function useVoice(onText: (t: string) => void, onNote: (s: string) => voi
 export function VoiceButton({ v, disabled }: { v: VoiceState; disabled?: boolean }) {
   const rec = v.phase === 'recording';
   return (
-    <button class={`icon voice-btn ${rec ? 'rec' : ''}`} onClick={v.click} disabled={disabled || v.phase === 'downloading' || v.phase === 'transcribing'}
+    <button class={`icon voice-btn ${rec ? 'rec' : ''}`} onClick={v.click} disabled={disabled || v.phase === 'downloading' || v.phase === 'starting' || v.phase === 'transcribing'}
       aria-label={rec ? 'Stop recording and transcribe' : 'Voice input'} aria-pressed={rec} title="Voice input, transcribed on this device">
       <Icon name={rec ? 'stop' : 'mic'} size={18} />
     </button>
@@ -101,6 +117,12 @@ export function VoicePanel({ v }: { v: VoiceState }) {
     <div class="chip voice-chip" role="status">
       <span><span class="rec-dot" aria-hidden="true" />Listening {mmss(v.secs)} / {mmss(MAX_SECONDS)}. Audio stays on this device.</span>
       <span class="voice-acts"><button class="link" onClick={v.stop}>Done</button><button class="link" onClick={v.cancel}>Cancel</button></span>
+    </div>
+  );
+  if (v.phase === 'starting') return (
+    <div class="chip voice-chip" role="status">
+      <span>Asking for the microphone…</span>
+      <span class="voice-acts"><button class="link" onClick={v.cancel}>Cancel</button></span>
     </div>
   );
   if (v.phase === 'transcribing') return <div class="chip voice-chip" role="status"><span>Transcribing on this device…</span></div>;

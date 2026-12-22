@@ -11,12 +11,19 @@ export async function startRecording(onAutoStop?: () => void): Promise<Recording
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
   catch (e: any) { throw new Error(e?.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow it in the browser to use voice input.' : 'No microphone found.'); }
-  const rec = new MediaRecorder(stream);
-  const chunks: Blob[] = [];
-  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  const done = new Promise<void>((res) => { rec.onstop = () => res(); });
   const release = () => stream.getTracks().forEach((t) => t.stop());
-  rec.start(250);
+  let rec: MediaRecorder;
+  const chunks: Blob[] = [];
+  let done: Promise<void>;
+  try {
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    done = new Promise<void>((res) => { rec.onstop = () => res(); });
+    rec.start(250);
+  } catch {
+    release(); // U-micrace: never leave the microphone on when recording cannot start
+    throw new Error('This browser cannot record audio.');
+  }
   const timer = setTimeout(() => { if (rec.state === 'recording') { rec.stop(); onAutoStop?.(); } }, MAX_SECONDS * 1000);
   return {
     startedAt: Date.now(),
