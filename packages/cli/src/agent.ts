@@ -12,7 +12,7 @@ import { ohttpJson } from '../../attest/src/client.ts';
 import { readTools, readToolChoice, readToolCalls } from '../../attest/src/toolCalls.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
 import { buyCall } from '../../attest/src/buyCall.ts';
-import { decodeToken, spentId, type SavedPending } from '../../attest/src/credits.ts';
+import { decodeToken, spentId, tokenKeyId, issuerKeyId, type SavedPending } from '../../attest/src/credits.ts';
 
 export const MAX_BODY = 2_000_000;
 export const MAX_MESSAGES = 200;
@@ -49,13 +49,13 @@ export const fileStore = (file: string, fs: typeof import('node:fs')): CreditsSt
   },
 });
 
-interface PoolState { tokens: string[]; doubt: Doubt[]; buying: Buying[]; /** ids of credits that were handed in (addNew), so a credit listed in a settings file is taken in once, also after it is spent */ seen: string[] }
+interface PoolState { tokens: string[]; doubt: Doubt[]; buying: Buying[]; /** ids of credits that were handed in (addNew), so a credit listed in a settings file is taken in once, also after it is spent */ seen: string[]; /** credits a gateway refused as not its own (bad signature): set aside, never sent again */ refused?: string[] }
 function parsePool(text: string | null | undefined): PoolState {
-  if (!text) return { tokens: [], doubt: [], buying: [], seen: [] };
+  if (!text) return { tokens: [], doubt: [], buying: [], seen: [], refused: [] };
   let j: any;
   try { j = JSON.parse(text); if (!j || typeof j !== 'object') throw new Error(); } catch { throw new Error('the saved credits cannot be read (damaged file or entry); it was left as it is. Move it away to start with none'); }
   const str = (x: unknown): x is string => typeof x === 'string', list = (x: unknown): any[] => (Array.isArray(x) ? x : x ? [x] : []);
-  return { tokens: list(j.tokens).filter(str), doubt: list(j.doubt).filter((d) => Array.isArray(d?.tokens) && d.tokens.length && d.tokens.every(str)), buying: list(j.buying).filter((b) => typeof b?.header === 'string'), seen: list(j.seen).filter(str) };
+  return { tokens: list(j.tokens).filter(str), doubt: list(j.doubt).filter((d) => Array.isArray(d?.tokens) && d.tokens.length && d.tokens.every(str)), buying: list(j.buying).filter((b) => typeof b?.header === 'string'), seen: list(j.seen).filter(str), refused: list(j.refused).filter(str) };
 }
 
 /** A credit pool kept in memory and, if a file or store is given, there instead, so unspent credits survive a restart.
@@ -63,20 +63,22 @@ function parsePool(text: string | null | undefined): PoolState {
  *  Credits are bearer tokens: anyone who has the file can spend them. */
 export class TokenPool {
   private store?: CreditsStore;
-  private mem: PoolState = { tokens: [], doubt: [], buying: [], seen: [] };
+  private mem: PoolState = { tokens: [], doubt: [], buying: [], seen: [], refused: [] };
   constructor(at?: string | CreditsStore, fs?: typeof import('node:fs')) { this.store = typeof at === 'string' ? (fs ? fileStore(at, fs) : undefined) : at; }
   private read(): PoolState { return this.store ? parsePool(this.store.load()) : this.mem; }
   private change<T>(fn: (s: PoolState) => T): T {
     const store = this.store;
     if (!store) return fn(this.mem);
-    const run = () => { const s = parsePool(store.load()), out = fn(s); store.save(JSON.stringify({ tokens: s.tokens, ...(s.doubt.length ? { doubt: s.doubt } : {}), ...(s.buying.length ? { buying: s.buying } : {}), ...(s.seen.length ? { seen: s.seen } : {}) })); return out; };
+    const run = () => { const s = parsePool(store.load()), out = fn(s); store.save(JSON.stringify({ tokens: s.tokens, ...(s.doubt.length ? { doubt: s.doubt } : {}), ...(s.buying.length ? { buying: s.buying } : {}), ...(s.seen.length ? { seen: s.seen } : {}), ...(s.refused?.length ? { refused: s.refused } : {}) })); return out; };
     return store.lock ? store.lock(run) : run();
   }
   /** tokens of requests without an answer: kept until the gateway says whether they were spent */
   get doubt() { return this.read().doubt; }
   /** purchases signed and sent, whose credits are not here yet */
   get buying() { return this.read().buying; }
-  left() { return this.read().tokens.length; }
+  /** Credits left; with `issuer` (issuerKeyId of a gateway's key) only those that gateway signed. A credits file may
+   *  hold credits of several r0 servers (a local demo, a self-hosted gateway): each is spent only where it came from. */
+  left(issuer?: string) { const t = this.read().tokens; return issuer ? t.filter((x) => tokenKeyId(x) === issuer).length : t.length; }
   add(t: string[]) { this.change((s) => { const have = new Set(s.tokens); s.tokens.push(...t.filter((x) => !have.has(x))); }); }
   /** Takes in credits from outside, each one once for this store. Returns how many were new. */
   addNew(t: string[]): number {
@@ -86,12 +88,22 @@ export class TokenPool {
       s.tokens.push(...add); s.seen = [...new Set([...s.seen, ...ids])]; return add.length;
     });
   }
-  take(n: number) { return this.left() < n ? undefined : this.change((s) => (s.tokens.length < n ? undefined : s.tokens.splice(0, n))); }
+  take(n: number, issuer?: string) {
+    if (this.left(issuer) < n) return undefined;
+    return this.change((s) => {
+      if (!issuer) return s.tokens.length < n ? undefined : s.tokens.splice(0, n);
+      const mine = s.tokens.filter((x) => tokenKeyId(x) === issuer).slice(0, n);
+      if (mine.length < n) return undefined;
+      const out = new Set(mine); s.tokens = s.tokens.filter((x) => !out.has(x)); return mine;
+    });
+  }
   startBuy(b: Buying) { this.change((s) => { s.buying.push(b); }); }
   /** Ends a purchase, once: when another program has already booked its credits, they are not added again. */
   endBuy(b: Buying, got: string[] = []) { this.change((s) => { const i = s.buying.findIndex((x) => x.header === b.header); if (i >= 0) { s.buying.splice(i, 1); s.tokens.push(...got); } }); }
   /** Keeps what a failed request did not spend: at once when that is certain, else after asking (settleDoubt). */
   failed(tokens: string[], e: any) {
+    // The gateway's signature check failed: asking whether they were spent would only bring them back to fail again.
+    if (notOurs(e)) { this.change((s) => { s.refused = [...new Set([...(s.refused ?? []), ...tokens])]; }); return; }
     const k = creditsAfter(e);
     if (k === 'back') this.add(tokens);
     else if (k === 'ask') this.change((s) => { s.doubt.push({ tokens, at: Date.now(), ...(e?.status === 402 ? { each: true } : {}) }); });
@@ -116,22 +128,41 @@ export class TokenPool {
   }
 }
 
+/** The gateway's answer when a credit was not signed by its key (or is damaged). */
+export const notOurs = (e: any): boolean => e?.status === 402 && /^(invalid token|malformed token|wrong challenge)$/.test(String(e?.message ?? ''));
+export const NOT_OURS_TEXT = 'r0 did not accept the credits sent: they were not signed by this r0 server\'s key (perhaps credits from another r0 server, such as a local demo or a self-hosted gateway, in the same credits file). Nothing was charged; those credits were set aside under "refused" in the credits file and are not sent again';
+
+/** The key id of the issuer that signs this gateway's credits, from its configuration, kept for 10 minutes. Undefined
+ *  for a gateway that does not name one: then the pool is not split. */
+function issuerOf(o: Options) {
+  let at = 0, p: Promise<string | undefined> | undefined;
+  return () => {
+    if (!p || Date.now() - at > 600_000) { at = Date.now(); p = config(o).then((c: any) => (typeof c?.issuerKey === 'string' && c.issuerKey ? issuerKeyId(c.issuerKey) : undefined)); p.catch(() => { p = undefined; }); }
+    return p;
+  };
+}
+const otherNote = (pool: TokenPool, issuer?: string) => { const o = issuer ? pool.left() - pool.left(issuer) : 0; return o ? ` (${o} more in the credits file belong to another r0 server and are kept for it)` : ''; };
+
 /** Spends the credits a pool holds and never buys: for a machine that should not have a wallet key. */
-export const savedCredits = (o: Options & { pool: TokenPool }): TokenSource => ({
-  left: () => o.pool.left(),
-  failed: (t, e) => o.pool.failed(t, e),
-  async take(n) {
-    await o.pool.settleDoubt(o);
-    const t = o.pool.take(n);
-    if (!t) throw new Error(`this needs ${n} credit${n === 1 ? '' : 's'} and ${o.pool.left()} ${o.pool.left() === 1 ? 'is' : 'are'} left; nothing was sent and nothing is bought without a wallet`);
-    return t;
-  },
-});
+export const savedCredits = (o: Options & { pool: TokenPool }): TokenSource => {
+  const issuer = issuerOf(o);
+  let last: string | undefined;
+  return {
+    left: () => o.pool.left(last),
+    failed: (t, e) => o.pool.failed(t, e),
+    async take(n) {
+      await o.pool.settleDoubt(o);
+      const id = (last = await issuer()), t = o.pool.take(n, id), have = o.pool.left(id);
+      if (!t) throw new Error(`this needs ${n} credit${n === 1 ? '' : 's'} and ${have} ${have === 1 ? 'is' : 'are'} left for this r0 server${otherNote(o.pool, id)}; nothing was sent and nothing is bought without a wallet`);
+      return t;
+    },
+  };
+};
 
 /** Buys a pack of blind credits with x402 (Base Sepolia only) from `privateKey` or `wallet` when the pool runs low. */
 export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: Payer; pack?: string; pool: TokenPool; rpc?: string; onBuy?: (credits: number, tx?: string) => void }): TokenSource {
-  let buying: Promise<void> | undefined;
-  const api = o.api ?? DEFAULT_API, f = o.fetchImpl ?? fetch;
+  let buying: Promise<void> | undefined, last: string | undefined;
+  const api = o.api ?? DEFAULT_API, f = o.fetchImpl ?? fetch, issuer = issuerOf(o);
   /** Sends the signed payment. The purchase stays in the pool file until its credits are there or it is surely unpaid. */
   async function finish(b: Buying, first: boolean): Promise<boolean> {
     const pending = (why: string) => new Error(`the purchase is not confirmed yet (${why}); it is asked for again with the next call, and no new payment is made meanwhile`);
@@ -180,13 +211,14 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
     await finish(b, true);
   }
   return {
-    left: () => o.pool.left(),
+    left: () => o.pool.left(last),
     failed: (t, e) => o.pool.failed(t, e),
     async take(n) {
       await o.pool.settleDoubt(o);
+      const id = (last = await issuer());
       // Several calls at once share a purchase and may use it up, and a large message can need more than one pack.
       for (let i = 0; i < 25; i++) {
-        const t = o.pool.take(n);
+        const t = o.pool.take(n, id);
         if (t) return t;
         buying ??= buy().finally(() => { buying = undefined; });
         await buying;
@@ -235,6 +267,7 @@ function sampling(b: Record<string, unknown>): Sampling | string {
  *  alike, and says nothing about what to do. It can also break after the request went out, so this never says "not sent". */
 export function plainError(e: any): string {
   const m = String(e?.message ?? '').trim();
+  if (notOurs(e)) return NOT_OURS_TEXT;
   if (!/^(fetch failed|failed to fetch|load failed|terminated|network error|networkerror when attempting to fetch resource\.?)$/i.test(m)) return m || 'failed';
   const code = e?.cause?.code;
   return `r0 could not be reached, or the connection broke off (${typeof code === 'string' && /^[A-Z0-9_]{2,40}$/.test(code) ? code : m}). Check the internet connection of this computer and try again`;

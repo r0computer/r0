@@ -48,6 +48,9 @@ Give exactly one of these:
 
 Unspent credits are kept in `~/.r0/sdk-credits.json` (Node.js), or where `creditsStore: { load, save }` puts them.
 Whoever can read them can spend them.
+One file can hold credits from several r0 servers (app.r0.computer, a local demo, your own gateway): each
+credit names the key that signed it, and a server is sent only its own. A credit a server still refuses is moved to
+`refused` in the file and not sent again.
 
 ## API
 

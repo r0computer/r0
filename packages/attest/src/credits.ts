@@ -50,3 +50,10 @@ export function spentId(t: string): string { return bytesToHex(sha256(b64urlDeco
 export function decodeToken(t: string) {
   return Token.deserialize(TOKEN_TYPES.BLIND_RSA, b64urlDecode(t));
 }
+
+/** The issuer key a token was signed for: its token_key_id field (bytes 66..98), SHA-256 of the issuer's public key. */
+export function tokenKeyId(t: string): string | undefined {
+  try { const b = b64urlDecode(t); return b.length >= 98 ? bytesToHex(b.subarray(66, 98)) : undefined; } catch { return undefined; }
+}
+/** The key id of an issuer public key as /config gives it (base64url SPKI): what its tokens carry in token_key_id. */
+export function issuerKeyId(issuerKey: string): string { return bytesToHex(sha256(b64urlDecode(issuerKey))); }
