@@ -43,7 +43,7 @@ export function canPick(v: Verified | undefined, last?: LastCheck, serverAt?: st
   return pickable(v) || ((!v || !!v.unreached) && (!!last || !!serverAt));
 }
 
-export function ModelPicker({ models, shielded = [], vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; /** S1c: models at providers that read the text; listed in their own section, never as verified */ shielded?: Model[]; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
+export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; /** S1c: models at providers that read the text; listed in their own section, never as verified */ shielded?: Model[]; /** S1-trial: Shielded model ids in the free trial (only when it is open) */ trial?: string[]; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -213,6 +213,7 @@ export function ModelPicker({ models, shielded = [], vmap, last = {}, speeds = {
                     <span class="tag">{contextLabel(m.context)} context</span>
                     <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
                     <span class="tag">Personal data swapped on this device</span>
+                    {trial.includes(m.id) && <span class="tag sh-trial">Free trial</span>}
                   </div>
                 </li>
               );

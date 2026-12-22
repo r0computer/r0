@@ -99,6 +99,7 @@ import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
 import { ShieldPanel, ShieldHide, ShieldInvite } from './ShieldPanel.tsx';
+import { trialOpen, claimTrial } from '../lib/shieldTrial.ts';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 
@@ -485,6 +486,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     const settle = async () => {
       const bought = await credits.resumeBuy(cfg).catch((e) => { if (e.dropped) setNote(`An earlier purchase of credits did not go through, and nothing was paid for it (${e.message}).`); return undefined; }), n = await credits.checkDoubt(cfg).catch(() => 0);
       if (cfg.shielded?.creditKey) { await credits.shielded.resumeBuy(cfg).catch(() => undefined); await credits.shielded.checkDoubt(cfg).catch(() => 0); } // S1f
+      if (trialOpen(cfg)) await claimTrial(cfg).catch(() => 0); // S1-trial: today's free Shielded messages, asked for at start, not next to a message
       const free = await credits.freeOpen() ? await claimToday().catch(() => 0) : 0; // U-freeclaim: the answer to a claim was lost
       if (!bought && !n && !free) return;
       await refresh();
@@ -1110,7 +1112,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         <h1 class="sr-only">r0 chat</h1>
         <header class="top">
           <button class="icon mobile" onClick={() => setDrawer(true)} aria-label="Menu"><Icon name="menu" size={18} /></button>
-          <ModelPicker models={models} shielded={shModels} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
+          <ModelPicker models={models} shielded={shModels} trial={cfg.shielded?.trial?.models} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
             details={({ m, close, use }) => <Sheet title={`Verification: ${m.name}`} onClose={close}><VerifySheet key={m.id} v={vmap[m.id] ?? (m.id === chat.model ? v : undefined)} cfg={cfg} busy={rowBusy === m.id || !vmap[m.id]} onReverify={() => recheckRow(m.id)} same={sameCount(m)} pick={{ use }} /></Sheet>} />
           {shOn ? <span class="sh-badge small" role="status" title={SHIELDED_LINE}><span class="hw shielded">Shielded</span><span class="sr-only">{SHIELDED_LINE}</span></span>
             : <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />}

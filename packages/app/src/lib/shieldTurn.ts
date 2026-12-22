@@ -20,7 +20,8 @@ import * as credits from './credits.ts';
 import { creditsFor } from '../../../attest/src/client.ts';
 import { shieldedChat } from '../../../attest/src/shieldedChat.ts';
 import { MAX_BODY, TOO_BIG, plainLimitError } from './limits.ts';
-import { takeTicket, giveBackTicket } from './shieldTickets.ts';
+import { takeTicket, giveBackTicket, invite } from './shieldTickets.ts';
+import { inTrial, takeTrial, giveBackTrial, NOT_IN_TRIAL } from './shieldTrial.ts';
 
 /** The chat's placeholder map plus the words the user chose to show in this chat. Never sent. */
 export interface ChatShield extends ShieldMap { show?: string[]; /** words hidden by hand in this chat */ hide?: string[] }
@@ -76,8 +77,8 @@ export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): {
 
 /** The transport: the gateway's Shielded route through the same OHTTP relay, paid with blind credits (S1d).
  *  Replaceable in tests. `credits` is called once the body size is known. */
-export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
-const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.model.maxOutput, ticket: a.ticket, credits: a.credits, signal: a.signal });
+export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; /** S1-trial: one free trial token instead of ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
+const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.trial ? Math.min(a.model.maxOutput, c.shielded?.trial?.maxOutput ?? 800) : a.model.maxOutput, ticket: a.ticket, trial: a.trial, credits: a.credits, signal: a.signal });
 let transport: ShieldedTransport = relayTransport;
 export function setShieldedTransport(t: ShieldedTransport | undefined) { transport = t ?? relayTransport; }
 
@@ -88,9 +89,16 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   hooks.onShield?.(map);
   const back = unshieldStream(map);
   const quiet = !!chat.incognito;
-  let text = '', taken: string[] = [], fin = false, ticket: string | undefined;
+  let text = '', taken: string[] = [], fin = false, ticket: string | undefined, trial: string | undefined;
+  // S1-trial: without an invite, a trial model is paid with one free trial token (no ticket, no credits)
+  const useTrial = !!c.shielded?.trial && !(await invite().catch(() => undefined));
+  if (useTrial) {
+    if (!inTrial(c, model.id)) return { ...base, error: NOT_IN_TRIAL };
+    try { trial = await takeTrial(c); }
+    catch (e: any) { return { ...base, error: String(e?.message ?? e) }; }
+  }
   // S1d part 2: one invite ticket per message, taken before any credit (no invite: nothing is sent or spent)
-  if (c.shielded?.ticketKey) {
+  else if (c.shielded?.ticketKey) {
     try { ticket = await takeTicket(c); }
     catch (e: any) { return { ...base, error: String(e?.message ?? e) }; }
   }
@@ -101,7 +109,7 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     return (taken = await credits.shielded.take(c, creditsFor(model.credits, n, model.creditsPer64k), model.id, quiet));
   };
   try {
-    for await (const ev of transport(c, { model, messages: wire, signal, ticket, credits: pay })) {
+    for await (const ev of transport(c, { model, messages: wire, signal, ticket, trial, credits: pay })) {
       if (ev.delta) { text += back.push(ev.delta); hooks.onDelta(text); }
       if (ev.finish) fin = true;
     }
@@ -114,6 +122,8 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     await credits.shielded.afterFailure(c, taken, text ? { started: true } : e, model.id, quiet).catch(() => {});
     // The gateway answered without spending the ticket (it refuses before using it, and gives it back when the provider
     // fails). A refused ticket (401) or a lost answer: the ticket is dropped (more come with the invite).
+    // S1-trial: the gateway refuses before spending, or gives the token back when the provider fails; a refused token (402) is dropped
+    if (trial && !text && ((typeof e?.status === 'number' && e.status !== 402 && !e?.started) || e?.notSent)) await giveBackTrial(c, trial).catch(() => {});
     if (ticket && !text && ((typeof e?.status === 'number' && e.status !== 401 && !e?.started) || e?.code === 'no-credits' || e?.notSent)) await giveBackTicket(c, ticket).catch(() => {}); // S1f: not enough Shielded credits = nothing sent
     if (signal?.aborted) return { ...base, content: text, stopped: true };
     const msg = e?.code === 'no-credits' ? 'Not enough Shielded credits. Shielded models take only bought Shielded credits (there is no free tier): buy some in Credits. Nothing was sent.'

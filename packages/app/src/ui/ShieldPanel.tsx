@@ -7,6 +7,7 @@ import { findPersonal, shield, looksSensitive, summary, KIND_WORD, type Span } f
 import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, type ChatShield } from '../lib/shieldTurn.ts';
 import { Icon } from './icons.tsx';
 import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../lib/shieldTickets.ts';
+import { trialOpen, trialCount } from '../lib/shieldTrial.ts';
 import type { Config } from '../lib/api.ts';
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
@@ -117,7 +118,9 @@ export function ShieldInvite({ cfg }: { cfg: Config }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string }>();
+  const [trial, setTrial] = useState<number>();
   const load = () => Promise.all([invite(), ticketCount(cfg)]).then(([s, n]) => setState({ has: !!s, n })).catch(() => setState({ has: false, n: 0 }));
+  useEffect(() => { if (trialOpen(cfg)) void trialCount(cfg).then(setTrial).catch(() => {}); }, [cfg.shielded?.trial?.key]);
   useEffect(() => { void load(); }, [cfg.shielded?.ticketKey]);
   const save = async (e: Event) => {
     e.preventDefault(); if (busy) return;
@@ -130,7 +133,7 @@ export function ShieldInvite({ cfg }: { cfg: Config }) {
   return (
     <section class="sh-invite" aria-labelledby="sh-inv-h">
       <h3 id="sh-inv-h">Shielded invite</h3>
-      <p class="small muted">Shielded models are invite-only. Each message spends one ticket besides its credits. Tickets are signed blind, so r0 cannot tell which invite a message came from. The code stays on this device, encrypted.</p>
+      <p class="small muted">{trialOpen(cfg) ? 'With an invite code, every Shielded model is open and answers are full length.' : 'Shielded models are invite-only.'} Each message spends one ticket besides its credits. Tickets are signed blind, so r0 cannot tell which invite a message came from. The code stays on this device, encrypted.</p>
       {state?.has
         ? <p class="small"><span class="sh-inv-n">{state.n} {state.n === 1 ? 'ticket' : 'tickets'}</span> on this device. <button type="button" class="btn ghost" onClick={() => void remove()}>Remove invite code</button></p>
         : <form class="sh-add" onSubmit={save}>
@@ -138,6 +141,7 @@ export function ShieldInvite({ cfg }: { cfg: Config }) {
             <input id="sh-inv-code" type="text" value={code} maxLength={80} placeholder="r0i-XXXX-XXXX-..." autocomplete="off" spellcheck={false} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
             <button class="btn ghost" type="submit" disabled={busy || !looksLikeCode(code)}>{busy ? 'Checking...' : 'Save'}</button>
           </form>}
+      {trial !== undefined && !state?.has && <p class="small sh-trial-n">Free trial: {trial} free Shielded message{trial === 1 ? '' : 's'} left on this device today, on models marked "Free trial", with short answers. {cfg.shielded?.trial?.perDay ?? 5} a day, from 00:00 UTC. No invite or payment needed.</p>}
       {msg && <p class={`small ${msg.ok ? 'muted' : 'err'}`} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
     </section>
   );
