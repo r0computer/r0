@@ -107,3 +107,20 @@ describe('shield: hints', () => {
     expect(summary([])).toBe('nothing');
   });
 });
+
+describe('S1-ids: names without a cue', () => {
+  const names = (t: string) => findPersonal(t).filter((s) => s.kind === 'name').map((s) => s.text);
+  it('finds more first names, a capitalised word before a known surname, and a known surname alone in mid-sentence', () => {
+    expect(names('ask Kadir about it')).toEqual(['Kadir']);
+    expect(names('I met Sinem Y\u0131lmaz yesterday.')).toEqual(['Sinem Y\u0131lmaz']);
+    expect(names('Tell Priya Sharma the plan.')).toEqual(['Priya Sharma']);
+    expect(names('Please forward this to Rossi tomorrow.')).toEqual(['Rossi']);
+    expect(names('Ask Yilmaz about the invoice.')).toEqual(['Yilmaz']);
+    expect(names("Yar\u0131n Cengiz'e s\u00f6yle.")).toEqual(['Cengiz']);
+    expect(names('Ich habe mit Lukas Weber gesprochen.')).toEqual(['Lukas Weber']);
+  });
+  it('leaves surnames that are common words, and words at the start of a sentence', () => {
+    for (const t of ['The White House said no.', 'We walked in the Green Park.', 'Kara bulutlar geldi.', 'The Long Island trip', 'Write a poem about spring.', 'a silk scarf, ipek gibi'])
+      expect(names(t), t).toEqual([]);
+  });
+});

@@ -146,3 +146,31 @@ group('prompt guard', () => {
     }
   });
 });
+
+group('S1-ids: national ID numbers and cued phones', () => {
+  const found = (t: string) => scan(t).map((f) => `${f.kind}:${t.slice(f.start, f.end)}`);
+  it('takes ID numbers whose check digits are right', () => {
+    for (const [t, v] of [['TC 10000000146', '10000000146'], ['PESEL 44051401359', '44051401359'], ['CPF 111.444.777-35', '111.444.777-35'], ['DNI 12345678Z', '12345678Z'],
+      ['NIE X1234567L', 'X1234567L'], ['CF RSSMRA85T10A562S', 'RSSMRA85T10A562S'], ['NIR 2 55 08 14 168 025 38', '2 55 08 14 168 025 38'], ['id 11010519491231002X', '11010519491231002X'],
+      ['pnr 811228-9874', '811228-9874'], ['hetu 131052-308T', '131052-308T'], ['rrn 93.05.18-223.61', '93.05.18-223.61'], ['uid 2341 2341 2346', '2341 2341 2346'],
+      ['sin 046 454 286', '046 454 286'], ['nino AB 12 34 56 C', 'AB 12 34 56 C']]) expect(found(t), t).toEqual([`nid:${v}`]);
+  });
+  it('leaves numbers with wrong check digits and plain amounts', () => {
+    for (const t of ['order 10000000147 shipped', 'total 1234567890 units', 'ref 12345678A', 'CF RSSMRA85T10A562T', 'pnr 811228-9875', 'invoice 2341 2341 2345', 'it costs 046 454 287'])
+      expect(found(t), t).toEqual([]);
+  });
+  it('takes any number-like token after an ID cue, in several languages', () => {
+    expect(found('My passport number is U12345678 and it expires soon')).toEqual(['nid:U12345678']);
+    expect(found('kimlik numaram 12345678901 tamam')).toEqual(['nid:12345678901']);
+    expect(found('Pasaport no: U 1234567')).toEqual(['nid:U 1234567']);
+    expect(found('Mein Personalausweis: L01X00T47')).toEqual(['nid:L01X00T47']);
+    expect(found('my SSN is 123-45-6789')).toEqual(['ssn:123-45-6789']);
+    expect(found('the id card is lost')).toEqual([]);
+  });
+  it('takes a phone number without a leading 0 after a cue only', () => {
+    expect(found('my phone is 532 000 00 01')).toEqual(['phone:532 000 00 01']);
+    expect(found('cep telefonum: 5320000001')).toEqual(['phone:5320000001']);
+    expect(found('call me at (532) 000 0001')).toEqual(['phone:(532) 000 0001']);
+    expect(found('we sold 532 000 00 01 units')).toEqual([]);
+  });
+});

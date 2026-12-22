@@ -14,14 +14,14 @@ export interface Span { kind: ShieldKind; start: number; end: number; text: stri
 
 const TAG: Record<ShieldKind, string> = {
   seed: 'SECRET', privateKey: 'SECRET', apiKey: 'SECRET', password: 'SECRET', card: 'CARD', email: 'EMAIL', phone: 'PHONE',
-  iban: 'IBAN', ssn: 'ID_NUMBER', wallet: 'WALLET', ip: 'IP', name: 'PERSON', company: 'COMPANY', address: 'ADDRESS', custom: 'HIDDEN',
+  iban: 'IBAN', ssn: 'ID_NUMBER', nid: 'ID_NUMBER', wallet: 'WALLET', ip: 'IP', name: 'PERSON', company: 'COMPANY', address: 'ADDRESS', custom: 'HIDDEN',
 };
 const TAGS = [...new Set(Object.values(TAG))].join('|');
 const TOKEN = new RegExp(`\\[(${TAGS})_(\\d{1,4})\\]`, 'g');
 
 export const KIND_WORD: Record<ShieldKind, string> = {
   seed: 'recovery phrase', privateKey: 'private key', apiKey: 'API key', password: 'password', card: 'card number', email: 'email',
-  phone: 'phone number', iban: 'IBAN', ssn: 'ID number', wallet: 'wallet address', ip: 'IP address', name: 'name', company: 'company',
+  phone: 'phone number', iban: 'IBAN', ssn: 'ID number', nid: 'ID number', wallet: 'wallet address', ip: 'IP address', name: 'name', company: 'company',
   address: 'address', custom: 'hidden word',
 };
 
@@ -75,16 +75,32 @@ const FIRST = new Set(('mehmet ahmet mustafa ali huseyin hasan ibrahim ismail yu
   'dorothy amanda melissa deborah stephanie rebecca sharon laura cynthia kathleen amy shirley angela helen anna brenda pamela nicole emma samantha ' +
   'katherine christine rachel catherine carolyn janet ruth maria heather diane julie joyce olivia kelly christina lauren joan evelyn judith megan ' +
   'cheryl andrea hannah martha jacqueline gloria ann teresa kathryn sara janice alice abigail julia judy sophia isabella charlotte mia amelia ava ' +
-  'carlos juan luis miguel pedro pablo sofia lucia ana mohammed muhammad ahmed fatima omar hans klaus pierre marie giulia marco luca').split(' '));
-const LOWER_NO = new Set('can deniz umut gul nur emir ugur yigit erdem onur baris ozgur gizem ebru seda derya pinar yasemin dilek sevgi hulya gamze emel nazli filiz ramazan sevda duygu damla adam ana ava sara gary'.split(' '));
+  'carlos juan luis miguel pedro pablo sofia lucia ana mohammed muhammad ahmed fatima omar hans klaus pierre marie giulia marco luca ' +
+  // S1-ids: more Turkish names, and common names from Europe, the Arab world, India and East Asia
+  'kadir cengiz tarik hilal sinem ozan koray baran berkay cagri hamza yasin kubilay sedat necati nihat erol ercan cihan serdar bayram metin ferhat ' +
+  'ilker ilknur nermin nesrin serpil sevim gonul hacer havva eda ezgi melis ipek asli berna burcu didem gozde hazal ozge pelin simge tugce yagmur ' +
+  'zehra rabia betul aleyna ecrin defne asya nehir miray beren kemal tuncer saadet sevil nurcan ' +
+  'lukas leon finn jonas felix maximilian lena lea jana katharina sabine ursula petra monika andreas stefan wolfgang juergen jurgen uwe frank dirk ' +
+  'jean michel philippe alain nicolas francois isabelle nathalie sylvie camille chloe manon antoine ' +
+  'javier alejandro diego sergio jorge manuel antonio francisco carmen elena isabel pilar giuseppe giovanni francesco alessandro matteo lorenzo ' +
+  'chiara francesca joao tiago rafael beatriz mariana ines youssef hassan khaled layla aisha noor ' +
+  'rahul amit priya anjali arjun rohit sanjay vikram deepak neha pooja pieter sanne daan bram ivan dmitri sergei olga natasha anastasia').split(' '));
+const LOWER_NO = new Set('can deniz umut gul nur emir ugur yigit erdem onur baris ozgur gizem ebru seda derya pinar yasemin dilek sevgi hulya gamze emel nazli filiz ramazan sevda duygu damla adam ana ava sara gary ipek ezgi yagmur simge ozan cihan bayram asli eda frank jan jean pilar noor defne asya nehir'.split(' '));
 const ALONE_NO = new Set(['can', 'adam', 'ana', 'nur', 'gul', 'deniz', 'umut']);
 const SURNAMES = new Set(('yilmaz kaya demir sahin celik yildiz yildirim ozturk aydin ozdemir arslan dogan kilic aslan cetin kara koc kurt ozkan simsek ' +
   'polat korkmaz ozcan erdogan cakir yavuz acar aktas guler yalcin gunes bozkurt bulut keskin unal turan ozer isik kaplan avci sari tekin tas kose yuksel ' +
-  'ates aksoy inci ince ' +
+  'ates aksoy inci ince altun altin gok kocak akin ucar karaca tuna akbulut sonmez ergin gunay tasdemir karakaya bilgin ekinci ' +
+  'rossi russo ferrari esposito bianchi romano colombo ricci marino greco sanchez perez gomez diaz fernandez dubois durand leroy moreau laurent ' +
+  'lefebvre bernard jansen bakker visser kowalski nowak wisniewski ivanov petrov smirnov kumar sharma singh patel gupta nguyen tran pham ' +
+  'wang zhang liu chen huang choi ' +
   'smith johnson williams brown jones garcia miller davis rodriguez martinez hernandez lopez gonzalez wilson anderson taylor moore jackson martin lee ' +
   'thompson white harris clark lewis robinson walker young allen king wright scott hill green adams baker nelson carter mitchell roberts turner phillips ' +
   'campbell parker evans edwards collins stewart morris murphy cook rogers morgan cooper peterson reed bailey kelly howard ward cox richardson wood ' +
   'watson brooks bennett gray james hughes price sanders myers long ross foster mueller muller schmidt schneider fischer weber meyer wagner becker').split(' '));
+// words that start a sentence before a name ("Ask Yilmaz"), and surnames that are also common words (taken alone only
+// after a first name)
+const BEFORE_NAME = new Set('ask meet thank thanks hi hello hey dear cc mr mrs ms dr prof sayin merhaba selam sor tesekkurler'.split(' '));
+const SURNAME_WORDS = new Set('white young long green king wood cook price gray hill baker ward reed brooks long james martin lee kelly scott'.split(' '));
 const WORD = /\p{L}[\p{L}'’-]*/gu;
 /** "Demir'e" -> "Demir" (a Turkish case ending after an apostrophe); "O'Brien" stays. */
 function baseWord(w: string): string { return w.replace(/(?<=\p{L}{2})['’]\p{Ll}{1,5}$/u, ''); }
@@ -110,7 +126,21 @@ function moreNames(text: string, folded: string): Span[] {
   const words = [...folded.matchAll(WORD)];
   for (let i = 0; i < words.length; i++) {
     const w = words[i][0], b = baseWord(w), low = b.toLowerCase(), cap = /^\p{Lu}/u.test(b);
-    if (!FIRST.has(low) || (!cap && LOWER_NO.has(low))) continue;
+    if (!FIRST.has(low) || (!cap && LOWER_NO.has(low))) {
+      // S1-ids: a capitalised word before a known surname ("Sinem Yilmaz"), or a known surname alone in mid-sentence
+      if (!cap) continue;
+      const next = words[i + 1], nb = next && baseWord(next[0]);
+      const joined = next && folded.slice(words[i].index + w.length, next.index) === ' ' && b === w;
+      if (joined && /^\p{Lu}/u.test(nb!) && SURNAMES.has(nb!.toLowerCase()) && !STOP.has(low) && !NOT_NAMES.has(b) && !BEFORE_NAME.has(low) && !SURNAMES.has(low)) {
+        push(words[i].index, [w, next[0]]); i++; continue;
+      }
+      const start = !/[^\s]/.test(folded.slice(Math.max(0, words[i].index - 3), words[i].index)) && /(?:^|[.!?:;\n"(\u201c]\s*)$/.test(folded.slice(0, words[i].index));
+      if (SURNAMES.has(low) && !start && !SURNAME_WORDS.has(low)) { // "Kurt Vonnegut": a capitalised word after it belongs to it
+        const take2 = joined && /^\p{Lu}/u.test(nb!) && !STOP.has(nb!.toLowerCase()) && !NOT_NAMES.has(nb!) ? [w, next[0]] : [w];
+        push(words[i].index, take2); i += take2.length - 1;
+      }
+      continue;
+    }
     const take = [w];
     for (let j = i + 1; j < words.length && take.length < 3 && baseWord(take[take.length - 1]) === take[take.length - 1]; j++) {
       const n = words[j][0], nb = baseWord(n), gap = folded.slice(words[j - 1].index + words[j - 1][0].length, words[j].index);

@@ -7,7 +7,7 @@ import { wordlist as english } from '@scure/bip39/wordlists/english'; // only th
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 
-export type GuardKind = 'seed' | 'privateKey' | 'apiKey' | 'password' | 'card' | 'email' | 'phone' | 'iban' | 'ssn' | 'wallet' | 'ip';
+export type GuardKind = 'seed' | 'privateKey' | 'apiKey' | 'password' | 'card' | 'email' | 'phone' | 'iban' | 'ssn' | 'nid' | 'wallet' | 'ip';
 export interface Finding { kind: GuardKind; start: number; end: number; /** safe to show: never the full secret */ hint: string }
 
 export const GUARD_OFF_KEY = 'r0-guard-off';
@@ -21,16 +21,17 @@ export const KIND_LABEL: Record<GuardKind, string> = {
   phone: 'a phone number',
   iban: 'a bank account number (IBAN)',
   ssn: 'a US Social Security number',
+  nid: 'a national ID number',
   wallet: 'a crypto wallet address',
   ip: 'a public IP address',
 };
 const PLURAL: Record<GuardKind, string> = {
   seed: 'wallet recovery phrases', privateKey: 'private keys', apiKey: 'API keys or access tokens', password: 'passwords or secrets', card: 'card numbers', email: 'email addresses',
-  phone: 'phone numbers', iban: 'bank account numbers (IBAN)', ssn: 'US Social Security numbers', wallet: 'crypto wallet addresses', ip: 'public IP addresses',
+  phone: 'phone numbers', iban: 'bank account numbers (IBAN)', ssn: 'US Social Security numbers', nid: 'national ID numbers', wallet: 'crypto wallet addresses', ip: 'public IP addresses',
 };
 const REPLACEMENT: Record<GuardKind, string> = {
   seed: '[recovery phrase removed]', privateKey: '[private key removed]', apiKey: '[API key removed]', password: '[password removed]', card: '[card number removed]', email: '[email removed]',
-  phone: '[phone number removed]', iban: '[IBAN removed]', ssn: '[SSN removed]', wallet: '[wallet address removed]', ip: '[IP address removed]',
+  phone: '[phone number removed]', iban: '[IBAN removed]', ssn: '[SSN removed]', nid: '[ID number removed]', wallet: '[wallet address removed]', ip: '[IP address removed]',
 };
 
 const BIP39 = new Set<string>(english);
@@ -217,6 +218,119 @@ function seeds(text: string): Finding[] {
 }
 
 /** Everything sensitive-looking in `text`, sorted, without overlaps. */
+// S1-ids: national ID numbers. Each form is only taken when its check digits are right (or, with no check digit, when
+// its shape is unmistakable), so order numbers and amounts pass. With a cue ("ID number", "kimlik no", "passport") any
+// number-like token after it counts.
+const digitsOf = (s: string) => s.replace(/\D/g, '').split('').map(Number);
+export function tcknValid(s: string): boolean { // Turkey, 11 digits
+  const d = digitsOf(s); if (d.length !== 11 || d[0] === 0) return false;
+  const odd = d[0] + d[2] + d[4] + d[6] + d[8], even = d[1] + d[3] + d[5] + d[7];
+  return (((odd * 7 - even) % 10) + 10) % 10 === d[9] && d.slice(0, 10).reduce((a, b) => a + b, 0) % 10 === d[10];
+}
+function validDate(yy: number, mm: number, dd: number, century: number): boolean {
+  const t = new Date(Date.UTC(century + yy, mm - 1, dd)); return mm >= 1 && mm <= 12 && t.getUTCDate() === dd && t.getUTCMonth() === mm - 1;
+}
+export function peselValid(s: string): boolean { // Poland, 11 digits with the birth date
+  const d = digitsOf(s); if (d.length !== 11) return false;
+  const w = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3], sum = w.reduce((a, x, i) => a + x * d[i], 0);
+  if ((10 - (sum % 10)) % 10 !== d[10]) return false;
+  const m = d[2] * 10 + d[3], c = [1900, 2000, 2100, 2200, 1800][Math.floor(m / 20)];
+  return c !== undefined && validDate(d[0] * 10 + d[1], m % 20, d[4] * 10 + d[5], c);
+}
+export function cpfValid(s: string): boolean { // Brazil, 11 digits, two check digits
+  const d = digitsOf(s); if (d.length !== 11 || /^(\d)\1+$/.test(d.join(''))) return false;
+  const chk = (n: number) => { const r = (d.slice(0, n).reduce((a, x, i) => a + x * (n + 1 - i), 0) * 10) % 11; return r === 10 ? 0 : r; };
+  return chk(9) === d[9] && chk(10) === d[10];
+}
+export function dniValid(s: string): boolean { // Spain, DNI 12345678Z or NIE X1234567L
+  const t = s.toUpperCase().replace(/[\s-]/g, ''), n = t.replace(/^[XYZ]/, (c) => String('XYZ'.indexOf(c)));
+  return /^\d{8}[A-Z]$/.test(n) && 'TRWAGMYFPDXBNJZSQVHLCKE'[Number(n.slice(0, 8)) % 23] === n[8];
+}
+export function codiceFiscaleValid(s: string): boolean { // Italy, 16 characters
+  const t = s.toUpperCase(); if (!/^[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-EHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z]$/.test(t)) return false;
+  const ODD = [1, 0, 5, 7, 9, 13, 15, 17, 19, 21, 2, 4, 18, 20, 11, 3, 6, 8, 12, 14, 16, 10, 22, 25, 24, 23];
+  let sum = 0;
+  for (let i = 0; i < 15; i++) { const c = t[i], v = /\d/.test(c) ? Number(c) : c.charCodeAt(0) - 65; sum += i % 2 === 0 ? ODD[v] : v; }
+  return String.fromCharCode(65 + (sum % 26)) === t[15];
+}
+export function nirValid(s: string): boolean { // France, 13 characters and a 2-digit key; Corsica 2A/2B
+  const t = s.toUpperCase().replace(/\s/g, ''); if (!/^[12]\d{4}(?:\d{2}|2[AB])\d{6}\d{2}$/.test(t)) return false;
+  const body = t.slice(0, 13).replace('2A', '19').replace('2B', '18');
+  return 97n - (BigInt(body) % 97n) === BigInt(t.slice(13)) && Number(t.slice(3, 5)) >= 1;
+}
+export function chinaIdValid(s: string): boolean { // China, 17 digits and a check character
+  const t = s.toUpperCase(); if (!/^\d{17}[\dX]$/.test(t)) return false;
+  const w = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2], sum = w.reduce((a, x, i) => a + x * Number(t[i]), 0);
+  return '10X98765432'[sum % 11] === t[17] && validDate(Number(t.slice(8, 10)), Number(t.slice(10, 12)), Number(t.slice(12, 14)), Number(t.slice(6, 8)) * 100);
+}
+export function personnummerValid(s: string): boolean { // Sweden, YYMMDD-NNNC (Luhn)
+  const d = digitsOf(s).slice(-10); if (d.length !== 10) return false;
+  const day = d[4] * 10 + d[5]; // samordningsnummer: day + 60
+  return luhn(d.join('')) && validDate(d[0] * 10 + d[1], d[2] * 10 + d[3], day > 60 ? day - 60 : day, 2000) ;
+}
+export function hetuValid(s: string): boolean { // Finland, DDMMYY-NNNC
+  const t = s.toUpperCase(); if (!/^\d{6}[-+A-FU-Y]\d{3}[0-9A-Y]$/.test(t)) return false;
+  return '0123456789ABCDEFHJKLMNPRSTUVWXY'[Number(t.slice(0, 6) + t.slice(7, 10)) % 31] === t[10] && validDate(Number(t.slice(4, 6)), Number(t.slice(2, 4)), Number(t.slice(0, 2)), 2000);
+}
+export function belgiumValid(s: string): boolean { // Belgium, YY.MM.DD-XXX.CC (mod 97, born before or after 2000)
+  const d = digitsOf(s).join(''); if (d.length !== 11) return false;
+  const k = Number(d.slice(9)), n = BigInt(d.slice(0, 9));
+  return 97n - (n % 97n) === BigInt(k) || 97n - ((2000000000n + n) % 97n) === BigInt(k);
+}
+const VERHOEFF_D = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]];
+const VERHOEFF_P = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]];
+export function aadhaarValid(s: string): boolean { // India, 12 digits (Verhoeff)
+  const d = digitsOf(s); if (d.length !== 12 || d[0] < 2) return false;
+  let c = 0; d.reverse().forEach((x, i) => { c = VERHOEFF_D[c][VERHOEFF_P[i % 8][x]]; }); return c === 0;
+}
+export function bsnValid(s: string): boolean { // Netherlands, 9 digits, the 11-test
+  const d = digitsOf(s); if (d.length !== 9) return false;
+  return d.slice(0, 8).reduce((a, x, i) => a + x * (9 - i), 0) - d[8] !== 0 && (d.slice(0, 8).reduce((a, x, i) => a + x * (9 - i), 0) - d[8]) % 11 === 0;
+}
+const NID_FORMS: { re: RegExp; ok: (m: string) => boolean; name: string }[] = [
+  { re: /(?<![\w.,-])[1-9]\d{10}(?![\w]|[.,]\d)/g, ok: (m) => tcknValid(m) || peselValid(m), name: 'national ID' },
+  { re: /(?<![\w.])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w])/g, ok: cpfValid, name: 'CPF' },
+  { re: /(?<![\w-])(?:\d{8}|[XYZ]\d{7})-?[A-Z](?![\w])/g, ok: dniValid, name: 'DNI/NIE' },
+  { re: /(?<![\w])[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-EHLMPRST][0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV]{3}[A-Z](?![\w])/gi, ok: codiceFiscaleValid, name: 'codice fiscale' },
+  { re: /(?<![\w])[12] ?\d{2} ?\d{2} ?(?:\d{2}|2[AB]) ?\d{3} ?\d{3} ?\d{2}(?![\w])/g, ok: nirValid, name: 'NIR' },
+  { re: /(?<![\w])\d{17}[\dXx](?![\w])/g, ok: chinaIdValid, name: 'resident ID' },
+  { re: /(?<![\w-])(?:\d{2})?\d{6}[-+]\d{4}(?![\w-])/g, ok: personnummerValid, name: 'personnummer' },
+  { re: /(?<![\w-])\d{6}[-+A-FU-Y]\d{3}[0-9A-Y](?![\w])/g, ok: hetuValid, name: 'HETU' },
+  { re: /(?<![\w.])\d{2}\.\d{2}\.\d{2}-\d{3}\.\d{2}(?![\w])/g, ok: belgiumValid, name: 'national number' },
+  { re: /(?<!\w|\d )[2-9]\d{3} \d{4} \d{4}(?![\w]| \d)/g, ok: aadhaarValid, name: 'Aadhaar' },
+  { re: /(?<![\w-]|\d )[1-79]\d{2}[ -]\d{3}[ -]\d{3}(?![\w-]| \d)/g, ok: (m) => luhn(m.replace(/\D/g, '')), name: 'SIN' },
+  // UK National Insurance number: no check digit, but a shape no other text has
+  { re: /(?<![\w])(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![\w])/g, ok: () => true, name: 'NI number' },
+];
+// a cue names the number: anything number-like after it is taken (passports, IDs without a check digit, a BSN)
+const NID_CUE = /\b(?:national (?:id|identity|insurance)(?: (?:number|no\.?|card))?|id (?:number|no\.?|card(?: number)?)|identity (?:number|card)|passport(?: (?:number|no\.?))?|social security(?: number)?|tax (?:id|number)|driver'?s licen[cs]e(?: (?:number|no\.?))?|tc kimlik(?: no| numara(?:m|s[i\u0131]))?|t\.c\.? kimlik(?: no)?|kimlik (?:no|numara(?:m|s[i\u0131]))|tckn|pasaport(?: no| numara(?:m|s[i\u0131]))?|vergi (?:no|numara(?:m|s[i\u0131]))|personalausweis(?:nummer)?|ausweisnummer|steuer-?id|reisepass(?:nummer)?|dni|nie|nif|codice fiscale|carte d'identit[e\u00e9]|num[e\u00e9]ro de s[e\u00e9]curit[e\u00e9] sociale|bsn|burgerservicenummer|cpf|pesel|personnummer|aadhaar|ssn|sin|nino)\b\s*(?:is|:|#|=|-|ist|est|es|e|\u00e8|\u00e9|olarak)?\s*(?:is\s*:?\s*)?/gi;
+const NID_TOKEN = /^(?:[A-Z]{1,3}[ -]?)?\d[\dA-Z-]*(?: \d[\dA-Z-]*)*/i; // groups that start with a digit: AB 123456, 12 345 678
+function nids(text: string): Finding[] {
+  const out: Finding[] = [];
+  for (const f of NID_FORMS) for (const m of text.matchAll(f.re)) if (f.ok(m[0])) out.push({ kind: 'nid', start: m.index, end: m.index + m[0].length, hint: `${f.name} ending ${m[0].slice(-2)}` });
+  for (const m of text.matchAll(NID_CUE)) {
+    const at = m.index + m[0].length, t = NID_TOKEN.exec(text.slice(at, at + 30));
+    if (!t) continue;
+    const v = t[0].replace(/-+$/, '');
+    if ((v.match(/\d/g) ?? []).length < 5 || v.length > 24 || /^\d{3}-\d{2}-\d{4}$/.test(v)) continue; // the dashed SSN form has its own kind
+    out.push({ kind: 'nid', start: at, end: at + v.length, hint: `ending ${v.slice(-2)}` });
+  }
+  return out;
+}
+// S1-ids: a phone number without a leading 0 or country code, when a cue says it is one ("my phone is 532 000 00 00")
+const PHONE_CUE = /\b(?:phone|tel|telephone|mobile|cell|gsm|whatsapp|telefon(?:um)?|cep(?: telefonu?m?)?|call me (?:at|on)|text me (?:at|on)|reach me (?:at|on)|handy(?:nummer)?|portable|m[o\u00f3]vil|celular|cellulare)\b(?: (?:number|no\.?|numaram|numaras[i\u0131]|nummer))?\s*(?:is|:|#|=|-|ist|est|es|e)?\s*/gi;
+function cuedPhones(text: string): Finding[] {
+  const out: Finding[] = [];
+  for (const m of text.matchAll(PHONE_CUE)) {
+    const at = m.index + m[0].length, t = /^\(?\d[\d .()-]{6,16}\d(?![\d])/.exec(text.slice(at, at + 24));
+    if (!t) continue;
+    const digits = t[0].replace(/\D/g, '');
+    if (digits.length < 9 || digits.length > 12 || /^(\d)\1+$/.test(digits)) continue;
+    out.push({ kind: 'phone', start: at, end: at + t[0].length, hint: `ending ${digits.slice(-2)}` });
+  }
+  return out;
+}
+
 export function scan(input: string): Finding[] {
   // Same length, so offsets stay valid: other spaces and hyphens (web pages, PDFs) and full-width digits become plain ones.
   const text = input.slice(0, MAX_SCAN).replace(/[\u00a0\u2000-\u200a\u202f\u3000]/g, ' ').replace(/[\u2010-\u2013\u2212]/g, '-')
@@ -224,7 +338,7 @@ export function scan(input: string): Finding[] {
   const found: Finding[] = [...seeds(text)];
   for (const p of KEY_PATTERNS) for (const m of text.matchAll(p.re)) found.push({ kind: p.kind, start: m.index, end: m.index + m[0].length, hint: p.hint(m[0]) });
   for (const m of text.matchAll(WIF)) if (wifValid(m[0])) found.push({ kind: 'privateKey', start: m.index, end: m.index + m[0].length, hint: 'wallet import format' });
-  found.push(...named(text), ...ibans(text));
+  found.push(...named(text), ...ibans(text), ...nids(text), ...cuedPhones(text)); // before cards: on the same span an ID wins over a chance Luhn match
   for (const m of text.matchAll(EMAIL)) found.push({ kind: 'email', start: m.index, end: m.index + m[0].length, hint: m[0].replace(/^(.).*@/, '$1…@') });
   for (const m of text.matchAll(CARD)) {
     const digits = m[0].replace(/[ -]/g, '');
