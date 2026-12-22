@@ -2,7 +2,7 @@
 // MAIN1 (owner decision i): Base mainnet (8453) when its deployment and the hot key exist; every mainnet transaction
 // is priced first and must fit the daily spend limit (spendGuard.ts). Otherwise Base Sepolia (84532), then a local
 // anvil fork if one is reachable, else batches are queued.
-import { createPublicClient, createWalletClient, http, type Hex, type Address, parseAbi, defineChain, encodeFunctionData } from 'viem';
+import { createPublicClient, createWalletClient, http, keccak256, type Hex, type Address, parseAbi, defineChain, encodeFunctionData } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { base as baseMainnet, baseSepolia } from 'viem/chains';
 import { estimateL1Fee } from 'viem/op-stack';
@@ -112,17 +112,29 @@ export class Chain {
     const data = encodeFunctionData({ abi, functionName, args } as any);
     const [gas, fees]: [bigint, { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }] = await Promise.all([this.pub.estimateGas({ account, to: address, data }), this.pub.estimateFeesPerGas()]);
     const l1: bigint = await estimateL1Fee(this.pub, { account, to: address, data, chain: this.pub.chain } as any).catch(() => 10_000_000_000_000n);
-    const est = gas * (fees.maxFeePerGas ?? 0n) + l1;
+    // The limit is checked against the most the transaction can cost: the gas limit actually sent (estimate + 20%)
+    // at the max fee, plus the L1 data fee.
+    const gasLimit = gas + gas / 5n;
+    const est = gasLimit * (fees.maxFeePerGas ?? 0n) + l1;
     if (!this.guard!.allows(est)) {
+      let spent = 'unknown: the ledger cannot be read';
+      try { spent = `${ethText(this.guard!.spentToday())} ETH`; } catch { /* fail closed below */ }
       if (this.ownerTodo) ownerNote(this.ownerTodo, 'mainnet-limit', `Base mainnet: the daily limit stopped a transaction`
         + `\n\nThe ${what} transaction (about ${ethText(est)} ETH) would take today's spending past ${ethText(this.guard!.limitWei)} ETH`
-        + ` (spent so far: ${ethText(this.guard!.spentToday())} ETH). Nothing was sent; receipts stay queued and go out after midnight UTC.`
+        + ` (spent so far: ${spent}). Nothing was sent; receipts stay queued and go out after midnight UTC.`
         + ` If this happens often, the limit needs a new owner decision.`);
       log({ event: 'anchor_wait', reason: 'daily spend limit', chain: 'base' });
       throw new Error('daily spend limit reached; retry tomorrow');
     }
-    const hash = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account, gas: gas + gas / 5n, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
+    // Sign first, reserve under the signed hash, then broadcast: a crash after the broadcast can no longer leave a
+    // sent transaction out of the day's count. A failed broadcast keeps its reservation (it may still have reached a
+    // node); the estimate is small and counts only for today.
+    const req = await this.wallet.prepareTransactionRequest({ account, to: address, data, gas: gasLimit, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
+    const serializedTransaction: Hex = await this.wallet.signTransaction({ ...req, account });
+    const hash = keccak256(serializedTransaction);
     this.guard!.reserve(hash, est);
+    const sent: Hex = await this.wallet.sendRawTransaction({ serializedTransaction });
+    if (sent.toLowerCase() !== hash.toLowerCase()) throw new Error('the node returned another transaction hash');
     return hash;
   }
 

@@ -19,11 +19,25 @@ export const ethText = (wei: bigint) => {
 export class SpendGuard {
   constructor(private file: string, readonly limitWei: bigint = MAINNET_DAILY_LIMIT_WEI, private now: () => number = Date.now) {}
 
+  /** Only a missing file is a new ledger. A ledger that cannot be read or has an unknown shape stops every send
+   *  (fail closed): reading it as "nothing spent" would reset the day's count and the next write would erase it. */
   private read(): Ledger {
-    try { const j = JSON.parse(fs.readFileSync(this.file, 'utf8')); if (j?.v === 1 && Array.isArray(j.entries)) return j; } catch { /* new ledger */ }
-    return { v: 1, entries: [], open: [] };
+    let raw: string;
+    try { raw = fs.readFileSync(this.file, 'utf8'); } catch (e: any) {
+      if (e?.code === 'ENOENT') return { v: 1, entries: [], open: [] };
+      throw new Error(`mainnet spend ledger unreadable (${e?.code ?? 'error'}); nothing is sent`);
+    }
+    let j: any;
+    try { j = JSON.parse(raw); } catch { throw new Error('mainnet spend ledger is not valid JSON; nothing is sent'); }
+    const wei = (x: any) => typeof x?.wei === 'string' && /^\d{1,40}$/.test(x.wei) && typeof x?.day === 'string';
+    if (j?.v !== 1 || !Array.isArray(j.entries) || !j.entries.every(wei) || (j.open !== undefined && (!Array.isArray(j.open) || !j.open.every(wei))))
+      throw new Error('mainnet spend ledger has an unknown shape; nothing is sent');
+    return j;
   }
   private write(l: Ledger) {
+    // Reservations older than a week can no longer count for any day the guard asks about; drop them.
+    const cut = this.day(this.now() - 7 * 86_400_000);
+    l.open = (l.open ?? []).filter((o) => o.day >= cut);
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${process.pid}.new`;
     fs.writeFileSync(tmp, JSON.stringify(l, null, 1) + '\n', { mode: 0o600 });
@@ -37,10 +51,11 @@ export class SpendGuard {
     return l.entries.filter((e) => e.day === d).reduce((a, e) => a + BigInt(e.wei), 0n)
       + (l.open ?? []).filter((o) => o.day === d).reduce((a, o) => a + BigInt(o.wei), 0n);
   }
-  /** True when a transaction with this estimated cost fits into today's limit. */
-  allows(estimateWei: bigint): boolean { return this.spentToday() + estimateWei <= this.limitWei; }
+  /** True when a transaction with this estimated cost fits into today's limit. False when the ledger cannot be read. */
+  allows(estimateWei: bigint): boolean { try { return this.spentToday() + estimateWei <= this.limitWei; } catch { return false; } }
 
-  /** Holds the estimate for a sent transaction until its real cost is known (a crash in between still counts it). */
+  /** Holds the estimate for a signed transaction before it is broadcast, until its real cost is known (a crash in
+   *  between still counts it). */
   reserve(tx: string, estimateWei: bigint) {
     const l = this.read();
     l.open = [...(l.open ?? []).filter((o) => o.tx !== tx), { tx, wei: estimateWei.toString(), day: this.day() }];
