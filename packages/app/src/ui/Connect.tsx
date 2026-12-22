@@ -8,7 +8,7 @@ import { Icon } from './icons.tsx';
 import { Mark } from './Brand.tsx';
 
 const DOCS = 'https://docs.r0.computer/mcp.html';
-const LOCAL = 'https://docs.r0.computer/mcp.html#local';
+const LOCAL = 'https://docs.r0.computer/mcp.html#set-it-up';
 
 /** What changes with a remote connection, said once in the same words on both screens. */
 function Sees() {
