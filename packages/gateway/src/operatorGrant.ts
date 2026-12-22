@@ -2,7 +2,7 @@
 // There is no network route for this at all: a local tool reads the credit issuer's key from ~/work/.secrets and
 // blind-signs tokens in-process, so nothing can be asked for through nginx, the relay or the gateway port. The public
 // free tier is not touched (its per-IP counter lives in the gateway process and is unchanged).
-// Two hard stops per UTC day, counted in a small file in the data directory (owner decision l, 2026-12-22):
+// Two hard stops per UTC day, counted in a small file in the data directory (owner decision l, 2026-12-22; numbers from decision l2, 2026-12-23):
 // OPERATOR_DAILY_LIMIT live requests, and OPERATOR_DAILY_USD estimated spend over all providers. The estimate is the
 // credits minted (each credit is CREDIT_USD; r0 prices a model's credits from the provider's token prices, rounded up),
 // so tokens minted but not used still count: the estimate can only be too high, never too low.
@@ -11,8 +11,8 @@ import path from 'node:path';
 import { CreditIssuer } from './credits.ts';
 import { prepareToken } from '../../attest/src/credits.ts';
 
-export const OPERATOR_DAILY_LIMIT = 300;
-export const OPERATOR_DAILY_USD = 2;
+export const OPERATOR_DAILY_LIMIT = 1000;
+export const OPERATOR_DAILY_USD = 5;
 export const CREDIT_USD = 0.001;
 /** Operator requests may ask for at most this many answer tokens (owner decision l). */
 export const OPERATOR_MAX_TOKENS = 1000;
