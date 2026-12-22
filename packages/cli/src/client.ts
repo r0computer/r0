@@ -4,7 +4,7 @@
 // Everything happens in this process, by the same code as `r0 serve` (agent.ts) and the app: the enclave and r0's key
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
-import { agentHandler, plainError, TokenPool, savedCredits, x402Credits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
+import { agentHandler, plainError, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
 import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
@@ -22,6 +22,7 @@ export function withIdentity(messages: CompletionParams['messages'], line: strin
 export interface R0Options extends Options {
   /** Base Sepolia test wallet (hex) that pays for credits with x402. It signs USDC authorizations for packs, nothing else. */ privateKey?: `0x${string}`;
   /** The same with a wallet that signs itself (a viem account, or the visitor's own wallet in a web page): it is asked to sign once per pack. */ wallet?: Payer;
+  /** A credit code from r0's owner (r0c-...): claimed once through the relay into creditsFile or creditsStore, then spent like bought credits. */ code?: string;
   /** Use the public free tier instead: a few requests a day, for trying it out. Not in web pages. */ free?: boolean;
   /** Where unspent credits are kept (mode 600; whoever has the file can spend them). Default ~/.r0/sdk-credits.json; false: in memory only. */ creditsFile?: string | false;
   /** Where unspent credits are kept instead of a file, for web pages: `{ load, save }` around one text. Without it a web page keeps them in memory only. */ creditsStore?: CreditsStore;
@@ -53,7 +54,7 @@ const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.pro
 export class R0 {
   private handler?: Promise<(r: Request) => Promise<Response>>;
   constructor(private o: R0Options) {
-    if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, credits, tokens or free: true', 'invalid_request_error');
+    if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true', 'invalid_request_error');
     if (o.free && inPage()) throw new R0Error("the free tier does not work in web pages (a website could use up its visitors' free credits); give a wallet or tokens", 'invalid_request_error');
     if (typeof o.creditsFile === 'string' && !NODE) throw new R0Error('creditsFile needs a file system; give creditsStore instead', 'invalid_request_error');
     if (o.credits && o.credits !== true && !(Array.isArray(o.credits) && o.credits.length && o.credits.every((x) => typeof x === 'string'))) throw new R0Error('credits must be a list of credits, or true for the ones already saved', 'invalid_request_error');
@@ -64,7 +65,7 @@ export class R0 {
   }
 
   private async tokens(): Promise<TokenSource | undefined> {
-    const { privateKey, wallet, free, credits, tokens, creditsFile, creditsStore, strict: _s, onBuy, identityHint: _ih, ...rest } = this.o;
+    const { privateKey, wallet, free, credits, tokens, creditsFile, creditsStore, strict: _s, onBuy, identityHint: _ih, code, ...rest } = this.o;
     if (free) return undefined;
     if (tokens) return tokens;
     let pool = new TokenPool(creditsStore);
@@ -75,11 +76,12 @@ export class R0 {
       pool = new TokenPool(file, fs);
     }
     if (credits) { if (credits !== true) pool.addNew(credits); return savedCredits({ ...rest, pool }); }
+    if (code) return codeCredits({ ...rest, code, pool });
     return x402Credits({ ...rest, privateKey, wallet, pool, onBuy });
   }
   private handle(r: Request): Promise<Response> {
     this.handler ??= this.tokens().then((tokens) => {
-      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, identityHint: _ih, ...rest } = this.o;
+      const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, identityHint: _ih, ...rest } = this.o;
       return agentHandler({ ...rest, tokens });
     });
     return this.handler.then((h) => h(r));

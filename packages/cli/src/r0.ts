@@ -61,8 +61,8 @@ const USAGE = `usage:
   r0 verify-enclave ... --save-evidence FILE
   r0 status
   r0 models
-  r0 serve [--port 8790] (--key-file FILE | --free) [--pool FILE] [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1)
-  r0 mcp (--key-file FILE | --free) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
+  r0 serve [--port 8790] (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1)
+  r0 mcp (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
   r0 advisories
   r0 verify-download [--state FILE] <file>   (is this r0.mjs or r0-relay.mjs one r0 published in its key log?)
   r0 sync-delete [--state FILE] (- | --code-file FILE)   (deletes the synced copy; the sync code is read from standard input or a file)
@@ -84,6 +84,14 @@ export function printChecks(checks: Check[], out: (s: string) => void) {
 
 /** Reads the question from standard input (`r0 chat -`, item 80), at most 1 MB. */
 const MAX_STDIN = 1_000_000;
+/** U-codes: the credits file of `serve` and `mcp` (--pool, or ~/.r0/agent-credits.json). */
+function poolOf(TP: typeof import('./agent.ts').TokenPool) {
+  return (flags: Record<string, string | boolean>) => {
+    const file = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    return Object.assign(new TP(file, fs), { file });
+  };
+}
 async function readStdin(): Promise<string> {
   const parts: Buffer[] = [];
   let n = 0;
@@ -178,11 +186,12 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     }
     if (cmd === 'serve') {
       // W6. Secrets come from files, never from arguments (they would show in the process list and shell history).
-      const { serve, x402Credits, TokenPool } = await import('./agent.ts');
+      const { serve, x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
+      const codePool = poolOf(TokenPool);
       const port = typeof flags.port === 'string' ? Number(flags.port) : 8790;
       if (!Number.isInteger(port) || port < 0 || port > 65535) { out('--port must be a port number'); return 2; }
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
-      if (!keyFile && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402) or --free (the public free tier, for trying it out).'); return 2; }
+      if (!keyFile && !process.env.R0_CODE && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, or --free (the public free tier, for trying it out).'); return 2; }
       let tokens;
       if (keyFile) {
         const st = fs.statSync(keyFile);
@@ -195,11 +204,16 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => out(`bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
         out(`credits: ${pool.left()} in ${poolFile} (bearer tokens: keep this file private)`);
       }
+      else if (process.env.R0_CODE) { // U-codes: from the environment, not an argument (the process list shows arguments)
+        const pool = codePool(flags);
+        tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool });
+        out(`credits from your code are kept in ${pool.file} (bearer tokens: keep this file private); the code is claimed once, at the first request`);
+      }
       const token = typeof flags['token-file'] === 'string' ? fs.readFileSync(flags['token-file'], 'utf8').trim() : undefined;
       const s = await serve({ ...net, port, tokens, token, strict: flags.strict === true, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
       const a = s.address() as { port: number };
       out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models)${token ? '; send Authorization: Bearer <token>' : ''}`);
-      out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : 'using the public free tier (limited per day)');
+      out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : tokens ? 'paying with the blind credits from your code' : 'using the public free tier (limited per day)');
       await new Promise<void>((done) => { process.once('SIGINT', done); process.once('SIGTERM', done); });
       s.close();
       return 0;
@@ -207,10 +221,10 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'mcp') {
       // W6b. Standard output carries the protocol only: every message for the user goes to standard error.
       const say = (l: string) => process.stderr.write(l + '\n');
-      const { x402Credits, TokenPool } = await import('./agent.ts');
+      const { x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
       const { runMcp } = await import('./mcp.ts');
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
-      if (!keyFile && flags.free !== true) { say('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402) or --free (the public free tier, for trying it out).'); return 2; }
+      if (!keyFile && !process.env.R0_CODE && flags.free !== true) { say('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, or --free (the public free tier, for trying it out).'); return 2; }
       let tokens;
       if (keyFile) {
         if (fs.statSync(keyFile).mode & 0o077) say(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
@@ -221,7 +235,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         const pool = new TokenPool(poolFile, fs);
         tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => say(`r0: bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
       }
-      say(`r0 MCP server ready (${keyFile ? 'paying with x402 blind credits, Base Sepolia test USDC only' : 'public free tier, limited per day'})`);
+      else if (process.env.R0_CODE) tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool: poolOf(TokenPool)(flags) });
+      say(`r0 MCP server ready (${keyFile ? 'paying with x402 blind credits, Base Sepolia test USDC only' : tokens ? 'paying with the blind credits from your code' : 'public free tier, limited per day'})`);
       await runMcp({ ...net, tokens, strict: flags.strict === true, version: R0_VERSION, log: (l) => say(`r0 ${new Date().toISOString().slice(11, 19)} ${l}`) });
       return 0;
     }

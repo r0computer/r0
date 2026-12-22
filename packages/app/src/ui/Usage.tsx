@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import * as credits from '../lib/credits.ts';
 import { perDay, perModel, spentToday, type UsageEntry } from '../lib/usage.ts';
 
-const KIND: Record<UsageEntry['kind'], string> = { spend: 'Answer', refund: 'Returned', free: 'Free credits', buy: 'Bought' };
+const KIND: Record<UsageEntry['kind'], string> = { spend: 'Answer', refund: 'Returned', free: 'Free credits', buy: 'Bought', code: 'From a code' };
 
 export function Usage({ bal, modelName }: { bal: number; modelName: (id?: string) => string }) {
   const [list, setList] = useState<UsageEntry[]>();

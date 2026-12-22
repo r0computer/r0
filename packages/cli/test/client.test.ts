@@ -21,7 +21,7 @@ import { decodePaymentSignatureHeader } from '@x402/core/http';
 
 vi.setConfig({ testTimeout: 20_000 }); // a pack is 100 blind signatures: slow while the whole suite runs in parallel
 const API = 'http://gw/api';
-let f: typeof fetch, signer = '', pq = '';
+let f: typeof fetch, signer = '', pq = '', codes: any;
 const fac = {
   calls: [] as any[],
   async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} } as any; },
@@ -42,7 +42,9 @@ beforeAll(async () => {
   keylog.add('receipt-signer', book.signer);
   keylog.add('receipt-pq-key', book.pqKeyId);
   const pay = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
-  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
+  const { CodeBook } = await import('../../gateway/src/creditCodes.ts');
+  codes = new CodeBook(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-codes-')), 'codes.json'));
+  const app = createApp({ codes, upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
     extraRoutes: { ...book.routes(), ...keylog.routes(), ...pay.routes,
       // U-buyrelay: purchases reach the gateway sealed, so they are recorded here and not on the way.
       'POST /credits/buy': async (r: any) => { if (r.via !== 'ohttp' || r.ip) throw new Error('a purchase must come through the relay'); const h = r.headers['payment-signature']; if (h) payHeaders.push(h); return pay.routes['POST /credits/buy'](r); } }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
@@ -156,6 +158,26 @@ describe('free tier used up (X7, found by a fresh agent following agent.md)', ()
     const e: any = await new R0({ free: true, api: API, fetchImpl: used }).chat.completions.create({ messages: ask }).catch((x) => x);
     expect(e).toBeInstanceOf(R0Error);
     expect(e.status).toBe(429);
-    expect(e.message).toMatch(/free tier of this address \(IP\) is used up for today; it starts again at 00:00 UTC\. Nothing was sent/);
+    expect(e.message).toMatch(/^Today's free credits are used up\. They reset at 00:00 UTC\. You can also use a code or buy credits\./);
+  });
+});
+
+describe('U-codes: a credit code in the SDK', () => {
+  it('claims the code once, through the relay, then answers with ordinary credits; a used code says so', async () => {
+    const code = codes.add({ credits: 5 }), file = tmp();
+    const r0 = new R0({ code, api: API, fetchImpl: f, creditsFile: file });
+    const res = await r0.chat.completions.create({ messages: ask });
+    expect(res.choices[0].message.content).toBeTruthy();
+    expect(codes.list().find((c: any) => c.credits === 5).used).toBe(1);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(saved.tokens.length).toBe(5 - 1); // one answer cost one credit here
+    expect(saved.buying ?? []).toEqual([]);
+    await new R0({ code, api: API, fetchImpl: f, creditsFile: file }).chat.completions.create({ messages: ask }); // more credits left: the code is not asked for again
+    expect(codes.list().find((c: any) => c.credits === 5).used).toBe(1);
+    const other = new R0({ code, api: API, fetchImpl: f, creditsFile: tmp() });
+    await expect(other.chat.completions.create({ messages: ask })).rejects.toThrow(/already used/);
+    const one = codes.add({ credits: 1 }), r1 = new R0({ code: one, api: API, fetchImpl: f, creditsFile: tmp() });
+    expect((await r1.chat.completions.create({ messages: ask })).choices[0].message.content).toBeTruthy(); // a one-credit code is used by the first request itself
+    expect(() => new R0({ code, free: true } as any)).toThrow(/exactly one/);
   });
 });

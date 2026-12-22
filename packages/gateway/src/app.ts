@@ -2,6 +2,7 @@
 import type { ShieldedService } from './shielded.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import { handleTickets } from './shieldedTickets.ts';
+import { codeRoute, type CodeBook } from './creditCodes.ts';
 import { TRIAL_MAX_OUTPUT } from '../../attest/src/shieldedTrial.ts';
 import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src/nvidia.ts';
 import type { Handler, Req, Res } from './types.ts';
@@ -29,6 +30,7 @@ export interface AppDeps {
   /** AMD key service files (shared cache with the gateway's own checks). */
   amdKds?: KdsFetcher;
   issuer: CreditIssuer;
+  /** U-codes: credit codes made by the owner (tools/make-code.sh) */ codes?: CodeBook;
   /** MAIN2-b: other keys whose credits spend on answers (mainnet credits once the gate is open). */ spendKeys?: () => CreditIssuer[];
   gatewayKey?: ServerKey & { pq?: ServerKey };
   /** Rotating keys (keyRing.ts). When set, it replaces gatewayKey for what is offered and accepted. */
@@ -110,6 +112,8 @@ export class AnsweredClaims {
 }
 
 /** U-identity-a: the deploy repositories whose files the gateway fetches (the one NEAR's measured compose-manager names). */
+/** U-codes (3): the same sentence in the app, the API and the SDKs. */
+export const FREE_USED_UP = "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
 export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);
 
 export function createApp(d: AppDeps) {
@@ -123,6 +127,7 @@ export function createApp(d: AppDeps) {
   const busy = () => json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
   const fetchImpl = d.fetchImpl ?? fetch;
   const spend = new SpendKeys(d.issuer, d.spendKeys);
+  const redeemCode = d.codes ? codeRoute(d.codes, d.issuer) : undefined;
   const amdKds = d.amdKds ?? kdsFetcher(fetchImpl);
   const composeCache = new Map<string, string>(); // U-identity-a: deployed compose files by repo@commit:path
   let jwksCache: { at: number; body: Uint8Array; kids: Set<string> } | undefined;
@@ -171,7 +176,7 @@ export function createApp(d: AppDeps) {
       if (!Array.isArray(reqs) || reqs.length < 1 || reqs.length > d.freeCreditsPerDay) return json(400, { error: 'bad request count' });
       const claim = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(reqs))));
       const left = answered.again(claim) ? Math.max(0, free.remaining(r.ip)) : free.hit(r.ip, reqs.length);
-      if (left < 0) return json(429, { error: 'free credits for today are used up', remaining: free.remaining(r.ip) });
+      if (left < 0) return json(429, { error: FREE_USED_UP, remaining: free.remaining(r.ip) });
       try {
         const resps = await d.issuer.issue(reqs.map(b64urlDecode));
         answered.add(claim);
@@ -379,6 +384,7 @@ export function createApp(d: AppDeps) {
     // S1d part 2: invite tickets (shieldedTickets.ts), relay only.
     // S1-trial: free trial tokens, direct only (IP counter), 404 unless the trial is switched on (shieldedTrial.ts).
     'POST /credits/shielded-trial': async (r) => (d.shielded?.trial() ? d.shielded.trial()!.issue(r) : json(404, { error: 'The free Shielded trial is not open.' })),
+    'POST /credits/code': async (r) => (redeemCode ? redeemCode(r) : json(404, { error: 'codes are not used on this server' })),
     'POST /v1/shielded/tickets': async (r) => (d.shielded?.tickets() ? handleTickets(r, d.shielded.tickets()!) : json(404, { error: 'Shielded models are not switched on' })),
     // P6f: speech to text. The body is a multipart form sealed (EHBP) to the router key the browser just checked; r0
     // sees only its size and the random multipart boundary. Flat credits per request.

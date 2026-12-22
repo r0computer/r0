@@ -44,6 +44,7 @@ import { createPayments, PACKS } from './x402.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
 import { main2Gate, Main2Guard, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
 import { HTTPFacilitatorClient } from '@x402/core/server';
+import { CodeBook } from './creditCodes.ts';
 import { AnchorSchedule } from './anchorSchedule.ts';
 import { log } from './log.ts';
 import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
@@ -258,7 +259,7 @@ async function main() {
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
   });
   const app = createApp({
-    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, spendKeys: () => (mainIssuer ? [mainIssuer] : []),
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),

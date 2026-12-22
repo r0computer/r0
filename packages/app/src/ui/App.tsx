@@ -1330,6 +1330,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <h3>Free</h3>
       <p class="small">{cfg.freeCreditsPerDay} free credits per day per connection.</p>
       <button class="btn" disabled={busy} onClick={free}>Get today's free credits</button>
+      <CodeCredits cfg={cfg} busy={busy} setBusy={setBusy} onChange={onChange} />
       <h3>Buy with USDC (Base Sepolia testnet)</h3>
       <p class="small muted">Test network only: payments use test USDC, no real money. Mainnet is switched off.</p>
       {payW !== undefined && <p class="small">{payW
@@ -1341,6 +1342,25 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <h3>Why your payments can't be linked to your chats</h3>
       <p class="small">Credits are blind-signed tokens (Privacy Pass). Your browser hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
     </div>
+  );
+}
+
+/** U-codes: a credit code from r0 becomes ordinary blind credits; r0 cannot tell which credits came from which code. */
+function CodeCredits({ cfg, busy, setBusy, onChange }: { cfg: Config; busy: boolean; setBusy: (b: boolean) => void; onChange: () => void }) {
+  const [code, setCode] = useState(''); const [msg, setMsg] = useState('');
+  useEffect(() => { credits.resumeCode(cfg).then((n) => { if (n) { setMsg(`Added ${n} credits from your code.`); onChange(); } }).catch(() => {}); }, []);
+  const go = async () => {
+    setBusy(true); setMsg('');
+    try { const n = await credits.redeemCode(cfg, code.trim(), (i) => setMsg(`Preparing credits… ${i}`)); setCode(''); setMsg(`Added ${n} credits from your code.`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <section class="code-credits" aria-label="Credits from a code">
+      <h3>Have a code?</h3>
+      <p class="small muted">A code from r0 gives ordinary blind credits, the same as bought ones. Your browser hides them before r0 signs them, so r0 cannot link them to the code.</p>
+      <div class="code-row"><input id="credit-code" class="mono" autocomplete="off" spellcheck={false} placeholder="r0c-…" aria-label="Credit code" value={code} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
+        <button class="btn ghost" disabled={busy || !code.trim()} onClick={go}>Use code</button></div>
+      {msg && <p class="small" role="status">{msg}</p>}
+    </section>
   );
 }
 

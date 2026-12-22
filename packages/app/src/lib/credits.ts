@@ -115,6 +115,44 @@ function pocket(P: Pocket) {
     }
     return n;
   }
+  // U-codes: a credit code from r0's owner, claimed through the relay. The blinded requests are in the vault before
+  // they are sent; a lost answer is asked for again (r0 answers the same requests again without using the code twice).
+  interface CodeClaim { code: string; issuerKey: string; requests: string[]; saved: import('../../../attest/src/credits.ts').SavedPending[] }
+  const CODE_KEY = P.vault + '-code';
+  async function sendCode(c: Config, p: CodeClaim): Promise<{ n: number; credits?: number }> {
+    const [{ codeCall }, { finalizeSaved }] = await Promise.all([import('../../../attest/src/codeCall.ts'), import('../../../attest/src/credits.ts')]);
+    let r: { status: number; json: any };
+    try { r = await codeCall(ohttp(c), p.code, p.requests); } catch { throw new Error('No complete answer from r0. Your code is asked for again when you open Account.'); }
+    if (r.status === 400 && Number.isInteger(r.json?.credits)) { await vault.del(CODE_KEY); return { n: 0, credits: r.json.credits }; }
+    if (r.status !== 200) { if (r.status < 500 && r.status !== 429) await vault.del(CODE_KEY); throw new Error(r.json?.error ?? 'The code did not work.'); }
+    const t = await finalizeSaved(b64urlDecode(p.issuerKey), p.saved, r.json.responses.map((x: string) => b64urlDecode(x)), P.origin);
+    await addTokens(c, t, 'code');
+    await vault.del(CODE_KEY);
+    return { n: t.length };
+  }
+  /** Claims a code; returns how many credits it gave. */
+  function redeemCode(c: Config, code: string, onProgress?: (i: number) => void): Promise<number> {
+    if (P.kind) return Promise.reject(new Error('Codes give Verified credits only.'));
+    return oneAtATime('credits-code', async () => {
+      const { normalCreditCode } = await import('../../../attest/src/codeCall.ts');
+      if (normalCreditCode(code).length !== 26) throw new Error('This does not look like an r0 code (r0c- and 26 letters and digits).');
+      const open = await vault.get<CodeClaim>(CODE_KEY);
+      if (open && normalCreditCode(open.code) === normalCreditCode(code) && open.issuerKey === P.key(c)) return (await sendCode(c, open)).n;
+      const claim = async (n: number) => {
+        const pend = await prepare(c, n, onProgress);
+        const p: CodeClaim = { code, issuerKey: P.key(c), requests: pend.map((x) => b64url(x.request)), saved: pend.map((x) => x.save()) };
+        await vault.put(CODE_KEY, p);
+        return sendCode(c, p);
+      };
+      const first = await claim(1); // the answer names how many credits the code gives; a one-credit code is used here
+      return first.credits ? (await claim(first.credits)).n : first.n;
+    });
+  }
+  /** A claim whose answer was lost: asked for again (Account calls it when it opens). */
+  async function resumeCode(c: Config): Promise<number> {
+    const open = await vault.get<CodeClaim>(CODE_KEY);
+    return open && open.issuerKey === P.key(c) ? oneAtATime('credits-code', async () => (await sendCode(c, open)).n) : 0;
+  }
   async function giveBack(c: Config, t: string[], model?: string, quiet = false, search = false) { await addTokens(c, t, quiet ? undefined : 'refund', model, search); }
 
   async function prepare(c: Config, n: number, onProgress?: (i: number) => void) {
@@ -246,10 +284,10 @@ function pocket(P: Pocket) {
     await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));
     return oneAtATime(P.vault + '-buy', () => finishBuy(c, p, true));
   }
-  return { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy };
+  return { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode };
 }
 
-export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy } = pocket(VERIFIED);
+export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = pocket(VERIFIED);
 /** S1f: bought Shielded credits. Shielded models accept only these; the free tier never gives them. */
 export const shielded = pocket(SHIELDED);
 /** MAIN2 (off): buying needs a mainnet wallet signer (MAIN2-c); balance and spending work like the others. */

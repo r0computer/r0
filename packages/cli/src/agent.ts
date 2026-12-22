@@ -97,6 +97,8 @@ export class TokenPool {
       const out = new Set(mine); s.tokens = s.tokens.filter((x) => !out.has(x)); return mine;
     });
   }
+  seenHas(id: string) { return this.read().seen.includes(id); }
+  markSeen(id: string) { this.change((s) => { if (!s.seen.includes(id)) s.seen.push(id); }); }
   startBuy(b: Buying) { this.change((s) => { s.buying.push(b); }); }
   /** Ends a purchase, once: when another program has already booked its credits, they are not added again. */
   endBuy(b: Buying, got: string[] = []) { this.change((s) => { const i = s.buying.findIndex((x) => x.header === b.header); if (i >= 0) { s.buying.splice(i, 1); s.tokens.push(...got); } }); }
@@ -159,6 +161,53 @@ export const savedCredits = (o: Options & { pool: TokenPool }): TokenSource => {
   };
 };
 
+/** U-codes: credits from a code the owner of r0 made (createR0({ code }) / R0_CODE). The code is claimed once, through
+ *  the relay, when the credits file has too few; the claim is written down before it is sent, so a lost answer is asked
+ *  for again. The credits are ordinary blind credits: r0 cannot tell later that they came from a code. */
+export function codeCredits(o: Options & { code: string; pool: TokenPool }): TokenSource {
+  const base = savedCredits(o);
+  let claiming: Promise<void> | undefined;
+  async function claim() {
+    const [{ prepareToken, finalizeSaved }, { b64url, b64urlDecode, bytesToHex }, { codeCall, normalCreditCode }, { sha256 }] = await Promise.all([
+      import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('../../attest/src/codeCall.ts'), import('@noble/hashes/sha2.js')]);
+    const mark = 'code:' + bytesToHex(sha256(new TextEncoder().encode(normalCreditCode(o.code)))).slice(0, 32);
+    if (o.pool.seenHas(mark)) return;
+    const cfg: any = await config(o), relay = relayOpts(o, cfg);
+    const send = async (b: Buying) => {
+      const r = await codeCall(relay, o.code, JSON.parse(b.body)).catch(() => { throw new Error('the code was sent but no complete answer came from r0; it is asked for again with the next call'); });
+      if (r.status !== 200) { if (r.status === 410 || r.status === 403) { o.pool.endBuy(b); o.pool.markSeen(mark); } throw new Error(String(r.json?.error ?? `code refused (${r.status})`)); }
+      o.pool.endBuy(b, await finalizeSaved(b64urlDecode(b.issuerKey), b.saved, r.json.responses.map((x: string) => b64urlDecode(x))));
+      o.pool.markSeen(mark);
+    };
+    const open = o.pool.buying.find((b) => b.pack === 'code' && b.header === mark);
+    if (open) return send(open);
+    const kl = await verifyKeyLog({ api: o.api, fetchImpl: o.fetchImpl, relayUrl: o.relayUrl, plainOhttp: o.plainOhttp, tlsProbe: o.tlsProbe, savedConfig: o.savedConfig, config: cfg });
+    if (!kl.ok) throw new Error("the code was not used: the key that signs credits did not pass the check against r0's public key log");
+    // One request first: the answer names how many credits the code gives (nothing is used by a wrong count).
+    const one = await prepareToken(b64urlDecode(cfg.issuerKey));
+    const ob: Buying = { pack: 'code', credits: 1, issuerKey: cfg.issuerKey, header: mark, body: JSON.stringify([b64url(one.request)]), saved: [one.save()], at: Date.now() };
+    o.pool.startBuy(ob); // a code worth one credit is used by this request itself
+    const probe = await codeCall(relay, o.code, JSON.parse(ob.body)).catch((e) => { throw new Error(`no complete answer from r0 (${e?.message ?? e}); asked again with the next call`); });
+    if (probe.status === 200) { o.pool.endBuy(ob, [await one.finalize(b64urlDecode(probe.json.responses[0]))]); o.pool.markSeen(mark); return; }
+    o.pool.endBuy(ob);
+    if (probe.status !== 400 || !Number.isInteger(probe.json?.credits)) { if (probe.status === 410 || probe.status === 403) o.pool.markSeen(mark); throw new Error(String(probe.json?.error ?? `code refused (${probe.status})`)); }
+    const pend = await Promise.all(Array.from({ length: probe.json.credits as number }, () => prepareToken(b64urlDecode(cfg.issuerKey))));
+    const b: Buying = { pack: 'code', credits: pend.length, issuerKey: cfg.issuerKey, header: mark, body: JSON.stringify(pend.map((t) => b64url(t.request))), saved: pend.map((t) => t.save()), at: Date.now() };
+    o.pool.startBuy(b); // written down before it is sent
+    await send(b);
+  }
+  return {
+    left: base.left, failed: base.failed,
+    async take(n) {
+      try { return await base.take(n); } catch (e) {
+        claiming ??= claim().finally(() => { claiming = undefined; });
+        try { await claiming; } catch (c: any) { throw new Error(`${(e as Error).message}; the code gave no credits: ${c.message}`); }
+        return base.take(n);
+      }
+    },
+  };
+}
+
 /** Buys a pack of blind credits with x402 (Base Sepolia only) from `privateKey` or `wallet` when the pool runs low. */
 export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: Payer; pack?: string; pool: TokenPool; rpc?: string; onBuy?: (credits: number, tx?: string) => void }): TokenSource {
   let buying: Promise<void> | undefined, last: string | undefined;
@@ -183,7 +232,7 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
     return true;
   }
   async function buy() {
-    for (const b of o.pool.buying) if (await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
+    for (const b of o.pool.buying) if (b.pack !== 'code' && await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
     const [{ prepareToken }, { b64url, b64urlDecode }, { x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia }] = await Promise.all([
       import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('@x402/core/client'), import('@x402/core/http'), import('@x402/evm/exact/client'), import('viem/accounts'), import('viem'), import('viem/chains')]);
     // The credits are signed with the key in this configuration. A key made for one buyer would let r0 recognise the
