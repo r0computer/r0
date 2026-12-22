@@ -32,7 +32,7 @@ export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partl
   return { cls: 'bad', text: 'Not verified' };
 }
 /** S1c: the one label a Shielded model gets. Grey, never green, never "verified" or "private". */
-export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: 'Shielded: the provider reads the text, not who you are. Not in sealed hardware' };
+export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: 'Shielded: the provider reads the text, not who you are. Not in sealed hardware. The provider states it keeps nothing: a promise r0 cannot check' };
 /** The chip text with what is known while checking, for screen readers and tooltips. */
 export const badgeSpoken = (b: { text: string; why?: string }) => b.why ? `${b.text.replace('…', '')}: ${b.why}` : b.text;
 
@@ -203,7 +203,7 @@ export function ModelPicker({ models, shielded = [], vmap, last = {}, speeds = {
               const i = shown.indexOf(m);
               return (
                 <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''}`}
-                  aria-label={`${m.name}, Shielded: the provider reads the text, not who you are. Not in sealed hardware. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message`}
+                  aria-label={`${m.name}, Shielded: the provider reads the text, not who you are. Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message`}
                   onMouseMove={() => { if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell">{m.name}</span>

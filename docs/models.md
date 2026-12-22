@@ -88,6 +88,36 @@ catalog, so it can change without a deploy):
 | `chutes/thinkingmachines/Inkling-2-Mini-TEE` | thinkingmachines/Inkling-2-Mini | chat, reads images | 256K | 1 |
 | `chutes/sn120/SN120-I-9B-TEE` | affine-sn120/Affine-I-9B | chat, reads images | 256K | 1 |
 
+
+## Shielded (12 models, invite-only, not verified in hardware)
+
+These are NOT enclave models and never carry the green badge. They run at providers that read the text, reached through
+OpenRouter on endpoints listed as zero data retention with no safety retention (`safety_retention: false` in
+https://openrouter.ai/api/v1/endpoints/zdr, re-read every hour by the gateway). Personal details are swapped for
+placeholders on the device first. See docs.r0.computer/shielded.html. Listed since 2026-12-22 for invited users only.
+
+Live test 2026-12-22 (tools/shielded-smoke.ts, one message each through the gateway's own Shielded code; the outgoing body
+held `[PERSON_1]`, `[EMAIL_1]`, `[PHONE_1]` and none of the real values in all 12):
+
+| Model | Strict ZDR endpoints | Live test |
+|---|---|---|
+| anthropic/claude-opus-5.5 | amazon-bedrock, google-vertex/global | ok, name restored |
+| anthropic/claude-sonnet-5.6 | google-vertex/global, amazon-bedrock | ok, name restored |
+| anthropic/claude-haiku-5.5 | google-vertex/global, amazon-bedrock | ok, name restored |
+| openai/gpt-6.1-sol | azure (pinned) | ok, name restored |
+| openai/gpt-6.1-terra | azure (pinned) | ok, name restored |
+| openai/gpt-6-luna | azure (pinned) | ok, name restored |
+| x-ai/grok-4.7 | google-vertex/global, amazon-bedrock/global, xai/zdr, xai/zdr/priority | ok, name restored |
+| x-ai/grok-4.6 | xai/zdr, xai/zdr/priority | ok, name restored |
+| mistralai/mistral-large-4-0 | mistral/zdr | ok, name restored |
+| meta-llama/llama-4-maverick | parasail/fp8 | answered, but read the placeholder as a missing name and asked for it |
+| qwen/qwen3.8-2.4t-a95b | modal, fireworks | ok, name restored |
+| deepseek/deepseek-v4-pro | 19 hosts (DeepInfra, Azure, Relace, ...) | ok at the app's 4,096-token limit (18 s of thinking first); with 300 tokens it ran out while thinking |
+
+Left out: google/gemini-* (every chat endpoint keeps a safety copy since 2026-10-18; only the classifier
+gemini-decision-2 is strict), models r0 serves Verified, abliterated models. OpenRouter has no audited or "verified" ZDR
+label (checked 2026-12-22): the UI says "the provider states it keeps nothing" and never "audited".
+
 ## Checked but not listed yet
 
 Some open chat models run in enclaves r0 checks but does not list yet. r0 does not list a model on the

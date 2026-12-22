@@ -10,6 +10,9 @@ describe('shield: finding personal data', () => {
     expect(kinds('I asked Dr. Anna van Berg about it.')).toEqual(['name:Anna van Berg']);
     expect(kinds('my boss Peter Smith wants it today')).toEqual(['name:Peter Smith']);
     expect(kinds('Best regards,\nTom Becker\n')).toEqual(['name:Tom Becker']);
+    // S1-GO live smoke: a sentence that starts with the cue ("My colleague ...") left the name in the clear
+    expect(kinds('My colleague Anna Keller asked me. Her doctor Sam Ortiz agreed.')).toEqual(['name:Anna Keller', 'name:Sam Ortiz']);
+    expect(kinds('Our client Lena Fischer, Their landlord Omar Haddad')).toEqual(['name:Lena Fischer', 'name:Omar Haddad']);
     expect(kinds("I'm sorry, I'm Happy. The Paris trip was fine.")).toEqual([]);
     expect(kinds('I am trying to fix this. This is The plan.')).toEqual([]);
   });
