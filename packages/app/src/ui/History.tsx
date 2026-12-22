@@ -178,7 +178,7 @@ function SearchBox({ q, setQ, searchRef, onEnter }: { q: string; setQ: (s: strin
   return (
     <div class="search">
       <Icon name="search" size={14} />
-      <input ref={searchRef} type="search" {...tf} value={q} placeholder="Search chats on this device" aria-label="Search chats on this device" aria-keyshortcuts="Control+K Meta+K"
+      <input ref={searchRef} type="search" {...tf} value={q} placeholder="Search on this device" aria-label="Search chats on this device" aria-keyshortcuts="Control+K Meta+K"
         onInput={(e) => setQ((e.target as HTMLInputElement).value)}
         onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } else if (e.key === 'Enter') onEnter?.(); }} />
     </div>

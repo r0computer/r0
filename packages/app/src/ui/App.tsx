@@ -126,7 +126,13 @@ export function useFocusTrap(el: { current: HTMLElement | null }, active = true)
       else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
     };
     addEventListener('keydown', k);
-    return () => { removeEventListener('keydown', k); before?.focus?.(); };
+    // Focus goes back only if it is still inside (or nowhere): the side menu closes in the same step as a sheet opened
+    // from it (folder instructions on phones), and taking focus back then left it behind the open dialog.
+    return () => {
+      removeEventListener('keydown', k);
+      const now = document.activeElement;
+      if (!now || now === document.body || el.current?.contains(now)) before?.focus?.();
+    };
   }, [active]);
 }
 

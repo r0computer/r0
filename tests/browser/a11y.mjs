@@ -96,6 +96,18 @@ await Promise.all(Object.entries({ narrow: { width: 360, height: 640 }, mobile: 
   await p.getByRole('button', { name: 'Restore from a backup' }).click(); await audit(p, `${size} settings restore`);
   await p.getByRole('button', { name: 'Import from ChatGPT or Claude' }).click(); await audit(p, `${size} settings import`);
   await p.getByRole('button', { name: 'I have a code from another device' }).click(); await audit(p, `${size} settings sync join`); await p.keyboard.press('Escape');
+  // Sheets added after this test was written (2026-12-22): memory, connected assistants, folder instructions, wallet, shortcuts.
+  const sheet = async (name, where) => { const d = p.getByRole('dialog', { name }); await d.waitFor(); await audit(p, `${size} ${where}`); await focusStaysIn(p, `${size} ${where}`, '[role=dialog]'); await p.keyboard.press('Escape'); await d.waitFor({ state: 'detached' }); };
+  await acctItem(p, 'Settings'); await p.getByRole('button', { name: 'Manage memory' }).click(); await sheet('Memory', 'memory');
+  await acctItem(p, 'Settings');
+  const conn = p.getByRole('button', { name: 'Manage connected assistants' });
+  if (await conn.count()) { await conn.click(); await sheet('Connected assistants', 'connections'); } else await p.keyboard.press('Escape');
+  if (size !== 'desktop') await p.getByLabel('Menu', { exact: true }).click();
+  await p.locator('.newfolder').click(); await p.getByLabel('New folder name').fill('Work notes'); await p.keyboard.press('Enter');
+  await p.getByRole('button', { name: 'Options for folder Work notes' }).click(); await audit(p, `${size} folder menu`);
+  await p.getByRole('menuitem', { name: /^Instructions/ }).click(); await sheet('Folder Work notes', 'folder instructions');
+  await p.locator('.wallet-toggle').click(); await sheet('Wallet', 'wallet');
+  if (size === 'desktop') { await acctItem(p, 'Keyboard shortcuts'); await sheet('Keyboard shortcuts', 'shortcuts'); }
   await p.goto(url + '#/how'); await audit(p, `${size} how`);
   await p.goto(url + '#/verify'); await audit(p, `${size} verify-page`);
   await p.goto(url + '#/integrity'); await p.getByRole('heading', { name: /build manifest|does not match/ }).waitFor({ timeout: 30000 }); await audit(p, `${size} integrity`);
