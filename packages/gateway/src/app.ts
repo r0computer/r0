@@ -1,5 +1,6 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
 import type { ShieldedService } from './shielded.ts';
+import type { SeenSignatures } from './sigSeen.ts';
 import { handleTickets } from './shieldedTickets.ts';
 import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src/nvidia.ts';
 import type { Handler, Req, Res } from './types.ts';
@@ -47,6 +48,8 @@ export interface AppDeps {
   nrasApiKey?: () => string | undefined;
   /** S1d: Shielded models (providers that read the text). Absent unless switched on (shielded.ts). */
   shielded?: ShieldedService;
+  /** U-receiptkey: enclave signatures fetched from the provider, so receipts can only carry those (sigSeen.ts). */
+  seenSignatures?: SeenSignatures;
 }
 
 export const E2EE_HEADERS = ['x-signing-algo', 'x-client-pub-key', 'x-model-pub-key', 'x-encryption-version', 'x-no-aliasing'];
@@ -408,6 +411,7 @@ export function createApp(d: AppDeps) {
       const id = r.query.get('id') ?? '', model = r.query.get('model') ?? '';
       if (!d.upstream.signature || !/^[\w.:-]{1,128}$/.test(id) || !d.upstream.models().some((x) => x.id === model)) return json(404, { error: 'not available' });
       const s = await d.upstream.signature(id, model);
+      if (s.status === 200) d.seenSignatures?.note(s.body);
       return { status: s.status, headers: { 'content-type': s.contentType }, body: s.body };
     },
     ...(d.extraRoutes ?? {}),

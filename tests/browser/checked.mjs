@@ -34,6 +34,10 @@ await p.locator('textarea.paste').dispatchEvent('change');
 await p.getByText(/Receipt is valid|Receipt failed/).waitFor({ timeout: 30000 });
 const text = await p.locator('.page').innerText();
 if (!/What was checked before sending/.test(text)) fail('no checked row on verify page');
+// U-receiptkey: the demo receipt carries the enclave signature the gateway fetched (so r0 signed it), and the line says
+// what a receipt alone shows.
+if (!r.core.enclaveSig) fail('no enclave signature in the receipt (the gateway refused it?)');
+if (!/Answer signed by the enclave key named in the receipt/.test(text) || !/(only after fetching this enclave signature from the provider|made before r0 checked where enclave signatures come from, so the key rests on the receipt alone)\. Whether the key belongs to the attested enclave is checked by the answer proof file/.test(text)) fail('enclave line: ' + text.split('\n').filter((l) => /nclave/.test(l)).join(' / '));
 if (!/key log state in the receipt is part of r0's public key log/.test(text)) fail('no key log consistency row');
 await p.locator('.checked-list').evaluate((el) => { el.open = true; });
 await p.locator('.checked-list li').first().waitFor({ timeout: 5000 });

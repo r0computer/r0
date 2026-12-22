@@ -28,6 +28,17 @@ export function pqExpected(core: Receipt['core']): boolean {
   return core?.checked !== undefined || core?.reasoningHash !== undefined || (Number.isFinite(t) && t >= Date.parse(PQ_REQUIRED_FROM));
 }
 
+/** U-receiptkey: since this time r0's gateway signs a receipt with an enclave signature only if it fetched that exact
+ *  signature from the provider itself. Before it, anyone could have had r0 sign a receipt naming a key of their own. */
+export const RECEIPT_KEY_RULE = '2026-12-22T10:00:00Z';
+export function enclaveKeyNote(core: Receipt['core']): string {
+  const t = Date.parse(String(core?.answeredAt ?? ''));
+  const after = Number.isFinite(t) && t >= Date.parse(RECEIPT_KEY_RULE);
+  return (after ? 'r0 signed this receipt only after fetching this enclave signature from the provider. '
+    : 'made before r0 checked where enclave signatures come from, so the key rests on the receipt alone. ')
+    + 'Whether the key belongs to the attested enclave is checked by the answer proof file, which carries the evidence.';
+}
+
 /** Has the parts every r0 receipt has (nothing is checked yet). Anything else is not a receipt, rather than a bad one. */
 export const isReceipt = (r: any): r is Receipt => !!r && typeof r === 'object' && !!r.core && typeof r.core === 'object' && typeof r.receiptHash === 'string'
   && !!r.r0 && typeof r.r0.signer === 'string' && typeof r.r0.signature === 'string';
@@ -55,7 +66,11 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
   else add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'skip', 'older receipt, made before r0 added this signature');
   let encOk = false;
   try { encOk = !!r.core.enclaveSig && verifyEnclaveSig(r.core); } catch { /* malformed */ }
-  if (r.core.enclaveSig) add('enclave', 'Answer signed inside the enclave (hash of encrypted request and response)', encOk ? 'pass' : 'fail', r.core.enclaveSig.text.slice(0, 90) + '…', `${me} (enclave key from the attested quote)`);
+  // U-receiptkey: this checks the signature against the key the receipt names. That the key belongs to the attested
+  // enclave is shown by the answer proof file (its evidence is checked and bound to the receipt); a receipt alone rests
+  // on r0's signature for it, and r0 signs only enclave signatures it fetched from the provider (from RECEIPT_KEY_RULE).
+  if (r.core.enclaveSig) add('enclave', 'Answer signed by the enclave key named in the receipt (hash of encrypted request and response)', encOk ? 'pass' : 'fail',
+    `${r.core.enclaveSig.text.slice(0, 90)}…; ${enclaveKeyNote(r.core)}`, `${me} (key from the receipt)`);
   else add('enclave', 'Answer signed inside the enclave', 'warn', 'no enclave signature in this receipt');
   let contentOk = false;
   try { contentOk = !!(r.salt && r.content) && contentHash(hexToBytes(r.salt), r.content!.messages, r.content!.answer) === r.core.contentHash; } catch { /* malformed */ }

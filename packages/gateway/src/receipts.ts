@@ -9,6 +9,7 @@ import type { Chain } from './chain.ts';
 import { pqKeypair, pqSign, pqKeyId } from '../../attest/src/pqsig.ts';
 import { hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
+import type { SeenSignatures } from './sigSeen.ts';
 
 export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
 
@@ -26,6 +27,8 @@ export class ReceiptBook {
   private upTo: Record<string, number> = {};
   /** Set by the server: when the next anchoring round is due. */
   nextAt: () => number = () => Date.now() + 3600_000;
+  /** U-receiptkey: when set, a core's enclave signature must be one fetched from the provider through r0. */
+  seenSignatures?: SeenSignatures;
   private account;
   private pq: { publicKey: Uint8Array; secretKey: Uint8Array };
   /** pqSeedHex: 32-byte seed of the ML-DSA-65 receipt key (random if omitted, e.g. in tests). */
@@ -125,6 +128,10 @@ export class ReceiptBook {
         // A receipt must never carry content: only fixed fields, each with a fixed format.
         const err = receiptCoreError(core);
         if (err) return json(400, { error: err });
+        // A receipt dated later than now would claim a time r0 never saw (and the newer rules of RECEIPT_KEY_RULE).
+        if (Date.parse(core.answeredAt) > Date.now() + 600_000 || Date.parse(core.verifiedAt) > Date.now() + 600_000) return json(400, { error: 'dated in the future' });
+        // Otherwise anyone could sign a made-up "enclave" signature with a key of their own and have r0 sign it.
+        if (core.enclaveSig && this.seenSignatures && !this.seenSignatures.has(core.enclaveSig)) return json(400, { error: 'enclave signature was not fetched from the provider through r0' });
         return json(200, await this.sign(core));
       },
       'GET /receipts/batches': async (r) => {

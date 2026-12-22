@@ -25,6 +25,7 @@ import { NearUpstream } from './upstream/near.ts';
 import { TinfoilUpstream, fetchRouterReport } from './upstream/tinfoil.ts';
 import { fetchChutesEvidence, CHUTES_PROBE, ChutesUpstream } from './upstream/chutes.ts';
 import { fullCheck } from './fullCheck.ts';
+import { SeenSignatures } from './sigSeen.ts';
 import { MockEhbpUpstream, MOCK_B_PROVIDER } from './upstream/mockEhbp.ts';
 import { MultiUpstream } from './upstream/multi.ts';
 import { idleUpstream } from './upstream/idle.ts';
@@ -123,6 +124,8 @@ async function main() {
 
   const receipts = new ReceiptBook(DATA, secretFile('receipt.key', () => generatePrivateKey()) as Hex, getChain,
     secretFile('receipt-pq.seed', () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))));
+  const seenSignatures = new SeenSignatures();
+  receipts.seenSignatures = seenSignatures;
   // Public key log: every key and app build served is logged before use (see keyLog.ts).
   const keylog = new KeyLog(path.join(DATA, 'keylog.json'), { address: receipts.signer, sign: (m) => receipts.signText(m) });
   // Relay keys rotate daily with 1 hour of grace (keyRing.ts, item 88); each new key is logged before it is offered.
@@ -221,7 +224,7 @@ async function main() {
     origins: process.env.R0_REMOTE_MCP_ORIGINS ? process.env.R0_REMOTE_MCP_ORIGINS.split(',') : [],
   }) : undefined;
   const app = createApp({
-    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded,
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures,
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
