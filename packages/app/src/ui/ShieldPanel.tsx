@@ -23,8 +23,8 @@ export function preview(text: string, map: ChatShield, always: string[]) {
   return { all, on, text: r.text, token, sensitive: looksSensitive(text, all) };
 }
 
-export function ShieldPanel({ text, docText, map, always, modelName, canVerified, incognito, onChange, onAlways, onSend, onEdit, onVerified }: {
-  text: string; /** text of attached documents (also swapped) */ docText?: string; map: ChatShield; always: string[]; modelName: string; canVerified: boolean; incognito: boolean;
+export function ShieldPanel({ text, docText, persona, map, always, modelName, canVerified, incognito, onChange, onAlways, onSend, onEdit, onVerified }: {
+  text: string; /** text of attached documents (also swapped) */ docText?: string; /** the chat's persona or folder instructions (also sent, swapped) */ persona?: string; map: ChatShield; always: string[]; modelName: string; canVerified: boolean; incognito: boolean;
   onChange: (m: ChatShield) => void; onAlways: (term: string) => void; onSend: () => void; onEdit: () => void; onVerified: () => void;
 }) {
   const p = preview(text, map, always);
@@ -68,6 +68,8 @@ export function ShieldPanel({ text, docText, map, always, modelName, canVerified
             title={hidden ? `${x.text}: hidden. Tap to show` : 'Shown to the provider. Tap to hide'} onClick={() => toggle(x)}>{hidden ? p.token(x) : x.text}</button>;
         })())}
       </div>
+      {persona && <p class="small sh-persona">Your instructions for this chat go too: <span class="muted">{preview(persona, map, always).text}</span></p>}
+      <p class="small muted">Memory notes are never sent to Shielded models.</p>
       <p class="small" role="status">{p.on.length ? `Hidden: ${summary(p.on)}.` : 'Nothing found to hide.'}{inDocs ? ` In the attached documents: ${inDocs} more item${inDocs === 1 ? '' : 's'} hidden.` : ''}</p>
       <form class="sh-add" onSubmit={addWord}>
         <label class="sr-only" for="sh-word">Hide another word</label>

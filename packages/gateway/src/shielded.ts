@@ -235,7 +235,8 @@ export function demoShieldedFetch(): typeof fetch {
     const last = String(b.messages[b.messages.length - 1].content);
     const seen = [...new Set(last.match(/\[[A-Z_]+_\d+\]/g) ?? [])];
     const leak = /[^\s@\[\]]+@[^\s@]+\.[a-z]{2,}/i.test(last) || /\d{4}[ -]?\d{4}[ -]?\d{4}/.test(last);
-    const text = `Simulated provider. Placeholders I received: (${seen.join(', ') || 'none'}). ${leak ? 'I can see an e-mail address or a long number.' : 'I see no e-mail address or long number.'} Reply to ${seen[0] ?? 'you'}.`;
+    const notes = b.messages.some((m: any) => String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).includes('Notes the user saved in r0 memory')); // U-shieldmemory
+    const text = `Simulated provider. Placeholders I received: (${seen.join(', ') || 'none'}). ${leak ? 'I can see an e-mail address or a long number.' : 'I see no e-mail address or long number.'} ${notes ? 'Memory notes reached me.' : 'No memory notes reached me.'} Reply to ${seen[0] ?? 'you'}.`;
     const pieces = text.match(/.{1,7}/gs) ?? [];
     const sse = pieces.map((p) => `data: ${JSON.stringify({ id: 'gen-demo', provider: 'Demo', choices: [{ delta: { content: p } }] })}\n\n`).join('')
       + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { cost: 0.00001 } })}\n\ndata: [DONE]\n\n`;

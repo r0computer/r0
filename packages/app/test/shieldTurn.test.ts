@@ -41,6 +41,15 @@ describe('shieldTurn: the request a Shielded provider gets', () => {
     expect(r.map.hide).toEqual(['Northwind']);
   });
 
+  it('memory notes never go to a Shielded provider, also when the chat picked them on a Verified model first (U-shieldmemory)', () => {
+    const c: Chat = { ...chatOf([['user', 'What should I eat tonight?']]), memory: [{ id: 'm-1', text: 'I am allergic to penicillin and live in Utrecht' }], persona: { id: 'p', name: 'Cook', prompt: 'Answer like a cook.' } };
+    const r = shieldedRequest(c, [], new Date(at));
+    const all = r.wire.map((w) => text(w.content)).join('\n');
+    expect(all).not.toContain('penicillin');
+    expect(all).not.toContain('Notes the user saved');
+    expect(all).toContain('Answer like a cook.'); // the persona the user picked still goes (and is shown in the preview)
+  });
+
   it('sends no pictures', () => {
     const r = shieldWire([{ role: 'user', content: [{ type: 'text', text: 'see a@example.com' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }] }], { entries: [] }, []);
     expect(r.wire[0].content).toEqual([{ type: 'text', text: 'see [EMAIL_1]' }]);

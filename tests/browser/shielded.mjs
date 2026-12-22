@@ -152,6 +152,20 @@ await sc.scrollIntoViewIfNeeded();
 await shot(p, 'shielded-credits-1280');
 await p.keyboard.press('Escape');
 
+// 5d. U-shieldmemory: a memory note that matches the question is never sent to a Shielded model.
+await acctItem(p, 'Settings');
+await p.getByRole('button', { name: 'Manage memory' }).click();
+const memSheet = p.getByRole('dialog', { name: 'Memory' });
+await memSheet.waitFor();
+await memSheet.getByRole('button', { name: 'New note' }).click();
+await memSheet.getByLabel('Note', { exact: true }).fill('The launch at Northwind is my secret health project');
+await memSheet.getByRole('button', { name: 'Save note' }).click();
+await memSheet.getByText('The launch at Northwind is my secret health project').waitFor();
+await p.keyboard.press('Escape');
+await p.getByRole('dialog').waitFor({ state: 'detached' });
+await p.getByRole('button', { name: 'New chat', exact: true }).click(); // notes are picked from a chat's first question
+await p.getByText("What's on your mind?").waitFor();
+
 // 6. back to Shielded, send as shown. The demo stack's simulated provider answers with what reached it: only
 // placeholders, no e-mail address; the device puts the values back into the answer.
 await pickShielded(p);
@@ -160,12 +174,14 @@ p.on('request', (r) => { if (r.method() === 'POST') sent.push(r.postDataBuffer()
 await p.locator('textarea').fill(MSG);
 await p.locator('.send').click();
 await pv.waitFor();
+assert.match(await pv.innerText(), /Memory notes are never sent to Shielded models\./);
 await pv.getByRole('button', { name: 'Send as shown' }).click();
 const ans = p.locator('.msg.assistant').filter({ hasText: 'Simulated provider.' }).last();
 await ans.getByText(/Reply to Maria Lopez\./).waitFor({ timeout: 30000 });
 const said = await ans.innerText();
 assert.match(said, /Placeholders I received: \(Maria Lopez, maria@example\.com, Falcon, Northwind Ltd\.\)\./, said);
 assert.match(said, /I see no e-mail address or long number\./);
+assert.match(said, /No memory notes reached me\./, 'a memory note reached the Shielded provider');
 assert.ok(!said.includes('[PERSON_1]') && !said.includes('[EMAIL_1]'), 'placeholders left in the answer');
 await p.locator('.sh-note').last().waitFor();
 assert.equal(await p.locator('#shield-preview').count(), 0);

@@ -64,7 +64,9 @@ export function shieldWire(wire: ChatMessage[], map: ChatShield, hide: string[])
 
 /** What the provider would get for this chat, and the grown map. No cache tag (no shared enclave cache here), no pictures. */
 export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): { wire: ChatMessage[]; map: ChatShield } {
-  const r = shieldWire(toWire(chat, undefined, false), chat.shield ?? emptyMap(), hide);
+  // U-shieldmemory: memory notes are facts about the user, so they never go to a provider that reads the text (also
+  // when the chat picked them on a Verified model before switching). The persona goes: the user picked it for the chat.
+  const r = shieldWire(toWire({ ...chat, memory: undefined }, undefined, false), chat.shield ?? emptyMap(), hide);
   const date = dateLine(now);
   const wire = r.wire[0]?.role === 'system'
     ? [{ role: 'system' as const, content: `${date}\n\n${r.wire[0].content as string}` }, ...r.wire.slice(1)]

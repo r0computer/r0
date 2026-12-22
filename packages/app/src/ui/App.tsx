@@ -731,7 +731,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (starting.current || !(await begin())) return;
     let c = withUserMessage(chat, text, docs, editing, imgs);
     // U-memory: a chat's notes are picked on this device from its first question (again when that one is edited)
-    if (c.messages.filter((m) => m.role === 'user').length === 1 && !c.memoryOff && memory.usable(c)) {
+    if (c.messages.filter((m) => m.role === 'user').length === 1 && !c.memoryOff && memory.usable(c) && !shielded) { // U-shieldmemory: none for Shielded models
       const folder = chat.startIn?.id ?? list.find((l) => l.id === chat.id)?.folder;
       const picked = memory.chosen(c, text, folder, memHeld.current);
       if (JSON.stringify(picked) !== JSON.stringify(chat.memory)) {
@@ -1211,7 +1211,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
-          {shPrev && shOn && <ShieldPanel text={draft} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
+          {shPrev && shOn && <ShieldPanel text={draft} persona={chat.persona?.prompt} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
             canVerified={models.length > 0} incognito={!!chat.incognito}
             onChange={(m) => setChat((x) => ({ ...x, shield: m }))} onAlways={(t) => { void setHideList([...always, t]).then(setAlways).catch(() => setNote('Not saved on this device.')); }}
             onSend={() => send(true)} onEdit={() => { setShPrev(false); box.current?.focus(); }}
