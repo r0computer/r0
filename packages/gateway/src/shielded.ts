@@ -83,7 +83,7 @@ export class SpendCap {
   state() { this.roll(); return { day: this.s.day, spent: this.s.spent, reserved: this.s.reserved, cap: this.capUsd }; }
 }
 
-export interface ShieldedOpts { key: () => string | undefined; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
+export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
 
 export class ShieldedService {
   private list: ShieldedModel[] = [];
@@ -96,6 +96,7 @@ export class ShieldedService {
   }
   models(): ShieldedModel[] { return this.list; }
   tickets(): Tickets | undefined { return this.o.tickets; }
+  credits(): CreditIssuer | undefined { return this.o.credits; }
   /** Re-reads the strict-ZDR list. A failed read keeps the last list for up to 3 hours, then offers nothing. */
   async refresh(): Promise<void> {
     const now = (this.o.now ?? Date.now)();
@@ -113,7 +114,7 @@ export class ShieldedService {
   start(): () => void { void this.refresh(); const t = setInterval(() => void this.refresh(), this.o.refreshMs ?? 3600_000); t.unref?.(); return () => clearInterval(t); }
 
   /** POST /v1/shielded: { model, messages, max_tokens } through the relay, paid with blind credits. */
-  async handle(r: Req, issuer: CreditIssuer, maxBody: number): Promise<Res> {
+  async handle(r: Req, maxBody: number): Promise<Res> {
     if (r.via !== 'ohttp') return json(403, { error: 'only through the relay' });
     if (r.body.length > maxBody) return json(413, { error: 'message too large' });
     let b: any;
@@ -127,8 +128,8 @@ export class ShieldedService {
     const need = creditsFor(m.credits, r.body.length, m.creditsPer64k);
     if (tokens.length !== need) return json(402, { error: `this message needs ${need} credit(s)`, credits: need });
     // S1d part 2: one invite ticket per request besides the credits (shieldedTickets.ts). Unlinkable to the code.
-    const tk = this.o.tickets;
-    if (!tk) return json(503, { error: 'Shielded models are not available right now, your credits were not used' });
+    const tk = this.o.tickets, issuer = this.o.credits;
+    if (!tk || !issuer) return json(503, { error: 'Shielded models are not available right now, your credits were not used' });
     const ticket = r.headers['x-r0-ticket'] ?? '';
     if (!ticket || ticket.includes(',')) return json(401, { error: 'Shielded models are invite-only: this message needs one invite ticket.', ticket: 'missing' });
     const key = this.o.key();

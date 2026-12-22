@@ -11,6 +11,9 @@ export const ORIGIN_INFO = ['app.r0.computer'];
 /** S1d part 2: Shielded invite tickets. A separate issuer key and its own origin, so a ticket is never a credit and a
  *  credit never a ticket. */
 export const TICKET_ORIGIN = ['shielded-ticket.r0.computer'];
+/** S1f: bought Shielded credits. Their own issuer key and origin: the free tier never signs them, and Shielded accepts
+ *  nothing else, so "no free tier" holds without the gateway telling free and bought Verified credits apart. */
+export const SHIELDED_CREDIT_ORIGIN = ['shielded-credit.r0.computer'];
 
 export function challenge(origin: string[] = ORIGIN_INFO): InstanceType<typeof TokenChallenge> {
   // Empty redemption context => tokens can be fetched ahead of time and are not tied to a session.

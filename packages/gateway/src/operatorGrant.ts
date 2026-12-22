@@ -37,11 +37,11 @@ export function takeRequest(file: string, now = Date.now(), limit = OPERATOR_DAI
 
 /** Mints n blind tokens with the issuer key on this machine. Refuses when the key file is missing (it must never create
  *  a new issuer key: the gateway would not accept tokens from it, and a second key would be confusing). */
-export async function mintTokens(keyFile: string, n: number): Promise<string[]> {
+export async function mintTokens(keyFile: string, n: number, origin?: string[]): Promise<string[]> {
   if (!Number.isInteger(n) || n < 1 || n > 64) throw new Error('operator grant: 1 to 64 tokens per request');
   if (!fs.existsSync(keyFile)) throw new Error('operator grant: the credit issuer key is not on this machine');
-  const issuer = await CreditIssuer.create({ keyFile });
-  const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes)));
+  const issuer = await CreditIssuer.create({ keyFile, origin });
+  const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes, origin)));
   const resps = await issuer.issue(pend.map((p) => p.request));
   return Promise.all(pend.map((p, i) => p.finalize(resps[i])));
 }

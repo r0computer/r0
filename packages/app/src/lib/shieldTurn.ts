@@ -95,7 +95,8 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   const pay = async (n: number) => {
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { notSent: true });
     if (n > MAX_BODY) throw Object.assign(new Error(TOO_BIG), { status: 413 });
-    return (taken = await credits.take(c, creditsFor(model.credits, n, model.creditsPer64k), model.id, quiet));
+    // S1f: bought Shielded credits only (own key); Verified credits are never spent here
+    return (taken = await credits.shielded.take(c, creditsFor(model.credits, n, model.creditsPer64k), model.id, quiet));
   };
   try {
     for await (const ev of transport(c, { model, messages: wire, signal, ticket, credits: pay })) {
@@ -108,12 +109,12 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   } catch (e: any) {
     text += back.end();
     // credits of a request that never started come back (same rules as for Verified models)
-    await credits.afterFailure(c, taken, text ? { started: true } : e, model.id, quiet).catch(() => {});
+    await credits.shielded.afterFailure(c, taken, text ? { started: true } : e, model.id, quiet).catch(() => {});
     // The gateway answered without spending the ticket (it refuses before using it, and gives it back when the provider
     // fails). A refused ticket (401) or a lost answer: the ticket is dropped (more come with the invite).
-    if (ticket && !text && typeof e?.status === 'number' && e.status !== 401 && !e?.started) await giveBackTicket(c, ticket).catch(() => {});
+    if (ticket && !text && ((typeof e?.status === 'number' && e.status !== 401 && !e?.started) || e?.code === 'no-credits' || e?.notSent)) await giveBackTicket(c, ticket).catch(() => {}); // S1f: not enough Shielded credits = nothing sent
     if (signal?.aborted) return { ...base, content: text, stopped: true };
-    const msg = e?.code === 'no-credits' ? 'You are out of credits. Get free daily credits or buy more in Credits.'
+    const msg = e?.code === 'no-credits' ? 'Not enough Shielded credits. Shielded models take only bought Shielded credits (there is no free tier): buy some in Credits. Nothing was sent.'
       : e?.status === 404 ? NOT_YET
       : plainLimitError(String(e?.message ?? e), e?.status, model);
     return { ...base, content: text, error: msg };

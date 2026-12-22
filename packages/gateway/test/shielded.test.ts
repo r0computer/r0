@@ -11,7 +11,7 @@ import { loadOrCreateGatewayKey } from '../src/ohttpLayer.ts';
 import { setLogSink } from '../src/log.ts';
 import { ShieldedService, SpendCap, fromZdrList, cleanMessages, estimateUsd, shieldedFromEnv, ZDR_LIST, CHAT_URL, SHIELDED_START, demoShieldedFetch, DEMO_SHIELDED_START } from '../src/shielded.ts';
 import { inProcessFetch } from './helpers.ts';
-import { prepareToken, TICKET_ORIGIN } from '../../attest/src/credits.ts';
+import { prepareToken, TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN, spentId } from '../../attest/src/credits.ts';
 import { InviteBook } from '../src/shieldedTickets.ts';
 import { shieldedChat } from '../../attest/src/shieldedChat.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
@@ -88,7 +88,7 @@ describe('S1d: switched off', () => {
 });
 
 describe('S1d: a Shielded message through the relay', () => {
-  let f: typeof fetch, cfg: any, o: any, sent: any[] = [], answer: string[] = [], status = 200, svc: ShieldedService, tIssuer: CreditIssuer;
+  let f: typeof fetch, cfg: any, o: any, sent: any[] = [], answer: string[] = [], status = 200, svc: ShieldedService, tIssuer: CreditIssuer, sIssuer: CreditIssuer;
   const fake = (async (url: any, init?: any) => {
     if (String(url) === ZDR_LIST) return new Response(JSON.stringify(LIST));
     expect(String(url)).toBe(CHAT_URL);
@@ -98,7 +98,14 @@ describe('S1d: a Shielded message through the relay', () => {
       + `: OPENROUTER PROCESSING\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, cost: 0.0021 } })}\n\ndata: [DONE]\n\n`;
     return new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
   }) as typeof fetch;
+  /** S1f: bought Shielded credits, straight from their issuer (the purchase route has its own test in x402.test.ts) */
   const getCredits = async (n: number) => {
+    const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(b64urlDecode(cfg.shielded.creditKey), SHIELDED_CREDIT_ORIGIN)));
+    const s = await sIssuer.issue(pend.map((p) => p.request));
+    return Promise.all(pend.map((p, i) => p.finalize(s[i])));
+  };
+  /** free Verified credits: Shielded must refuse them */
+  const freeCredits = async (n: number) => {
     const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(b64urlDecode(cfg.issuerKey))));
     const j = await (await f('/api/credits/free', { method: 'POST', body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }) })).json();
     return Promise.all(pend.map((p, i) => p.finalize(b64urlDecode(j.responses[i]))));
@@ -118,7 +125,8 @@ describe('S1d: a Shielded message through the relay', () => {
   beforeAll(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-sh-'));
     tIssuer = await CreditIssuer.create({ origin: TICKET_ORIGIN });
-    svc = new ShieldedService({ key: () => 'test-key-not-real', creditUsd: 0.001, capUsd: 0.05, dataDir: dir, fetchImpl: fake, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv.json')) } });
+    sIssuer = await CreditIssuer.create({ origin: SHIELDED_CREDIT_ORIGIN });
+    svc = new ShieldedService({ key: () => 'test-key-not-real', creditUsd: 0.001, capUsd: 0.05, dataDir: dir, fetchImpl: fake, credits: sIssuer, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv.json')) } });
     await svc.refresh();
     const app = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 200, relayLimitPerMin: 1000, maxBody: 1_500_000, shielded: svc });
     f = inProcessFetch(app.handle);
@@ -130,6 +138,8 @@ describe('S1d: a Shielded message through the relay', () => {
     expect(cfg.shielded.models.map((m: any) => m.id)).toEqual(['shielded/anthropic/claude-haiku-5.5', 'shielded/openai/gpt-6-luna']);
     expect(cfg.models.some((m: any) => m.id.startsWith('shielded/'))).toBe(false);
     expect(cfg.shielded.ticketKey).toBe(tIssuer.publicKeyB64);
+    expect(cfg.shielded.creditKey).toBe(sIssuer.publicKeyB64);
+    expect(new Set([cfg.issuerKey, cfg.shielded.ticketKey, cfg.shielded.creditKey]).size).toBe(3);
     expect(Object.keys(cfg.shielded.models[0]).sort()).toEqual(['context', 'credits', 'creditsPer64k', 'family', 'id', 'maxOutput', 'name', 'provider']);
   });
 
@@ -173,6 +183,25 @@ describe('S1d: a Shielded message through the relay', () => {
     answer = ['ok'];
     expect(await run(tk, async () => c8)).toBe('ok'); // both came back after the 402: the ticket and the eight credits work
     await expect(run(tk, async () => getCredits(8))).rejects.toMatchObject({ status: 401, ticket: 'refused' }); // spent
+  });
+
+  it('S1f: free (Verified) credits are refused, nothing is used; a Shielded credit is not a Verified one either; spent ids are answered for both keys', async () => {
+    const run = async (credits: () => Promise<string[]>) => { let out = ''; for await (const ev of shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], ticket: tk, credits })) if (ev.delta) out += ev.delta; return out; };
+    const tk = await ticket();
+    const free = await freeCredits(8);
+    const before = sent.length;
+    await expect(run(async () => free)).rejects.toMatchObject({ status: 402 });
+    expect(sent.length).toBe(before); // nothing reached the provider
+    // the free credits still work for a Verified model (they were not burned), checked through the spent route
+    const ask = async (t: string) => (await f('/api/v1/credits/spent', { method: 'POST', body: JSON.stringify({ id: spentId(t) }) })).status;
+    expect(await ask(free[0])).toBe(403); // relay only
+    const { ohttpFetch, collectBody } = await import('../../attest/src/client.ts');
+    const spent = async (t: string) => JSON.parse(new TextDecoder().decode(await collectBody(await ohttpFetch(o, 'POST', '/v1/credits/spent', [['content-type', 'application/json']], new TextEncoder().encode(JSON.stringify({ id: spentId(t) })))))).spent;
+    expect(await spent(free[0])).toBe(false);
+    answer = ['ok'];
+    const bought = await getCredits(8);
+    expect(await run(async () => bought)).toBe('ok'); // the same ticket works: it came back after the 402
+    expect(await spent(bought[0])).toBe(true); // U-refund asks about Shielded credits too
   });
 
   it('stops at the daily cap; the credits are not used', async () => {

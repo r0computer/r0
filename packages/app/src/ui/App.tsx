@@ -473,6 +473,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     // U-refund, U-payresume: credits of a request that never arrived come back; an interrupted purchase is finished.
     const settle = async () => {
       const bought = await credits.resumeBuy(cfg).catch((e) => { if (e.dropped) setNote(`An earlier purchase of credits did not go through, and nothing was paid for it (${e.message}).`); return undefined; }), n = await credits.checkDoubt(cfg).catch(() => 0);
+      if (cfg.shielded?.creditKey) { await credits.shielded.resumeBuy(cfg).catch(() => undefined); await credits.shielded.checkDoubt(cfg).catch(() => 0); } // S1f
       const free = await credits.freeOpen() ? await claimToday().catch(() => 0) : 0; // U-freeclaim: the answer to a claim was lost
       if (!bought && !n && !free) return;
       await refresh();
@@ -1321,9 +1322,25 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
         : <>No payment wallet yet. <button class="link" onClick={onAccount}>Create or connect one in Account</button></>}</p>}
       <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price}</button>)}</div>
       {msg && <p class="small">{msg}</p>}
+      {shieldedModels(cfg).length > 0 && cfg.shielded?.creditKey && <ShieldCredits cfg={cfg} busy={busy} setBusy={setBusy} />}
       <h3>Why your payments can't be linked to your chats</h3>
       <p class="small">Credits are blind-signed tokens (Privacy Pass). Your browser hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
     </div>
+  );
+}
+
+/** S1f: bought Shielded credits, kept apart from Verified credits. Shielded takes only these, so it has no free tier. */
+function ShieldCredits({ cfg, busy, setBusy }: { cfg: Config; busy: boolean; setBusy: (b: boolean) => void }) {
+  const [n, setN] = useState<number>(); const [msg, setMsg] = useState('');
+  useEffect(() => { credits.shielded.balance(cfg).then(setN).catch(() => {}); }, [busy]);
+  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.shielded.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} Shielded credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  return (
+    <section class="shield-credits" aria-label="Shielded credits">
+      <h3>Shielded credits</h3>
+      <p class="small">Shielded models take only Shielded credits, and these are only bought: there is no free tier. Verified credits are not used there. {n !== undefined && <>You have <b>{n}</b>.</>}</p>
+      <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} Shielded credits · {p.price}</button>)}</div>
+      {msg && <p class="small">{msg}</p>}
+    </section>
   );
 }
 

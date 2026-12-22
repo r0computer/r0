@@ -3,15 +3,30 @@
 // can be shown and hidden again with a tap, words hidden by hand (also "always", kept in the vault), a sensitive message
 // offers a Verified model, and the answer of the simulated provider comes back with the values restored on the device.
 // S1d part 2: invite-only; the invite code goes in Settings, each message spends one ticket.
+// S1f: Shielded takes only bought Shielded credits (no free tier). The test buys a pack through the gateway's own x402
+// route; it stands in for the facilitator (127.0.0.1:18547, settles nothing for real) and the Base Sepolia node
+// (127.0.0.1:18545, block height only). Start the stack with
+//   R0_DEMO_SHIELDED=1 R0_X402_FACILITATOR=http://127.0.0.1:18547 R0_BASE_RPC=http://127.0.0.1:18545
 // Usage: node tests/browser/shielded.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, acctCredits } from './_acct.mjs';
+import { createServer } from 'node:http';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shielded';
 fs.mkdirSync(out, { recursive: true });
 const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
+const paid = [];
+const facServer = createServer((q, s) => { let d = ''; q.on('data', (c) => (d += c)); q.on('end', () => {
+  const body = d ? JSON.parse(d) : {};
+  const a = q.url.endsWith('/supported') ? { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} }
+    : q.url.endsWith('/verify') ? { isValid: true, payer: body.paymentPayload?.payload?.authorization?.from }
+    : (paid.push(body.paymentPayload), { success: true, transaction: '0x' + 'ab'.repeat(32), network: 'eip155:84532', payer: body.paymentPayload?.payload?.authorization?.from });
+  s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(a)); }); }).listen(18547, '127.0.0.1');
+const node = createServer((q, s) => { let d = ''; q.on('data', (c) => (d += c)); q.on('end', () => {
+  const one = (c) => ({ jsonrpc: '2.0', id: c.id, ...(c.method === 'eth_blockNumber' ? { result: '0x10' } : c.method === 'eth_chainId' ? { result: '0x14a34' } : { error: { code: -32601, message: 'not here' } }) });
+  const j = JSON.parse(d); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(Array.isArray(j) ? j.map(one) : one(j))); }); }).listen(18545, '127.0.0.1');
 const b = await chromium.launch();
 const errors = [];
 const shot = (p, name) => p.screenshot({ path: `${out}/${name}.png`, caret: 'initial' });
@@ -109,6 +124,34 @@ await shot(p, 'shielded-invite-1280');
 assert.ok(!(await plainStorage(p)).toUpperCase().includes('DEMO-DEMO'), 'invite code in plain storage');
 await p.keyboard.press('Escape');
 
+// 5c. S1f: no Shielded credits yet. The free Verified credits are not taken: nothing is sent, the balance stays. Then a
+// Shielded pack is bought in Credits (a payment wallet made on the device, the gateway's x402 route through the relay).
+const verifiedBefore = await acctCredits(p);
+assert.ok(verifiedBefore > 0, 'free Verified credits at start');
+await pickShielded(p);
+await p.locator('textarea').fill('hello again');
+await p.locator('.send').click();
+await pv.waitFor();
+await pv.getByRole('button', { name: 'Send as shown' }).click();
+await p.locator('.msg.assistant').getByText(/Not enough Shielded credits/).waitFor();
+assert.equal(await acctCredits(p), verifiedBefore, 'Verified credits were spent on Shielded');
+await acctItem(p, 'Account');
+await p.getByRole('button', { name: 'Create a wallet' }).click();
+await p.locator('.wallet-card').waitFor();
+await p.getByRole('button', { name: 'Buy credits' }).click();
+const sc = p.locator('.shield-credits');
+await sc.waitFor();
+await sc.getByText(/You have 0\./).waitFor();
+assert.match(await sc.innerText(), /only bought: there is no free tier/);
+await sc.locator('.packs button').first().click();
+await sc.getByText(/Added 100 Shielded credits/).waitFor({ timeout: 120000 });
+await sc.getByText(/You have 100\./).waitFor();
+assert.equal(paid.length, 1, 'one payment settled');
+assert.equal(await acctCredits(p), verifiedBefore, 'a Shielded purchase changed the Verified balance');
+await sc.scrollIntoViewIfNeeded();
+await shot(p, 'shielded-credits-1280');
+await p.keyboard.press('Escape');
+
 // 6. back to Shielded, send as shown. The demo stack's simulated provider answers with what reached it: only
 // placeholders, no e-mail address; the device puts the values back into the answer.
 await pickShielded(p);
@@ -150,6 +193,7 @@ await shot(p, 'shielded-settings-1280');
 await sec.getByRole('button', { name: 'Stop hiding Falcon' }).click();
 await sec.getByText('Nothing yet.').waitFor();
 await p.locator('.sh-invite .sh-inv-n', { hasText: '9 tickets' }).waitFor(); // one message, one ticket
+assert.equal(await acctCredits(p), verifiedBefore, 'Shielded messages spent Verified credits');
 await p.keyboard.press('Escape');
 
 // 8. phone: the preview fits, every item is a 24 px+ target
@@ -165,4 +209,5 @@ await shot(q, 'shielded-preview-390');
 
 assert.deepEqual(errors.filter((e) => !/Failed to load resource/.test(e)), []);
 await b.close();
+facServer.close(); node.close();
 console.log('shielded: ok');

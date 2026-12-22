@@ -22,12 +22,13 @@ const { InviteBook } = await import('../../gateway/src/shieldedTickets.ts');
 const { loadOrCreateGatewayKey } = await import('../../gateway/src/ohttpLayer.ts');
 const { setLogSink } = await import('../../gateway/src/log.ts');
 const { inProcessFetch } = await import('../../gateway/test/helpers.ts');
-const { prepareToken, TICKET_ORIGIN } = await import('../../attest/src/credits.ts');
+const { prepareToken, TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN } = await import('../../attest/src/credits.ts');
 const { setRelayBusyWait } = await import('../../attest/src/client.ts');
 
 let cfg: any, book: any, issuer: any, tIssuer: any;
+/** S1f: bought Shielded credits, straight from their issuer */
 const mint = async (n: number) => {
-  const p = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes)));
+  const p = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes, SHIELDED_CREDIT_ORIGIN)));
   const s = await issuer.issue(p.map((x) => x.request));
   return Promise.all(p.map((x, i) => x.finalize(s[i])));
 };
@@ -38,12 +39,12 @@ const inv = () => JSON.parse(store.get('shield-invite') ?? 'null');
 beforeAll(async () => {
   setLogSink(() => {}); setRelayBusyWait(1);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-tk-'));
-  issuer = await CreditIssuer.create();
+  issuer = await CreditIssuer.create({ origin: SHIELDED_CREDIT_ORIGIN });
   tIssuer = await CreditIssuer.create({ origin: TICKET_ORIGIN });
   book = new InviteBook(path.join(dir, 'inv.json'));
-  const svc = new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets: { issuer: tIssuer, invites: book } });
+  const svc = new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), credits: issuer, tickets: { issuer: tIssuer, invites: book } });
   await svc.refresh();
-  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 20, relayLimitPerMin: 10000, maxBody: 1_500_000, shielded: svc } as any);
+  const app = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 20, relayLimitPerMin: 10000, maxBody: 1_500_000, shielded: svc } as any);
   const f = inProcessFetch(app.handle);
   cfg = await (await f('/api/config')).json();
   vi.stubGlobal('fetch', f);
@@ -52,10 +53,10 @@ beforeEach(() => store.clear());
 
 describe('S1d part 2: invite tickets on the device', () => {
   it('without an invite: nothing is sent, no credit is taken', async () => {
-    await credits.importTokens(cfg, await mint(5));
+    await credits.shielded.importTokens(cfg, await mint(5));
     const m = await runShielded(cfg, chat('hello'), cfg.shielded.models[0], hooks);
     expect(m.error).toBe(tickets.NO_INVITE);
-    expect(await credits.balance(cfg)).toBe(5);
+    expect(await credits.shielded.balance(cfg)).toBe(5);
   });
 
   it('a wrong code is not saved; a known code brings a batch; each message spends one ticket besides its credits', async () => {
@@ -66,12 +67,12 @@ describe('S1d part 2: invite tickets on the device', () => {
     expect(await tickets.setInvite(cfg, code.toLowerCase())).toBe(tickets.BATCH);
     expect(inv().pending).toBeUndefined();
     const m = cfg.shielded.models[0];
-    await credits.importTokens(cfg, await mint(m.credits * 2));
+    await credits.shielded.importTokens(cfg, await mint(m.credits * 2));
     const a = await runShielded(cfg, chat('Mail a@example.com please'), m, hooks);
     expect(a.error).toBeUndefined();
     expect(a.content).toContain('a@example.com'); // put back on the device
     expect(await tickets.ticketCount(cfg)).toBe(tickets.BATCH - 1);
-    expect(await credits.balance(cfg)).toBe(m.credits);
+    expect(await credits.shielded.balance(cfg)).toBe(m.credits);
   });
 
   it('a refused message (not enough credits on the server side) gives the ticket back', async () => {
@@ -79,7 +80,7 @@ describe('S1d part 2: invite tickets on the device', () => {
     await tickets.setInvite(cfg, code);
     const m = cfg.shielded.models[0];
     // one credit short: the gateway answers 402 before using the ticket
-    await credits.importTokens(cfg, await mint(m.credits));
+    await credits.shielded.importTokens(cfg, await mint(m.credits));
     const short = { ...m, credits: m.credits - 1 };
     const r = await runShielded(cfg, chat('hi'), short, hooks);
     expect(r.error).toBeTruthy();
@@ -90,7 +91,7 @@ describe('S1d part 2: invite tickets on the device', () => {
     const code = book.add(tickets.BATCH + 1);
     await tickets.setInvite(cfg, code);
     const m = cfg.shielded.models[0];
-    await credits.importTokens(cfg, await mint(m.credits * 13));
+    await credits.shielded.importTokens(cfg, await mint(m.credits * 13));
     for (let i = 0; i < tickets.BATCH + 1; i++) {
       // drop tickets fast without a message: take them as a send would
       if (i < tickets.BATCH) { await tickets.takeTicket(cfg); continue; }
@@ -98,7 +99,7 @@ describe('S1d part 2: invite tickets on the device', () => {
       const r = await runShielded(cfg, chat('hi'), m, hooks);
       expect(r.error).toBe(tickets.LIMIT);
     }
-    expect(await credits.balance(cfg)).toBe(m.credits * 13);
+    expect(await credits.shielded.balance(cfg)).toBe(m.credits * 13);
     expect(inv().limitDay).toBe(new Date().toISOString().slice(0, 10));
     // removing the code
     await tickets.removeInvite();

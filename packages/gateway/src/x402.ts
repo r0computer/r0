@@ -24,7 +24,8 @@ export const MAX_TOKENS_PER_REQUEST = 1000;
 export interface X402Opts { payTo: string; network: string; facilitatorUrl?: string; facilitator?: FacilitatorClient; allowMainnet?: boolean;
   /** P4e: r0's own settlement for passkey (smart) accounts; given only with the Base Sepolia testnet key */ smart?: FacilitatorClient | `0x${string}`;
   /** U-payresume: file that remembers settled purchases (a hash of payment and token requests, and the transaction) */ settledFile?: string;
-  /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup }
+  /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup;
+  /** S1f: the issuer of bought Shielded credits (POST /credits/buy?pack=..&kind=shielded); absent while Shielded is off */ shielded?: () => CreditIssuer | undefined }
 
 export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   if (o.network !== 'eip155:84532' && !o.allowMainnet) throw new Error('x402: only Base Sepolia (eip155:84532) is enabled');
@@ -43,7 +44,8 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
     if (k === 'try') tried.set(a, { id: b, block: BigInt(c || 0) }); else if (k) settled.set(k, a ?? '');
   }
   const running = new Map<string, Promise<Res>>();
-  const purchaseId = (sig: string, body: Uint8Array) => createHash('sha256').update(sig).update('\n').update(body).digest('hex');
+  // Verified purchases keep the id they always had (settled.txt of earlier days stays valid).
+  const purchaseId = (sig: string, body: Uint8Array, kind: string) => { const h = createHash('sha256'); if (kind !== 'verified') h.update(kind + '\n'); return h.update(sig).update('\n').update(body).digest('hex'); };
   let ready: Promise<void> | undefined;
   const init = () => (ready ??= server.initialize().catch((e) => { ready = undefined; throw e; }));
 
@@ -53,6 +55,11 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
     'POST /credits/buy': async (r) => {
       const pack = PACKS.find((p) => p.id === r.query.get('pack'));
       if (!pack) return json(400, { error: 'unknown pack' });
+      // S1f: kind=shielded signs with the Shielded credit key. Only a payment ever reaches that key (never the free tier).
+      const kind = r.query.get('kind') ?? 'verified';
+      if (kind !== 'verified' && kind !== 'shielded') return json(400, { error: 'unknown kind' });
+      const signer = kind === 'shielded' ? o.shielded?.() : issuer;
+      if (!signer) return json(404, { error: 'Shielded credits are not on sale: Shielded models are not switched on' });
       let reqs: string[];
       try { reqs = JSON.parse(new TextDecoder().decode(r.body)).requests; } catch { return json(400, { error: 'bad json' }); }
       if (!Array.isArray(reqs) || reqs.length !== pack.credits) return json(400, { error: `send exactly ${pack.credits} blinded token requests` });
@@ -60,18 +67,19 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       const requirements = await server.buildPaymentRequirements({ scheme: 'exact', payTo: o.payTo, price: pack.price, network: o.network as any, maxTimeoutSeconds: 300 });
       const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
       if (!sigHeader) {
-        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api/credits/buy?pack=${pack.id}`, description: `${pack.credits} r0 credits`, mimeType: 'application/json' });
+        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api/credits/buy?pack=${pack.id}${kind === 'shielded' ? '&kind=shielded' : ''}`, description: `${pack.credits} r0 ${kind === 'shielded' ? 'Shielded ' : ''}credits`, mimeType: 'application/json' });
         return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required' }, body: pr };
       }
-      const id = purchaseId(sigHeader, r.body);
+      // The kind is part of the id: one payment answered again must never be signed by the other key.
+      const id = purchaseId(sigHeader, r.body, kind);
       const again = running.get(id);
       if (again) return again;
-      const job = settle(r, pack, reqs, sigHeader, requirements, id).finally(() => running.delete(id));
+      const job = settle(r, pack, reqs, sigHeader, requirements, id, signer, kind).finally(() => running.delete(id));
       running.set(id, job);
       return job;
     },
   };
-  async function settle(r: Req, pack: Pack, reqs: string[], sigHeader: string, requirements: Awaited<ReturnType<typeof server.buildPaymentRequirements>>, id: string): Promise<Res> {
+  async function settle(r: Req, pack: Pack, reqs: string[], sigHeader: string, requirements: Awaited<ReturnType<typeof server.buildPaymentRequirements>>, id: string, issuer: CreditIssuer, kind: string): Promise<Res> {
       const done = settled.get(id);
       if (done !== undefined) {
         try { return json(200, { responses: (await issuer.issue(reqs.map(b64urlDecode))).map(b64url), tx: done || undefined }); } catch { return json(400, { error: 'invalid token request' }); }
@@ -92,7 +100,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         const resps = await issuer.issue(reqs.map(b64urlDecode));
         settled.set(id, tx);
         if (o.settledFile) fs.appendFileSync(o.settledFile, `${id} ${tx}\n`, { mode: 0o600 });
-        log({ event: 'credits_paid', credits: pack.credits, chain: o.network });
+        log({ event: 'credits_paid', credits: pack.credits, chain: o.network, ...(kind === 'shielded' ? { kind } : {}) });
         return { status: 200, headers: { 'content-type': 'application/json', ...(paymentResponse ? { 'payment-response': paymentResponse, 'access-control-expose-headers': 'payment-response' } : {}) }, body: { responses: resps.map(b64url), tx: tx || undefined } };
       };
       // U-lookup: a lookup that failed is not "not paid". The device drops a purchase it is told was not paid.

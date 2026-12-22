@@ -1,7 +1,7 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, demoShieldedFetch } from './shielded.ts';
 import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
-import { TICKET_ORIGIN } from '../../attest/src/credits.ts';
+import { TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN } from '../../attest/src/credits.ts';
 import { chainReadRoutes } from './chainRead.ts';
 import { startTlsWatch } from './tlsWatch.ts';
 import fs from 'node:fs';
@@ -181,7 +181,7 @@ async function main() {
     ear: { publicKey: earKey, sign: (v, iat) => signEar(earFromVerification(v, { build: `r0-status-watch (app build ${appRoot})`, iat, ttlS: 3600 }), earSecret) },
   });
   const payTo = testnet.TESTNET_ADDRESS ?? '0x0000000000000000000000000000000000000000';
-  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), ...(pk ? { smart: pk } : {}) });
+  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), shielded: () => (shielded ? shieldCredits : undefined), ...(pk ? { smart: pk } : {}) });
 
   const sync = new SyncStore(path.join(DATA, 'sync'));
   // Review 110: R0_SYNC_HOLD_MS (0 to 1 hour) shortens the delete hold for the demo stack's browser tests.
@@ -198,11 +198,17 @@ async function main() {
   const demoShielded = upstream.mode === 'demo' && process.env.R0_DEMO_SHIELDED === '1';
   const shieldedOn = demoShielded || shieldedSwitchedOn(SECRETS);
   const tickets = shieldedOn ? await shieldTickets() : undefined;
+  // S1f: bought Shielded credits, a third blind key (own origin, own spent list). Only x402 purchases are signed with it.
+  const shieldCredits = shieldedOn ? await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-credits-spent.txt')), origin: SHIELDED_CREDIT_ORIGIN }) : undefined;
   if (demoShielded && tickets) tickets.invites.addKnown(process.env.R0_DEMO_INVITE ?? DEMO_INVITE); // demo stacks only: a code the browser test knows
   const shielded = demoShielded
-    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets }); // off unless key file + R0_SHIELDED=1
+    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
+  // S1f: both Shielded blind keys are in the public key log, so a device can see it got the same keys as everyone else
+  // (a key made for one user would link that user's messages).
+  if (shielded && tickets) keylog.add('shielded-ticket-key', tickets.issuer.publicKeyB64);
+  if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded,
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),

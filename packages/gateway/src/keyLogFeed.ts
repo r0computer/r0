@@ -8,7 +8,7 @@ const KIND: Record<string, string> = {
   'ohttp-key': 'relay encryption key', 'credit-issuer-key': 'credit signing key', 'receipt-signer': 'receipt key',
   'receipt-pq-key': 'post-quantum receipt key', 'app-build': 'app build', 'ear-key': 'attestation result key',
   'engine-block': 'inference software block', 'engine-unblock': 'inference software unblock',
-  'checkpoint-key': 'checkpoint key', download: 'download (SHA-256)', 'tls-cert': 'TLS certificate (SHA-256)',
+  'checkpoint-key': 'checkpoint key', 'shielded-ticket-key': 'Shielded invite ticket key', 'shielded-credit-key': 'Shielded credit key', download: 'download (SHA-256)', 'tls-cert': 'TLS certificate (SHA-256)',
 };
 
 export function keyLogFeed(entries: KeyLogEntry[], head: KeyLogHead | undefined, o: { base: string; max?: number }): string {

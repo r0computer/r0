@@ -18,7 +18,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['mob
   await p.goto(url + '#/integrity');
   await p.getByText("Keys r0 gave this device are in r0's public key log").waitFor({ timeout: 30000 });
   const t = await p.locator('.page').innerText();
-  assert.match(t, /listed: relay encryption key, credit signing key, receipt key, post-quantum receipt key, (attestation result key, )?(checkpoint key, )?this app build/);
+  assert.match(t, /listed: relay encryption key, credit signing key, receipt key, post-quantum receipt key, (attestation result key, )?(checkpoint key, )?(Shielded invite ticket key, Shielded credit key, )?this app build/);
   assert.doesNotMatch(t, /not listed yet/);
   await p.getByText('All entries').click();
   assert.match(await p.locator('.page').innerText(), /credit-issuer-key[\s\S]*app-build/);
