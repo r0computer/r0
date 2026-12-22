@@ -181,7 +181,7 @@
     {
      "id": "registry",
      "title": "Recorded onchain",
-     "why": "The enclave's identity is written to a public registry on Base Sepolia (testnet), so anyone can see later which enclave answered. Today this is a testnet record.",
+     "why": "The enclave's identity is written to r0's public registry on Base, so anyone can see later which enclave answered. Records made before r0 moved to Base on 21 December 2026 are on Base Sepolia (testnet).",
      "anchor": "check-registry"
     },
     {

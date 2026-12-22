@@ -34,6 +34,8 @@ export interface NearVerifyOptions {
   verifyGpu?: GpuVerifier;               // e.g. NVIDIA NRAS via the r0 gateway; omitted => GPU check is "warn"
   /** measurements (sha256 identity) previously anchored in the r0 onchain registry */
   knownMeasurements?: Set<string>;
+  /** Name of the public chain those records are on (MAIN1: Base mainnet). Default "Base Sepolia". */
+  registryChain?: string;
   now?: number;                          // seconds, for tests with recorded quotes
   allowOutdatedTcb?: boolean;            // recorded fixtures: tolerate collateral expiry
   /** r0's emergency list of blocked inference builds (served by the gateway); undefined = could not be loaded. */
@@ -256,8 +258,9 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
 
   const measurement = identityMeasurement(td.mrTd, [td.rtmr0, td.rtmr1, td.rtmr2, td.rtmr3], composeHash);
   if (o.knownMeasurements) {
-    add('registry', 'Enclave identity is recorded in the r0 registry on Base Sepolia', o.knownMeasurements.has(measurement) ? 'pass' : 'skip',
-      o.knownMeasurements.has(measurement) ? undefined : 'not recorded on Base Sepolia yet (new deployment; r0 records new measurements within six hours)', 'your browser + Base Sepolia');
+    const on = o.registryChain ?? 'Base Sepolia', known = o.knownMeasurements.has(measurement);
+    add('registry', `Enclave identity is recorded in the r0 registry on ${on}`, known ? 'pass' : 'skip',
+      known ? undefined : `not recorded on ${on} yet (new deployment; r0 records new measurements within six hours)`, `r0's list of ${on} records`);
   }
 
   return done({

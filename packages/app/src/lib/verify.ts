@@ -29,6 +29,12 @@ const MAX_AGE = CHECK_MAX_AGE_MS;
 
 export function cachedVerification(model: string): Verified | undefined { return cache.get(model); }
 
+/** U-regchain: measurements of `model` recorded on `network`, only when that is a public chain (never a local fork). */
+export function knownOn(entries: Pick<RegistryEntry, 'model' | 'measurement' | 'network'>[], model: string, network: string): Set<string> {
+  const pub = network === 'base' || network === 'base-sepolia';
+  return new Set(pub ? entries.filter((e) => e.model === model && e.network === network).map((e) => e.measurement) : []);
+}
+
 async function registry(c: Config): Promise<RegistryEntry[]> {
   try { const r = await fetch(API + '/registry', { credentials: 'omit' }); return r.ok ? (await r.json()).entries : []; } catch { return []; }
 }
@@ -106,7 +112,8 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
     }, relayedAmdFetcher((path) => fetching('amd', () => ohttpJson(o, 'GET', path))));
     v = await traced(model + ' verify near', verifyNearReport(rep.data, {
       nonce, model, engineBlocks, fetchCollateral: rec.fetchCollateral, verifyGpu: rec.verifyGpu, fetchAmd: rec.fetchAmd,
-      knownMeasurements: new Set(entries.filter((e) => e.model === model && e.network === 'base-sepolia').map((e) => e.measurement)),
+      // U-regchain: records count only on the public chain r0 records on now (Base since MAIN1, Base Sepolia before).
+      knownMeasurements: knownOn(entries, model, c.chain.network), registryChain: c.chain.network === 'base' ? 'Base' : 'Base Sepolia',
     }));
     v.evidence = evidence('near', rec.captured());
     if (v.identity) v.registry = entries.find((e) => e.model === model && e.measurement === v.identity!.measurement);
