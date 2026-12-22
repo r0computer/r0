@@ -97,6 +97,10 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     if (demo) rows.push({ id: 'encryption', title: 'Encryption', status: 'warn', sentence: 'Encrypted to the simulated enclave, whose key r0 holds.' });
     else if (legacy || !bind) rows.push({ id: 'encryption', title: 'Encryption', status: 'skip', sentence: 'Not recorded for this answer.' });
     else rows.push({ id: 'encryption', title: 'Encryption', status: bind.status, sentence: bind.status === 'pass' ? `Your message was encrypted${v?.provider === 'chutes' ? ' with post-quantum encryption (ML-KEM-768)' : ''} to a key that only this enclave holds.` : 'The encryption key was not proven to belong to this enclave.' });
+    // U-chutesorder: the provider's sealed stream has no chunk numbers (NEAR AI and Tinfoil streams do).
+    if (v?.provider === 'chutes' && !legacy) rows.push({ id: 'order', title: 'Answer order', status: 'skip',
+      sentence: 'The pieces of this answer carry no numbers: a cut shows as incomplete, but a piece removed or moved on the way would not show.',
+      detail: "This provider's format seals each piece on its own. Its front servers or r0's gateway could drop or reorder whole pieces; no one on the way can read or change one." });
   }
 
   // 6 + 7. Receipt checks (local only: no network call, so r0 cannot link this check to you)

@@ -113,4 +113,18 @@ describe('Chutes stream rules (r0)', () => {
     const forged = st.chunks[1].replace(/"e2e":"(.{20})/, (_m, a) => `"e2e":"${a.slice(0, 19)}${a[19] === 'A' ? 'B' : 'A'}`);
     expect(() => o.line(forged)).toThrow();
   });
+  it('refuses moved chunks when sealed chunks carry a running token count', async () => {
+    const { o, pk } = await setup();
+    const u = (t: string, n: number) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: t }, finish_reason: null }], usage: { completion_tokens: n } })}\n\n`;
+    const st = instanceStream(pk, [u('a', 1), u('b', 2), u('c', 3)]);
+    o.line(st.init); o.line(st.chunks[0]); o.line(st.chunks[2]);
+    expect(() => o.line(st.chunks[1])).toThrow(/out of order/);
+  });
+  it('known limit: without a running count, a dropped middle chunk is not noticed (docs/providers.md says so)', async () => {
+    const { o, pk } = await setup();
+    const st = instanceStream(pk, [delta('do '), delta('not '), delta('stop', 'stop'), 'data: [DONE]\n\n']);
+    const ev = [st.init, st.chunks[0], st.chunks[2], st.chunks[3]].flatMap((l) => o.line(l));
+    expect(ev.filter((e) => e.kind === 'data').map((e: any) => e.json.choices[0]?.delta?.content).join('')).toBe('do stop');
+    expect(o.complete()).toBe(true);
+  });
 });

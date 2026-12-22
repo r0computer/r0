@@ -57,6 +57,17 @@ describe('per-answer verification panel', () => {
     for (const x of rows) expect(x.sentence.length, x.id).toBeLessThan(160);
   });
 
+  it('U-chutesorder: Chutes answers say plainly that pieces are not numbered; NEAR AI answers do not get the line', async () => {
+    const r = await realReceipt();
+    const rc = await verifyReceiptLocal(r, R0_KEY.address);
+    const ch = messageRows(msg(snap({ provider: 'chutes' }), r), rc, 'Not anchored yet.');
+    expect(ch.map((x) => x.id).slice(4, 6)).toEqual(['encryption', 'order']);
+    expect(row(ch, 'order').status).toBe('skip');
+    expect(row(ch, 'order').sentence).toMatch(/removed or moved on the way would not show/);
+    expect(row(ch, 'order').sentence.length).toBeLessThan(160);
+    expect(messageRows(msg(snap(), r), rc, 'Not anchored yet.').some((x) => x.id === 'order')).toBe(false);
+  });
+
   it('C1: onchain anchor row: not checked, anchored with a Basescan link, queued, failed', async () => {
     const r = await realReceipt();
     const rc = await verifyReceiptLocal(r, R0_KEY.address);
