@@ -35,6 +35,17 @@ export async function loadConfig(force = false): Promise<Config> {
   if (cfg && !force) return cfg;
   return keepConfig(await fetchConfig());
 }
+/** Self-audit 2026-12-22: the gateway re-checks provider catalogs every hour, but an open tab read /config once, so
+ *  new verified models never showed and removed ones stayed in the picker until a reload. This takes only the model
+ *  lists from a fresh /config; relay keys, issuer key, chain and the rest stay as checked (a rotated relay key is
+ *  taken only through the key log check in ohttp()). Returns the same object when nothing changed. */
+export async function refreshModels(): Promise<Config | undefined> {
+  if (!cfg) return undefined;
+  const n = await fetchConfig();
+  const pick = (c: Config) => ({ models: c.models, audioModels: c.audioModels, imageModels: c.imageModels, providers: c.providers });
+  if (!cfg || JSON.stringify(pick(n)) === JSON.stringify(pick(cfg))) return cfg;
+  return keepConfig({ ...cfg, ...pick(n) });
+}
 export function cachedConfig(): Config | undefined {
   try { return cfg ?? JSON.parse(localStorage.getItem('r0-config') ?? 'null') ?? undefined; } catch { return undefined; }
 }

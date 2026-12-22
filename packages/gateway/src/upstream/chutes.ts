@@ -187,7 +187,10 @@ export class ChutesUpstream implements Upstream {
         // The provider's limit is not a failed check: the model stays as it was until the next round.
         if (retryAfterOf(rep)) { const was = this.available.find((x) => x.id === info.id); if (was) keep.push(was); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: 'limited' }); continue; }
         if (rep.status !== 200 && !last) { queue.push({ m, last: true }); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: 'retry', status: rep.status }); continue; }
-        const v = rep.status === 200 ? await this.verify(rep.body, nonce, info.id) : undefined;
+        // Two failed fetches (network, 5xx, no instance) say nothing about the enclave: the model stays as it was,
+        // bounded by expire() below; only a report that does not pass takes it off at once.
+        if (rep.status !== 200) { const was = this.available.find((x) => x.id === info.id); if (was) keep.push(was); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: 'unreachable', status: rep.status }); continue; }
+        const v = await this.verify(rep.body, nonce, info.id);
         if (v && chutesListable(v)) { keep.push({ ...info, checkedAt: new Date(this.now()).toISOString() }); this.available = [...this.available.filter((x) => x.id !== info.id), keep.at(-1)!]; }
         else { this.available = this.available.filter((x) => x.id !== info.id); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: v?.state ?? 'unreachable', status: rep.status }); }
       } catch { /* keep the previous state for this model */ }

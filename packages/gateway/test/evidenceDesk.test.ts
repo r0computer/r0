@@ -1,7 +1,7 @@
 // P6j: evidence for many devices within the provider's limit (one fetch per model and minute).
 import { describe, it, expect } from 'vitest';
 import { EvidenceDesk, askAgain, retryAfterOf } from '../src/upstream/evidenceDesk.ts';
-import { ChutesUpstream, fetchChutesEvidence, CHUTES_BUSY } from '../src/upstream/chutes.ts';
+import { ChutesUpstream, fetchChutesEvidence, CHUTES_BUSY, KEEP_UNCHECKED_MS } from '../src/upstream/chutes.ts';
 import { reportNonce } from '../../attest/src/nonceBatch.ts';
 
 const N = (i: number) => i.toString(16).padStart(64, '0');
@@ -90,8 +90,8 @@ describe('shared evidence through the provider code', () => {
     limited = true; fetches = 0;
     await up.refresh(); expect(up.models()).toHaveLength(1); expect(fetches).toBeGreaterThanOrEqual(2);
   }, 15_000);
-  it('the hourly round: one failed fetch is tried again; a model whose evidence stays away is dropped', async () => {
-    let fails = 1;
+  it('the hourly round: one failed fetch is tried again; a model whose evidence stays away goes after KEEP_UNCHECKED_MS', async () => {
+    let fails = 1; const clock = { t: Date.parse('2026-12-22T00:00:00Z') };
     const f = (async (u: any) => {
       const url = String(u);
       if (url.endsWith('/v1/models')) return Response.json({ data: ['A', 'B'].map((x, i) => ({ id: `Qwen/${x}-TEE`, chute_id: CH.slice(0, -1) + i, confidential_compute: true, hugging_face_id: 'Qwen/' + x, pricing: {} })) });
@@ -99,9 +99,13 @@ describe('shared evidence through the provider code', () => {
       if (url.includes('/evidence')) { if (url.includes(CH.slice(0, -1) + '0/') && fails-- > 0) throw new Error('timeout'); return Response.json({ evidence: [{ instance_id: '11111111-2222-4333-8444-555555555555', quote: 'AA==' }] }); }
       return Response.json({ items: [] });
     }) as typeof fetch;
-    const up = new ChutesUpstream('k', async () => ({ state: 'degraded', checks: ['fresh', 'binding', 'gpu'].map((id) => ({ id, status: 'pass' })) }) as any, f, Date.now, new EvidenceDesk({ windowMs: 0, gatherMs: 1 }));
+    const up = new ChutesUpstream('k', async () => ({ state: 'degraded', checks: ['fresh', 'binding', 'gpu'].map((id) => ({ id, status: 'pass' })) }) as any, f, () => clock.t, new EvidenceDesk({ windowMs: 0, gatherMs: 1 }));
     await up.refresh(); expect(up.models().map((m) => m.id).sort()).toEqual(['chutes/Qwen/A-TEE', 'chutes/Qwen/B-TEE']);
-    fails = 2;
+    // self-audit 2026-12-22: evidence that stays away is not a failed check (as at NEAR and Tinfoil): the model stays,
+    // but not longer than KEEP_UNCHECKED_MS after its last passed check
+    fails = 2; clock.t += 3600_000;
+    await up.refresh(); expect(up.models().map((m) => m.id).sort()).toEqual(['chutes/Qwen/A-TEE', 'chutes/Qwen/B-TEE']);
+    fails = 2; clock.t += KEEP_UNCHECKED_MS;
     await up.refresh(); expect(up.models().map((m) => m.id)).toEqual(['chutes/Qwen/B-TEE']);
   });
 });

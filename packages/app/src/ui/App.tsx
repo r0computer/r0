@@ -6,7 +6,7 @@ import { padLast30, formatBytes } from '../lib/padUsage.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CHECK_MAX_AGE_MS } from '../lib/freshness.ts';
 import type { ComponentChildren } from 'preact';
-import { loadConfig, cachedConfig, nCredits, providerName, type Config } from '../lib/api.ts';
+import { loadConfig, refreshModels, cachedConfig, nCredits, providerName, type Config } from '../lib/api.ts';
 import * as vault from '../lib/vault.ts';
 import * as chats from '../lib/chats.ts';
 import { recheckDue, revokedCount } from '../lib/revocation.ts';
@@ -205,7 +205,18 @@ export function App() {
       if (why === 'erased') erasedHere(() => { setWipe({ removed: [], elsewhere: true }); setPhase('wiped'); });
       else { chats.dropSearchCache(); dropAll(); setPhase((p) => (p === 'ready' ? 'locked' : p)); }
     });
-    return () => { stop(); off(); removeEventListener('online', load); };
+    // Self-audit 2026-12-22: the model list follows the gateway's hourly checks in an open tab too (every 20 minutes
+    // while shown, and when the tab is shown again after 10 minutes); only the model lists change, never the keys.
+    const period = Number(localStorage.getItem('r0-models-refresh-ms')) || 20 * 60_000; // shorter only in tests
+    let last = Date.now();
+    const fresh = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < period / 2) return;
+      last = Date.now();
+      void refreshModels().then((c) => { if (c) setCfg(c); }).catch(() => {}); // offline: the next try
+    };
+    const every = setInterval(fresh, period);
+    document.addEventListener('visibilitychange', fresh);
+    return () => { stop(); off(); removeEventListener('online', load); clearInterval(every); document.removeEventListener('visibilitychange', fresh); };
   }, []);
   // Item 107: a tab coming back from the background or the back-forward cache checks that its vault still exists.
   useEffect(() => {
@@ -598,7 +609,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     const to = replacementFor(models, chat.model)!;
     if (chat.messages.length) setMoved({ chat: chat.id, from: chat.model, to: to.id });
     setChat((c) => (c.id === chat.id ? { ...c, model: to.id } : c));
-  }, [chat.id, chat.model, streaming]);
+  }, [chat.id, chat.model, streaming, models.map((m) => m.id).join('\n')]); // also when a fresh list drops the model
   // U-fulldisk: chats whose last messages could not be written to the vault; kept in this tab until they can be.
   const [unsaved, setUnsaved] = useState<{ chat: chats.Chat; stored: boolean; why: string }[]>([]);
   const expired = (u: { chat: chats.Chat }) => !!u.chat.ttl && Date.parse(chats.expiryOf(u.chat.createdAt, u.chat.ttl)) <= Date.now();

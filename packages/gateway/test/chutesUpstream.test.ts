@@ -270,3 +270,25 @@ describe('Chutes token format', () => {
     for (const bad of ['short', 'a b c d e f g h', 'abc\r\ndefgh', 'x'.repeat(129), 'abcdefgh:ij']) expect(CHUTES_TOKEN.test(bad)).toBe(false);
   });
 });
+
+describe('evidence that cannot be fetched is not a verdict (self-audit 2026-12-22)', () => {
+  for (const [name, bad] of [['503', () => new Response('{"detail":"no instances"}', { status: 503 })], ['no connection', () => { throw new Error('down'); }]] as [string, () => Response][])
+    it(`${name} twice in a round: the listed model stays, bounded by KEEP_UNCHECKED_MS; a failed check still drops it`, async () => {
+      const p = provider(), clock = { t: Date.parse('2026-12-21T00:00:00Z') };
+      let down = false, good = true;
+      const f = (async (u: any, i?: any) => (down && String(u).includes('/evidence') ? bad() : p.f(u, i))) as typeof fetch;
+      const up = new ChutesUpstream('cpk_test', async () => (good ? pass() : { state: 'failed', checks: [{ id: 'fresh', status: 'fail' }] }) as any, f, () => clock.t, new EvidenceDesk({ windowMs: 0, gatherMs: 0 }));
+      await up.refresh();
+      expect(up.models()).toHaveLength(1);
+      down = true; clock.t += 3600_000;
+      await up.refresh();
+      expect(up.models()).toHaveLength(1);
+      clock.t += KEEP_UNCHECKED_MS;
+      await up.refresh();
+      expect(up.models()).toEqual([]);
+      down = false; await up.refresh();
+      expect(up.models()).toHaveLength(1);
+      good = false; clock.t += 3600_000; await up.refresh();
+      expect(up.models()).toEqual([]);
+    }, 30_000);
+});

@@ -28,6 +28,8 @@ const direct = argv.includes('--direct-near'); if (direct) argv.splice(argv.inde
 const model = flag('model'), imageFile = flag('image'), maxTokens = Number(flag('max-tokens')) || undefined;
 // --api: a temporary local gateway with a model production does not list yet (U-inkling2); default app.r0.computer
 const api = flag('api');
+// --effort: the thinking level sent inside the sealed body (U-effort2); as the app's Quick setting does
+const effort = flag('effort');
 const question = argv.join(' ').trim();
 if (!model || !question) { console.error('usage: smoke --model ID [--image FILE] [--direct-near] "question"'); process.exit(2); }
 
@@ -67,9 +69,9 @@ async function viaNear(img?: string): Promise<{ answer: string; detail: string }
 
 async function viaR0(img?: string): Promise<{ answer: string; detail: string }> {
   let minted = 0;
-  const res = await chat({ ...(api ? { api } : {}), question, model, receipt: false, image: img, maxTokens, tokens: async (n) => { minted = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n); } });
+  const res = await chat({ ...(api ? { api } : {}), question, model, receipt: false, image: img, maxTokens, ...(effort ? { sampling: { reasoning_effort: effort } as any } : {}), tokens: async (n) => { minted = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n); } });
   if (!res.sent) throw new Error(`a check failed, nothing was sent: ${res.checks.filter((c) => c.status === 'fail').map((c) => c.label).join('; ').slice(0, 200)}`);
-  return { answer: res.answer || (res.reasoning ? `(reasoning only) ${res.reasoning}` : ''), detail: `${res.verification.provider}, ${res.verification.state}, ${minted} operator credit(s)${res.cut ? ', ended at the length limit' : ''}` };
+  return { answer: res.answer || (res.reasoning ? `(reasoning only) ${res.reasoning}` : ''), detail: `${res.verification.provider}, ${res.verification.state}, ${minted} operator credit(s)${effort ? `, effort ${effort}` : ''}${res.reasoning ? `, ${res.reasoning.trim().split(/\s+/).length} reasoning words` : ''}${res.cut ? ', ended at the length limit' : ''}` };
 }
 
 const g = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), 20); // TASK.md: 20 live requests a day

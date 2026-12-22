@@ -37,7 +37,8 @@ export function parseCatalogEntry(m: any): CatalogEntry | undefined {
   };
 }
 
-/** Reads every page of the catalog. Throws if the first page cannot be read. */
+/** Reads every page of the catalog. Throws if any page cannot be read, the pages end before the stated total, or
+ *  the catalog is empty. */
 export async function fetchCatalog(fetchImpl: typeof fetch, base: string): Promise<CatalogEntry[]> {
   const out: CatalogEntry[] = [];
   const seen = new Set<string>();
@@ -45,11 +46,17 @@ export async function fetchCatalog(fetchImpl: typeof fetch, base: string): Promi
     const r = await fetchImpl(`${base}/v1/model/list?limit=100&offset=${offset}`, { signal: AbortSignal.timeout(30_000) });
     if (!r.ok) throw new Error(`model list returned ${r.status}`);
     const j: any = await r.json();
-    const models: any[] = Array.isArray(j?.models) ? j.models : [];
+    // A page without a model list, or one that ends before the stated total, is an unreadable catalog, not a shorter
+    // one: the models it leaves out must not be delisted for it (the caller keeps the last list).
+    if (!Array.isArray(j?.models)) throw new Error('model list page without models');
+    const models: any[] = j.models;
     for (const m of models) { const e = parseCatalogEntry(m); if (e && !seen.has(e.id)) { seen.add(e.id); out.push(e); } }
     offset += models.length;
-    if (!models.length || typeof j?.total !== 'number' || offset >= j.total) break;
+    const total = typeof j?.total === 'number' ? j.total : undefined;
+    if (!models.length && total !== undefined && offset < total) throw new Error(`model list ended at ${offset} of ${total}`);
+    if (!models.length || (total !== undefined ? offset >= total : models.length < 100)) break;
   }
+  if (!out.length) throw new Error('model list is empty');
   return out;
 }
 

@@ -7,7 +7,9 @@ Intel's root, debug off, nonce, key binding, boot log replay, containers, NVIDIA
 attestation service, and r0's inference engine policy.
 
 The gateway repeats this at start and every hour, so a model that starts verifying appears in the app without a
-deploy and a model that stops verifying disappears. The browser checks the enclave again before every chat. This
+deploy and a model that stops verifying disappears (an open app reads the list again every 20 minutes and when the
+tab is shown). A model whose check cannot run stays two rounds; one in a catalog that cannot be read, at most three
+hours after its last passed check. The browser checks the enclave again before every chat. This
 file is a snapshot; regenerate it with the command at the top of the tool.
 
 Rules, applied before any attestation is fetched: no closed models (anthropic/, openai/, google/, x-ai/ and other

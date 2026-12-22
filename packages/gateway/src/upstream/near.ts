@@ -44,6 +44,8 @@ export function notReached(v: VerificationResult): boolean {
 
 /** A listed model whose check reaches no verdict stays listed for this many hourly rounds, then is dropped. */
 export const KEEP_UNCHECKED_ROUNDS = 2;
+/** While the catalog cannot be read, a model stays listed this long after its last passed check, then goes. */
+export const KEEP_UNCHECKED_MS = 3 * 3600_000;
 
 /** A sealed 1024x1024 PNG is about 4 MB as hex; anything far larger is refused. */
 export const MAX_IMAGE_REPLY = 8_000_000;
@@ -70,8 +72,9 @@ export class NearUpstream implements Upstream {
   /** U-restart: where the checked list is kept between starts. */
   private file?: string;
   constructor(private apiKey: string, private fetchImpl: typeof fetch = fetch, private base = NEAR_BASE,
-    opts: { verify?: ReportVerifier; engineBlocks?: () => any[]; listAmd?: boolean; amdKds?: KdsFetcher; file?: string; nrasApiKey?: () => string | undefined } = {}) {
+    opts: { verify?: ReportVerifier; engineBlocks?: () => any[]; listAmd?: boolean; amdKds?: KdsFetcher; file?: string; nrasApiKey?: () => string | undefined; now?: () => number } = {}) {
     this.file = opts.file;
+    this.now = opts.now ?? Date.now;
     for (const m of loadList<any>(this.file, Date.now(), () => true)) (m.kind === 'image' ? this.availableImages : this.available).push(m.info);
     this.verify = opts.verify ?? fullCheck({ fetchImpl, engineBlocks: opts.engineBlocks, amdKds: opts.amdKds, nrasApiKey: opts.nrasApiKey });
     this.listAmd = opts.listAmd ?? false;
@@ -80,6 +83,7 @@ export class NearUpstream implements Upstream {
   private listAmd: boolean;
   /** Rounds in a row a listed model could not be checked. */
   private misses = new Map<string, number>();
+  private now: () => number;
 
   /** Checks one catalog entry: screening first, then a fresh attestation through the full check. */
   async check(e: CatalogEntry, at: string): Promise<{ result: ModelCheck; model?: ModelInfo; image?: ImageModelInfo; verdict: boolean }> {
@@ -104,11 +108,18 @@ export class NearUpstream implements Upstream {
   }
 
   async refresh(): Promise<void> {
-    const at = new Date().toISOString();
+    const at = new Date(this.now()).toISOString();
     let entries: CatalogEntry[];
     try { entries = await fetchCatalog(this.fetchImpl, this.base); } catch {
       log({ event: 'near_catalog_failed' });
-      if (this.available.length) return; // keep the last checked list
+      // Keep the last checked list, but not without end: a model whose last passed check is older than
+      // KEEP_UNCHECKED_MS goes (as at Chutes), so a catalog down for hours cannot keep a model listed.
+      if (this.available.length || this.availableImages.length) {
+        const fresh = (m: { checkedAt?: string }) => this.now() - Date.parse(m.checkedAt ?? '') < KEEP_UNCHECKED_MS;
+        this.available = this.available.filter(fresh); this.availableImages = this.availableImages.filter(fresh);
+        this.saveLists();
+        return;
+      }
       entries = NEAR_CANDIDATES.map((m) => ({ id: m.id, name: m.name, context: m.context, maxOutput: m.maxOutput, inputs: ['text'], outputs: ['text'], inPrice: 0, outPrice: 0, attestationSupported: true, providerType: 'vllm' }));
     }
     const ok: ModelInfo[] = [];
@@ -143,12 +154,17 @@ export class NearUpstream implements Upstream {
       if (c.verdict && !screen(e)) verdicts++;
     }
     this.lastCheck = { at, results };
-    // Nothing verified and no check reached a verdict (provider or attestation services unreachable): keep the last list.
-    if (ok.length || verdicts) this.available = ok;
-    this.availableImages = images; // per model: failed, screened out or gone from the catalog means gone here
+    // Per model: failed, screened out or gone from the catalog means gone here; a model that could not be checked was
+    // kept above for KEEP_UNCHECKED_ROUNDS rounds. (Keeping the whole last list when nothing reached a verdict let an
+    // attestation outage keep every model listed for ever.)
+    this.available = ok;
+    this.availableImages = images;
+    this.saveLists();
+    log({ event: 'near_models', count: ok.length, images: images.length });
+  }
+  private saveLists() {
     const keep = (kind: string) => (info: { id: string; checkedAt?: string }) => ({ id: info.id, checkedAt: info.checkedAt, kind, info });
     saveList(this.file, [...this.available.map(keep('chat')), ...this.availableImages.map(keep('image'))]);
-    log({ event: 'near_models', count: ok.length, images: images.length });
   }
   models() { return this.available; }
   imageModels() { return this.availableImages; }

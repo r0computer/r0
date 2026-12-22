@@ -182,10 +182,12 @@ describe('TinfoilUpstream (recorded attestation, no network)', () => {
   }, 30_000);
 
   it('U-delist: a failed router check takes listed models off at once; unreachable rounds keep them for a while', async () => {
-    let mode: 'ok' | 'down' | 'nolist' = 'ok';
+    let mode: 'ok' | 'down' | 'nolist' | 'emptylist' = 'ok';
     const f = (async (url: string, init: any) => {
       if (mode === 'down') throw new Error('down');
       if (mode === 'nolist' && url.endsWith('/v1/models')) return new Response('busy', { status: 503 });
+      // self-audit 2026-12-22: an empty list is a provider blip, not a verdict that every model is gone
+      if (mode === 'emptylist' && url.endsWith('/v1/models')) return new Response('{"data":[]}', { status: 200 });
       return fake(url, init);
     }) as any;
     const t = new TinfoilUpstream('KEY', f, undefined, () => new Date(meta.fetchedAt));
@@ -193,7 +195,7 @@ describe('TinfoilUpstream (recorded attestation, no network)', () => {
     expect(t.models()).toHaveLength(2);
     await t.refresh('22'.repeat(32)); // reachable, but the report does not verify
     expect(t.models()).toEqual([]);
-    for (const m of ['down', 'nolist'] as const) {
+    for (const m of ['down', 'nolist', 'emptylist'] as const) {
       mode = 'ok'; await t.refresh(meta.nonce);
       mode = m;
       for (let i = 0; i < 2; i++) { await t.refresh(meta.nonce); expect(t.models(), `${m} ${i}`).toHaveLength(2); }

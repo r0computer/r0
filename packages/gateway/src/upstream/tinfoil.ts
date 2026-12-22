@@ -100,7 +100,7 @@ export class TinfoilUpstream implements Upstream {
       if (v && routerUsable(v)) {
         const m = await this.fetchImpl(`https://${v.identity!.host}/v1/models`, { signal: AbortSignal.timeout(30_000) });
         const list = m.ok ? ((await m.json()) as any)?.data : undefined;
-        verdict = Array.isArray(list);
+        verdict = Array.isArray(list) && list.length > 0; // an empty list is a provider blip, not a verdict on every model
         const ids = new Map<string, any>((verdict ? list : []).map((x: any) => [x?.id, x]));
         // P3c: stamp the router check on its models, so the picker can say what is known while the browser checks.
         const at = (this.now?.() ?? new Date()).toISOString(), partly = v.state !== 'verified';

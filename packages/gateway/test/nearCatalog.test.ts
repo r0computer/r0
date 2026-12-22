@@ -215,3 +215,69 @@ describe('U-picker: open weights id on NEAR models, family on Tinfoil models', (
     expect(TINFOIL_CANDIDATES.map((m) => m.family)).toEqual(['DeepSeek', 'gpt-oss', 'Gemma', 'DeepSeek', 'GLM', 'Kimi', 'Inkling', 'Llama']);
   });
 });
+
+describe('a list that cannot be refreshed does not stay for ever (self-audit 2026-12-22)', () => {
+  it('every report unreachable: the models go after KEEP_UNCHECKED_ROUNDS rounds, not never', async () => {
+    const { f } = provider(() => ['Qwen/A', 'kimi/B']);
+    let down = false;
+    const flaky = (async (u: string, i?: any) => (down && u.includes('/attestation/') ? new Response('{}', { status: 503 }) : f(u, i))) as unknown as typeof fetch;
+    const up = new NearUpstream('k', flaky, 'https://p.test', { verify: verdict(() => true) });
+    await up.refresh();
+    down = true;
+    await up.refresh(); await up.refresh();
+    expect(up.models().map((m) => m.id)).toEqual(['Qwen/A', 'kimi/B']);
+    await up.refresh();
+    expect(up.models()).toEqual([]);
+  });
+
+  it('the catalog now marks every model as not attested: all go at once', async () => {
+    let attested = true;
+    const { f } = provider(() => ['Qwen/A']);
+    const g = (async (u: string, i?: any) => {
+      const r = await f(u, i);
+      if (!u.includes('/model/list') || attested) return r;
+      const j: any = await r.json(); for (const m of j.models) m.metadata.attestationSupported = false;
+      return new Response(JSON.stringify(j), { status: 200 });
+    }) as unknown as typeof fetch;
+    const up = new NearUpstream('k', g, 'https://p.test', { verify: verdict(() => true) });
+    await up.refresh();
+    attested = false;
+    await up.refresh();
+    expect(up.models()).toEqual([]);
+  });
+
+  it('a later page that ends before the total, or a page without models, is unreadable: nothing is delisted', async () => {
+    const { f } = provider(() => ['a/1', 'a/2', 'a/3']);
+    let mode: 'ok' | 'short' | 'nomodels' = 'ok';
+    const g = (async (u: string, i?: any) => {
+      const off = Number(new URL(u).searchParams.get('offset') ?? 0);
+      if (u.includes('/model/list') && mode === 'short' && off > 0) return new Response(JSON.stringify({ models: [], total: 3 }), { status: 200 });
+      if (u.includes('/model/list') && mode === 'nomodels') return new Response(JSON.stringify({ error: 'busy' }), { status: 200 });
+      return f(u, i);
+    }) as unknown as typeof fetch;
+    await expect(fetchCatalog(g, 'https://p.test')).resolves.toHaveLength(3);
+    const up = new NearUpstream('k', g, 'https://p.test', { verify: verdict(() => true) });
+    await up.refresh();
+    mode = 'short';
+    await expect(fetchCatalog(g, 'https://p.test')).rejects.toThrow(/ended at 2 of 3/);
+    await up.refresh();
+    expect(up.models().map((m) => m.id)).toEqual(['a/1', 'a/2', 'a/3']);
+    mode = 'nomodels';
+    await expect(fetchCatalog(g, 'https://p.test')).rejects.toThrow(/without models/);
+    await up.refresh();
+    expect(up.models().map((m) => m.id)).toEqual(['a/1', 'a/2', 'a/3']);
+  });
+
+  it('a catalog down for hours: the last list stays three hours after its last passed check, then goes', async () => {
+    const { f } = provider(() => ['Qwen/A']);
+    let down = false, now = Date.parse('2026-12-22T00:00:00Z');
+    const flaky = (async (u: string, i?: any) => { if (down) throw new Error('network'); return f(u, i); }) as unknown as typeof fetch;
+    const up = new NearUpstream('k', flaky, 'https://p.test', { verify: verdict(() => true), now: () => now });
+    await up.refresh();
+    down = true;
+    now += 2 * 3600_000; await up.refresh();
+    expect(up.models().map((m) => m.id)).toEqual(['Qwen/A']);
+    now += 2 * 3600_000; await up.refresh();
+    expect(up.models()).toEqual([]);
+  });
+});
