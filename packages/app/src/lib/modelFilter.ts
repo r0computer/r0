@@ -3,7 +3,7 @@ import type { Verified } from './verify.ts';
 import { onlyNotes } from './plainChecks.ts';
 
 type M = { id: string; name: string; family?: string; weights?: string; credits: number; images?: boolean; e2ee?: string };
-export type FilterId = 'images' | 'cheap' | 'verified' | 'pq';
+export type FilterId = 'images' | 'cheap' | 'verified' | 'shielded' | 'pq';
 /** Search and chips appear from this many rows on. */
 export const SEARCH_FROM = 7;
 export const LOW_COST = 2;
@@ -17,8 +17,9 @@ const TEST: Record<FilterId, (m: M, v?: Verified) => boolean> = {
   cheap: (m) => m.credits <= LOW_COST,
   verified: (_m, v) => v?.state === 'verified' || (v?.state === 'degraded' && onlyNotes(v)),
   pq: postQuantum,
+  shielded: () => true, // S1-look: picks the Shielded section; the picker applies it, not narrow()
 };
-const LABEL: Record<FilterId, string> = { images: 'Reads images', cheap: `1-${LOW_COST} credits`, verified: 'Verified', pq: 'Post-quantum' };
+const LABEL: Record<FilterId, string> = { images: 'Reads images', cheap: `1-${LOW_COST} credits`, verified: 'Verified', shielded: 'Shielded', pq: 'Post-quantum' };
 export const FILTERS = (Object.keys(LABEL) as FilterId[]).map((id) => ({ id, label: LABEL[id] }));
 
 /** Letters and digits only, so "qwen3.6", "qwen 3.6" and "Qwen-3.6" find the same rows. */

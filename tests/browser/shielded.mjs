@@ -52,7 +52,7 @@ const pickShielded = async (p) => {
 };
 
 const p = await open({ width: 1280, height: 860 }, false);
-// 1. the picker: own section, grey chip, never "Verified"
+// 1. the picker: own section, blue chip with a shield, never "Verified"
 await p.locator('.model-btn').click();
 const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
 await row.waitFor();
@@ -60,7 +60,19 @@ assert.equal(await row.locator('.hw').innerText(), 'Shielded');
 assert.ok(!/verified/i.test(await row.innerText()), 'a Shielded row must not say verified');
 const color = await row.locator('.hw').evaluate((e) => getComputedStyle(e).color);
 assert.notEqual(color, 'rgb(47, 174, 106)', 'the Shielded chip must not be green');
-assert.match(await p.locator('.sh-group').textContent(), /the provider reads the text, not who you are/);
+assert.match(await p.locator('.sh-group').textContent(), /The provider reads the text\. Personal details we detect are swapped on your device first\./);
+assert.equal(color, 'rgb(110, 168, 254)', 'S1-look: the Shielded chip is calm blue');
+assert.equal(await row.locator('.hw svg').count(), 1, 'S1-look: the chip has a shield icon');
+assert.equal(await row.locator('.hw').evaluate((e) => getComputedStyle(e).borderTopStyle), 'solid');
+assert.equal(await row.evaluate((e) => getComputedStyle(e).opacity), '1', 'S1-look: Shielded rows do not look disabled');
+// S1-look (4): the Shielded chip next to Verified shows only the Shielded section
+const chip = p.locator('.picker-filters button', { hasText: /^Shielded$/ });
+if (await chip.count()) {
+  await chip.click();
+  assert.equal(await p.locator('.picker-opt:not(.sh-opt)').count(), 0, 'Shielded filter hides Verified rows');
+  assert.ok(await p.locator('.sh-opt').count() >= 1);
+  await chip.click();
+}
 await shot(p, 'shielded-picker-1280');
 await row.click();
 await p.locator('.sh-badge').waitFor();

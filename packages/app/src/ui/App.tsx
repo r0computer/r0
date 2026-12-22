@@ -29,7 +29,7 @@ import * as backup from '../lib/backup.ts';
 import * as sync from '../lib/sync.ts';
 import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, type Verified } from '../lib/verify.ts';
 import { openModelsOnly } from '../../../attest/src/modelPolicy.ts';
-import { ModelPicker } from './ModelPicker.tsx';
+import { ModelPicker, ShBadge } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
 import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
 import { Account } from './Account.tsx';
@@ -906,7 +906,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
       {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
       {!m.verify && !live && (m.restored?.kind === 'chatgpt' || m.restored?.kind === 'claude') && <div class="small muted imported">From {SOURCE_NAME[m.restored.kind]}, imported on {m.restored.at.slice(0, 10)}. Not checked by r0. <button class="act" aria-label="Copy answer" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }}><Icon name="copy" size={13} />Copy</button></div>}
-      {m.shielded && !live && <div class="small muted sh-note"><span class="hw shielded">Shielded</span> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. No hardware check and no receipt for this answer.</div>}
+      {m.shielded && !live && <div class="small muted sh-note"><ShBadge /> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. No hardware check and no receipt for this answer.</div>}
       {m.verify && !live && (
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
@@ -1115,7 +1115,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           <button class="icon mobile" onClick={() => setDrawer(true)} aria-label="Menu"><Icon name="menu" size={18} /></button>
           <ModelPicker models={models} shielded={shModels} trial={cfg.shielded?.trial?.models} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
             details={({ m, close, use }) => <Sheet title={`Verification: ${m.name}`} onClose={close}><VerifySheet key={m.id} v={vmap[m.id] ?? (m.id === chat.model ? v : undefined)} cfg={cfg} busy={rowBusy === m.id || !vmap[m.id]} onReverify={() => recheckRow(m.id)} same={sameCount(m)} pick={{ use }} /></Sheet>} />
-          {shOn ? <span class="sh-badge small" role="status" title={SHIELDED_LINE}><span class="hw shielded">Shielded</span><span class="sr-only">{SHIELDED_LINE}</span></span>
+          {shOn ? <span class="sh-badge small" role="status" title={SHIELDED_LINE}><ShBadge /><span class="sr-only">{SHIELDED_LINE}</span></span>
             : <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />}
         </header>
         {cfg.mode === 'demo' && <div class="banner">DEMO MODE: simulated enclave with canned answers. Not private. No real provider is connected yet.</div>}

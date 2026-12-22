@@ -7,6 +7,7 @@ import { bestOf, oneRowPerModel, sameModelKey } from '../lib/sameModel.ts';
 import { pickable, pickerModels, groupByFamily, contextLabel, notCheckedWhy, type Verified } from '../lib/verify.ts';
 import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId } from '../lib/modelFilter.ts';
 import { Icon } from './icons.tsx';
+import { SHIELDED_LINE, SHIELDED_TEXT } from '../lib/shieldTurn.ts';
 import { useTextField } from './useTyping.ts';
 import { isPhone, useOutsidePress, useSwipeClose } from './dismiss.ts';
 import type { LastCheck } from '../lib/lastChecks.ts';
@@ -32,7 +33,9 @@ export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partl
   return { cls: 'bad', text: 'Not verified' };
 }
 /** S1c: the one label a Shielded model gets. Grey, never green, never "verified" or "private". */
-export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: 'Shielded: the provider reads the text, not who you are. Not in sealed hardware. The provider states it keeps nothing: a promise r0 cannot check' };
+export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: `${SHIELDED_LINE} Not in sealed hardware. The provider states it keeps nothing: a promise r0 cannot check` };
+/** S1-look: solid calm-blue outline with a shield, never green (green is for checked hardware only). */
+export const ShBadge = () => <span class="hw shielded"><Icon name="shield" size={11} />Shielded</span>;
 /** The chip text with what is known while checking, for screen readers and tooltips. */
 export const badgeSpoken = (b: { text: string; why?: string }) => b.why ? `${b.text.replace('…', '')}: ${b.why}` : b.text;
 
@@ -67,9 +70,11 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
   const tf = useTextField();
   const all = rows.map((r) => r.row);
   const long = all.length >= SEARCH_FROM;
-  const groups = groupByFamily(long ? narrow(all, q, on, vmap) : all);
-  // S1c: Shielded models come last, in their own section, only while no filter is on (filters are about hardware checks)
-  const shRows = on.length ? [] : shielded.filter((m) => !q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase()) || m.id.toLowerCase().includes(q.trim().toLowerCase()));
+  // S1-look: the Shielded chip shows only the Shielded section (with the other chips applied to it)
+  const shOn = on.includes('shielded'), hwOn = on.filter((x) => x !== 'shielded');
+  const groups = groupByFamily(long ? (shOn ? [] : narrow(all, q, hwOn, vmap)) : all);
+  // S1c: Shielded models come last, in their own section; other filters (about hardware checks) hide them
+  const shRows = hwOn.length && !shOn ? [] : narrow(shielded, q, shOn ? hwOn : [], {});
   const shown = [...groups.flatMap((g) => g.models), ...shRows];
   const hidden = new Set(models.map(sameModelKey)).size - rows.length;
   const curSh = shielded.find((m) => m.id === current);
@@ -161,7 +166,7 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
                 onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); find(''); } else onKey(e); }} />
             </div>
             <div class="picker-filters" role="group" aria-label="Show only">
-              {FILTERS.map((f) => <button type="button" key={f.id} class={`seg ${on.includes(f.id) ? 'on' : ''}`} aria-pressed={on.includes(f.id)} onClick={() => toggle(f.id)}>{f.label}</button>)}
+              {FILTERS.filter((f) => f.id !== 'shielded' || shielded.length).map((f) => <button type="button" key={f.id} class={`seg ${on.includes(f.id) ? 'on' : ''}`} aria-pressed={on.includes(f.id)} onClick={() => toggle(f.id)}>{f.label}</button>)}
             </div>
             <span class="sr-only" role="status">{q || on.length ? `${shown.length} of ${all.length} models` : ''}</span>
           </div>}
@@ -198,16 +203,17 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
                 </li>
               );
             })])}
-            {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded <span class="muted">· the provider reads the text, not who you are</span></span></li>}
-            {shRows.map((m) => {
+            {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded <span class="muted">· {SHIELDED_TEXT}</span></span></li>}
+            {shRows.map((m, k) => {
               const i = shown.indexOf(m);
-              return (
+              const maker = m.family && m.family !== shRows[k - 1]?.family ? <li key={'shm-' + m.family} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
+              return [maker, (
                 <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''}`}
-                  aria-label={`${m.name}, Shielded: the provider reads the text, not who you are. Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message`}
+                  aria-label={`${m.name}, ${SHIELDED_LINE} Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message`}
                   onMouseMove={() => { if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell">{m.name}</span>
-                    <span role="gridcell"><span class="hw shielded" title={SH_BADGE.why}>Shielded</span></span>
+                    <span role="gridcell" title={SH_BADGE.why}><ShBadge /></span>
                   </div>
                   <div class="opt-tags" role="gridcell">
                     <span class="tag">{contextLabel(m.context)} context</span>
@@ -216,7 +222,7 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
                     {trial.includes(m.id) && <span class="tag sh-trial">Free trial</span>}
                   </div>
                 </li>
-              );
+              )];
             })}
             {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}
           </ul>

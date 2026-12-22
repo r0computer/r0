@@ -829,9 +829,11 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .wallet-ask .account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
 /* S1c Shielded mode: grey only (never the accent green), dashed edge to tell it from "checking" at a glance */
-.hw.shielded { color: var(--fg); border-style: dashed; border-color: var(--mut); }
-.hwdot.shielded { background: transparent; border: var(--bw) dashed var(--mut); }
-.sh-group { border-top: var(--bw) solid var(--line); margin-top: 4px; padding-top: 8px; }
+.hw.shielded { color: var(--shield); border-color: var(--shield); }
+.hw.shielded svg { flex: none; margin-right: -1px; }
+.hwdot.shielded { background: var(--shield); }
+.sh-maker { font-size: var(--fs-xs); padding-top: 6px; }
+.sh-group { border-top: var(--bw) solid var(--line); margin-top: 4px; padding-top: 8px; text-transform: none; letter-spacing: normal; }
 .sh-badge { margin-left: auto; display: inline-flex; align-items: center; }
 .sh-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
 .shield-panel { max-width: 780px; margin: 0 auto var(--sp-2); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); background: var(--surface); }

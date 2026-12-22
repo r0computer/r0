@@ -26,6 +26,7 @@
   --ok: var(--accent);
   --warn: #c9a227;
   --bad: #e5534b;
+  --shield: #6ea8fe;       /* Shielded tier (S1-look): calm blue, never green */
   /* code (muted, no neon) */
   --code-kw: #2fae6a;
   --code-fn: #d7d7d7;

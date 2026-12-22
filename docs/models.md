@@ -105,7 +105,7 @@ catalog, so it can change without a deploy):
 | `chutes/sn120/SN120-I-9B-TEE` | affine-sn120/Affine-I-9B | chat, reads images | 256K | 1 |
 
 
-## Shielded (12 models, invite-only, not verified in hardware)
+## Shielded (24 models, invite-only, not verified in hardware)
 
 These are NOT enclave models and never carry the green badge. They run at providers that read the text, reached through
 OpenRouter on endpoints listed as zero data retention with no safety retention (`safety_retention: false` in
@@ -129,9 +129,21 @@ held `[PERSON_1]`, `[EMAIL_1]`, `[PHONE_1]` and none of the real values in all 1
 | meta-llama/llama-4-maverick | parasail/fp8 | answered, but read the placeholder as a missing name and asked for it |
 | qwen/qwen3.8-2.4t-a95b | modal, fireworks | ok, name restored |
 | deepseek/deepseek-v4-pro | 19 hosts (DeepInfra, Azure, Relace, ...) | ok at the app's 4,096-token limit (18 s of thinking first); with 300 tokens it ran out while thinking |
+| openai/gpt-6-astra | azure (pinned) | ok, name restored (added 2026-12-22, S1-look) |
+| mistralai/mistral-5-flash | mistral | ok, name restored |
+| meta/muse-spark-open | baseten, fireworks, modal, nebius, together | 503 first, then ok; it wrote the note without the name |
+| z-ai/glm-5.4 | 9 hosts | ok, name restored |
+| minimax/minimax-m4 | fireworks, modal | ok, name restored |
+| xiaomi/mimo-v2.6-pro | deepinfra, inworld, primalabs | ok, name restored |
+| tencent/hy4 | deepinfra, together | ok, name restored |
+| cohere/command-a-plus | cohere | ok, name restored |
+| nvidia/nemotron-3-ultra-550b-a55b | baseten, deepinfra, kt | ok, name restored |
+| reflection/beam-1.0-501b-a23b | 6 hosts | ok, name restored |
+| prime-intellect/intellect-4 | primeintellect | thought past 1,500 tokens first; ok at 4,096, name restored |
+| amazon/ergo-1.0 | amazon-bedrock and 5 more | ok, name restored |
 
 Left out: google/gemini-* (every chat endpoint keeps a safety copy since 2026-10-18; only the classifier
-gemini-decision-2 is strict), models r0 serves Verified, abliterated models. OpenRouter has no audited or "verified" ZDR
+gemini-decision-2 is strict), models r0 serves Verified, abliterated models, anthropic/claude-opus-5.6 (no strict ZDR endpoint yet), stepfun/step-5 (502 twice). OpenRouter has no audited or "verified" ZDR
 label (checked 2026-12-22): the UI says "the provider states it keeps nothing" and never "audited".
 
 ## Checked but not listed yet

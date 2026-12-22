@@ -27,7 +27,8 @@ import { inTrial, takeTrial, giveBackTrial, NOT_IN_TRIAL } from './shieldTrial.t
 export interface ChatShield extends ShieldMap { show?: string[]; /** words hidden by hand in this chat */ hide?: string[] }
 
 /** The plain sentence on every Shielded surface. Never green, never "private". */
-export const SHIELDED_LINE = 'Shielded: the provider reads the text, not who you are.';
+export const SHIELDED_TEXT = 'The provider reads the text. Personal details we detect are swapped on your device first.';
+export const SHIELDED_LINE = `Shielded: ${SHIELDED_TEXT}`;
 export const MISSES_LINE = 'Removal runs on this device and does not catch everything: a name without a cue, an unusual address, or a detail that identifies someone in context can still reach the provider.';
 export const THOUGHT_TOO_LONG = 'The model used its whole length limit thinking and wrote no answer. Try a shorter question, or another model.';
 export const NOT_YET = 'Shielded models are not switched on, so nothing was sent. Pick a Verified model.';
