@@ -29,7 +29,8 @@ for (const e of catalog) {
 
 const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const kb = (n: number) => (n >= 1024 ? `${Math.round(n / 1024)}K` : String(n));
-const offered = rows.filter((r) => r.offered);
+const offered = rows.filter((r) => r.offered && r.kind.startsWith('chat'));
+const offeredOther = rows.filter((r) => r.offered && !r.kind.startsWith('chat'));
 const lines = [
   '# Models',
   '',
@@ -56,6 +57,7 @@ const lines = [
   '|---|---|---|---|---|',
   ...offered.map((r) => `| \`${r.id}\` | ${r.kind} | ${kb(r.context)} | ${r.credits} | ${r.per64k} |`),
   '',
+  ...(offeredOther.length ? [`Also verified and offered outside the chat list: ${offeredOther.map((r) => `\`${r.id}\` (${r.kind})`).join(', ')}, in the app's image tool.`, ''] : []),
   'Prices: 1 credit = 0.001 USDC. Models r0 already offered keep their published price; others are priced from the',
   'provider\'s token prices for a message of 2,000 tokens in and 1,500 out, rounded up. Each started 64 KiB of',
   'request beyond the first costs the input price of about 16,384 tokens, rounded up (at least 1 credit).',
@@ -87,4 +89,4 @@ const lines = [
   '',
 ];
 fs.writeFileSync(out, lines.join('\n'));
-console.log(`wrote ${out}: ${offered.length} offered of ${catalog.length}`);
+console.log(`wrote ${out}: ${offered.length} chat models and ${offeredOther.length} others offered of ${catalog.length}`);
