@@ -20,7 +20,7 @@ const g = takeRequest(path.join(DATA, 'operator-grant.json'));
 const t0 = Date.now();
 let line: string, ok = false;
 try {
-  const h = agentHandler({ tokens: { left: () => 0, take: async (n) => mintTokens(path.join(SECRETS, 'issuer-key.json'), n) } });
+  const h = agentHandler({ tokens: { left: () => 0, take: async (n) => mintTokens(path.join(SECRETS, 'issuer-key.json'), n, path.join(DATA, 'operator-grant.json')) } });
   const r = await h(new Request('http://127.0.0.1/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ model, max_tokens: 60, messages: [{ role: 'system', content: 'Answer in one short sentence.' }, { role: 'user', content: 'What is 2 + 2?' }] }) }));
   const j: any = await r.json();

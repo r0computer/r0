@@ -10,7 +10,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { takeRequest, mintTokens, OPERATOR_DAILY_LIMIT } from '../packages/gateway/src/operatorGrant.ts';
+import { takeRequest, readGrant, mintTokens, chargeCredits, OPERATOR_DAILY_LIMIT, OPERATOR_DAILY_USD, OPERATOR_MAX_TOKENS } from '../packages/gateway/src/operatorGrant.ts';
 import { chat, DEFAULT_API } from '../packages/cli/src/sdk.ts';
 import { fullCheck } from '../packages/gateway/src/fullCheck.ts';
 import { NEAR_BASE } from '../packages/gateway/src/upstream/near.ts';
@@ -25,7 +25,7 @@ const PROGRESS = process.env.R0_PROGRESS ?? path.join(HOME, 'work/PROGRESS.md');
 const argv = process.argv.slice(2);
 const flag = (k: string) => { const i = argv.indexOf('--' + k); if (i < 0) return undefined; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const direct = argv.includes('--direct-near'); if (direct) argv.splice(argv.indexOf('--direct-near'), 1);
-const model = flag('model'), imageFile = flag('image'), maxTokens = Number(flag('max-tokens')) || undefined;
+const model = flag('model'), imageFile = flag('image'), maxTokens = Math.min(Number(flag('max-tokens')) || OPERATOR_MAX_TOKENS, OPERATOR_MAX_TOKENS);
 // --api: a temporary local gateway with a model production does not list yet (U-inkling2); default app.r0.computer
 const api = flag('api');
 // --effort: the thinking level sent inside the sealed body (U-effort2); as the app's Quick setting does
@@ -52,6 +52,9 @@ async function viaNear(img?: string): Promise<{ answer: string; detail: string }
   if (!rep.ok) throw new Error(`no attestation report (${rep.status})`);
   const v = await fullCheck({ fetchImpl: fetch })(new Uint8Array(await rep.arrayBuffer()), nonce, model!);
   if (v.state === 'failed' || !v.identity?.e2eeKey) throw new Error(`attestation did not pass (${v.state}); nothing was sent`);
+  // paid with the provider key, not with credits: count a fixed estimate (10 credits, about 0.01 USD, far above 200
+  // answer tokens of any listed model) against the day's USD stop before sending
+  chargeCredits(path.join(DATA, 'operator-grant.json'), 10);
   const content = img ? [{ type: 'text', text: question }, { type: 'image_url', image_url: { url: img } }] : question;
   const s = encryptRequest(v.identity.e2eeKey, '/v1/chat/completions', { model: model!, messages: [{ role: 'user', content }], stream: true, max_tokens: 200 });
   const r = await fetch(`${NEAR_BASE}/v1/chat/completions`, { method: 'POST', headers: { ...s.headers, authorization: `Bearer ${providerKey()}` }, body: JSON.stringify(s.body), signal: AbortSignal.timeout(180_000) });
@@ -69,12 +72,12 @@ async function viaNear(img?: string): Promise<{ answer: string; detail: string }
 
 async function viaR0(img?: string): Promise<{ answer: string; detail: string }> {
   let minted = 0;
-  const res = await chat({ ...(api ? { api } : {}), question, model, receipt: false, image: img, maxTokens, ...(effort ? { sampling: { reasoning_effort: effort } as any } : {}), tokens: async (n) => { minted = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n); } });
+  const res = await chat({ ...(api ? { api } : {}), question, model, receipt: false, image: img, maxTokens, ...(effort ? { sampling: { reasoning_effort: effort } as any } : {}), tokens: async (n) => { minted = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n, path.join(DATA, 'operator-grant.json')); } });
   if (!res.sent) throw new Error(`a check failed, nothing was sent: ${res.checks.filter((c) => c.status === 'fail').map((c) => c.label).join('; ').slice(0, 200)}`);
   return { answer: res.answer || (res.reasoning ? `(reasoning only) ${res.reasoning}` : ''), detail: `${res.verification.provider}, ${res.verification.state}, ${minted} operator credit(s)${effort ? `, effort ${effort}` : ''}${res.reasoning ? `, ${res.reasoning.trim().split(/\s+/).length} reasoning words` : ''}${res.cut ? ', ended at the length limit' : ''}` };
 }
 
-const g = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), 20); // TASK.md: 20 live requests a day
+const g = takeRequest(path.join(DATA, 'operator-grant.json')); // OPERATOR_DAILY_LIMIT and the USD stop (owner decision l)
 const t0 = Date.now();
 let line: string;
 let code = 0;
@@ -90,5 +93,5 @@ try {
   console.error(line);
 }
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/20 today): ${model}, ${direct ? 'device -> provider direct (not listed yet)' : `through r0 (${api ?? DEFAULT_API}${api ? ", temporary local gateway" : ""})`}${imageFile ? ', with a small image' : ''}, ${Math.round((Date.now() - t0) / 100) / 10} s: ${line}\n`);
+fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today, about ${readGrant(path.join(DATA, 'operator-grant.json')).usd.toFixed(3)} of ${OPERATOR_DAILY_USD} USD): ${model}, ${direct ? 'device -> provider direct (not listed yet)' : `through r0 (${api ?? DEFAULT_API}${api ? ", temporary local gateway" : ""})`}${imageFile ? ', with a small image' : ''}, ${Math.round((Date.now() - t0) / 100) / 10} s: ${line}\n`);
 process.exit(code);

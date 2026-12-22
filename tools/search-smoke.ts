@@ -6,13 +6,13 @@
 //   node dist/tools/search-smoke.mjs --api http://127.0.0.1:PORT/api --model ID --spent DATA/spent.txt --expect search|none "question"
 // --spent: the temporary gateway's spent-token file; the net change must be the base credits, plus the search part
 // only when a search ran (the gateway releases it when the provider's usage line counts 0 searches).
-// Counts one live request against the operator grant (20 a day); logs one line to ~/work/PROGRESS.md (no question or
+// Counts one live request against the operator grant (OPERATOR_DAILY_LIMIT requests and the USD stop per day); logs one line to ~/work/PROGRESS.md (no question or
 // answer text, only the counts and the words that left the enclave for the search company).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { takeRequest, mintTokens } from '../packages/gateway/src/operatorGrant.ts';
+import { takeRequest, mintTokens, OPERATOR_MAX_TOKENS } from '../packages/gateway/src/operatorGrant.ts';
 import { config, verifyEnclave, verifyKeyLog, relayOpts } from '../packages/cli/src/sdk.ts';
 import { sealedChat } from '../packages/attest/src/sealedChat.ts';
 import { creditsFor } from '../packages/attest/src/client.ts';
@@ -48,13 +48,13 @@ try {
   let base = 0, tokens: string[] = [];
   const credits = async (bytes: number) => {
     base = creditsFor(m.credits ?? 1, bytes, m.creditsPer64k);
-    grant = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), 20).requests;
-    return (tokens = await mintTokens(path.join(SECRETS, 'issuer-key.json'), base + m.webSearch));
+    grant = takeRequest(path.join(DATA, 'operator-grant.json')).requests;
+    return (tokens = await mintTokens(path.join(SECRETS, 'issuer-key.json'), base + m.webSearch, path.join(DATA, 'operator-grant.json')));
   };
   const before = spentIds();
   let text = '', reasoning = '', use: any, finish: any;
   for await (const ev of sealedChat(relayOpts(o, c), { model, providerModel: model.slice(model.indexOf('/') + 1), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing',
-    host: v.identity.host ?? '', messages: [{ role: 'user', content: question }], credits, maxTokens: 1500, search: true })) {
+    host: v.identity.host ?? '', messages: [{ role: 'user', content: question }], credits, maxTokens: OPERATOR_MAX_TOKENS, search: true })) {
     text += ev.delta ?? ''; reasoning += ev.reasoning ?? ''; if (ev.search) use = ev.search; if (ev.finish) finish = ev.finish;
   }
   await new Promise((r) => setTimeout(r, 2000)); // the gateway gives the search part back when the usage line has arrived

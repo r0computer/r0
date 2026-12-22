@@ -5,15 +5,15 @@
 //   node dist/tools/live-client.mjs --model ID --plain  the same without streaming, as in the docs quick start (R0_CLIENT
 //                                                       may point at the npm package: node_modules/@r0computer/sdk/<main>)
 //   node dist/tools/live-client.mjs --check FILE        checks a saved receipt again, chain included (no live request)
-// Refuses beyond LIMIT (TASK.md: 20 a day). The receipt (it holds this test's text) goes to .data/live-receipts/, mode
+// Refuses beyond OPERATOR_DAILY_LIMIT requests or the day's USD stop (owner decision l). The receipt (it holds this test's text) goes to .data/live-receipts/, mode
 // 600, and can be opened at proof.r0.computer/check. Logs one line per request to ~/work/PROGRESS.md, without text.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { takeRequest, mintTokens } from '../packages/gateway/src/operatorGrant.ts';
+import { takeRequest, mintTokens, OPERATOR_DAILY_LIMIT } from '../packages/gateway/src/operatorGrant.ts';
 
-const LIMIT = 20, HOME = os.homedir(), env = process.env;
+const LIMIT = OPERATOR_DAILY_LIMIT, HOME = os.homedir(), env = process.env;
 const SECRETS = env.R0_SECRETS ?? path.join(HOME, 'work/.secrets'), DATA = env.R0_DATA ?? path.join(HOME, 'work/chat/.data');
 const PROGRESS = env.R0_PROGRESS ?? path.join(HOME, 'work/PROGRESS.md'), CLIENT = env.R0_CLIENT ?? '/var/www/r0-docs/downloads/r0.mjs';
 const arg = (k: string) => { const i = process.argv.indexOf('--' + k); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -22,7 +22,7 @@ if (!model === !file) { console.error('usage: live-client --model ID | --check F
 
 const { R0 } = await import(pathToFileURL(CLIENT).href);
 let grant = 0, spent = 0;
-const r0 = new R0({ api: env.R0_API, tokens: { left: () => 0, take: async (n: number) => { grant = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), LIMIT).requests; spent = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n); } } });
+const r0 = new R0({ api: env.R0_API, tokens: { left: () => 0, take: async (n: number) => { grant = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), LIMIT).requests; spent = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n, path.join(DATA, 'operator-grant.json')); } } });
 const show = (v: any) => { for (const c of v.checks) console.log(`${c.status.padEnd(4)} ${c.label}${c.detail ? `: ${String(c.detail).slice(0, 120)}` : ''}`); return v.checks.filter((c: any) => c.status === 'fail').length; };
 if (file) process.exit(show(await r0.receipts.verify(JSON.parse(fs.readFileSync(file, 'utf8')))) ? 1 : 0);
 

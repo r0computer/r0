@@ -29,9 +29,9 @@ if (!why) { console.error('usage: operator-credits [--credits N] [--api URL] "wh
 
 const cfg = await (await fetch(`${api}/config`, { signal: AbortSignal.timeout(20_000) })).json() as { issuerKey?: string };
 if (typeof cfg.issuerKey !== 'string') throw new Error('no issuer key in the gateway config');
-let g = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), 20);
-for (let i = 1; i < reqs; i++) g = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), 20);
-const tokens = await mintTokens(path.join(SECRETS, 'issuer-key.json'), n);
+let g = takeRequest(path.join(DATA, 'operator-grant.json'));
+for (let i = 1; i < reqs; i++) g = takeRequest(path.join(DATA, 'operator-grant.json'));
+const tokens = await mintTokens(path.join(SECRETS, 'issuer-key.json'), n, path.join(DATA, 'operator-grant.json'));
 const dir = '/tmp/r0-op';
 fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
