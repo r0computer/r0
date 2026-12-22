@@ -1,5 +1,5 @@
 import { NET, NETS, Reader, familyOf, load, save, type Batch, type Enclave } from './chain.ts';
-import { DAY } from './roots.ts';
+import { DAY, spanFor, spanName } from './roots.ts';
 import { Timeline } from './timeline.ts';
 import { ago, utc, short } from './format.ts';
 import { h, out } from './dom.ts';
@@ -35,7 +35,8 @@ const known = () => [...batches.values()].filter((b) => b.time > 0).sort((a, b) 
 const real = () => known().filter((b) => !b.keyLog);
 const complete = () => !!head && from <= DEPLOY_BLOCK && known().length >= head.batches;
 
-const timeline = new Timeline($('roots'), (id) => { picked = id; followNewest = false; details(); }, (on) => { $('replay').textContent = on ? 'Stop' : 'Replay 24 h'; $('replay').dataset.on = on ? '1' : ''; });
+const timeline = new Timeline($('roots'), (id) => { picked = id; followNewest = false; details(); }, (on) => { $('replay').textContent = on ? 'Stop' : `Replay ${spanName(shown).replace(' hours', ' h')}`; $('replay').dataset.on = on ? '1' : ''; });
+let shown = DAY;             // the span the line shows (X1-empty: wider when the last 24 h has no receipt batch)
 $('replay').addEventListener('click', () => ($('replay').dataset.on ? (timeline.stop(), paint()) : timeline.replay()));
 
 function details() {
@@ -63,8 +64,14 @@ function paint() {
   const list = real(), newest = list[0], t = now();
   if (followNewest && newest) picked = newest.batch;
   if (head) {
-    const items = known().filter((b) => t - b.time <= DAY).map((b) => ({ id: b.batch, age: t - b.time, receipts: b.receipts, root: b.root, keyLog: b.keyLog }));
-    if (items.length || complete()) { timeline.update(items, newest?.batch ?? -1, picked, !drawn); drawn = true; }
+    const span = spanFor(newest ? t - newest.time : undefined);
+    if (span !== shown) { shown = span; if (!$('replay').dataset.on) $('replay').textContent = `Replay ${spanName(span).replace(' hours', ' h')}`; }
+    $('h-roots').textContent = `The last ${spanName(span)}`;
+    const note = $('span-note');
+    note.hidden = span === DAY || !(newest || complete());
+    note.textContent = span === DAY ? '' : newest && t - newest.time <= span ? `No receipt batch in the last 24 hours, so the line shows the last ${spanName(span)}. A batch is stored only in an hour when r0 issued receipts.` : `No receipt batch in the last ${spanName(span)}. A batch is stored only in an hour when r0 issued receipts.`;
+    const items = known().filter((b) => t - b.time <= span).map((b) => ({ id: b.batch, age: t - b.time, receipts: b.receipts, root: b.root, keyLog: b.keyLog }));
+    if (items.length || complete()) { timeline.update(items, newest?.batch ?? -1, picked, !drawn, span); drawn = true; }
     ($('replay') as HTMLButtonElement).disabled = !items.some((i) => !i.keyLog);
     $('s-enclaves').textContent = n(head.enclaves);
     const all = complete();

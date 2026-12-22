@@ -1,5 +1,5 @@
-// Draws the "roots" timeline as SVG from the geometry in roots.ts, and plays the last 24 hours again.
-import { layout, place, TICKS, DAY, type Item } from './roots.ts';
+// Draws the "roots" timeline as SVG from the geometry in roots.ts, and plays the shown span again.
+import { layout, place, ticks, spanName, DAY, type Item } from './roots.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
 export function s(tag: string, attrs: Record<string, string | number> = {}, ...kids: (Element | string)[]): SVGElement {
@@ -19,12 +19,14 @@ export class Timeline {
   private width = 0;
   private growing = 0;
   private later = 0;
+  private span = DAY;
   constructor(private box: HTMLElement, private onPick: (id: number) => void, private onPlay: (on: boolean) => void) {
     new ResizeObserver(() => { const w = Math.round(this.box.clientWidth); if (w >= 280 && w !== this.width) { this.stop(); this.draw(); } }).observe(box);
   }
 
-  /** items: everything of the last 24 h, with its age now. New ones (not seen before) grow in. */
-  update(items: Item[], newest: number, picked: number, first: boolean) {
+  /** items: everything within `span` seconds, with its age now. New ones (not seen before) grow in. */
+  update(items: Item[], newest: number, picked: number, first: boolean, span = DAY) {
+    if (span !== this.span) { this.span = span; first = true; }
     const fresh = new Set(first ? items.map((i) => i.id) : items.filter((i) => !this.known.has(i.id)).map((i) => i.id));
     items.forEach((i) => this.known.add(i.id));
     this.items = items; this.newest = newest; this.picked = picked;
@@ -39,17 +41,17 @@ export class Timeline {
 
   private draw(fresh: Set<number> = new Set()) {
     const w = this.width = Math.max(280, Math.round(this.box.clientWidth)), small = w < 600, pad = small ? 20 : 24, line = 44;
-    const { x, trees } = layout(this.items, w, { pad, line });
+    const span = this.span, { x, trees } = layout(this.items, w, { pad, line, span });
     const h = Math.max(small ? 250 : 290, ...trees.map((t) => t.bottom + 30));
-    const svg = s('svg', { viewBox: `0 0 ${w} ${h}`, height: h, role: 'group', 'aria-label': `${trees.length} receipt batches in the last 24 hours` });
+    const svg = s('svg', { viewBox: `0 0 ${w} ${h}`, height: h, role: 'group', 'aria-label': `${trees.length} receipt batches in the last ${spanName(span)}` });
     const right = w - pad;
     svg.append(s('line', { class: 'axis', x1: 0, x2: right, y1: line, y2: line }));
-    for (const [age, label] of TICKS) {
-      const tx = pad + place(age) * (w - 2 * pad);
+    for (const [age, label] of ticks(span)) {
+      const tx = pad + place(age, span) * (w - 2 * pad);
       svg.append(s('line', { class: 'tick', x1: tx, x2: tx, y1: line - 8, y2: line }),
-        s('text', { x: tx, y: line - 16, 'text-anchor': age === 0 ? 'end' : age === DAY ? 'start' : 'middle', 'aria-hidden': 'true' }, label));
+        s('text', { x: tx, y: line - 16, 'text-anchor': age === 0 ? 'end' : age === span ? 'start' : 'middle', 'aria-hidden': 'true' }, label));
     }
-    for (const i of this.items) if (i.keyLog) svg.append(s('rect', { class: 'keylog', x: x.get(i.id)! - 3, y: line - 3, width: 6, height: 6 }, s('title', {}, 'Key log head')));
+    for (const i of this.items) if (i.keyLog) svg.append(s('rect', { class: 'keylog', x: x.get(i.id)! - 3, y: line - 3, width: 6, height: 6 }, s('title', {}, 'Key log update (not receipts)')));
     for (const t of trees) {
       const it = this.items.find((i) => i.id === t.id)!;
       const g = s('g', { class: `tree${t.id === this.newest ? ' new' : ''}${t.id === this.picked ? ' on' : ''}${fresh.has(t.id) ? ' grow' : ''}`, role: 'button', tabindex: 0, 'data-id': t.id, 'data-x': t.x, 'aria-label': `Batch ${t.id}, ${it.receipts} ${it.receipts === 1 ? 'receipt' : 'receipts'}` });
@@ -63,7 +65,7 @@ export class Timeline {
       g.addEventListener('keydown', (e) => { const k = (e as KeyboardEvent).key; if (k === 'Enter' || k === ' ') { e.preventDefault(); go(); } });
       svg.append(g);
     }
-    if (!trees.length) svg.append(s('text', { x: w / 2, y: line + 90, 'text-anchor': 'middle' }, 'No receipt batch in the last 24 hours'));
+    if (!trees.length) svg.append(s('text', { x: w / 2, y: line + 90, 'text-anchor': 'middle' }, `No receipt batch in the last ${spanName(span)}`));
     svg.append(s('circle', { class: 'head', cx: right, cy: line, r: 3 }));
     // Keep the keyboard where it was when the drawing is replaced.
     const focused = (document.activeElement as SVGElement | null)?.closest?.('.tree') as SVGElement | null;
@@ -74,7 +76,7 @@ export class Timeline {
 
   stop() { if (this.playing) { cancelAnimationFrame(this.playing); clearTimeout(this.playing); this.playing = 0; this.onPlay(false); } }
 
-  /** Walks along the line from 24 h ago to now; each batch grows when the walk reaches it. */
+  /** Walks along the line from the start of the span to now; each batch grows when the walk reaches it. */
   replay() {
     this.stop(); clearTimeout(this.later); this.growing = 0; this.draw();
     const trees = [...this.box.querySelectorAll<SVGElement>('.tree')].sort((a, b) => Number(a.dataset.x) - Number(b.dataset.x));

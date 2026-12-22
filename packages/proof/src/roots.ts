@@ -3,9 +3,21 @@
 // receipts (neighbours are paired, an odd one moves up a level); small bends come from the batch's own root hash.
 
 export const DAY = 86_400;
-export const TICKS: [number, string][] = [[DAY, '24h'], [6 * 3600, '6h'], [3600, '1h'], [600, '10min'], [0, 'now']];
-/** 0 (24 h ago) .. 1 (now). Logarithmic: the last minutes get as much room as the hours before them. */
-export const place = (age: number) => 1 - Math.log1p(Math.min(DAY, Math.max(0, age)) / 240) / Math.log1p(DAY / 240);
+/** The time spans the line can show: 24 h, or wider when the last 24 h has no receipt batch (X1-empty). */
+export const SPANS = [DAY, 3 * DAY, 7 * DAY];
+/** The smallest span that holds the newest receipt batch (its age in seconds), at most 7 days. */
+export const spanFor = (newestAge: number | undefined) => SPANS.find((s) => newestAge !== undefined && newestAge <= s) ?? SPANS.at(-1)!;
+export const spanName = (span: number) => (span <= DAY ? '24 hours' : `${Math.round(span / DAY)} days`);
+export const ticks = (span = DAY): [number, string][] => span > DAY
+  ? [...Array.from({ length: Math.round(span / DAY) }, (_, i): [number, string] => [span - i * DAY, `${Math.round(span / DAY) - i}d`]), [0, 'now']]
+  : [[DAY, '24h'], [6 * 3600, '6h'], [3600, '1h'], [600, '10min'], [0, 'now']];
+export const TICKS = ticks(DAY);
+/** 0 (span ago) .. 1 (now). 24 h: logarithmic, the last minutes get as much room as the hours before them. Wider
+ * spans are even (one day = one day), or batches a few days old would all sit at the left edge. */
+export const place = (age: number, span = DAY) => {
+  const a = Math.min(span, Math.max(0, age));
+  return span > DAY ? 1 - a / span : 1 - Math.log1p(a / 240) / Math.log1p(span / 240);
+};
 
 export interface Item { id: number; age: number; receipts: number; root: string; keyLog: boolean }
 export interface Line { d: string; level: number }
@@ -26,9 +38,9 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const bend = (x0: number, y0: number, x1: number, y1: number, k: number) =>
   `M${r1(x0)} ${r1(y0)}C${r1(x0 + k)} ${r1(y0 + (y1 - y0) * 0.55)} ${r1(x1 - k)} ${r1(y1 - (y1 - y0) * 0.5)} ${r1(x1)} ${r1(y1)}`;
 
-export function layout(items: Item[], width: number, o: { pad: number; line: number }): { x: Map<number, number>; trees: Tree[] } {
+export function layout(items: Item[], width: number, o: { pad: number; line: number; span?: number }): { x: Map<number, number>; trees: Tree[] } {
   const usable = width - 2 * o.pad, small = width < 600;
-  const xOf = (age: number) => o.pad + place(age) * usable;
+  const xOf = (age: number) => o.pad + place(age, o.span) * usable;
   const x = new Map(items.map((i) => [i.id, xOf(i.age)]));
   const list = items.filter((i) => !i.keyLog && i.receipts > 0).sort((a, b) => b.age - a.age || a.id - b.id);
   // Fewer tips per tree when many trees share the line.

@@ -44,6 +44,12 @@ button:disabled { color: #6f6f6f; border-color: var(--line); cursor: default; }
 .roots .head { fill: var(--accent); }
 .roots .keylog { fill: var(--bg); stroke: #8c8c8c; stroke-width: 1; }
 .roots .play { stroke: var(--accent); stroke-width: 1; }
+.span-note { margin: 8px 0 0; color: var(--mut); font-size: 14px; }
+.legend { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; color: var(--mut); }
+.legend li { display: flex; align-items: flex-start; gap: 8px; }
+.legend svg { flex: none; margin-top: 2px; }
+.legend .lg-dot { fill: #dcdad2; }
+.legend .lg-key { fill: var(--bg); stroke: #8c8c8c; stroke-width: 1; }
 .tree { cursor: pointer; outline: none; }
 .tree path { fill: none; stroke: #dcdad2; stroke-linecap: round; stroke-opacity: .5; stroke-width: .8; transition: stroke-opacity var(--t-med); }
 .tree path.l0 { stroke-width: 1.5; } .tree path.l1 { stroke-width: 1.2; } .tree path.l2 { stroke-width: 1; }

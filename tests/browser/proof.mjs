@@ -103,5 +103,27 @@ try {
     await page.click('#replay'); assert.equal(await page.locator('line.play').count(), 0); await page.clock.runFor(4000); assert.equal(await page.locator('.tree.wait').count(), 0);
     await ctx.close();
   }
+  { // X1-empty: no receipt batch in the last 24 h: the line widens to 3 days, then 7, and says so; the legend explains the square
+    const c = chain(); c.block += 1_000_000; c.add(10, 0); // every batch about 2.3 to 3 days old, one key log head just now
+    const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
+    assert.equal(await text(page, '#h-roots'), 'The last 3 days');
+    assert.match(await text(page, '#span-note'), /No receipt batch in the last 24 hours, so the line shows the last 3 days/);
+    assert.equal(await page.locator('.tree').count(), 5); assert.equal(await page.locator('.keylog').count(), 2);
+    assert.ok(await page.locator('text=3d').count() >= 1, 'axis labelled 3d');
+    assert.equal(await text(page, '#replay'), 'Replay 3 days');
+    assert.match(await page.locator('.legend').innerText(), /Receipt batch[\s\S]*Key log update: r0's public list of its keys, app builds and blocked enclaves\. Not receipts\./);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
+    if (browserName === 'chromium') { await page.waitForTimeout(2500); await page.screenshot({ path: `${OUT}/proof-390-${NET}-3days.png`, fullPage: true }); }
+    c.block += 2_100_000; c.add(10, 0); await page.clock.runFor(66_000); // now nothing in 7 days either
+    await page.waitForFunction(() => document.querySelector('#h-roots').textContent === 'The last 7 days', null, { timeout: 15000 });
+    assert.match(await text(page, '#span-note'), /^No receipt batch in the last 7 days\./);
+    assert.equal(await page.locator('.tree').count(), 0); assert.match(await page.locator('#roots svg').textContent(), /No receipt batch in the last 7 days/);
+    assert.equal(await text(page, '#s-batches'), '5', 'the totals still count every batch');
+    c.block += 300; c.add(10, 4); await page.clock.runFor(66_000); // a new batch: back to 24 h, note gone
+    await page.waitForFunction(() => document.querySelector('#h-roots').textContent === 'The last 24 hours', null, { timeout: 15000 });
+    assert.ok(await page.locator('#span-note').isHidden()); assert.equal(await page.locator('.tree').count(), 1);
+    assert.equal(await text(page, '#replay'), 'Replay 24 h');
+    assert.deepEqual(errors, []); await ctx.close();
+  }
   console.log('proof: ok', browserName, NET);
 } finally { await b.close(); }

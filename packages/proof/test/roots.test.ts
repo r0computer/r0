@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { layout, place, spread, DAY, type Item } from '../src/roots.ts';
+import { layout, place, spread, spanFor, spanName, ticks, DAY, type Item } from '../src/roots.ts';
 import { ago, utc } from '../src/format.ts';
 
 const item = (id: number, age: number, receipts: number, keyLog = false): Item => ({ id, age, receipts, keyLog, root: '0x' + (id * 7919 + 13).toString(16).padStart(8, '0').repeat(8) });
@@ -7,7 +7,7 @@ const o = { pad: 20, line: 44 };
 
 describe('roots timeline', () => {
   it('time runs from left to right between the edges', () => {
-    const p = [DAY * 2, DAY, 6 * 3600, 3600, 600, 0].map(place);
+    const p = [DAY * 2, DAY, 6 * 3600, 3600, 600, 0].map((a) => place(a));
     expect(p[0]).toBe(0); expect(p[1]).toBe(0); expect(p.at(-1)).toBe(1);
     for (let i = 2; i < p.length; i++) expect(p[i] - p[i - 1]).toBeGreaterThan(0.14); // room for each label at 390 px
   });
@@ -38,6 +38,20 @@ describe('roots timeline', () => {
   it('key log heads have a place on the line and no roots', () => {
     const { x, trees } = layout([item(1, 100, 0, true)], 390, o);
     expect(trees).toHaveLength(0); expect(x.get(1)).toBeGreaterThan(200);
+  });
+  it('widens to 3 or 7 days when the last 24 h has no receipt batch', () => {
+    expect(spanFor(3600)).toBe(DAY); expect(spanFor(DAY)).toBe(DAY);
+    expect(spanFor(DAY + 1)).toBe(3 * DAY); expect(spanFor(4 * DAY)).toBe(7 * DAY);
+    expect(spanFor(30 * DAY)).toBe(7 * DAY); expect(spanFor(undefined)).toBe(7 * DAY);
+    expect([DAY, 3 * DAY, 7 * DAY].map(spanName)).toEqual(['24 hours', '3 days', '7 days']);
+    for (const span of [3 * DAY, 7 * DAY]) {
+      const t = ticks(span), p = t.map(([a]) => place(a, span));
+      expect(t[0][1]).toBe(`${span / DAY}d`); expect(p[0]).toBe(0); expect(p.at(-1)).toBe(1);
+      for (let i = 1; i < p.length; i++) expect(p[i] - p[i - 1]).toBeGreaterThan(0.14); // room for each label at 390 px
+    }
+    // A batch 2 days old is on the line (not at its left edge) when 3 days are shown.
+    const { x, trees } = layout([item(1, 2 * DAY, 4)], 390, { ...o, span: 3 * DAY });
+    expect(trees).toHaveLength(1); expect(x.get(1)!).toBeGreaterThan(o.pad + 5);
   });
   it('spread keeps free columns where they are', () => { expect(spread([100, 300], [20, 20], 0, 400)).toEqual([100, 300]); });
   it('times read the same everywhere', () => {
