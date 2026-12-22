@@ -115,6 +115,13 @@ export class KeyLog {
     const root = bytesToHex(rootOf(this.leaves()));
     if (this.anchored.includes(`${chain.info.network}:${root}`)) return;
     try {
+      // A restart between the broadcast and the save below must not send the same root again: the contract refuses
+      // it, and the log would retry (and fail) every round until a new entry changes the root.
+      if (await chain.isAnchored(('0x' + root) as `0x${string}`)) {
+        this.anchored.push(`${chain.info.network}:${root}`);
+        this.save();
+        return;
+      }
       const tx = await chain.anchorRoot(('0x' + root) as `0x${string}`, 0);
       this.anchored.push(`${chain.info.network}:${root}`);
       this.save();

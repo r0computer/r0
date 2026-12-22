@@ -5,9 +5,12 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Hex, Address } from 'viem';
+import { encodeDeployData, parseAbi, type Hex, type Address } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Chain } from '../src/chain.ts';
+import { KeyLog } from '../src/keyLog.ts';
+import { R0ReceiptAnchor_BYTECODE } from '../src/contractCode.ts';
+import { entryLeaf, rootOf, bytesToHex } from '../../attest/src/tlog.ts';
 import { SpendGuard } from '../src/spendGuard.ts';
 
 const ANVIL = [path.join(os.homedir(), '.foundry/bin/anvil'), '/usr/local/bin/anvil'].find((p) => fs.existsSync(p));
@@ -81,4 +84,41 @@ describe.skipIf(!ANVIL)('mainnet sends and the spend ledger (U-spendledger)', ()
       expect(fs.readFileSync(f, 'utf8')).toBe(content);
     });
   }
+
+  describe('a restart between broadcast and save does not block anchoring (U-anchorgap)', () => {
+    let anchor: Address;
+    beforeAll(async () => {
+      const data = encodeDeployData({ abi: parseAbi(['constructor(address owner_, address anchorer_)']), bytecode: R0ReceiptAnchor_BYTECODE as Hex, args: [ME, ME] });
+      const tx = await call('eth_sendTransaction', [{ from: ME, data }]);
+      anchor = (await call('eth_getTransactionReceipt', [tx])).contractAddress;
+    });
+    const mkA = () => new Chain({ network: 'base', chainId: 8453, rpc, registry: REG, anchor, note: 'test' }, PK, { guard: new SpendGuard(tmp()) });
+    const dieAfterBroadcast = (c: Chain) => { const w = (c as any).wallet, real = w.sendRawTransaction.bind(w); w.sendRawTransaction = async (a: any) => { await real(a); throw new Error('process died here'); }; };
+
+    it('a receipt batch knows its transaction before the broadcast, so the next round finds it onchain', async () => {
+      const c = mkA(); dieAfterBroadcast(c); c.maxGasWei = 10n ** 12n;
+      const root = ('0x' + '5a'.repeat(32)) as Hex;
+      let sent: Hex | undefined;
+      await expect(c.anchorRoot(root, 3, (h) => { sent = h; })).rejects.toThrow('process died here');
+      await call('evm_mine');
+      expect(sent).toMatch(/^0x[0-9a-f]{64}$/);
+      expect(await mkA().anchoredTx(root, sent!)).toBe(sent);   // what receipts.ts asks before sending again
+    });
+
+    it('the key log sees its root is onchain already and does not send it again', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-kl-'));
+      const kl = new KeyLog(path.join(dir, 'k.json'), { address: ME, sign: async () => '0x' });
+      (kl as any).entries = [{ at: '2026-12-22T00:00:00Z', type: 'app', key: 'cc' }];
+      const root = ('0x' + bytesToHex(rootOf((kl as any).entries.map(entryLeaf)))) as Hex;
+      const c = mkA(); c.maxGasWei = 10n ** 12n; dieAfterBroadcast(c);
+      await kl.anchor(c);                                         // broadcast went out, the save did not happen
+      await call('evm_mine');
+      expect(await c.isAnchored(root)).toBe(true);
+      const before = await nonce();
+      const c2 = mkA(); c2.maxGasWei = 10n ** 12n;
+      await kl.anchor(c2);
+      expect(await nonce()).toBe(before);
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'k.json'), 'utf8')).anchored).toEqual([`base:${root.slice(2)}`]);
+    });
+  });
 });

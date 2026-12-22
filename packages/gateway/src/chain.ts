@@ -71,6 +71,12 @@ export class Chain {
     return at > 0n ? sent : undefined;
   }
 
+  /** True when this root is onchain already, whoever sent it. */
+  async isAnchored(root: Hex): Promise<boolean> {
+    if (!this.pub || !this.info.anchor) return false;
+    return (await this.pub.readContract({ address: this.info.anchor, abi: ANCHOR_ABI, functionName: 'anchoredAt', args: [root] }) as bigint) > 0n;
+  }
+
   /** Block and batch number of an anchoring transaction, from its own event. */
   async anchoredWhere(tx: Hex, root: Hex): Promise<{ block: number; batch: number } | undefined> {
     if (!this.pub?.getTransactionReceipt || !this.info.anchor) return undefined;
@@ -84,8 +90,7 @@ export class Chain {
     if (!this.wallet || !this.info.anchor) throw new Error('chain not writable');
     const gas: bigint = (await this.pub!.getBlock({ blockTag: 'latest' })).baseFeePerGas ?? 0n;
     if (gas > this.maxGasWei) { log({ event: 'anchor_wait', reason: 'gas price above cap', chain: this.info.network }); throw new Error('gas price above cap; retry next round'); }
-    const hash = await this.send(this.info.anchor, ANCHOR_ABI, 'anchor', [root, leaves], 'anchor');
-    onSent?.(hash);
+    const hash = await this.send(this.info.anchor, ANCHOR_ABI, 'anchor', [root, leaves], 'anchor', onSent);
     const rc = await this.settle(hash, 'anchor');
     if (rc?.status === 'reverted') throw new Error('the anchoring transaction was reverted');
     // The library also returns the result of a transaction that replaced this one: only the event with this root counts.
@@ -106,8 +111,8 @@ export class Chain {
 
   /** Sends one call to r0's own contract. On mainnet it is priced first (execution at the max fee + L1 data fee) and
    *  refused when today's limit would be passed; the owner gets a note and the work waits for the next round. */
-  private async send(address: Address, abi: any, functionName: string, args: unknown[], what: string): Promise<Hex> {
-    if (this.info.network !== 'base') return this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account! });
+  private async send(address: Address, abi: any, functionName: string, args: unknown[], what: string, onSigned?: (tx: Hex) => void): Promise<Hex> {
+    if (this.info.network !== 'base') { const h: Hex = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account! }); onSigned?.(h); return h; }
     const account = this.wallet.account!;
     const data = encodeFunctionData({ abi, functionName, args } as any);
     const [gas, fees]: [bigint, { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }] = await Promise.all([this.pub.estimateGas({ account, to: address, data }), this.pub.estimateFeesPerGas()]);
@@ -133,6 +138,9 @@ export class Chain {
     const serializedTransaction: Hex = await this.wallet.signTransaction({ ...req, account });
     const hash = keccak256(serializedTransaction);
     this.guard!.reserve(hash, est);
+    // The caller stores the hash before the broadcast too: after a crash it asks the chain about this root instead
+    // of sending it again (the contract refuses a root twice, and that refusal would hold back every later batch).
+    onSigned?.(hash);
     const sent: Hex = await this.wallet.sendRawTransaction({ serializedTransaction });
     if (sent.toLowerCase() !== hash.toLowerCase()) throw new Error('the node returned another transaction hash');
     return hash;

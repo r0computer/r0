@@ -40,7 +40,7 @@ it('a key log head is anchored with 0 receipts, once', async () => {
   const log = new KeyLog(dir + '/k.json', { address: '0x' + '11'.repeat(20), sign: async () => '0x' });
   (log as any).entries = [{ at: '2026-12-21T00:00:00Z', type: 'app', key: 'aa' }];
   const sent: [string, number][] = [];
-  const chain: any = { writable: true, info: { network: 'base-sepolia' }, anchorRoot: async (r: string, n: number) => { sent.push([r, n]); return '0xab'; } };
+  const chain: any = { writable: true, info: { network: 'base-sepolia' }, isAnchored: async () => false, anchorRoot: async (r: string, n: number) => { sent.push([r, n]); return '0xab'; } };
   await log.anchor(chain); await log.anchor(chain);
   expect(sent).toHaveLength(1);
   expect(sent[0][1]).toBe(0);
