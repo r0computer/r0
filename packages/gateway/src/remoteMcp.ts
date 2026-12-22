@@ -23,7 +23,7 @@ export const ACCESS_TTL = 3_600_000;
 export const REFRESH_TTL = 30 * 86_400_000;
 export const CODE_TTL = 600_000;
 export const PENDING_TTL = 600_000;
-const MAX_CLIENTS = 10_000, MAX_GRANTS = 50_000, MAX_POOL = 2_000, MAX_PENDING = 5_000, CLIENT_IDLE = 30 * 86_400_000;
+const MAX_CLIENTS = 10_000, MAX_POOL = 2_000, MAX_PENDING = 5_000, CLIENT_IDLE = 30 * 86_400_000;
 const MAX_BUSY = 2; // messages at the same time per connection
 export const EMPTY_IDLE = 7 * 86_400_000; // a connection without credits, unused this long, is removed
 export const CALLS_PER_MIN = 30, CHECKS_PER_MIN = 6; // per connection: tool calls; fresh enclave checks (they fetch upstream evidence)
@@ -42,6 +42,8 @@ export interface RemoteMcpOptions {
   /** Origins of browser clients allowed to call /mcp (DNS rebinding rule); server-side clients send none. */
   origins?: string[];
   now?: () => number;
+  /** Most connections kept at once (default 50,000). */
+  maxGrants?: number;
 }
 
 interface Client { id: string; name: string; redirectUris: string[]; created: number; used: number }
@@ -86,6 +88,7 @@ function jsonOf(r: Req): any { try { return JSON.parse(text(r.body)); } catch { 
 
 export function remoteMcp(o: RemoteMcpOptions) {
   const now = o.now ?? Date.now;
+  const MAX_GRANTS = o.maxGrants ?? 50_000;
   const resource = o.issuer + '/mcp';
   const prmUrl = o.issuer + '/.well-known/oauth-protected-resource/mcp';
   const clients = new Map<string, Client>();
@@ -95,6 +98,12 @@ export function remoteMcp(o: RemoteMcpOptions) {
   const byAccess = new Map<string, string>(); // access hash -> grant id
   const byRefresh = new Map<string, string>();
   const busy = new Map<string, number>();
+  // Each credit sits in at most one connection, so one credit cannot make many connections look funded (and keep them
+  // from being removed when the server is full, below).
+  const holder = new Map<string, string>(); // credit token -> grant id
+  const hold = (g: Grant, ts: string[]) => { for (const t of ts) holder.set(t, g.id); };
+  const release = (ts: string[]) => { for (const t of ts) holder.delete(t); };
+  const heldElsewhere = (ts: string[], g?: Grant) => ts.some((t) => { const h = holder.get(t); return h !== undefined && h !== g?.id && grants.has(h); });
   const regLimit = new RateLimiter(20, 3_600_000), authLimit = new RateLimiter(120, 60_000), tokenLimit = new RateLimiter(120, 60_000);
   const callLimit = new RateLimiter(CALLS_PER_MIN, 60_000), checkLimit = new RateLimiter(CHECKS_PER_MIN, 60_000);
   // The app reaches these only through the relay, so r0 never sees an address next to a connection; direct calls are refused.
@@ -104,7 +113,12 @@ export function remoteMcp(o: RemoteMcpOptions) {
     try {
       const s: Saved = JSON.parse(fs.readFileSync(o.file, 'utf8'));
       for (const c of s.clients ?? []) clients.set(c.id, c);
-      for (const g of s.grants ?? []) { grants.set(g.id, g); for (const a of g.access) byAccess.set(a.hash, g.id); for (const x of g.refresh) byRefresh.set(x.hash, g.id); }
+      for (const g of s.grants ?? []) {
+        g.tokens = g.tokens.filter((t) => !holder.has(t)); // a file from before U-mcpslots may hold one credit twice: first wins
+        grants.set(g.id, g); hold(g, g.tokens);
+        for (const a of g.access) byAccess.set(a.hash, g.id);
+        for (const x of g.refresh) byRefresh.set(x.hash, g.id);
+      }
     } catch { log({ event: 'remote_mcp_load_failed' }); }
   }
   function save() {
@@ -140,6 +154,7 @@ export function remoteMcp(o: RemoteMcpOptions) {
           throw new Error(`this connection has ${g.tokens.length} r0 credit${g.tokens.length === 1 ? '' : 's'} left and this message needs ${n}. Add credits in the r0 app: Settings, Connected assistants.`);
         }
         const t = g.tokens.splice(0, n);
+        release(t);
         save();
         return t;
       },
@@ -147,7 +162,8 @@ export function remoteMcp(o: RemoteMcpOptions) {
         void (async () => {
           const back: string[] = [];
           for (const t of tokens) if ((await o.checkCredits([t])).ok) back.push(t);
-          if (back.length && grants.get(g.id) === g) { g.tokens.unshift(...back.filter((t) => !g.tokens.includes(t))); save(); }
+          const put = back.filter((t) => !holder.has(t));
+          if (put.length && grants.get(g.id) === g) { g.tokens.unshift(...put); hold(g, put); save(); }
         })();
       },
     };
@@ -168,7 +184,9 @@ export function remoteMcp(o: RemoteMcpOptions) {
     const access = rand(), refresh = rand(), t = now();
     g.access.push({ hash: sha(access), exp: t + ACCESS_TTL }); byAccess.set(sha(access), g.id);
     g.refresh.push({ hash: sha(refresh), exp: t + REFRESH_TTL }); byRefresh.set(sha(refresh), g.id);
-    g.access = g.access.slice(-5); g.refresh = g.refresh.slice(-5); // older ones stop working
+    // Only the newest five of each work; the older ones are removed from the lookups too.
+    for (const a of g.access.splice(0, Math.max(0, g.access.length - 5))) byAccess.delete(a.hash);
+    for (const x of g.refresh.splice(0, Math.max(0, g.refresh.length - 5))) byRefresh.delete(x.hash);
     g.used = t;
     save();
     return json(200, { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL / 1000, refresh_token: refresh, scope: SCOPE }, noStore);
@@ -176,7 +194,19 @@ export function remoteMcp(o: RemoteMcpOptions) {
   function forget(g: Grant) {
     for (const a of g.access) byAccess.delete(a.hash);
     for (const x of g.refresh) byRefresh.delete(x.hash);
+    release(g.tokens);
     grants.delete(g.id);
+  }
+  /** At the limit, the connection without credits that was used least recently makes room (its assistant has to connect
+   *  again). Connections that hold credits are never removed for this; when all do, new ones wait. */
+  function makeRoom(): boolean {
+    if (grants.size < MAX_GRANTS) return true;
+    let old: Grant | undefined;
+    for (const g of grants.values()) if (!g.tokens.length && !busy.has(g.id) && (!old || g.used < old.used)) old = g;
+    if (!old) return false;
+    forget(old);
+    log({ event: 'remote_mcp_evict_empty' });
+    return true;
   }
 
   const routes: Record<string, Handler> = {
@@ -259,12 +289,14 @@ export function remoteMcp(o: RemoteMcpOptions) {
       const credits: unknown = b.credits;
       if (!Array.isArray(credits) || credits.length > MAX_POOL || !credits.every((t) => typeof t === 'string' && t.length < 1000)) return json(400, { error: `credits: up to ${MAX_POOL} credit tokens` }, noStore);
       const uniq = [...new Set(credits as string[])];
+      if (heldElsewhere(uniq)) return json(409, { error: 'Some of these credits are already in another connection. Nothing was moved.' }, noStore);
       if (uniq.length) { const v = await o.checkCredits(uniq); if (!v.ok) return json(402, { error: `These credits were not accepted (${v.reason}). Nothing was moved.` }, noStore); }
       if (!pending.delete(p.id)) return json(404, { error: 'This request was already answered.' }, noStore); // two tabs
-      if (grants.size >= MAX_GRANTS) return json(503, { error: 'Too many connections right now; try again later.' }, noStore);
+      if (heldElsewhere(uniq)) return json(409, { error: 'Some of these credits are already in another connection. Nothing was moved.' }, noStore); // moved meanwhile
+      if (!makeRoom()) return json(503, { error: 'Too many connections right now; try again later.' }, noStore);
       const c = clients.get(p.clientId)!, secret = rand();
       const g: Grant = { id: 'r0g_' + rand(18), clientId: c.id, clientName: c.name, secretHash: sha(secret), tokens: uniq, created: now(), used: now(), calls: 0, access: [], refresh: [] };
-      grants.set(g.id, g);
+      grants.set(g.id, g); hold(g, uniq);
       const code = rand();
       codes.set(sha(code), { grant: g.id, clientId: c.id, redirectUri: p.redirectUri, challenge: p.challenge, exp: now() + CODE_TTL });
       save();
@@ -315,13 +347,18 @@ export function remoteMcp(o: RemoteMcpOptions) {
           const add: unknown = b.credits;
           if (!Array.isArray(add) || !add.length || g.tokens.length + add.length > MAX_POOL || !add.every((t) => typeof t === 'string' && t.length < 1000)) return json(400, { error: `credits: a connection holds at most ${MAX_POOL}` }, noStore);
           const fresh = [...new Set(add as string[])].filter((t) => !g.tokens.includes(t));
+          if (heldElsewhere(fresh, g)) return json(409, { error: 'Some of these credits are already in another connection. Nothing was moved.' }, noStore);
           const v = await o.checkCredits(fresh);
           if (!v.ok) return json(402, { error: `These credits were not accepted (${v.reason}). Nothing was moved.` }, noStore);
-          g.tokens.push(...fresh); save();
+          if (grants.get(g.id) !== g || heldElsewhere(fresh, g)) return json(409, { error: 'This connection changed meanwhile. Nothing was moved.' }, noStore);
+          const now2 = fresh.filter((t) => !g.tokens.includes(t));
+          if (g.tokens.length + now2.length > MAX_POOL) return json(400, { error: `credits: a connection holds at most ${MAX_POOL}` }, noStore);
+          g.tokens.push(...now2); hold(g, now2); save();
           return json(200, status(), noStore);
         }
         case 'take': case 'delete': {
           const back = g.tokens.splice(0);
+          release(back);
           if (b.op === 'delete') forget(g);
           save();
           return json(200, { ...(b.op === 'delete' ? { deleted: true } : status()), credits: back }, noStore);

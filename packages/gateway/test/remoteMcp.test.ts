@@ -289,3 +289,83 @@ describe('M1 remote MCP: connect, use, manage', () => {
     } finally { clock -= EMPTY_IDLE + 60_000; }
   });
 });
+
+describe('M1 remote MCP: connection slots and credits held once (U-mcpslots)', () => {
+  /** A separate server with its own file and a small limit; the app routes through the relay, the rest directly. */
+  function small(maxGrants: number) {
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0-rmcp-s-')), 'remote-mcp.json');
+    const mk = () => remoteMcp({ issuer: ISSUER, connectUrl: CONNECT, file: f, checkCredits: (t) => issuer.check(t), mcp: mcpOpts, now: () => clock, maxGrants });
+    let routes: Record<string, any> = mk().routes;
+    const req = async (method: string, p: string, o: { body?: any; form?: Record<string, string>; headers?: Record<string, string> } = {}) => {
+      const url = new URL(p, ISSUER);
+      const body = o.form ? new URLSearchParams(o.form).toString() : o.body === undefined ? '' : JSON.stringify(o.body);
+      const res: Res = await routes[`${method} ${url.pathname}`]({ method, path: url.pathname, query: url.searchParams, headers: { 'content-type': o.form ? 'application/x-www-form-urlencoded' : 'application/json', ...(o.headers ?? {}) }, body: new TextEncoder().encode(body), ...(APP_ONLY.test(url.pathname) ? { via: 'ohttp' } : { via: 'direct', ip: '198.51.100.' + (1 + Math.floor(Math.random() * 200)) }) });
+      const raw = typeof res.body === 'string' ? res.body : res.body instanceof Uint8Array ? new TextDecoder().decode(res.body) : JSON.stringify(res.body ?? '');
+      let j: any; try { j = JSON.parse(raw); } catch { j = undefined; }
+      return { status: res.status, headers: res.headers ?? {}, json: j };
+    };
+    /** register + authorize + approve; returns the approve answer and what the token exchange needs. */
+    const open = async (credits: string[]) => {
+      const reg = await req('POST', '/oauth/register', { body: { client_name: 'X', redirect_uris: [REDIRECT] } });
+      const v = verifier();
+      const auth = await req('GET', `/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: reg.json.client_id, redirect_uri: REDIRECT, code_challenge: challengeOf(v), code_challenge_method: 'S256' })}`);
+      const ap = await req('POST', '/oauth/approve', { body: { id: auth.headers.location.slice(CONNECT.length), credits } });
+      return { ap, client: reg.json.client_id, v };
+    };
+    const status = (k: any) => req('POST', '/oauth/grant', { body: { id: k.id, secret: k.secret, op: 'status' } });
+    return { req, open, status, restart: () => { routes = mk().routes; } };
+  }
+
+  it('connections without credits cannot fill the server: the least recently used empty one makes room', async () => {
+    const s = small(3);
+    const funded = (await s.open(await mint(1))).ap.json.connection;
+    const e1 = (await s.open([])).ap.json.connection;
+    clock += 1000;
+    const e2 = (await s.open([])).ap.json.connection;
+    clock += 1000;
+    try {
+      const next = await s.open([]); // on the old code: 503 for everyone, for a week
+      expect(next.ap.status).toBe(200);
+      expect((await s.status(e1)).status).toBe(404); // oldest empty one went
+      expect((await s.status(e2)).status).toBe(200);
+      expect((await s.status(funded)).status).toBe(200); // a connection with credits is never removed for room
+    } finally { clock -= 2000; }
+  });
+
+  it('one credit sits in one connection only, so it cannot keep many slots', async () => {
+    const s = small(10);
+    const one = await mint(1);
+    const a = await s.open(one);
+    expect(a.ap.status).toBe(200);
+    const b = await s.open(one); // on the old code: 200, the same credit "in" a second connection
+    expect(b.ap.status).toBe(409);
+    expect(b.ap.json.error).toContain('another connection');
+    const other = (await s.open([])).ap.json.connection;
+    const add = await s.req('POST', '/oauth/grant', { body: { id: other.id, secret: other.secret, op: 'add', credits: one } });
+    expect(add.status).toBe(409);
+    // Taken back, the credit is free again for another connection.
+    const k = a.ap.json.connection;
+    const back = await s.req('POST', '/oauth/grant', { body: { id: k.id, secret: k.secret, op: 'take' } });
+    expect(back.json.credits).toEqual(one);
+    expect((await s.req('POST', '/oauth/grant', { body: { id: other.id, secret: other.secret, op: 'add', credits: one } })).json.credits).toBe(1);
+    // A restart reads the same rule back from the file.
+    s.restart();
+    expect((await s.open(one)).ap.status).toBe(409);
+    expect((await s.status(other)).json.credits).toBe(1);
+  });
+
+  it('refresh tokens that rotated out stop working and leave the lookups', async () => {
+    const s = small(10);
+    const o = await s.open([]);
+    const code = new URL(o.ap.json.redirect).searchParams.get('code')!;
+    let t = await s.req('POST', '/oauth/token', { form: { grant_type: 'authorization_code', code, client_id: o.client, code_verifier: o.v } });
+    const first = t.json;
+    for (let i = 0; i < 6; i++) t = await s.req('POST', '/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: t.json.refresh_token, client_id: o.client } });
+    expect(t.status).toBe(200);
+    expect((await s.req('POST', '/oauth/token', { form: { grant_type: 'refresh_token', refresh_token: first.refresh_token } })).status).toBe(400);
+    // The first access token is beyond the newest five: refused although not yet expired.
+    const ping = (a: string) => s.req('POST', '/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping' }, headers: { authorization: `Bearer ${a}` } });
+    expect((await ping(first.access_token)).status).toBe(401);
+    expect((await ping(t.json.access_token)).status).toBe(200);
+  });
+});
