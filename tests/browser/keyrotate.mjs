@@ -10,7 +10,7 @@ const out = process.argv[3] ?? '/tmp/r0-keyrotate';
 const wait = Number(process.argv[4] ?? 65000);
 fs.mkdirSync(out, { recursive: true });
 const b = await chromium.launch();
-const p = await (await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' })).newPage();
+const p = await (await b.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block', extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } })).newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 let rejected = 0, configs = 0;
@@ -31,10 +31,21 @@ await p.getByText('Device key only').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor({ timeout: 60000 });
 const badge = await p.locator('.badge').innerText();
 assert.doesNotMatch(badge, /blocked/);
-assert.ok(rejected >= 1, 'gateway rejected the old key at least once');
-assert.ok(configs >= 2, 'configuration reloaded');
-await p.locator('.badge').click();
-await p.getByText("Keys r0 gave this device are in r0's public key log").waitFor();
+// The checks above are cached, so only a message reaches the relay with the old key (self-audit 2026-12-22: without
+// this the test passed no request through the relay after the wait and checked nothing).
+await p.locator('textarea').fill('Short test after a key rotation');
+await p.locator('.send').click();
+await p.locator('.meta button.link').first().waitFor({ timeout: 40000 }).catch(async (e) => { await p.screenshot({ path: `${out}/keyrotate-fail.png` }); console.log('PAGE', (await p.locator('body').innerText()).slice(0, 1500)); throw e; });
+// Since item 85a the app sees from the stated lifetime that its key expired and reloads the configuration before
+// sending, so the gateway usually never has to reject it; either path must end with a reloaded configuration.
+console.log(JSON.stringify({ rejected, configs }));
+assert.ok(configs >= 2, 'configuration reloaded (old key rejected ' + rejected + ' times)');
+// The new key was taken only after the key log check (item 75); the integrity page shows it passed with that key.
+await p.goto(url + '#/integrity');
+await p.getByText("Keys r0 gave this device are in r0's public key log").waitFor({ timeout: 30000 });
+const after = await p.locator('.page').innerText();
+assert.notEqual(after.match(/Key (\d+) \(X25519 \+ ML-KEM-768\)/)?.[1], firstKey, 'the page shows the new key');
+assert.doesNotMatch(after, /older relay encryption key|not in the log/);
 assert.deepEqual(errors, []);
 console.log(JSON.stringify({ firstKey, rejected, configs, badge }));
 await b.close();

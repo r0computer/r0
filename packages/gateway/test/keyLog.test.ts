@@ -58,6 +58,41 @@ describe('public key log', () => {
     expect((await call(again, 'GET /keylog/entries', { start: 'x' })).status).toBe(400);
   });
 
+  it('U-keytag: a logged key that is not the newest of its kind singles a device out (blind keys stop, relay keys warn)', async () => {
+    let t = Date.parse('2026-12-22T00:00:00Z');
+    const l = new KeyLog(path.join(tmp(), 'k.json'), signer(), () => t);
+    const xwing = (id: string) => id + '647a' + 'aa'.repeat(8), x25519 = (id: string) => id + '0020' + 'bb'.repeat(8);
+    l.add('ohttp-key', xwing('10')); l.add('ohttp-key', x25519('11')); l.add('credit-issuer-key', 'issuer-everyone');
+    t += 3600_000; l.add('credit-issuer-key', 'issuer-just-for-you');           // logged, but handed to one device only
+    t += 3600_000; l.add('ohttp-key', xwing('12'));                            // next day's relay key (X-Wing family only)
+    const head = (await call(l, 'GET /keylog/head')).body, entries = (await call(l, 'GET /keylog/entries')).body.entries;
+    const base = { head, entries, expectSigner: book.signer, verifySig };
+    const blind = { level: 'fail', graceMs: 24 * 3600_000 } as const, relay = { level: 'warn', graceMs: 3600_000 } as const;
+    const issuer = (v: string): KeyLogUse => ({ kind: 'credit-issuer-key', value: v, label: 'credit signing key', required: true, newest: blind });
+    const relayUse = (v: string): KeyLogUse => ({ kind: 'ohttp-key', value: v, label: 'relay encryption key', required: true, newest: relay });
+    // Everyone else still holds the first issuer key: within the 24 h grace that is fine, after it sending stops.
+    expect((await checkKeyLog({ ...base, uses: [issuer('issuer-everyone')], now: t + 3600_000 })).check.status).toBe('pass');
+    const late = await checkKeyLog({ ...base, uses: [issuer('issuer-everyone')], now: t + 26 * 3600_000 });
+    expect(late.ok).toBe(false);
+    expect(late.check.detail).toMatch(/older credit signing key.*newer one was logged/);
+    // The newest key passes; so does a key whose newer sibling is of another family (X25519 next to a new X-Wing key).
+    expect((await checkKeyLog({ ...base, uses: [issuer('issuer-just-for-you'), relayUse(x25519('11'))], now: t + 30 * 3600_000 })).check.status).toBe('pass');
+    // An older relay key: fine in the 1 h grace, a warning after it (an open tab reloads its key on the next message).
+    expect((await checkKeyLog({ ...base, uses: [relayUse(xwing('10'))], now: t + 30 * 60_000 })).check.status).toBe('pass');
+    const old = await checkKeyLog({ ...base, uses: [relayUse(xwing('10'))], now: t + 3 * 3600_000 });
+    expect(old.ok).toBe(true);
+    expect(old.check.status).toBe('warn');
+    expect(old.check.detail).toMatch(/older relay encryption key/);
+    // A newer key dated in the future would stretch the grace forever: refused.
+    t += 365 * 86400_000; l.add('credit-issuer-key', 'issuer-from-the-future');
+    const h2 = (await call(l, 'GET /keylog/head')).body, e2 = (await call(l, 'GET /keylog/entries')).body.entries;
+    const fut = await checkKeyLog({ ...base, head: h2, entries: e2, uses: [issuer('issuer-just-for-you')], now: Date.parse('2026-12-22T03:00:00Z') });
+    expect(fut.ok).toBe(false);
+    expect(fut.check.detail).toMatch(/in the future/);
+    // Without `newest` (other key kinds) nothing changes.
+    expect((await checkKeyLog({ ...base, uses: [{ ...issuer('issuer-everyone'), newest: undefined }], now: t })).check.status).toBe('pass');
+  });
+
   it('the client check catches a key that is not logged, a rewritten or shrunk history, bad signatures and lying entries', async () => {
     const l = new KeyLog(path.join(tmp(), 'k.json'), signer());
     l.add('ohttp-key', '01'); l.add('credit-issuer-key', 'issuer-A');

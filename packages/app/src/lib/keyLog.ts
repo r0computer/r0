@@ -29,18 +29,25 @@ async function appRoot(): Promise<string | undefined> {
   try { const m = await fetch('/build-manifest.json', { cache: 'no-store', credentials: 'omit' }).then((r) => r.json()); return typeof m.root === 'string' ? m.root : undefined; } catch { return undefined; }
 }
 
+/** U-keytag: the keys that keep users apart must be the newest of their kind. Relay keys rotate daily and an open tab
+ *  may hold the previous one until its next message reloads it, so an old relay key is a warning after the gateway's
+ *  1-hour grace; the blind signing keys (credits, Shielded tickets) are rotated rarely, by hand, so an old one stops
+ *  sending a day after its successor was logged. */
+export const RELAY_NEWEST = { level: 'warn', graceMs: 3600_000 } as const;
+export const BLIND_NEWEST = { level: 'fail', graceMs: 24 * 3600_000 } as const;
+
 export function usesFor(c: Config, root?: string): KeyLogUse[] {
   const u: KeyLogUse[] = [
-    { kind: 'ohttp-key', value: bytesToHex(serializeKeyConfig(gatewayKeyFor(ohttp(c)))), label: 'relay encryption key', required: true },
-    { kind: 'credit-issuer-key', value: c.issuerKey, label: 'credit signing key', required: true },
+    { kind: 'ohttp-key', value: bytesToHex(serializeKeyConfig(gatewayKeyFor(ohttp(c)))), label: 'relay encryption key', required: true, newest: RELAY_NEWEST },
+    { kind: 'credit-issuer-key', value: c.issuerKey, label: 'credit signing key', required: true, newest: BLIND_NEWEST },
     { kind: 'receipt-signer', value: c.receiptSigner, label: 'receipt key', required: true },
   ];
   if (c.receiptPqKeyId) u.push({ kind: 'receipt-pq-key', value: c.receiptPqKeyId, label: 'post-quantum receipt key', required: true });
   if (c.earKey) u.push({ kind: 'ear-key', value: c.earKey, label: 'attestation result key', required: true });
   if (c.checkpointKey) u.push({ kind: 'checkpoint-key', value: c.checkpointKey, label: 'checkpoint key', required: true });
   // S1f: the Shielded blind keys, only while Shielded is listed. A key made for one device would link its messages.
-  if (c.shielded?.ticketKey) u.push({ kind: 'shielded-ticket-key', value: c.shielded.ticketKey, label: 'Shielded invite ticket key', required: true });
-  if (c.shielded?.creditKey) u.push({ kind: 'shielded-credit-key', value: c.shielded.creditKey, label: 'Shielded credit key', required: true });
+  if (c.shielded?.ticketKey) u.push({ kind: 'shielded-ticket-key', value: c.shielded.ticketKey, label: 'Shielded invite ticket key', required: true, newest: BLIND_NEWEST });
+  if (c.shielded?.creditKey) u.push({ kind: 'shielded-credit-key', value: c.shielded.creditKey, label: 'Shielded credit key', required: true, newest: BLIND_NEWEST });
   if (root) u.push({ kind: 'app-build', value: root, label: 'this app build', required: false });
   return u;
 }

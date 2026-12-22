@@ -226,9 +226,10 @@ export async function verifyKeyLog(o: Options & { seen?: SeenHead; root?: string
     entries = entries.concat(r.data.entries);
   }
   const uses: KeyLogUse[] = [
-    { kind: 'ohttp-key', value: bytesToHex(serializeKeyConfig(gatewayKeyFor(ro))), label: 'relay encryption key', required: true },
-    { kind: 'ohttp-key', value: c.gatewayKeyConfig, label: 'classic relay key', required: true },
-    { kind: 'credit-issuer-key', value: c.issuerKey, label: 'credit signing key', required: true },
+    { kind: 'ohttp-key', value: bytesToHex(serializeKeyConfig(gatewayKeyFor(ro))), label: 'relay encryption key', required: true, newest: { level: 'warn', graceMs: 3600_000 } },
+    { kind: 'ohttp-key', value: c.gatewayKeyConfig, label: 'classic relay key', required: true, newest: { level: 'warn', graceMs: 3600_000 } },
+    // U-keytag: a credit key that is not the newest logged one could single this program out (fail a day after a newer one).
+    { kind: 'credit-issuer-key', value: c.issuerKey, label: 'credit signing key', required: true, newest: { level: 'fail', graceMs: 24 * 3600_000 } },
     { kind: 'receipt-signer', value: c.receiptSigner, label: 'receipt key', required: true },
     ...(c.receiptPqKeyId ? [{ kind: 'receipt-pq-key' as const, value: c.receiptPqKeyId, label: 'post-quantum receipt key', required: true }] : []),
     ...(c.earKey ? [{ kind: 'ear-key' as const, value: c.earKey, label: 'attestation result key', required: true }] : []),
