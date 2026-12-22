@@ -96,6 +96,9 @@ export class CreditIssuer {
     return { ok: true, ids };
   }
 
+  /** The digest of this key's token challenge (it names the origin). */
+  challengeDigest(): Buffer { return createHash('sha256').update(challenge(this.origin).serialize()).digest(); }
+
   /** M1: verifies tokens without burning them (signature, challenge, not spent, no duplicates). */
   async check(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[] }> {
     const ids: string[] = [];
@@ -112,4 +115,26 @@ export class CreditIssuer {
     }
     return { ok: true, ids };
   }
+}
+
+/** MAIN2-b: credits from several keys spend on the same routes. A spend goes to the one key all its tokens were made
+ *  for (their challenge names the origin); mixed tokens are refused. Only keys passed here spend: free and test credits
+ *  (the main key) always, mainnet credits only once their key exists (main2Gate open). */
+export class SpendKeys {
+  constructor(private main: CreditIssuer, private extra: () => CreditIssuer[] = () => []) {}
+  private pick(tokens: string[]): CreditIssuer | undefined {
+    const all = [this.main, ...this.extra()];
+    let found: CreditIssuer | undefined;
+    for (const t of tokens) {
+      let d: Buffer;
+      try { d = Buffer.from(Token.deserialize(TOKEN_TYPES.BLIND_RSA, b64urlDecode(t)).authInput.challengeDigest); } catch { return this.main; } // the main key reports it as malformed
+      const k = all.find((i) => i.challengeDigest().equals(d));
+      if (!k) return this.main; // the main key reports the wrong challenge
+      if (found && k !== found) return undefined; // two kinds in one message
+      found = k;
+    }
+    return found ?? this.main;
+  }
+  async redeem(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[] }> { const k = this.pick(tokens); return k ? k.redeem(tokens) : { ok: false, reason: 'credits of two kinds in one message' }; }
+  release(ids: string[]) { for (const k of [this.main, ...this.extra()]) k.release(ids); }
 }

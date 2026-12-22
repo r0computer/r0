@@ -10,8 +10,10 @@ import { getWallet, connectWallet, x402Signer, SMART_PAY_OFF } from './wallet.ts
 
 /** S1f: one wallet of blind credits. Verified credits (the default key, free and bought) and bought Shielded credits
  *  (their own key and origin, only bought) are kept apart: their own vault entries, locks, open purchases and doubts. */
-export interface Pocket { vault: string; key(c: Config): string; origin?: string[]; kind?: 'shielded' }
+export interface Pocket { vault: string; key(c: Config): string; origin?: string[]; kind?: 'shielded' | 'base' }
 const VERIFIED: Pocket = { vault: 'credits', key: (c) => c.issuerKey };
+/** MAIN2 (off): credits bought with real USDC on Base; own key and origin (= MAIN2_ORIGIN). */
+const BASE: Pocket = { vault: 'base-credits', key: (c) => c.main2?.key ?? '', origin: ['credits-base.r0.computer'], kind: 'base' };
 const SHIELDED: Pocket = { vault: 'shielded-credits', key: (c) => c.shielded?.creditKey ?? '', origin: ['shielded-credit.r0.computer'], kind: 'shielded' }; // = SHIELDED_CREDIT_ORIGIN (a unit test checks it; importing it here would load the token libraries with the page)
 
 function pocket(P: Pocket) {
@@ -131,7 +133,7 @@ function pocket(P: Pocket) {
   /** A claim was sent (or was about to be) and its credits never arrived. */
   async function freeOpen(): Promise<boolean> { return !!(await vault.get<FreeClaim>(FREE_KEY)); }
   function claimFree(c: Config, n: number): Promise<number> {
-    if (P.kind) return Promise.reject(new Error('Shielded credits are only bought, never free.'));
+    if (P.kind) return Promise.reject(new Error(P.kind === 'base' ? 'Mainnet credits are only bought, never free.' : 'Shielded credits are only bought, never free.'));
     return oneAtATime('credits-claim', async () => {
       let p = await vault.get<FreeClaim>(FREE_KEY);
       if (p && (p.issuerKey !== P.key(c) || (await load(c)).free === p.id)) p = undefined; // void, or added just before a crash
@@ -235,7 +237,7 @@ function pocket(P: Pocket) {
     const signer = await x402Signer(w);
     const client = new x402Client().register('eip155:84532', new ExactEvmScheme(signer as any));
     const pr = decodePaymentRequiredHeader(r1.paymentRequired!);
-    checkPaymentRequest(pr, packId, new URL(API, location.href).hostname);
+    checkPaymentRequest(pr, packId, new URL(API, location.href).hostname, P.kind === 'base' ? 'main' : 'test');
     if (pack.credits !== PACK_PRICES[packId].credits) throw new Error('the pack does not hold the number of credits this app knows; nothing was signed');
     onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} test USDC with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} test USDC with your passkey…` : `Approve the payment of ${pack.price} test USDC in your wallet…`);
     const payload = await client.createPaymentPayload(pr);
@@ -250,4 +252,6 @@ function pocket(P: Pocket) {
 export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy } = pocket(VERIFIED);
 /** S1f: bought Shielded credits. Shielded models accept only these; the free tier never gives them. */
 export const shielded = pocket(SHIELDED);
-export const POCKETS = { VERIFIED, SHIELDED };
+/** MAIN2 (off): buying needs a mainnet wallet signer (MAIN2-c); balance and spending work like the others. */
+export const mainnet = pocket(BASE);
+export const POCKETS = { VERIFIED, SHIELDED, BASE };

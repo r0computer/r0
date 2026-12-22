@@ -42,7 +42,7 @@ import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear
 import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
-import { main2Gate, Main2Guard, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR } from './main2.ts';
+import { main2Gate, Main2Guard, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
 import { HTTPFacilitatorClient } from '@x402/core/server';
 import { AnchorSchedule } from './anchorSchedule.ts';
 import { log } from './log.ts';
@@ -198,11 +198,12 @@ async function main() {
   const gate = main2Gate({ env: process.env, taskFile: path.join(os.homedir(), 'work', 'TASK.md'), offFile: path.join(DATA, 'main2-off'), cdpFile: path.join(SECRETS, 'cdp.env'),
     hot: [payTo, ...(mainnetKey ? [privateKeyToAccount(mainnetKey).address] : [])] });
   let mainRoutes: Record<string, any> = {};
+  let mainIssuer: CreditIssuer | undefined;
   if (gate.on) {
-    const mainIssuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'main2-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'main2-credits-spent.txt')), origin: MAIN2_ORIGIN });
+    mainIssuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'main2-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'main2-credits-spent.txt')), origin: MAIN2_ORIGIN });
     const guard = new Main2Guard(path.join(DATA, 'main2-ledger.jsonl'), path.join(DATA, 'main2-off'));
     const rpc = process.env.R0_MAIN2_RPC ?? 'https://base-rpc.publicnode.com';
-    const mp = createPayments(mainIssuer, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
+    const mp = createPayments(mainIssuer!, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
       facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }) });
     mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
     startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m) });
@@ -239,6 +240,7 @@ async function main() {
   if (shielded && tickets) keylog.add('shielded-ticket-key', tickets.issuer.publicKeyB64);
   if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
   if (shielded && trial) keylog.add('shielded-trial-key', trial.issuer.publicKeyB64);
+  if (mainIssuer) keylog.add('main2-credit-key', mainIssuer.publicKeyB64); // MAIN2-b: users can check the mainnet key like the others
   // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the
   // owner adds its nginx block (OWNER_TODO.md). Its tools reach r0 through the public API, as any client does.
   const remoteIssuer = process.env.R0_REMOTE_MCP_ISSUER ?? 'https://mcp.r0.computer';
@@ -256,7 +258,7 @@ async function main() {
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
   });
   const app = createApp({
-    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures,
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, spendKeys: () => (mainIssuer ? [mainIssuer] : []),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
@@ -266,6 +268,8 @@ async function main() {
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,
+      // MAIN2-b: present only while mainnet purchases are open (main2Gate)
+      ...(mainIssuer && gate.on ? { main2: { key: mainIssuer.publicKeyB64, network: BASE_MAINNET, payTo: gate.payTo, packs: PACKS, buy: '/credits/base/buy', limits: LIMITS } } : {}),
       ...(remote ? { remoteMcp: { url: remoteIssuer + '/mcp' } } : {}),
     }),
   });

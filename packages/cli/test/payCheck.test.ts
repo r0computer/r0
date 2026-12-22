@@ -37,3 +37,15 @@ describe('what a wallet is asked to sign', () => {
     expect(Object.fromEntries(PACKS.map((p) => [p.id, { credits: p.credits, units: String(Math.round(p.usd * 1e6)) }]))).toEqual(PACK_PRICES);
   });
 });
+
+describe('MAIN2: a mainnet payment request', () => {
+  const good = () => ({ accepts: [{ scheme: 'exact', network: 'eip155:8453', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', amount: PACK_PRICES.p100.units, maxTimeoutSeconds: 300, payTo: '0x' + '44'.repeat(20) }] });
+  it('is refused by r0 own deployment while no mainnet payee is pinned in the code; checked like a test one elsewhere', () => {
+    expect(() => checkPaymentRequest(good(), 'p100', 'app.r0.computer', 'main')).toThrow(/not r0's address/);
+    expect(() => checkPaymentRequest(good(), 'p100', 'localhost', 'main')).not.toThrow();
+    expect(() => checkPaymentRequest({ accepts: [{ ...good().accepts[0], network: PAY_NETWORK, asset: PAY_ASSET }] }, 'p100', 'localhost', 'main')).toThrow(/not a payment on Base\)/);
+    expect(() => checkPaymentRequest({ accepts: [{ ...good().accepts[0], asset: PAY_ASSET }] }, 'p100', 'localhost', 'main')).toThrow(/another token/);
+    expect(() => checkPaymentRequest(good(), 'p100', 'localhost')).toThrow(/Base Sepolia/); // a mainnet request is never signed as a test one
+    expect(R0_PAY_TO).toMatch(/^0x/);
+  });
+});

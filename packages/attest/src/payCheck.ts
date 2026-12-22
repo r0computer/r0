@@ -8,17 +8,23 @@ export const PAY_ASSET = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 /** Where r0's own deployment is paid (test network). Other deployments (own gateway, tests) are not pinned. */
 export const R0_PAY_TO = '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3';
 export const MAX_PAY_SECONDS = 600;
+/** MAIN2 (switched off): real USDC on Base mainnet. r0's mainnet payee is pinned here once the owner gives it; while it
+ *  is empty, this code refuses every mainnet payment request from r0's own deployment, whatever the server says. */
+export const MAIN_NETWORK = 'eip155:8453';
+export const MAIN_ASSET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+export const R0_MAIN_PAY_TO = '';
 
 /** Throws unless the payment request is exactly the one for this pack. `host`: whose API sent it. */
-export function checkPaymentRequest(pr: any, packId: string, host: string): void {
+export function checkPaymentRequest(pr: any, packId: string, host: string, net: 'test' | 'main' = 'test'): void {
   const no = (why: string): never => { throw new Error(`the payment request does not fit the pack (${why}); nothing was signed`); };
   const pack = PACK_PRICES[packId], a = pr?.accepts?.[0];
   if (!pack) no(`unknown pack ${packId}`);
   if (!Array.isArray(pr?.accepts) || pr.accepts.length !== 1) no('not exactly one way to pay');
-  if (a.scheme !== 'exact' || a.network !== PAY_NETWORK) no('not a payment on Base Sepolia');
-  if (String(a.asset).toLowerCase() !== PAY_ASSET.toLowerCase()) no('another token');
+  const [network, asset, payTo] = net === 'main' ? [MAIN_NETWORK, MAIN_ASSET, R0_MAIN_PAY_TO] : [PAY_NETWORK, PAY_ASSET, R0_PAY_TO];
+  if (a.scheme !== 'exact' || a.network !== network) no(net === 'main' ? 'not a payment on Base' : 'not a payment on Base Sepolia');
+  if (String(a.asset).toLowerCase() !== asset.toLowerCase()) no('another token');
   if (String(a.amount) !== pack.units) no('another amount');
   if (!(Number.isInteger(a.maxTimeoutSeconds) && a.maxTimeoutSeconds > 0 && a.maxTimeoutSeconds <= MAX_PAY_SECONDS)) no('valid for too long');
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(a.payTo))) no('no valid address');
-  if (host === 'app.r0.computer' && a.payTo.toLowerCase() !== R0_PAY_TO.toLowerCase()) no("not r0's address");
+  if (host === 'app.r0.computer' && (!payTo || a.payTo.toLowerCase() !== payTo.toLowerCase())) no("not r0's address");
 }

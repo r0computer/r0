@@ -76,7 +76,7 @@ export function verifyConsistency(first: number, second: number, firstRoot: Uint
 
 // ---- r0 key log entries and signed heads ----
 
-export type KeyLogKind = 'ohttp-key' | 'credit-issuer-key' | 'receipt-signer' | 'receipt-pq-key' | 'app-build' | 'ear-key' | 'engine-block' | 'engine-unblock' | 'checkpoint-key' | 'download' | 'tls-cert' | 'shielded-ticket-key' | 'shielded-credit-key' | 'shielded-trial-key';
+export type KeyLogKind = 'ohttp-key' | 'credit-issuer-key' | 'receipt-signer' | 'receipt-pq-key' | 'app-build' | 'ear-key' | 'engine-block' | 'engine-unblock' | 'checkpoint-key' | 'download' | 'tls-cert' | 'shielded-ticket-key' | 'shielded-credit-key' | 'shielded-trial-key' | 'main2-credit-key';
 export interface KeyLogEntry { v: 1; kind: KeyLogKind; value: string; at: string; note?: string }
 export interface KeyLogHead { v: 1; log: 'r0-key-log'; size: number; root: string; at: string; signer: string; signature: string }
 

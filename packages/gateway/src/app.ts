@@ -7,7 +7,7 @@ import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src
 import type { Handler, Req, Res } from './types.ts';
 import { json } from './types.ts';
 import type { Upstream } from './upstream/types.ts';
-import type { CreditIssuer } from './credits.ts';
+import { SpendKeys, type CreditIssuer } from './credits.ts';
 import { serializeKeyConfigList, KEM_X25519, PFS_CHUNKED_RES, type ServerKey } from '../../attest/src/ohttp.ts';
 import { RateLimiter, Gate } from './ratelimit.ts';
 import { serializeExtKeyConfigList, EXT_KEYS_TYPE } from '../../attest/src/ohttpExt.ts';
@@ -29,6 +29,7 @@ export interface AppDeps {
   /** AMD key service files (shared cache with the gateway's own checks). */
   amdKds?: KdsFetcher;
   issuer: CreditIssuer;
+  /** MAIN2-b: other keys whose credits spend on answers (mainnet credits once the gate is open). */ spendKeys?: () => CreditIssuer[];
   gatewayKey?: ServerKey & { pq?: ServerKey };
   /** Rotating keys (keyRing.ts). When set, it replaces gatewayKey for what is offered and accepted. */
   keyRing?: { current(): ServerKey[]; accepted(): ServerKey[]; info(): { id: number; kem: string; notBefore: string; currentUntil: string; expires: string }[] };
@@ -121,6 +122,7 @@ export function createApp(d: AppDeps) {
   const attest = new Gate(d.attestPerMin ?? 600, d.attestConcurrent ?? 24);
   const busy = () => json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
   const fetchImpl = d.fetchImpl ?? fetch;
+  const spend = new SpendKeys(d.issuer, d.spendKeys);
   const amdKds = d.amdKds ?? kdsFetcher(fetchImpl);
   const composeCache = new Map<string, string>(); // U-identity-a: deployed compose files by repo@commit:path
   let jwksCache: { at: number; body: Uint8Array; kids: Set<string> } | undefined;
@@ -344,12 +346,12 @@ export function createApp(d: AppDeps) {
       if (search) e2eeHeaders['x-r0-search'] = '1';
       const base = creditsFor(m.credits, r.body.length, m.creditsPer64k), need = base + (search ? m.webSearch! : 0);
       if (tokens.length !== need) return json(402, { error: `this message needs ${need} credit(s)`, credits: need });
-      const red = await d.issuer.redeem(tokens);
+      const red = await spend.redeem(tokens);
       if (!red.ok) return json(402, { error: red.reason });
       const t0 = Date.now();
       try {
         const up = await d.upstream.chat(model, e2eeHeaders, r.body);
-        if (up.status >= 400) d.issuer.release(red.ids!);
+        if (up.status >= 400) spend.release(red.ids!);
         log({ event: 'chat', model, status: up.status, credits: tokens.length });
         const ids = red.ids!;
         let bytes = 0, events = 0;
@@ -361,13 +363,13 @@ export function createApp(d: AppDeps) {
             if (events > cap || (m.e2ee === 'ehbp' && bytes > m.maxOutput * 600 + 65_536)) { log({ event: 'chat_cap', model }); return; }
             yield c;
           }
-          if (search && up.status < 400 && up.searches?.() === 0) d.issuer.release(ids.slice(base)); // the model did not search: that part is good again
+          if (search && up.status < 400 && up.searches?.() === 0) spend.release(ids.slice(base)); // the model did not search: that part is good again
           log({ event: 'chat_done', model, ms: Date.now() - t0, bytes });
         })();
         const nonce = up.headers?.['ehbp-response-nonce'];
         return { status: up.status, headers: { 'content-type': up.contentType, ...(nonce && /^[0-9a-f]{64}$/.test(nonce) ? { 'ehbp-response-nonce': nonce } : {}) }, stream: counted };
       } catch (e: any) {
-        d.issuer.release(red.ids!);
+        spend.release(red.ids!);
         log({ event: 'chat_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: 'provider unavailable, your credits were not used' });
       }
@@ -392,17 +394,17 @@ export function createApp(d: AppDeps) {
       if (m.task === 'speak' ? ctype !== 'application/json' : !/^multipart\/form-data; boundary=[0-9A-Za-z_-]{16,70}$/.test(ctype)) return json(400, { error: 'bad content type' });
       const tokens = (r.headers['x-r0-credits'] ?? '').split(',').filter(Boolean);
       if (tokens.length !== m.credits) return json(402, { error: `this needs ${m.credits} credit(s)`, credits: m.credits });
-      const red = await d.issuer.redeem(tokens);
+      const red = await spend.redeem(tokens);
       if (!red.ok) return json(402, { error: red.reason });
       const t0 = Date.now();
       try {
         const up = await d.upstream.audio(model, { 'ehbp-encapsulated-key': ek, 'x-r0-enclave-host': (r.headers['x-r0-enclave-host'] ?? '').toLowerCase(), 'x-r0-content-type': ctype }, r.body);
-        if (up.status >= 400) d.issuer.release(red.ids!);
+        if (up.status >= 400) spend.release(red.ids!);
         log({ event: 'audio', model, status: up.status, credits: tokens.length, ms: Date.now() - t0 });
         const nonce = up.headers?.['ehbp-response-nonce'];
         return { status: up.status, headers: { 'content-type': up.contentType, ...(nonce && /^[0-9a-f]{64}$/.test(nonce) ? { 'ehbp-response-nonce': nonce } : {}) }, body: up.body };
       } catch (e: any) {
-        d.issuer.release(red.ids!);
+        spend.release(red.ids!);
         log({ event: 'audio_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: 'provider unavailable, your credits were not used' });
       }
@@ -426,16 +428,16 @@ export function createApp(d: AppDeps) {
       if (e2eeHeaders['x-encryption-version'] !== '4') return json(400, { error: 'unsupported encryption version' });
       const tokens = (r.headers['x-r0-credits'] ?? '').split(',').filter(Boolean);
       if (tokens.length !== m.credits) return json(402, { error: `this needs ${m.credits} credit(s)`, credits: m.credits });
-      const red = await d.issuer.redeem(tokens);
+      const red = await spend.redeem(tokens);
       if (!red.ok) return json(402, { error: red.reason });
       const t0 = Date.now();
       try {
         const up = await d.upstream.image(model, e2eeHeaders, fwd);
-        if (up.status >= 400) d.issuer.release(red.ids!);
+        if (up.status >= 400) spend.release(red.ids!);
         log({ event: 'image', model, status: up.status, credits: tokens.length, ms: Date.now() - t0, bytes: up.body.length });
         return { status: up.status, headers: { 'content-type': up.contentType }, body: up.body };
       } catch (e: any) {
-        d.issuer.release(red.ids!);
+        spend.release(red.ids!);
         log({ event: 'image_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: e?.name === 'TooLarge' ? 'the image was too large, your credits were not used' : 'provider unavailable, your credits were not used' });
       }

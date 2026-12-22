@@ -185,3 +185,25 @@ describe('a mainnet purchase through the guard (fake facilitator, nothing onchai
     expect(f.calls.length).toBe(settles + 1); // verify only
   }, 60_000);
 });
+
+describe('MAIN2-b: spending credits of several keys', () => {
+  it('a spend goes to the key its tokens were made for; mixed kinds and other keys are refused; release frees', async () => {
+    const { SpendKeys } = await import('../src/credits.ts');
+    const { SHIELDED_CREDIT_ORIGIN } = await import('../../attest/src/credits.ts');
+    const main = await CreditIssuer.create(), mainnet = await CreditIssuer.create({ origin: MAIN2_ORIGIN }), sh = await CreditIssuer.create({ origin: SHIELDED_CREDIT_ORIGIN });
+    const make = async (i: CreditIssuer, origin?: string[]) => { const p = await prepareToken(i.publicKeyBytes, origin); const [s] = await i.issue([p.request]); return p.finalize(s); };
+    let open = false;
+    const spend = new SpendKeys(main, () => (open ? [mainnet] : []));
+    const m1 = await make(mainnet, MAIN2_ORIGIN), m2 = await make(mainnet, MAIN2_ORIGIN), t1 = await make(main), s1 = await make(sh, SHIELDED_CREDIT_ORIGIN);
+    expect((await spend.redeem([m1])).ok).toBe(false); // gate closed: mainnet credits do not spend
+    open = true;
+    expect((await spend.redeem([t1, m2])).reason).toMatch(/two kinds/);
+    const r = await spend.redeem([m1, m2]);
+    expect(r.ok).toBe(true);
+    expect((await spend.redeem([m1])).ok).toBe(false); // spent
+    spend.release(r.ids!);
+    expect((await spend.redeem([m1])).ok).toBe(true);
+    expect((await spend.redeem([t1])).ok).toBe(true);
+    expect((await spend.redeem([s1])).ok).toBe(false); // Shielded credits never pay Verified answers
+  });
+});
