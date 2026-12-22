@@ -1,6 +1,7 @@
 import { DATE_RE } from '../../attest/src/dateLine.ts';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { toWire, withoutTag, saltFor } from '../src/lib/send.ts';
+import { identityLine } from '../../attest/src/identityLine.ts';
 import { saltTag, saltLine, SALT_RE, cacheSaltOn, setCacheSaltOn } from '../src/lib/cacheSalt.ts';
 import type { Chat } from '../src/lib/chats.ts';
 
@@ -19,6 +20,12 @@ describe('per-chat prompt-cache salt (items 147, 149)', () => {
     expect(saltFor(chat({ cacheSecret: 'ef'.repeat(32) }))).toBe(t);
     expect(saltFor(chat({ saltSecret: 'ef'.repeat(32) }))).not.toBe(t);
     expect(saltFor(chat({ saltSecret: undefined }))).not.toBe(saltFor(chat({ id: 'c2', saltSecret: undefined })));
+  });
+  it('U-identity-c: the model name line after the date, before the persona', () => {
+    const now = new Date(2026, 11, 1, 23, 59), D = 'Today is Tuesday, 1 December 2026.', I = identityLine({ name: 'Qwen 3.8', weights: 'Qwen/Qwen3.8-27B', provider: 'NEAR AI' });
+    const c = { id: 'x', messages: [{ role: 'user', content: 'q', at: '' }], persona: { prompt: 'Be brief.' } } as any;
+    expect(toWire(c, undefined, false, undefined, now, I)[0]).toEqual({ role: 'system', content: `${D}\n\n${I}\n\nBe brief.` });
+    expect(toWire(c, undefined, false, undefined, now)[0].content).not.toContain('You are');
   });
   it('U-date: the day of this device after the tag, in one leading system message, kept in the receipt view', () => {
     const now = new Date(2026, 11, 1, 23, 59), D = 'Today is Tuesday, 1 December 2026.', t = 'a'.repeat(24);

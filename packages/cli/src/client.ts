@@ -10,6 +10,14 @@ import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import { isReceipt } from '../../attest/src/receiptCheck.ts';
+import { identityLine } from '../../attest/src/identityLine.ts';
+
+/** U-identity-c: the line goes first in the first system message (one leading system message suits every template). */
+export function withIdentity(messages: CompletionParams['messages'], line: string): CompletionParams['messages'] {
+  const [first, ...rest] = messages as { role: string; content?: unknown }[];
+  if (first?.role === 'system' && typeof first.content === 'string') return [{ ...first, content: `${line}\n\n${first.content}` }, ...rest];
+  return [{ role: 'system', content: line }, ...messages] as CompletionParams['messages'];
+}
 
 export interface R0Options extends Options {
   /** Base Sepolia test wallet (hex) that pays for credits with x402. It signs USDC authorizations for packs, nothing else. */ privateKey?: `0x${string}`;
@@ -20,6 +28,7 @@ export interface R0Options extends Options {
   /** Spend existing credits and never buy: a list of credits (each is taken into creditsFile or creditsStore once), or true for the ones already there. */ credits?: string[] | true;
   /** Credits from somewhere else. */ tokens?: TokenSource;
   /** Refuse when a check only warns, too. */ strict?: boolean;
+  /** Start each request with one line telling the model its own name (models often guess it wrong). Default off: your messages are sent as given. */ identityHint?: boolean;
   /** Base Sepolia node for reading token details when a pack is bought. */ rpc?: string;
   /** Base mainnet node for receipt anchors (since 2026-12-21). */ rpcBase?: string;
   /** Called after a credit pack was bought with x402: how many credits, and the Base Sepolia transaction when r0 names it. */
@@ -55,7 +64,7 @@ export class R0 {
   }
 
   private async tokens(): Promise<TokenSource | undefined> {
-    const { privateKey, wallet, free, credits, tokens, creditsFile, creditsStore, strict: _s, onBuy, ...rest } = this.o;
+    const { privateKey, wallet, free, credits, tokens, creditsFile, creditsStore, strict: _s, onBuy, identityHint: _ih, ...rest } = this.o;
     if (free) return undefined;
     if (tokens) return tokens;
     let pool = new TokenPool(creditsStore);
@@ -70,7 +79,7 @@ export class R0 {
   }
   private handle(r: Request): Promise<Response> {
     this.handler ??= this.tokens().then((tokens) => {
-      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, ...rest } = this.o;
+      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, identityHint: _ih, ...rest } = this.o;
       return agentHandler({ ...rest, tokens });
     });
     return this.handler.then((h) => h(r));
@@ -81,6 +90,7 @@ export class R0 {
   private async create(p: CompletionParams, o: { signal?: AbortSignal } = {}): Promise<Completion | AsyncIterable<Chunk>> {
     const stop = new AbortController();
     if (o.signal?.aborted) stop.abort(o.signal.reason); else o.signal?.addEventListener('abort', () => stop.abort(o.signal!.reason), { once: true });
+    if (this.o.identityHint && typeof p.model === 'string' && Array.isArray(p.messages)) p = { ...p, messages: withIdentity(p.messages, identityLine({ name: p.model })) };
     const res = await this.handle(new Request('http://localhost/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), signal: stop.signal }));
     if (!p.stream || !res.ok) {
       const j: any = await res.json();

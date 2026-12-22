@@ -19,6 +19,7 @@ import { PageWarning } from './PageWarning.tsx';
 import { quickOn, setQuickOn, effortFor } from '../lib/quick.ts';
 import { paceOn, setPaceOn, paceChoice, saveDataRequested } from '../lib/pace.ts';
 import { cacheSaltOn, setCacheSaltOn } from '../lib/cacheSalt.ts';
+import { identityHintOn, setIdentityHintOn } from '../lib/identityHint.ts';
 import { pinned, setPinned, waitingBuild, useWaiting, type WaitingBuild } from '../lib/pin.ts';
 import { loadEvidence } from '../lib/evidence.ts';
 import { makeBundle } from '../../../attest/src/proofBundle.ts';
@@ -1394,6 +1395,8 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <PaceToggle />
       <h3>Prompt cache</h3>
       <CacheSaltToggle />
+      <h3>Model name</h3>
+      <IdentityHintToggle />
       <h3>App version</h3>
       <PinSettings cfg={cfg} />
       <h3>Your data</h3>
@@ -1716,6 +1719,14 @@ function Reasoning({ text, thinking }: { text: string; thinking?: boolean }) {
       <summary>{thinking ? 'Thinking…' : 'Reasoning'} ({words.toLocaleString('en-US')} {words === 1 ? 'word' : 'words'})</summary>
       <div class="reasoning-text" tabIndex={0} aria-label="Reasoning text">{text.trim()}</div>
     </details>
+  );
+}
+
+function IdentityHintToggle() {
+  const [on, setOn] = useState(identityHintOn());
+  return (
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setIdentityHintOn(v); setOn(v); }} />
+      Tell the model its own name in each request, inside the encrypted message (one short line). Models often guess their own name wrong. The badge is the proof, not the model's answer.</label>
   );
 }
 

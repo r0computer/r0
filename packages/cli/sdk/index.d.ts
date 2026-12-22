@@ -15,6 +15,7 @@ export interface R0Options {
   /** Spend existing credits and never buy: a list (each is taken in once), or true for the ones already in creditsFile or creditsStore. */ credits?: string[] | true;
   tokens?: TokenSource;
   /** Refuse when a check only warns, too. */ strict?: boolean;
+  /** Start each request with one line telling the model its own name (models often guess it wrong). Default off: your messages are sent as given. */ identityHint?: boolean;
   /** Default ~/.r0/sdk-credits.json; false: in memory only. */ creditsFile?: string | false;
   /** Instead of a file, for web pages. */ creditsStore?: CreditsStore;
   /** Someone else's relay. */ relayUrl?: string;

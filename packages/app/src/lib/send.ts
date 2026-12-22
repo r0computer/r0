@@ -8,7 +8,7 @@ import { sampleOf, recordSpeed } from './speed.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import { bytesToHex } from '../../../attest/src/bytes.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { type Config, type Model, ohttp, nCredits } from './api.ts';
+import { type Config, type Model, ohttp, nCredits, providerName } from './api.ts';
 import { sealedChat } from '../../../attest/src/sealedChat.ts';
 import { chutesChat } from '../../../attest/src/chutesChat.ts';
 import { makeReceipt as makeReceiptWith } from '../../../attest/src/makeReceipt.ts';
@@ -28,6 +28,8 @@ import { docsOf, imagesOf } from './msgDocs.ts';
 import { MAX_BODY, TOO_BIG, imagesLeftOut, plainBudget, plainLimitError } from './limits.ts';
 import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
+import { identityLine } from '../../../attest/src/identityLine.ts';
+import { identityHintOn } from './identityHint.ts';
 import type { Chat, Msg, VerifySnap } from './chats.ts';
 import { block as memoryBlock, usable } from './memory.ts';
 import { runShielded, shieldedModels } from './shieldTurn.ts';
@@ -36,8 +38,8 @@ const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'str
 /** The request messages. `salt` (item 147, review 149): a per-chat tag at the very start of the first system message
  *  (merged with the persona), so the enclave's shared prompt cache
  *  cannot match another user's request; one leading system message also suits templates that keep only the first.
- *  `now` adds today's date there (U-date). */
-export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<Msg>, now?: Date): ChatMessage[] {
+ *  `now` adds today's date there (U-date), `identity` the model's own name (U-identity-c). */
+export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<Msg>, now?: Date, identity?: string): ChatMessage[] {
   const out: ChatMessage[] = [];
   // U-memory: the chat's notes go after the persona, in the same (single, first) system message. Never in incognito or
   // disappearing chats, also when a timer was set after the notes were picked.
@@ -63,7 +65,7 @@ export function toWire(chat: Chat, salt?: string, images = false, leftOut?: Set<
     const [x, y] = [out[i - 1].content, out[i].content];
     out.splice(i - 1, 2, { role: out[i].role, content: typeof x === 'string' && typeof y === 'string' ? `${x}\n\n${y}` : [...partsOf(x), ...partsOf(y)] });
   }
-  const lead = [salt ? saltLine(salt) : '', now ? dateLine(now) : ''].filter(Boolean).join('\n\n');
+  const lead = [salt ? saltLine(salt) : '', now ? dateLine(now) : '', identity ?? ''].filter(Boolean).join('\n\n');
   if (lead) {
     if (out[0]?.role === 'system') out[0] = { role: 'system', content: `${lead}\n\n${out[0].content}` };
     else out.unshift({ role: 'system', content: lead });
@@ -200,7 +202,8 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   // Review 149: every provider gets the tag; sealed providers also get user_cache_secret (an independent secret).
   const leftOut = model.images ? imagesLeftOut(chat.messages, plainBudget(model.e2ee)) : undefined;
   if (leftOut?.size) base.imagesLeft = [...leftOut].reduce((n, m) => n + imagesOf(m).length, 0);
-  const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date());
+  const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date(),
+    identityHintOn() ? identityLine({ name: model.name, weights: model.weights, provider: providerName(c, model.provider) }) : undefined);
   // U-memory: the notes in this request, kept with the answer for its check panel
   const mem = usable(chat) && chat.memory?.length ? { memory: chat.memory.map((x) => x.text) } : {};
   let taken: string[] = [];
