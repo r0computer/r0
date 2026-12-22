@@ -850,3 +850,8 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .sh-add label { display: inline-flex; align-items: center; gap: 4px; }
 .sh-hide-list { list-style: none; padding: 0; margin: var(--sp-2) 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .sh-hide-list li { display: inline-flex; align-items: center; gap: 4px; border: var(--bw) solid var(--line-strong); border-radius: 999px; padding: 1px 4px 1px 10px; font-size: var(--fs-sm); }
+/* M1b: remote MCP consent page and Connected assistants */
+.connect-page label[for=cn] { display: block; margin-top: var(--sp-2); }
+.connect-page input[type=number] { display: block; width: 8rem; margin: 6px 0 var(--sp-3); background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); font: inherit; padding: 8px 10px; }
+.connect-sees p { margin: 0 0 var(--sp-2); }
+.connect-sees p:last-child { margin-bottom: 0; }

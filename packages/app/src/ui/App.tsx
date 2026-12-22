@@ -74,6 +74,8 @@ import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
 import { PersonasSheet, FolderSheet } from './Personas.tsx';
 import { MemorySheet, type Draft as MemoryDraft } from './Memory.tsx';
+import { ConnectPage, ConnectionsSheet } from './Connect.tsx';
+import { pendingIdOf } from '../lib/connect.ts';
 import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
 import { WalletSheet } from './WalletInsight.tsx';
@@ -251,6 +253,9 @@ export function App() {
   if (phase === 'setup') return <Setup cfg={cfg} onDone={() => setPhase('ready')} />;
   if (phase === 'locked') return <Unlock why={why} onDone={() => { setWhy(''); setPhase('ready'); }} onReset={() => setPhase('setup')} />;
   if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p role="status">{err || 'Connecting…'}</p>{err && <button class="btn ghost" onClick={() => { setErr(''); void loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : OFFLINE)); }}>Try again</button>}</div>;
+  // M1b: the consent page of r0's remote MCP server needs the unlocked vault (credits), so it comes after unlock.
+  const connectId = pendingIdOf(hash);
+  if (connectId) return <ConnectPage cfg={cfg} id={connectId} onDone={() => { location.hash = '#/'; }} />;
   return <Main cfg={cfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); dropAll(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); dropAll(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
   }
 }
@@ -345,7 +350,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const modelNow = useRef(chat.model); modelNow.current = chat.model;
   const [busyOf, setBusyOf] = useState<string[]>([]);
   const vBusy = busyOf.includes(chat.model);
-  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory'>('');
+  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory' | 'connections'>('');
   const [memSeed, setMemSeed] = useState<MemoryDraft>();
   const [memCount, setMemCount] = useState(0); // U-memory: notes in use (0 when memory is off), for the empty chat's line
   const memHeld = useRef<{ on: boolean; items: memory.Memory[] }>({ on: false, items: [] }); // picked from without awaiting
@@ -1257,8 +1262,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
-      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onConnections={() => setSheet('connections')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
       {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
+      {sheet === 'connections' && <Sheet title="Connected assistants" onClose={() => setSheet('')}><ConnectionsSheet cfg={cfg} onChange={refresh} /></Sheet>}
       {sheet === 'memory' && <Sheet title="Memory" onClose={() => { setSheet(''); setMemSeed(undefined); }}><MemorySheet seed={memSeed} onChanged={loadMemCount} /></Sheet>}
       {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
         onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
@@ -1344,7 +1350,7 @@ function ShieldCredits({ cfg, busy, setBusy }: { cfg: Config; busy: boolean; set
   );
 }
 
-function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onChanged, onSynced }: { cfg: Config; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
+function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onConnections, onChanged, onSynced }: { cfg: Config; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onConnections: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
   const [armed, setArmed] = useState(false);
   const [m, setM] = useState<string>();
   useEffect(() => { vault.getMeta().then((x) => setM(x?.method)); }, []);
@@ -1362,6 +1368,11 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <h3>Memory</h3>
       <p class="small muted">Notes you write for models to know, picked on this device for each new chat. Stored only in your encrypted history.</p>
       <button class="btn ghost" onClick={onMemory}>Manage memory</button>
+      {cfg.remoteMcp && <>
+        <h3>Connected assistants</h3>
+        <p class="small muted">Web assistants that use r0 through its remote MCP server. Checks run on r0's server for them.</p>
+        <button class="btn ghost" onClick={onConnections}>Manage connected assistants</button>
+      </>}
       <h3>Voice input</h3>
       <VoiceSettings />
       <h3>Prompt guard</h3>
@@ -1560,7 +1571,7 @@ function Backup({ onChanged }: { onChanged: () => void }) {
     try {
       setBusy('Collecting…');
       const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list(), memories: await memory.list() };
-      const data = backup.pick({ ...src, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined, shieldedCredits: withCredits && cfg ? await shieldedSnap(cfg) : undefined }, withCredits);
+      const data = backup.pick({ ...src, connections: withCredits ? await (await import('../lib/connect.ts')).list() : undefined, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined, shieldedCredits: withCredits && cfg ? await shieldedSnap(cfg) : undefined }, withCredits);
       const { skipped, ...body } = data;
       const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
       download(`r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, new Blob([JSON.stringify(f)], { type: 'application/json' }));
@@ -1576,10 +1587,12 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       const data = await backup.open(file.text, pass, progress('Unlocking'));
       const book = await import('../lib/addressBook.ts');
       const src = { ...(await chats.backupSource()), addresses: await book.list(), memories: await memory.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds(), memories: await memory.removedIds() } };
-      const m = backup.merge({ ...src, credits: await credits.snapshot(cfg), shieldedCredits: await shieldedSnap(cfg) }, data, cfg.issuerKey, Date.now(), cfg.shielded?.creditKey ?? '');
+      const conn = await import('../lib/connect.ts');
+      const m = backup.merge({ ...src, connections: await conn.list(), credits: await credits.snapshot(cfg), shieldedCredits: await shieldedSnap(cfg) }, data, cfg.issuerKey, Date.now(), cfg.shielded?.creditKey ?? '');
       await chats.applyRestore(m);
       if (m.newAddresses) await book.addEntries(m.newAddresses);
       if (m.newMemories) await memory.addEntries(m.newMemories);
+      if (m.newConnections) await conn.addEntries(m.newConnections);
       if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
       if (m.shieldedTokens?.length) m.report.shielded = await credits.shielded.importTokens(cfg, m.shieldedTokens);
       setMsg('Restored: ' + backup.describe(m.report));

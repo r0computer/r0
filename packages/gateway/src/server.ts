@@ -212,8 +212,9 @@ async function main() {
   if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
   // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the
   // owner adds its nginx block (OWNER_TODO.md). Its tools reach r0 through the public API, as any client does.
+  const remoteIssuer = process.env.R0_REMOTE_MCP_ISSUER ?? 'https://mcp.r0.computer';
   const remote = process.env.R0_REMOTE_MCP === '1' ? remoteMcp({
-    issuer: process.env.R0_REMOTE_MCP_ISSUER ?? 'https://mcp.r0.computer',
+    issuer: remoteIssuer,
     connectUrl: process.env.R0_REMOTE_MCP_CONNECT ?? 'https://app.r0.computer/#/connect/',
     file: path.join(DATA, 'remote-mcp.json'), checkCredits: (t) => issuer.check(t),
     mcp: { api: process.env.R0_REMOTE_MCP_API ?? 'https://app.r0.computer/api' },
@@ -230,6 +231,7 @@ async function main() {
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,
+      ...(remote ? { remoteMcp: { url: remoteIssuer + '/mcp' } } : {}),
     }),
   });
 
