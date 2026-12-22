@@ -17,6 +17,8 @@ import type { CreditIssuer } from './credits.ts';
 import type { ModelInfo } from './upstream/types.ts';
 import { log } from './log.ts';
 import type { Tickets } from './shieldedTickets.ts';
+import type { ShieldedTrial } from './shieldedTrial.ts';
+import { TRIAL_MAX_OUTPUT, TRIAL_MAX_BODY } from '../../attest/src/shieldedTrial.ts';
 
 export const ZDR_LIST = 'https://openrouter.ai/api/v1/endpoints/zdr';
 export const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -65,25 +67,51 @@ export function fromZdrList(list: unknown, creditUsd: number, start = SHIELDED_S
   return out;
 }
 
-/** Upstream spend per UTC day, kept on disk so a restart does not reset it. */
+/** Upstream spend per UTC day, kept on disk so a restart does not reset it. Also counts the day's messages (invited and
+ *  trial); when a day ends, `onDay` gets its totals once (the owner's daily line). */
+export interface DayTotals { day: string; spent: number; messages: number; trial: number; cap: number }
 export class SpendCap {
-  private s: { day: string; spent: number; reserved: number };
-  constructor(private file: string | undefined, readonly capUsd: number, private now = () => Date.now()) {
+  private s: { day: string; spent: number; reserved: number; messages: number; trial: number };
+  constructor(private file: string | undefined, readonly capUsd: number, private now = () => Date.now(), private onDay?: (t: DayTotals) => void) {
     let s: any;
     try { s = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined; } catch { /* none yet */ }
-    this.s = { day: typeof s?.day === 'string' ? s.day : this.today(), spent: Number(s?.spent) || 0, reserved: 0 }; // reservations of a stopped process are gone with it; its spend stays
+    // reservations of a stopped process are gone with it; its spend and counts stay
+    this.s = { day: typeof s?.day === 'string' ? s.day : this.today(), spent: Number(s?.spent) || 0, reserved: 0, messages: Number(s?.messages) || 0, trial: Number(s?.trial) || 0 };
   }
   private today() { return new Date(this.now()).toISOString().slice(0, 10); }
-  private roll() { const d = this.today(); if (d !== this.s.day) this.s = { day: d, spent: 0, reserved: 0 }; }
-  private save() { if (!this.file) return; try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); fs.writeFileSync(this.file + '.tmp', JSON.stringify({ day: this.s.day, spent: this.s.spent })); fs.renameSync(this.file + '.tmp', this.file); } catch { /* the in-memory count still holds */ } }
+  private roll() {
+    const d = this.today();
+    if (d === this.s.day) return;
+    const prev = this.s;
+    this.s = { day: d, spent: 0, reserved: 0, messages: 0, trial: 0 };
+    this.save();
+    if (prev.spent > 0 || prev.messages > 0) { try { this.onDay?.({ day: prev.day, spent: prev.spent, messages: prev.messages, trial: prev.trial, cap: this.capUsd }); } catch { /* the line is a convenience */ } }
+  }
+  private save() { if (!this.file) return; try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); fs.writeFileSync(this.file + '.tmp', JSON.stringify({ day: this.s.day, spent: this.s.spent, messages: this.s.messages, trial: this.s.trial })); fs.renameSync(this.file + '.tmp', this.file); } catch { /* the in-memory count still holds */ } }
   /** False when this estimate would pass the cap. */
   reserve(usd: number): boolean { this.roll(); if (this.s.spent + this.s.reserved + usd > this.capUsd) return false; this.s.reserved += usd; return true; }
-  /** Books the actual cost (or the estimate when the provider gave none). */
-  settle(reserved: number, actual: number) { this.roll(); this.s.reserved = Math.max(0, this.s.reserved - reserved); this.s.spent += Math.max(0, actual); this.save(); }
-  state() { this.roll(); return { day: this.s.day, spent: this.s.spent, reserved: this.s.reserved, cap: this.capUsd }; }
+  /** Books the actual cost (or the estimate when the provider gave none). `answered`: a message reached the provider. */
+  settle(reserved: number, actual: number, answered?: { trial: boolean }) {
+    this.roll(); this.s.reserved = Math.max(0, this.s.reserved - reserved); this.s.spent += Math.max(0, actual);
+    if (answered) { this.s.messages++; if (answered.trial) this.s.trial++; }
+    this.save();
+  }
+  state() { this.roll(); return { day: this.s.day, spent: this.s.spent, reserved: this.s.reserved, cap: this.capUsd, messages: this.s.messages, trial: this.s.trial }; }
 }
 
-export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
+/** The owner's daily line (OWNER_TODO.md, its last section). */
+export function dayLine(t: DayTotals): string {
+  return `- ${t.day}: Shielded ${t.messages} message${t.messages === 1 ? '' : 's'} (${t.messages - t.trial} invited, ${t.trial} trial), ${t.spent.toFixed(3)} USD upstream of the ${t.cap} USD daily cap\n`;
+}
+export const DAILY_HEADING = '## Shielded daily (written by the gateway after each UTC day)';
+export function appendDayLine(file: string, t: DayTotals) {
+  let cur = ''; try { cur = fs.readFileSync(file, 'utf8'); } catch { /* new file */ }
+  if (cur.includes(`- ${t.day}: Shielded `)) return; // once per day, also across restarts
+  const add = (cur.includes(DAILY_HEADING) ? '' : `${cur.endsWith('\n') || !cur ? '' : '\n'}\n${DAILY_HEADING}\n\n`) + dayLine(t);
+  fs.appendFileSync(file, add);
+}
+
+export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** S1-trial: public free trial (off unless R0_SHIELDED_TRIAL=1) */ trial?: ShieldedTrial; /** the owner's daily line goes here (OWNER_TODO.md) */ dailyFile?: string; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
 
 export class ShieldedService {
   private list: ShieldedModel[] = [];
@@ -91,15 +119,17 @@ export class ShieldedService {
   readonly cap: SpendCap;
   private f: typeof fetch;
   constructor(private o: ShieldedOpts) {
-    this.cap = new SpendCap(o.dataDir ? path.join(o.dataDir, 'shielded-spend.json') : undefined, o.capUsd ?? 5, o.now);
+    this.cap = new SpendCap(o.dataDir ? path.join(o.dataDir, 'shielded-spend.json') : undefined, o.capUsd ?? 5, o.now, o.dailyFile ? (t) => appendDayLine(o.dailyFile!, t) : undefined);
     this.f = o.fetchImpl ?? fetch;
   }
   models(): ShieldedModel[] { return this.list; }
   tickets(): Tickets | undefined { return this.o.tickets; }
   credits(): CreditIssuer | undefined { return this.o.credits; }
+  trial(): ShieldedTrial | undefined { return this.o.trial; }
   /** Re-reads the strict-ZDR list. A failed read keeps the last list for up to 3 hours, then offers nothing. */
   async refresh(): Promise<void> {
     const now = (this.o.now ?? Date.now)();
+    this.cap.state(); // rolls the day over (and writes the daily line) even on a day without messages
     try {
       const r = await this.f(ZDR_LIST, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
       if (!r.ok) throw new Error(`zdr list ${r.status}`);
@@ -123,6 +153,7 @@ export class ShieldedService {
     if (!m) return json(404, { error: 'unknown model' });
     const msgs = cleanMessages(b.messages);
     if (!msgs) return json(400, { error: 'messages must be text with roles system, user and assistant' });
+    if (r.headers['x-r0-trial'] !== undefined) return this.trialMessage(r, m, msgs, b.max_tokens);
     const maxTokens = Number.isSafeInteger(b.max_tokens) && b.max_tokens > 0 ? Math.min(b.max_tokens, m.maxOutput) : m.maxOutput;
     const tokens = (r.headers['x-r0-credits'] ?? '').split(',').filter(Boolean);
     const need = creditsFor(m.credits, r.body.length, m.creditsPer64k);
@@ -141,6 +172,29 @@ export class ShieldedService {
     const red = await issuer.redeem(tokens);
     if (!red.ok) { tk.issuer.release(tred.ids!); this.cap.settle(est, 0); return json(402, { error: red.reason }); }
     const back = () => { issuer.release(red.ids!); tk.issuer.release(tred.ids!); };
+    return this.send(m, msgs, maxTokens, est, back, false);
+  }
+
+  /** S1-trial: one trial token pays for the whole message; trial models only, short answers, first 64 KiB only. */
+  private async trialMessage(r: Req, m: ShieldedModel, msgs: { role: string; content: string }[], askedMax: unknown): Promise<Res> {
+    const trial = this.o.trial;
+    if (!trial) return json(404, { error: 'The free Shielded trial is not open. Shielded models are invite-only for now.' });
+    if (!trial.allows(m)) return json(403, { error: `${m.name} is not in the free trial. Pick a cheaper Shielded model, or use an invite.`, trial: 'model' });
+    if (r.body.length > TRIAL_MAX_BODY) return json(413, { error: 'This message is too long for the free trial (64 KB).' });
+    const tok = r.headers['x-r0-trial'] ?? '';
+    if (!tok || tok.includes(',') || r.headers['x-r0-credits'] || r.headers['x-r0-ticket']) return json(400, { error: 'a trial message carries exactly one trial token and nothing else' });
+    const key = this.o.key();
+    if (!key) return json(503, { error: 'Shielded models are not available right now, your trial message was not used' });
+    const maxTokens = Math.min(TRIAL_MAX_OUTPUT, m.maxOutput, Number.isSafeInteger(askedMax) && (askedMax as number) > 0 ? (askedMax as number) : TRIAL_MAX_OUTPUT);
+    const est = estimateUsd(m, r.body.length, maxTokens);
+    if (!this.cap.reserve(est)) { log({ event: 'shielded_cap' }); return json(503, { error: 'Shielded models have reached their limit for today, your trial message was not used. Verified models are not affected.' }); }
+    const red = await trial.issuer.redeem([tok]);
+    if (!red.ok) { this.cap.settle(est, 0); return json(402, { error: `The trial token was refused (${red.reason}).`, trial: 'refused' }); }
+    return this.send(m, msgs, maxTokens, est, () => trial.issuer.release(red.ids!), true);
+  }
+
+  private async send(m: ShieldedModel, msgs: { role: string; content: string }[], maxTokens: number, est: number, back: () => void, trial: boolean): Promise<Res> {
+    const key = this.o.key()!;
     const t0 = Date.now();
     let up: Response;
     try {
@@ -155,12 +209,12 @@ export class ShieldedService {
     } catch (e: any) {
       back(); this.cap.settle(est, 0);
       log({ event: 'shielded_error', reason: String(e?.name ?? 'error').slice(0, 40) });
-      return json(502, { error: 'provider unavailable, your credits and ticket were not used' });
+      return json(502, { error: trial ? 'provider unavailable, your trial message was not used' : 'provider unavailable, your credits and ticket were not used' });
     }
     if (!up.ok || !up.body) {
       back(); this.cap.settle(est, 0);
       log({ event: 'shielded_status', status: up.status });
-      return json(up.status === 429 ? 503 : 502, { error: 'provider unavailable, your credits and ticket were not used' });
+      return json(up.status === 429 ? 503 : 502, { error: trial ? 'provider unavailable, your trial message was not used' : 'provider unavailable, your credits and ticket were not used' });
     }
     const cap = this.cap;
     const body = up.body;
@@ -192,8 +246,8 @@ export class ShieldedService {
         yield enc.encode('data: [DONE]\n\n');
       } finally {
         reader.cancel().catch(() => {});
-        cap.settle(est, cost ?? est);
-        log({ event: 'shielded_done', ms: Date.now() - t0, bytes });
+        cap.settle(est, cost ?? est, { trial });
+        log({ event: 'shielded_done', ms: Date.now() - t0, bytes, ...(trial ? { trial: true } : {}) });
       }
     })();
     return { status: 200, headers: { 'content-type': 'text/event-stream' }, stream };

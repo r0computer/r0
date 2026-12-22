@@ -5,15 +5,16 @@ import { ohttpFetch, collect, collectBody, type OhttpClientOpts, type ChatMessag
 import { PadStripper, PAD_HEADER } from './ssePad.ts';
 import { enc, dec } from './bytes.ts';
 
-export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; messages: ChatMessage[]; maxTokens?: number; /** S1d part 2: one invite ticket */ ticket?: string; credits: (bodyBytes: number) => Promise<string[]>; signal?: AbortSignal }): AsyncGenerator<{ delta?: string; finish?: { reason: string } }> {
+export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; messages: ChatMessage[]; maxTokens?: number; /** S1d part 2: one invite ticket */ ticket?: string; /** S1-trial: one free trial token instead of a ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]>; signal?: AbortSignal }): AsyncGenerator<{ delta?: string; finish?: { reason: string } }> {
   const body = enc.encode(JSON.stringify({ model: p.model, messages: p.messages, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}) }));
-  const credits = await p.credits(body.length);
-  const outer = await ohttpFetch(o, 'POST', '/v1/shielded', [['x-r0-credits', credits.join(',')], ...(p.ticket ? [['x-r0-ticket', p.ticket] as [string, string]] : []), ...(o.plain ? [] : [[PAD_HEADER, '1'] as [string, string]])], body, false, p.signal);
+  const pay: [string, string][] = p.trial ? [['x-r0-trial', p.trial]] : [['x-r0-credits', (await p.credits(body.length)).join(',')], ...(p.ticket ? [['x-r0-ticket', p.ticket] as [string, string]] : [])];
+  const outer = await ohttpFetch(o, 'POST', '/v1/shielded', [...pay, ...(o.plain ? [] : [[PAD_HEADER, '1'] as [string, string]])], body, false, p.signal);
   if (outer.status !== 200) {
     const t = dec.decode(await collect(outer.body));
     let m = t; try { m = JSON.parse(t).error ?? t; } catch { /* plain text */ }
     let ticket: unknown; try { ticket = JSON.parse(t).ticket; } catch { /* plain text */ }
-    throw Object.assign(new Error(typeof m === 'string' && m ? m : `gateway error ${outer.status}`), { status: outer.status, ...(typeof ticket === 'string' ? { ticket } : {}) });
+    let trial: unknown; try { trial = JSON.parse(t).trial; } catch { /* plain text */ }
+    throw Object.assign(new Error(typeof m === 'string' && m ? m : `gateway error ${outer.status}`), { status: outer.status, ...(typeof ticket === 'string' ? { ticket } : {}), ...(typeof trial === 'string' ? { trial } : {}) });
   }
   const strip = new PadStripper();
   const td = new TextDecoder();

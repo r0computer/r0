@@ -1,6 +1,8 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, demoShieldedFetch } from './shielded.ts';
 import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
+import { ShieldedTrial } from './shieldedTrial.ts';
+import { SHIELDED_TRIAL_ORIGIN } from '../../attest/src/shieldedTrial.ts';
 import { remoteMcp } from './remoteMcp.ts';
 import { TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN } from '../../attest/src/credits.ts';
 import { chainReadRoutes } from './chainRead.ts';
@@ -206,14 +208,18 @@ async function main() {
   // S1f: bought Shielded credits, a third blind key (own origin, own spent list). Only x402 purchases are signed with it.
   const shieldCredits = shieldedOn ? await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-credits-spent.txt')), origin: SHIELDED_CREDIT_ORIGIN }) : undefined;
   if (demoShielded && tickets) tickets.invites.addKnown(process.env.R0_DEMO_INVITE ?? DEMO_INVITE); // demo stacks only: a code the browser test knows
+  // S1-trial: public free trial, off unless R0_SHIELDED_TRIAL=1 (owner: "S1 PUBLIC" in TASK.md)
+  const trial = shieldedOn && process.env.R0_SHIELDED_TRIAL === '1' ? new ShieldedTrial(await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-trial-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-trial-spent.txt')), origin: SHIELDED_TRIAL_ORIGIN })) : undefined;
+  const dailyFile = process.env.R0_SHIELDED_DAILY_FILE || undefined;
   const shielded = demoShielded
-    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits }); // off unless key file + R0_SHIELDED=1
+    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, dailyFile }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, dailyFile }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
   // S1f: both Shielded blind keys are in the public key log, so a device can see it got the same keys as everyone else
   // (a key made for one user would link that user's messages).
   if (shielded && tickets) keylog.add('shielded-ticket-key', tickets.issuer.publicKeyB64);
   if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
+  if (shielded && trial) keylog.add('shielded-trial-key', trial.issuer.publicKeyB64);
   // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the
   // owner adds its nginx block (OWNER_TODO.md). Its tools reach r0 through the public API, as any client does.
   const remoteIssuer = process.env.R0_REMOTE_MCP_ISSUER ?? 'https://mcp.r0.computer';
