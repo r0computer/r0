@@ -1,0 +1,51 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import { pick, quota, refused, safeLink, showing, when, type DemoState } from '../src/demo.ts';
+
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const md = fs.readFileSync(new URL('../public/agent.md', import.meta.url), 'utf8');
+const run = (id: number, ok = true) => ({ id, startedAt: '2026-12-22T15:00:00Z', endedAt: '2026-12-22T15:00:09Z', ok, model: 'm', steps: [] });
+const base: DemoState = { network: 'Base Sepolia (testnet)', limit: 5, used: 1, canRun: true };
+
+describe('agents.r0.computer (X7)', () => {
+  it('says which run is shown and how many live runs are left', () => {
+    expect(when('2026-12-22T15:04:09Z')).toBe('22 Dec 2026, 15:04 UTC');
+    expect(when('nonsense')).toBe('an unknown time');
+    expect(showing({ ...base, last: run(3) }, 'replay')).toBe('Replay of the last real run, 22 Dec 2026, 15:00 UTC.');
+    expect(showing({ ...base, latest: run(4, false) }, 'latest')).toMatch(/^No complete run yet\. This is the latest try/);
+    expect(showing(undefined, 'replay')).toMatch(/could not be loaded/);
+    expect(quota(base)).toBe('4 of 5 live runs left today. Each one pays 0.10 test USDC on Base Sepolia.');
+    expect(quota({ ...base, used: 5, canRun: false, why: 'daily_limit' })).toMatch(/used up/);
+    expect(quota({ ...base, canRun: false, why: 'not_set_up' })).toMatch(/once the example agent is set up/);
+    expect(refused(429, { error: 'Today is done.' })).toBe('Today is done.');
+    expect(refused(500, {})).toBe('The live run could not start.');
+  });
+  it('shows a run going on first, then the last good run, then the latest try', () => {
+    expect(pick({ ...base, current: run(5) as any, last: run(3) }).mode).toBe('live');
+    expect(pick({ ...base, last: run(3), latest: run(4, false) })).toMatchObject({ mode: 'replay', run: { id: 3 } });
+    expect(pick({ ...base, latest: run(4, false) }).mode).toBe('latest');
+    expect(pick(base).mode).toBe('none');
+  });
+  it('opens only Basescan (testnet) and the receipt checker', () => {
+    expect(safeLink('https://sepolia.basescan.org/tx/0xabc')).toBe(true);
+    expect(safeLink('https://proof.r0.computer/check')).toBe(true);
+    for (const bad of ['https://basescan.org/tx/0x1', 'javascript:alert(1)', 'https://sepolia.basescan.org.evil.example/x', 'https://proof.r0.computer/"><x', 5]) expect(safeLink(bad)).toBe(false);
+  });
+  it('talks only to the API and loads nothing from elsewhere; the switch works without JavaScript', () => {
+    expect(html).toContain("default-src 'none'"); expect(html).toContain('connect-src https://api.r0.computer;');
+    for (const m of html.matchAll(/<(?:script|link|img)\b[^>]*(?:src|href)="([^"]+)"/g)) expect(m[1]).toMatch(/^\/(src|assets)\/|^\/agent\.md$/);
+    expect(html).toMatch(/href="#human"[^>]*aria-current="page"/); expect(html).toContain('href="#agent"');
+    expect(html.indexOf('id="agent"')).toBeLessThan(html.indexOf('id="human"')); // :target ~ needs this order
+    expect(html).toContain('Read https://agents.r0.computer/agent.md and set yourself up.');
+  });
+  it('agent.md keeps the safety rules and is plain English', () => {
+    expect(md).toMatch(/Ask your human before you create a wallet, and again before you fund one/);
+    expect(md).toMatch(/Never put a private key or a recovery phrase into a chat/);
+    expect(md).toMatch(/Stay on Base Sepolia, the test network/);
+    expect(md).toMatch(/remote servers inside hardware enclaves/);
+    expect(md).not.toMatch(/private (AI|chat)/i);
+    expect(md).not.toMatch(/[^\x00-\x7f]/); // plain ASCII, no Turkish or other special characters
+    // no key-shaped values in the examples
+    expect(md).not.toMatch(/0x[0-9a-fA-F]{40,}/);
+  });
+});

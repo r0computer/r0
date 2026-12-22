@@ -24,10 +24,12 @@ step contracts contracts
 step app app
 step proof npx vite build packages/proof   # X1: proof.r0.computer
 step apihome npx vite build packages/apihome   # X3-home: api.r0.computer
+step agents npx vite build packages/agents   # X7: agents.r0.computer
 finish
 # Reproducibility gate: a second build of the same source must give the same files (same manifest root hash).
 step app-again app_again
 step gateway node scripts/bundle-node.mjs packages/gateway/src/server.ts dist/gateway/server.mjs
+step agentdemo node scripts/bundle-node.mjs packages/cli/src/demoAgent.ts dist/agent-demo/r0-demo-agent.mjs   # X7
 step testnet node scripts/bundle-node.mjs packages/gateway/src/testnetDeployCli.ts dist/gateway/testnet-deploy.mjs
 step relay node scripts/bundle-node.mjs packages/relay/src/relay.ts dist/relay/r0-relay.mjs
 step cli node scripts/bundle-node.mjs packages/cli/src/r0.ts dist/cli/r0.mjs --all

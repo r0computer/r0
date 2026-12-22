@@ -44,6 +44,7 @@ import { log } from './log.ts';
 import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
 import { SpendGuard, ownerNote, ethText, MAINNET_LOW_BALANCE_WEI } from './spendGuard.ts';
 import { EngineBlocks } from './engineBlocks.ts';
+import { AgentDemo } from './agentDemo.ts';
 import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { encodeVkey, SIG_ED25519 } from '../../attest/src/note.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -223,6 +224,12 @@ async function main() {
     mcp: { api: process.env.R0_REMOTE_MCP_API ?? 'https://app.r0.computer/api' },
     origins: process.env.R0_REMOTE_MCP_ORIGINS ? process.env.R0_REMOTE_MCP_ORIGINS.split(',') : [],
   }) : undefined;
+  // X7: the example agent of agents.r0.computer (its own test wallet in .secrets/agent-demo.env; off without it).
+  const agentDemo = new AgentDemo({
+    dir: DATA, script: path.join(import.meta.dirname, '../agent-demo/r0-demo-agent.mjs'), keyFile: path.join(SECRETS, 'agent-demo.env'),
+    counterFile: path.join(DATA, 'operator-grant.json'), progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
+    api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
+  });
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures,
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
@@ -230,7 +237,7 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

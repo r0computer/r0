@@ -1,0 +1,56 @@
+// X7: plain-word helpers for the "Watch an agent pay and think" panel. No DOM here, so it is unit-tested.
+export type StepState = 'wait' | 'run' | 'ok' | 'fail';
+export interface Step { id: 'wallet' | 'enclave' | 'pay' | 'ask' | 'answer'; state: StepState; text: string; links?: { text: string; href: string }[] }
+export interface Run { id: number; startedAt: string; endedAt?: string; ok?: boolean; model: string; steps: Step[]; answer?: string; receiptHash?: string }
+export interface DemoState { network: string; limit: number; used: number; canRun: boolean; why?: string; current?: Run; last?: Run; latest?: Run }
+
+export const API = 'https://api.r0.computer/v1';
+export const NAMES: Record<Step['id'], string> = { wallet: 'Wallet', enclave: 'Hardware check', pay: 'Payment', ask: 'Question', answer: 'Answer' };
+const WAITING: Record<Step['id'], string> = {
+  wallet: 'Reads its own test wallet.', enclave: "Checks the model's enclave before sending anything.", pay: 'Buys credits with x402.',
+  ask: 'Encrypts one fixed question to the enclave.', answer: 'Gets the answer and a signed receipt.',
+};
+export const stepText = (s: Step) => s.text || WAITING[s.id];
+
+/** Only links the agent is allowed to give: Basescan (testnet) and r0's receipt checker. */
+export const safeLink = (href: unknown): href is string => typeof href === 'string' && /^https:\/\/(sepolia\.basescan\.org|proof\.r0\.computer)\/[\w\-./?=&#]*$/.test(href);
+
+export function when(iso: string | undefined): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return 'an unknown time';
+  const d = new Date(t), m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];
+  return `${d.getUTCDate()} ${m} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+}
+
+/** The line above the steps: which run is shown. */
+export function showing(s: DemoState | undefined, mode: 'replay' | 'live' | 'latest' | 'none' | 'error'): string {
+  if (mode === 'error' || !s) return 'The demo could not be loaded right now. Try again in a minute.';
+  if (mode === 'live') return `Live run ${s.current?.id ?? ''}, happening now. Each step appears as the agent takes it.`.replace('  ', ' ');
+  if (mode === 'replay' && s.last) return `Replay of the last real run, ${when(s.last.endedAt ?? s.last.startedAt)}.`;
+  if (mode === 'latest' && s.latest) return `No complete run yet. This is the latest try, ${when(s.latest.endedAt ?? s.latest.startedAt)}.`;
+  return 'No run yet.';
+}
+
+/** Next to the live button: how many runs are left, or why none can start. */
+export function quota(s: DemoState | undefined): string {
+  if (!s) return '';
+  const left = Math.max(0, s.limit - s.used);
+  if (s.why === 'not_set_up') return 'Live runs start once the example agent is set up.';
+  if (s.why === 'running') return 'A live run is going on.';
+  if (s.why === 'daily_limit' || !left) return `Today's ${s.limit} live runs are used up. New ones from 00:00 UTC.`;
+  return `${left} of ${s.limit} live runs left today. Each one pays 0.10 test USDC on Base Sepolia.`;
+}
+
+/** What to show first: a run going on, else the last good run, else the latest try. */
+export function pick(s: DemoState): { run?: Run; mode: 'live' | 'replay' | 'latest' | 'none' } {
+  if (s.current) return { run: s.current, mode: 'live' };
+  if (s.last) return { run: s.last, mode: 'replay' };
+  if (s.latest) return { run: s.latest, mode: 'latest' };
+  return { mode: 'none' };
+}
+
+/** A start that was refused, in plain words. */
+export function refused(status: number, body: any): string {
+  if (typeof body?.error === 'string' && body.error.length < 200) return body.error;
+  return status === 429 ? 'No more live runs right now.' : 'The live run could not start.';
+}

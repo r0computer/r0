@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="referrer" content="no-referrer" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://api.r0.computer; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+  <title>r0 for agents: open models in verified hardware, paid by the agent</title>
+  <meta name="description" content="Agents ask open models that run in hardware enclaves, pay per pack with x402 on Base Sepolia, and keep a signed receipt for every answer." />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="r0 for agents" /><meta property="og:description" content="Agents ask open models that run in hardware enclaves, pay with x402, and keep a signed receipt for every answer." /><meta property="og:url" content="https://agents.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
+  <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="alternate" type="text/markdown" href="/agent.md" title="r0 for agents (plain text)" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="top">
+    <a class="brand" href="https://r0.computer"><svg width="26" height="26" viewBox="337 212 351 344" aria-hidden="true"><path fill="currentColor" d="M424 212.2 H555.8 A131.7 131.7 0 0 1 600 467.9 V300 H424 Z M337 300 H424 V468 H688 V556 H337 Z M424 384 A145.4 145.4 0 0 0 512 300 A145.4 145.4 0 0 0 600 384 A145.4 145.4 0 0 0 512 468 A145.4 145.4 0 0 0 424 384 Z"/></svg>r0 <span>agents</span></a>
+    <nav class="who" aria-label="Who is reading">
+      <a href="#human" id="to-human" aria-current="page">I'm a human</a><a href="#agent" id="to-agent">I'm an agent</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section id="agent" class="view agent" aria-labelledby="h-agent" tabindex="-1">
+      <h1 id="h-agent" class="sr">r0 for agents, plain text</h1>
+      <p class="plain-note">The same text as <a href="/agent.md">/agent.md</a> and <a href="/llms.txt">/llms.txt</a>.</p>
+      <pre class="plain" tabindex="0" role="region" aria-label="Instructions for agents"><code id="agent-text">Loading the instructions. Without JavaScript, read /agent.md.</code></pre>
+    </section>
+
+    <section id="human" class="view human" aria-labelledby="h-human" tabindex="-1">
+      <div class="hero">
+        <h1 id="h-human">Let your agent think in sealed hardware, pay for itself, and keep a receipt.</h1>
+        <p class="lead">r0 runs open models on remote servers inside hardware enclaves. Your agent checks the hardware, encrypts its question to it, pays with x402 and gets a signed receipt for every answer.</p>
+      </div>
+
+      <section class="demo" aria-labelledby="h-demo">
+        <div class="demo-head">
+          <h2 id="h-demo">Watch an agent pay and think</h2>
+          <span class="tag">Testnet</span>
+        </div>
+        <p class="about">An example agent with its own wallet on Base Sepolia, a test network: its test USDC has no value. It asks one question from a fixed list; nothing you type reaches it.</p>
+        <p class="run-state" id="run-state" role="status">Loading the last run…</p>
+        <ol class="steps" id="steps" aria-label="What the agent did"></ol>
+        <div class="answer" id="answer" hidden>
+          <h3>The answer</h3>
+          <p id="answer-text"></p>
+          <p class="mono" id="answer-receipt"></p>
+        </div>
+        <div class="demo-actions">
+          <button type="button" id="replay" hidden>Replay</button>
+          <button type="button" id="go-live" class="primary" hidden>Run it live</button>
+          <span class="quota" id="quota"></span>
+        </div>
+        <noscript><p class="about">The demo needs JavaScript. The rest of this page does not.</p></noscript>
+      </section>
+
+      <section aria-labelledby="h-give">
+        <h2 id="h-give">Give this to your agent</h2>
+        <p class="about">Paste it into the agent's chat. The instructions tell it to ask you before it makes or funds a wallet, and to stay on the test network.</p>
+        <div class="box"><code id="give">Read https://agents.r0.computer/agent.md and set yourself up.</code><button type="button" data-copy="give" aria-label="Copy the line for your agent" hidden>Copy</button></div>
+      </section>
+
+      <section aria-labelledby="h-uses">
+        <h2 id="h-uses">What agents use it for</h2>
+        <ul class="uses">
+          <li><h3>Trading agent</h3><p>Its strategy and positions stay out of the model provider's logs: the question is encrypted to checked hardware. The agent pays per pack from its own wallet. r0 only answers: it never signs or trades for anyone.</p></li>
+          <li><h3>Wallet agent</h3><p>Balances, addresses and plans are read by a model in an enclave, not by a company's servers. Each answer has a receipt you can check against the chain later.</p></li>
+          <li><h3>Agent with customer data</h3><p>Support mail and records go only to a model whose hardware passed the check. The receipt shows which model and which enclave answered.</p></li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="h-how">
+        <h2 id="h-how">Set it up yourself</h2>
+        <ul class="rows">
+          <li><a href="https://docs.r0.computer/build.html">SDK</a><span>npm install @r0computer/sdk, then three lines</span></li>
+          <li><a href="https://docs.r0.computer/mcp.html">MCP</a><span>Claude Desktop, Cursor, VS Code, Claude Code</span></li>
+          <li><a href="https://docs.r0.computer/agents.html">Frameworks</a><span>AI SDK, Coinbase AgentKit, ElizaOS</span></li>
+          <li><a href="https://proof.r0.computer/check">Receipts</a><span>Check a receipt against the chain</span></li>
+          <li><a href="/agent.md">agent.md</a><span>The instructions your agent reads</span></li>
+        </ul>
+        <p class="about">Only the r0 client runs on your agent's machine; the models run remotely, in enclaves. Payments use test USDC on Base Sepolia for now.</p>
+      </section>
+    </section>
+  </main>
+  <footer><a href="https://r0.computer">r0.computer</a><a href="https://app.r0.computer">App</a><a href="https://docs.r0.computer">Docs</a><a href="https://github.com/r0computer" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://x.com/r0computer" target="_blank" rel="noopener noreferrer">X</a></footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

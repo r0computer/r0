@@ -22,6 +22,8 @@ export interface R0Options extends Options {
   /** Refuse when a check only warns, too. */ strict?: boolean;
   /** Base Sepolia node for reading token details when a pack is bought. */ rpc?: string;
   /** Base mainnet node for receipt anchors (since 2026-12-21). */ rpcBase?: string;
+  /** Called after a credit pack was bought with x402: how many credits, and the Base Sepolia transaction when r0 names it. */
+  onBuy?: (credits: number, tx?: string) => void;
 }
 export interface CompletionParams extends Sampling { model?: string; messages: ChatMessage[] | { role: string; content?: unknown }[]; max_tokens?: number; max_completion_tokens?: number; stream?: boolean; stream_options?: { include_usage?: boolean } }
 export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
@@ -53,7 +55,7 @@ export class R0 {
   }
 
   private async tokens(): Promise<TokenSource | undefined> {
-    const { privateKey, wallet, free, credits, tokens, creditsFile, creditsStore, strict: _s, ...rest } = this.o;
+    const { privateKey, wallet, free, credits, tokens, creditsFile, creditsStore, strict: _s, onBuy, ...rest } = this.o;
     if (free) return undefined;
     if (tokens) return tokens;
     let pool = new TokenPool(creditsStore);
@@ -64,11 +66,11 @@ export class R0 {
       pool = new TokenPool(file, fs);
     }
     if (credits) { if (credits !== true) pool.addNew(credits); return savedCredits({ ...rest, pool }); }
-    return x402Credits({ ...rest, privateKey, wallet, pool });
+    return x402Credits({ ...rest, privateKey, wallet, pool, onBuy });
   }
   private handle(r: Request): Promise<Response> {
     this.handler ??= this.tokens().then((tokens) => {
-      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, ...rest } = this.o;
+      const { privateKey: _k, wallet: _w, free: _f, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, ...rest } = this.o;
       return agentHandler({ ...rest, tokens });
     });
     return this.handler.then((h) => h(r));
