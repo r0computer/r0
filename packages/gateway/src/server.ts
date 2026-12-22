@@ -1,4 +1,5 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
+import { shieldedFromEnv, ShieldedService, DEMO_SHIELDED_START, demoShieldedFetch } from './shielded.ts';
 import { chainReadRoutes } from './chainRead.ts';
 import { startTlsWatch } from './tlsWatch.ts';
 import fs from 'node:fs';
@@ -186,8 +187,13 @@ async function main() {
   if (hold !== undefined) { const n = Number(hold); if (Number.isInteger(n) && n >= 0 && n <= 3_600_000) sync.holdMs = n; else console.error(`r0 gateway: R0_SYNC_HOLD_MS=${hold.slice(0, 20)} is not a whole number from 0 to 3600000; using ${sync.holdMs}`); }
   sync.sweep();
   setInterval(() => { try { sync.sweep(); } catch { /* next time */ } }, 24 * 3600_000).unref();
+  // S1d: off unless .secrets/shielded.env exists and R0_SHIELDED=1 (owner confirmation)
+  const shielded = upstream.mode === 'demo' && process.env.R0_DEMO_SHIELDED === '1'
+    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch() }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA }); // off unless key file + R0_SHIELDED=1
+  shielded?.start();
   const app = createApp({
-    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds,
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded,
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),

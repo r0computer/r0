@@ -1,5 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
-import { MOCK_SHIELDED } from './upstream/mock.ts';
+import type { ShieldedService } from './shielded.ts';
 import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src/nvidia.ts';
 import type { Handler, Req, Res } from './types.ts';
 import { json } from './types.ts';
@@ -44,6 +44,8 @@ export interface AppDeps {
   publicConfig?: () => Record<string, unknown>;
   /** NVIDIA attestation service API key, read when needed (item 73). */
   nrasApiKey?: () => string | undefined;
+  /** S1d: Shielded models (providers that read the text). Absent unless switched on (shielded.ts). */
+  shielded?: ShieldedService;
 }
 
 export const E2EE_HEADERS = ['x-signing-algo', 'x-client-pub-key', 'x-model-pub-key', 'x-encryption-version', 'x-no-aliasing'];
@@ -141,7 +143,7 @@ export function createApp(d: AppDeps) {
       gatewayKeyConfigs: bytesToHex(serializeKeyConfigList(offered().map((k) => k.config))), // RFC 9458 list, X-Wing first
       ...(d.keyRing ? { gatewayKeys: d.keyRing.info(), gatewayKeysExt: bytesToHex(extKeys()) } : {}), // ids and validity (not before / offered until / accepted until); item 85: the same in the standard binary form
       freeCreditsPerDay: d.freeCreditsPerDay,
-      ...(d.upstream.mode === 'demo' && MOCK_SHIELDED.length ? { shielded: { models: MOCK_SHIELDED, invite: true } } : {}), // S1c: demo only until S1d
+      ...(d.shielded?.models().length ? { shielded: { models: d.shielded.models().map(({ id, name, provider, family, credits, creditsPer64k, context, maxOutput }) => ({ id, name, provider, family, credits, creditsPer64k, context, maxOutput })), invite: true } } : {}),
       ...(d.publicConfig?.() ?? {}),
     }, { 'cache-control': 'no-store' }),
 
@@ -334,6 +336,8 @@ export function createApp(d: AppDeps) {
         return json(502, { error: 'provider unavailable, your credits were not used' });
       }
     },
+    // S1d: Shielded models (shielded.ts); 404 while switched off.
+    'POST /v1/shielded': async (r) => (d.shielded ? d.shielded.handle(r, d.issuer, d.maxBody) : json(404, { error: 'Shielded models are not switched on' })),
     // P6f: speech to text. The body is a multipart form sealed (EHBP) to the router key the browser just checked; r0
     // sees only its size and the random multipart boundary. Flat credits per request.
     'POST /v1/audio': async (r) => {

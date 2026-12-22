@@ -48,8 +48,10 @@ describe('shieldTurn: the request a Shielded provider gets', () => {
 });
 
 describe('shieldTurn: one turn', () => {
-  it('sends nothing while there is no Shielded route, and says so', async () => {
+  it('a gateway without the Shielded route (404): nothing was sent, said plainly', async () => {
     let map: ChatShield | undefined;
+    // eslint-disable-next-line require-yield
+    setShieldedTransport(async function* () { throw Object.assign(new Error('Shielded models are not switched on'), { status: 404 }); });
     const m = await runShielded(cfg, chatOf([['user', 'mail a@example.com']]), model, { onVerified() {}, onDelta() {}, onShield: (x) => (map = x) });
     expect(m.error).toBe(NOT_YET);
     expect(m.shielded).toBe(true);

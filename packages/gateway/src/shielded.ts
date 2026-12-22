@@ -1,0 +1,232 @@
+// S1d: Shielded route. A second tier, apart from Verified: models at providers that read the text (no enclave), reached
+// through one aggregator and only on endpoints it lists as strict zero data retention (safety_retention false).
+//
+// What r0 still controls: the device swaps personal data for placeholders before sending (app lib/shield.ts); requests
+// arrive only through the OHTTP relay (no address), paid with blind credits (no account), answers are padded by the
+// relay layer, and nothing here sends an identifier upstream (no `user` field, no referer, no title). The gateway sees
+// the placeholder text while it passes, like the provider; it logs sizes and times only.
+//
+// Off unless BOTH: a key in .secrets/shielded.env (OPENROUTER_API_KEY) and R0_SHIELDED=1 (set only after the owner
+// confirms Shielded mode in TASK.md). Hard upstream spend cap per UTC day (default 5 USD): an estimate is reserved
+// before sending, the provider's actual cost is booked after.
+import fs from 'node:fs';
+import path from 'node:path';
+import { json, type Req, type Res } from './types.ts';
+import { creditsFor } from '../../attest/src/client.ts';
+import type { CreditIssuer } from './credits.ts';
+import type { ModelInfo } from './upstream/types.ts';
+import { log } from './log.ts';
+
+export const ZDR_LIST = 'https://openrouter.ai/api/v1/endpoints/zdr';
+export const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
+
+/** The starting list (research/s1-shielded.md). Only models r0 cannot serve Verified; never abliterated ones. */
+export const SHIELDED_START: { id: string; name: string; family: string; only?: string }[] = [
+  { id: 'anthropic/claude-opus-5.5', name: 'Claude Opus 5.5', family: 'Anthropic' },
+  { id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', family: 'Anthropic' },
+  { id: 'anthropic/claude-haiku-5.5', name: 'Claude Haiku 5.5', family: 'Anthropic' },
+  { id: 'openai/gpt-6.1-sol', name: 'GPT-6.1 Sol', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-6.1-terra', name: 'GPT-6.1 Terra', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-6-luna', name: 'GPT-6 Luna', family: 'OpenAI', only: 'Azure' },
+  { id: 'x-ai/grok-4.7', name: 'Grok 4.7', family: 'xAI' },
+  { id: 'x-ai/grok-4.6', name: 'Grok 4.6', family: 'xAI' },
+  { id: 'mistralai/mistral-large-4-0', name: 'Mistral Large 4', family: 'Mistral' },
+  { id: 'meta-llama/llama-4-maverick', name: 'Llama 4 Maverick', family: 'Meta' },
+  { id: 'qwen/qwen3.8-2.4t-a95b', name: 'Qwen3.8 2.4T', family: 'Qwen' },
+  { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', family: 'DeepSeek' },
+];
+export const SHIELDED_PREFIX = 'shielded/';
+const MAX_OUT = 4096;
+/** Prompt tokens the price of one message is set for (longer requests pay per 64 KiB on top, as everywhere). */
+const TYPICAL_IN = 4000, TYPICAL_OUT = 1000;
+
+export interface ShieldedModel extends ModelInfo { upstream: string; tags: string[]; inPerTok: number; outPerTok: number }
+
+/** The strict-ZDR endpoints of each starting model, from the public list. A model without one is not offered. */
+export function fromZdrList(list: unknown, creditUsd: number, start = SHIELDED_START): ShieldedModel[] {
+  const items: any[] = Array.isArray((list as any)?.data) ? (list as any).data : [];
+  const out: ShieldedModel[] = [];
+  for (const s of start) {
+    const eps = items.filter((e) => e && e.model_id === s.id && e.safety_retention === false && typeof e.tag === 'string' && (e.status ?? 0) >= 0 && (!s.only || e.provider_name === s.only));
+    if (!eps.length) continue;
+    const price = (k: 'prompt' | 'completion') => Math.max(...eps.flatMap((e) => [Number(e.pricing?.[k]), ...((e.pricing?.overrides ?? []) as any[]).map((o) => Number(o?.[k]))]).filter((x) => Number.isFinite(x) && x >= 0));
+    const inPerTok = price('prompt'), outPerTok = price('completion');
+    if (!Number.isFinite(inPerTok) || !Number.isFinite(outPerTok) || inPerTok > 1e-3 || outPerTok > 1e-3) continue; // a broken price is no price
+    const ctx = Math.min(...eps.map((e) => Number(e.context_length) || 0).filter((x) => x > 0));
+    const maxOut = Math.min(MAX_OUT, ...eps.map((e) => Number(e.max_completion_tokens) || MAX_OUT).filter((x) => x > 0));
+    const usd = TYPICAL_IN * inPerTok + Math.min(TYPICAL_OUT, maxOut) * outPerTok;
+    const credits = Math.max(1, Math.ceil(usd / creditUsd));
+    // per further 64 KiB (about 16k tokens) of request
+    const per64k = Math.max(1, Math.ceil((16_000 * inPerTok) / creditUsd));
+    out.push({ id: SHIELDED_PREFIX + s.id, name: s.name, provider: 'shielded', family: s.family, credits, creditsPer64k: per64k, context: Number.isFinite(ctx) ? ctx : 32_768, maxOutput: maxOut,
+      upstream: s.id, tags: [...new Set(eps.map((e) => e.tag as string))], inPerTok, outPerTok });
+  }
+  return out;
+}
+
+/** Upstream spend per UTC day, kept on disk so a restart does not reset it. */
+export class SpendCap {
+  private s: { day: string; spent: number; reserved: number };
+  constructor(private file: string | undefined, readonly capUsd: number, private now = () => Date.now()) {
+    let s: any;
+    try { s = file ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined; } catch { /* none yet */ }
+    this.s = { day: typeof s?.day === 'string' ? s.day : this.today(), spent: Number(s?.spent) || 0, reserved: 0 }; // reservations of a stopped process are gone with it; its spend stays
+  }
+  private today() { return new Date(this.now()).toISOString().slice(0, 10); }
+  private roll() { const d = this.today(); if (d !== this.s.day) this.s = { day: d, spent: 0, reserved: 0 }; }
+  private save() { if (!this.file) return; try { fs.mkdirSync(path.dirname(this.file), { recursive: true }); fs.writeFileSync(this.file + '.tmp', JSON.stringify({ day: this.s.day, spent: this.s.spent })); fs.renameSync(this.file + '.tmp', this.file); } catch { /* the in-memory count still holds */ } }
+  /** False when this estimate would pass the cap. */
+  reserve(usd: number): boolean { this.roll(); if (this.s.spent + this.s.reserved + usd > this.capUsd) return false; this.s.reserved += usd; return true; }
+  /** Books the actual cost (or the estimate when the provider gave none). */
+  settle(reserved: number, actual: number) { this.roll(); this.s.reserved = Math.max(0, this.s.reserved - reserved); this.s.spent += Math.max(0, actual); this.save(); }
+  state() { this.roll(); return { day: this.s.day, spent: this.s.spent, reserved: this.s.reserved, cap: this.capUsd }; }
+}
+
+export interface ShieldedOpts { key: () => string | undefined; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
+
+export class ShieldedService {
+  private list: ShieldedModel[] = [];
+  private at = 0;
+  readonly cap: SpendCap;
+  private f: typeof fetch;
+  constructor(private o: ShieldedOpts) {
+    this.cap = new SpendCap(o.dataDir ? path.join(o.dataDir, 'shielded-spend.json') : undefined, o.capUsd ?? 5, o.now);
+    this.f = o.fetchImpl ?? fetch;
+  }
+  models(): ShieldedModel[] { return this.list; }
+  /** Re-reads the strict-ZDR list. A failed read keeps the last list for up to 3 hours, then offers nothing. */
+  async refresh(): Promise<void> {
+    const now = (this.o.now ?? Date.now)();
+    try {
+      const r = await this.f(ZDR_LIST, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+      if (!r.ok) throw new Error(`zdr list ${r.status}`);
+      this.list = fromZdrList(await r.json(), this.o.creditUsd, this.o.start);
+      this.at = now;
+      log({ event: 'shielded_list', models: this.list.length });
+    } catch (e: any) {
+      if (now - this.at > 3 * 3600_000) this.list = [];
+      log({ event: 'shielded_list_error', reason: String(e?.message ?? e).slice(0, 80) });
+    }
+  }
+  start(): () => void { void this.refresh(); const t = setInterval(() => void this.refresh(), this.o.refreshMs ?? 3600_000); t.unref?.(); return () => clearInterval(t); }
+
+  /** POST /v1/shielded: { model, messages, max_tokens } through the relay, paid with blind credits. */
+  async handle(r: Req, issuer: CreditIssuer, maxBody: number): Promise<Res> {
+    if (r.via !== 'ohttp') return json(403, { error: 'only through the relay' });
+    if (r.body.length > maxBody) return json(413, { error: 'message too large' });
+    let b: any;
+    try { b = JSON.parse(new TextDecoder().decode(r.body)); } catch { return json(400, { error: 'bad json' }); }
+    const m = this.list.find((x) => x.id === b?.model);
+    if (!m) return json(404, { error: 'unknown model' });
+    const msgs = cleanMessages(b.messages);
+    if (!msgs) return json(400, { error: 'messages must be text with roles system, user and assistant' });
+    const maxTokens = Number.isSafeInteger(b.max_tokens) && b.max_tokens > 0 ? Math.min(b.max_tokens, m.maxOutput) : m.maxOutput;
+    const tokens = (r.headers['x-r0-credits'] ?? '').split(',').filter(Boolean);
+    const need = creditsFor(m.credits, r.body.length, m.creditsPer64k);
+    if (tokens.length !== need) return json(402, { error: `this message needs ${need} credit(s)`, credits: need });
+    const key = this.o.key();
+    if (!key) return json(503, { error: 'Shielded models are not available right now, your credits were not used' });
+    const est = estimateUsd(m, r.body.length, maxTokens);
+    if (!this.cap.reserve(est)) { log({ event: 'shielded_cap' }); return json(503, { error: 'Shielded models have reached their limit for today, your credits were not used. Verified models are not affected.' }); }
+    const red = await issuer.redeem(tokens);
+    if (!red.ok) { this.cap.settle(est, 0); return json(402, { error: red.reason }); }
+    const t0 = Date.now();
+    let up: Response;
+    try {
+      up = await this.f(CHAT_URL, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        // No `user`, no referer or title: nothing that tells requests apart. zdr + pinned strict endpoints, no fallbacks.
+        body: JSON.stringify({ model: m.upstream, messages: msgs, stream: true, max_tokens: maxTokens, usage: { include: true },
+          provider: { zdr: true, data_collection: 'deny', only: m.tags, allow_fallbacks: false } }),
+        signal: AbortSignal.timeout(300_000),
+      });
+    } catch (e: any) {
+      issuer.release(red.ids!); this.cap.settle(est, 0);
+      log({ event: 'shielded_error', reason: String(e?.name ?? 'error').slice(0, 40) });
+      return json(502, { error: 'provider unavailable, your credits were not used' });
+    }
+    if (!up.ok || !up.body) {
+      issuer.release(red.ids!); this.cap.settle(est, 0);
+      log({ event: 'shielded_status', status: up.status });
+      return json(up.status === 429 ? 503 : 502, { error: 'provider unavailable, your credits were not used' });
+    }
+    const cap = this.cap;
+    const body = up.body;
+    // The answer is passed on as minimal OpenAI-style chunks: text deltas and the end. Provider names, ids and the cost
+    // stay here (the cost is booked against the cap).
+    const stream = (async function* () {
+      let cost: number | undefined, buf = '', bytes = 0, done = false;
+      const enc = new TextEncoder(), dec = new TextDecoder();
+      const reader = body.getReader();
+      try {
+        while (!done) {
+          const { value, done: end } = await reader.read();
+          if (end) break;
+          bytes += value.length;
+          buf += dec.decode(value, { stream: true });
+          let i: number;
+          while ((i = buf.indexOf('\n')) >= 0) {
+            const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+            if (!line.startsWith('data:')) continue;
+            const data = line.slice(5).trim();
+            if (data === '[DONE]') { done = true; break; }
+            let j: any; try { j = JSON.parse(data); } catch { continue; }
+            if (typeof j?.usage?.cost === 'number') cost = j.usage.cost;
+            const delta = j?.choices?.[0]?.delta?.content, fin = j?.choices?.[0]?.finish_reason;
+            if (typeof delta === 'string' && delta) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`);
+            if (typeof fin === 'string' && fin) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: fin === 'length' ? 'length' : 'stop' }] })}\n\n`);
+          }
+        }
+        yield enc.encode('data: [DONE]\n\n');
+      } finally {
+        reader.cancel().catch(() => {});
+        cap.settle(est, cost ?? est);
+        log({ event: 'shielded_done', ms: Date.now() - t0, bytes });
+      }
+    })();
+    return { status: 200, headers: { 'content-type': 'text/event-stream' }, stream };
+  }
+}
+
+/** The upper bound of what one request can cost: every body byte a token, plus the full output. */
+export function estimateUsd(m: Pick<ShieldedModel, 'inPerTok' | 'outPerTok'>, bodyBytes: number, maxTokens: number): number {
+  return bodyBytes * m.inPerTok + maxTokens * m.outPerTok;
+}
+
+/** Text messages only, at most one leading system message. */
+export function cleanMessages(x: unknown): { role: 'system' | 'user' | 'assistant'; content: string }[] | undefined {
+  if (!Array.isArray(x) || !x.length || x.length > 2000) return undefined;
+  const out: { role: 'system' | 'user' | 'assistant'; content: string }[] = [];
+  for (const [i, m] of x.entries()) {
+    if (!m || typeof m !== 'object' || typeof m.content !== 'string' || !['system', 'user', 'assistant'].includes(m.role)) return undefined;
+    if (m.role === 'system' && i > 0) return undefined;
+    out.push({ role: m.role, content: m.content });
+  }
+  return out[out.length - 1].role === 'user' ? out : undefined;
+}
+
+/** Created only when switched on (key file + R0_SHIELDED=1). */
+export function shieldedFromEnv(secretsDir: string, readEnv: (f: string) => Record<string, string | undefined>, o: Omit<ShieldedOpts, 'key'>): ShieldedService | undefined {
+  const file = path.join(secretsDir, 'shielded.env');
+  if (process.env.R0_SHIELDED !== '1' || !fs.existsSync(file)) return undefined;
+  return new ShieldedService({ ...o, key: () => readEnv(file).OPENROUTER_API_KEY });
+}
+
+/** Demo stacks (R0_DEMO_SHIELDED=1): a simulated aggregator inside the gateway. It answers with what it received:
+ *  the placeholders it saw and whether any e-mail address or long number reached it, so a test can check the swap. */
+export const DEMO_SHIELDED_START = [{ id: 'r0-demo/shielded-sim', name: 'Shielded demo (simulated)', family: 'Demo' }];
+export function demoShieldedFetch(): typeof fetch {
+  return (async (url: any, init?: any) => {
+    if (String(url) === ZDR_LIST) return new Response(JSON.stringify({ data: [{ model_id: DEMO_SHIELDED_START[0].id, provider_name: 'Demo', tag: 'demo', safety_retention: false, status: 0, context_length: 32768, max_completion_tokens: 1024, pricing: { prompt: '0.0000001', completion: '0.0000004' } }] }));
+    const b = JSON.parse(init.body);
+    const last = String(b.messages[b.messages.length - 1].content);
+    const seen = [...new Set(last.match(/\[[A-Z_]+_\d+\]/g) ?? [])];
+    const leak = /[^\s@\[\]]+@[^\s@]+\.[a-z]{2,}/i.test(last) || /\d{4}[ -]?\d{4}[ -]?\d{4}/.test(last);
+    const text = `Simulated provider. Placeholders I received: (${seen.join(', ') || 'none'}). ${leak ? 'I can see an e-mail address or a long number.' : 'I see no e-mail address or long number.'} Reply to ${seen[0] ?? 'you'}.`;
+    const pieces = text.match(/.{1,7}/gs) ?? [];
+    const sse = pieces.map((p) => `data: ${JSON.stringify({ id: 'gen-demo', provider: 'Demo', choices: [{ delta: { content: p } }] })}\n\n`).join('')
+      + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { cost: 0.00001 } })}\n\ndata: [DONE]\n\n`;
+    return new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
+  }) as typeof fetch;
+}

@@ -1,7 +1,7 @@
 // E2E (demo stack started with R0_DEMO_SHIELDED=1): S1c Shielded UI. The picker lists the Shielded model in its own
 // section with a grey "Shielded" chip; a message to it first shows "what the provider will see" (placeholders), items
 // can be shown and hidden again with a tap, words hidden by hand (also "always", kept in the vault), a sensitive message
-// offers a Verified model, and while there is no Shielded route nothing is sent and the app says so.
+// offers a Verified model, and the answer of the simulated provider comes back with the values restored on the device.
 // Usage: node tests/browser/shielded.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -86,19 +86,36 @@ await pv.waitFor({ state: 'detached' });
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
 assert.equal(await p.locator('.sh-badge').count(), 0);
 
-// 6. back to Shielded, send as shown: no route yet, nothing sent, said plainly; the balance is unchanged
+// 6. back to Shielded, send as shown. The demo stack's simulated provider answers with what reached it: only
+// placeholders, no e-mail address; the device puts the values back into the answer.
 await pickShielded(p);
-const bal0 = await p.evaluate(() => document.body.innerText.match(/(\d+) credits?/)?.[1]);
+const sent = [];
+p.on('request', (r) => { if (r.method() === 'POST') sent.push(r.postDataBuffer() ?? Buffer.alloc(0)); });
 await p.locator('textarea').fill(MSG);
 await p.locator('.send').click();
 await pv.waitFor();
 await pv.getByRole('button', { name: 'Send as shown' }).click();
-await p.locator('.error', { hasText: 'Shielded models are not switched on yet, so nothing was sent.' }).waitFor();
+const ans = p.locator('.msg.assistant').filter({ hasText: 'Simulated provider.' }).last();
+await ans.getByText(/Reply to Maria Lopez\./).waitFor({ timeout: 30000 });
+const said = await ans.innerText();
+assert.match(said, /Placeholders I received: \(Maria Lopez, maria@example\.com, Falcon, Northwind Ltd\.\)\./, said);
+assert.match(said, /I see no e-mail address or long number\./);
+assert.ok(!said.includes('[PERSON_1]') && !said.includes('[EMAIL_1]'), 'placeholders left in the answer');
+await p.locator('.sh-note').last().waitFor();
 assert.equal(await p.locator('#shield-preview').count(), 0);
+// everything that left the page is relay ciphertext: no value, no placeholder in clear
+for (const b of sent) for (const v of ['Maria', 'maria@example.com', 'PERSON_1', 'Northwind']) assert.ok(!b.includes(Buffer.from(v)), `"${v}" in a request body`);
 assert.ok(!(await plainStorage(p)).includes('Maria'), 'message text in plain storage');
-const bal1 = await p.evaluate(() => document.body.innerText.match(/(\d+) credits?/)?.[1]);
-assert.equal(bal1, bal0, 'no credits taken');
-await shot(p, 'shielded-notyet-1280');
+await shot(p, 'shielded-answer-1280');
+// the map is stored with the chat: after a reload the next message gets the same placeholders
+await p.reload();
+await p.locator('.sh-badge').waitFor({ timeout: 30000 });
+await p.locator('textarea').fill('Thanks Maria Lopez, also cc maria@example.com');
+await p.locator('.send').click();
+await pv.waitFor();
+const t2 = await pv.locator('.sh-text').innerText();
+assert.ok(t2.includes('[EMAIL_1]') && t2.includes('[PERSON_1]'), `same placeholders after reload: ${t2}`);
+await pv.getByRole('button', { name: 'Edit' }).click();
 
 // 7. Settings: the always-hide list, remove an entry
 await acctItem(p, 'Settings');

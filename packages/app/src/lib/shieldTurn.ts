@@ -6,7 +6,7 @@
 // tapped to show in this chat, and the "always hide" list (names, company, project) for every Shielded chat.
 //
 // Switched off until r0's server lists Shielded models in /config (`shielded.models`), which it does only once a
-// provider key exists and the owner has confirmed Shielded mode. Until then no Shielded model appears anywhere.
+// provider key exists and the owner has confirmed Shielded mode (gateway shielded.ts). Until then none appears anywhere.
 import * as vault from './vault.ts';
 import type { Config, Model } from './api.ts';
 import type { Chat, Msg } from './chats.ts';
@@ -15,6 +15,11 @@ import { toWire } from './send.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import type { ChatMessage, ContentPart } from '../../../attest/src/client.ts';
 import { findPersonal, shield, unshieldStream, emptyMap, type ShieldMap } from './shield.ts';
+import { ohttp } from './api.ts';
+import * as credits from './credits.ts';
+import { creditsFor } from '../../../attest/src/client.ts';
+import { shieldedChat } from '../../../attest/src/shieldedChat.ts';
+import { MAX_BODY, TOO_BIG, plainLimitError } from './limits.ts';
 
 /** The chat's placeholder map plus the words the user chose to show in this chat. Never sent. */
 export interface ChatShield extends ShieldMap { show?: string[]; /** words hidden by hand in this chat */ hide?: string[] }
@@ -22,7 +27,7 @@ export interface ChatShield extends ShieldMap { show?: string[]; /** words hidde
 /** The plain sentence on every Shielded surface. Never green, never "private". */
 export const SHIELDED_LINE = 'Shielded: the provider reads the text, not who you are.';
 export const MISSES_LINE = 'Removal runs on this device and does not catch everything: a name without a cue, an unusual address, or a detail that identifies someone in context can still reach the provider.';
-export const NOT_YET = 'Shielded models are not switched on yet, so nothing was sent. Pick a Verified model.';
+export const NOT_YET = 'Shielded models are not switched on, so nothing was sent. Pick a Verified model.';
 
 export function shieldedModels(c: Config | undefined): Model[] { return c?.shielded?.models ?? []; }
 export function isShielded(c: Config | undefined, id: string): boolean { return shieldedModels(c).some((m) => m.id === id); }
@@ -66,30 +71,42 @@ export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): {
   return { wire, map: r.map };
 }
 
-/** The transport (S1d: the gateway's Shielded route through the same OHTTP relay, paid with blind credits). Until it
- *  exists, nothing is sent. Replaceable in tests. */
-export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
-let transport: ShieldedTransport | undefined;
-export function setShieldedTransport(t: ShieldedTransport | undefined) { transport = t; }
+/** The transport: the gateway's Shielded route through the same OHTTP relay, paid with blind credits (S1d).
+ *  Replaceable in tests. `credits` is called once the body size is known. */
+export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
+const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.model.maxOutput, credits: a.credits, signal: a.signal });
+let transport: ShieldedTransport = relayTransport;
+export function setShieldedTransport(t: ShieldedTransport | undefined) { transport = t ?? relayTransport; }
 
 /** One Shielded turn. The map is handed to `onShield` before anything is sent, so it is stored with the chat. */
 export async function runShielded(c: Config, chat: Chat, model: Model, hooks: TurnHooks & { onShield?: (m: ChatShield) => void }, signal?: AbortSignal): Promise<Msg> {
   const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, shielded: true };
   const { wire, map } = shieldedRequest(chat, await hideList().catch(() => []));
   hooks.onShield?.(map);
-  if (!transport) return { ...base, error: NOT_YET };
   const back = unshieldStream(map);
-  let text = '';
+  const quiet = !!chat.incognito;
+  let text = '', taken: string[] = [], fin = false;
+  const pay = async (n: number) => {
+    if (signal?.aborted) throw Object.assign(new Error('stopped'), { notSent: true });
+    if (n > MAX_BODY) throw Object.assign(new Error(TOO_BIG), { status: 413 });
+    return (taken = await credits.take(c, creditsFor(model.credits, n, model.creditsPer64k), model.id, quiet));
+  };
   try {
-    for await (const ev of transport(c, { model, messages: wire, signal })) {
+    for await (const ev of transport(c, { model, messages: wire, signal, credits: pay })) {
       if (ev.delta) { text += back.push(ev.delta); hooks.onDelta(text); }
+      if (ev.finish) fin = true;
     }
     text += back.end();
     if (signal?.aborted) return { ...base, content: text, stopped: true };
-    return { ...base, content: text, at: new Date().toISOString() };
+    return { ...base, content: text, at: new Date().toISOString(), ...(fin ? {} : { error: 'The answer was cut off.' }) };
   } catch (e: any) {
     text += back.end();
+    // credits of a request that never started come back (same rules as for Verified models)
+    await credits.afterFailure(c, taken, text ? { started: true } : e, model.id, quiet).catch(() => {});
     if (signal?.aborted) return { ...base, content: text, stopped: true };
-    return { ...base, content: text, error: String(e?.message ?? e) };
+    const msg = e?.code === 'no-credits' ? 'You are out of credits. Get free daily credits or buy more in Credits.'
+      : e?.status === 404 ? NOT_YET
+      : plainLimitError(String(e?.message ?? e), e?.status, model);
+    return { ...base, content: text, error: msg };
   }
 }
