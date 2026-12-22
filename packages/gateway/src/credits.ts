@@ -86,6 +86,18 @@ export class CreditIssuer {
 
   /** Verifies and burns tokens. Returns false (and burns nothing) if any token is invalid or already spent. */
   async redeem(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[] }> {
+    const v = await this.check(tokens);
+    if (!v.ok) return v;
+    const ids = v.ids!;
+    // The signature checks above wait, so another request with some of the same tokens may have finished meanwhile.
+    // Check again and burn all in one step, with nothing awaited in between.
+    if (ids.some((id) => this.spent.has(id))) return { ok: false, reason: 'token already spent' };
+    for (const id of ids) this.spent.add(id);
+    return { ok: true, ids };
+  }
+
+  /** M1: verifies tokens without burning them (signature, challenge, not spent, no duplicates). */
+  async check(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[] }> {
     const ids: string[] = [];
     const origin = new Origin(BlindRSAMode.PSS, this.origin);
     const chal = createHash('sha256').update(challenge(this.origin).serialize()).digest();
@@ -98,10 +110,6 @@ export class CreditIssuer {
       if (this.spent.has(id) || ids.includes(id)) return { ok: false, reason: 'token already spent' };
       ids.push(id);
     }
-    // The signature checks above wait, so another request with some of the same tokens may have finished meanwhile.
-    // Check again and burn all in one step, with nothing awaited in between.
-    if (ids.some((id) => this.spent.has(id))) return { ok: false, reason: 'token already spent' };
-    for (const id of ids) this.spent.add(id);
     return { ok: true, ids };
   }
 }

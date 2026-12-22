@@ -1,6 +1,7 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, demoShieldedFetch } from './shielded.ts';
 import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
+import { remoteMcp } from './remoteMcp.ts';
 import { TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN } from '../../attest/src/credits.ts';
 import { chainReadRoutes } from './chainRead.ts';
 import { startTlsWatch } from './tlsWatch.ts';
@@ -209,6 +210,15 @@ async function main() {
   // (a key made for one user would link that user's messages).
   if (shielded && tickets) keylog.add('shielded-ticket-key', tickets.issuer.publicKeyB64);
   if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
+  // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the
+  // owner adds its nginx block (OWNER_TODO.md). Its tools reach r0 through the public API, as any client does.
+  const remote = process.env.R0_REMOTE_MCP === '1' ? remoteMcp({
+    issuer: process.env.R0_REMOTE_MCP_ISSUER ?? 'https://mcp.r0.computer',
+    connectUrl: process.env.R0_REMOTE_MCP_CONNECT ?? 'https://app.r0.computer/#/connect/',
+    file: path.join(DATA, 'remote-mcp.json'), checkCredits: (t) => issuer.check(t),
+    mcp: { api: process.env.R0_REMOTE_MCP_API ?? 'https://app.r0.computer/api' },
+    origins: process.env.R0_REMOTE_MCP_ORIGINS ? process.env.R0_REMOTE_MCP_ORIGINS.split(',') : [],
+  }) : undefined;
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded,
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
@@ -216,7 +226,7 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes() },
+    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

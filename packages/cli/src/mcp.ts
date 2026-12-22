@@ -12,7 +12,12 @@ export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 export const MAX_LINE = 4_000_000;
 const MAX_MESSAGES = 200;
 
-export interface McpOptions extends Options { tokens?: TokenSource; strict?: boolean; version?: string; log?: (line: string) => void }
+export interface McpOptions extends Options { tokens?: TokenSource; strict?: boolean; version?: string; log?: (line: string) => void;
+  /** M1: the remote server at mcp.r0.computer. The checks and the encryption run on r0's server, not the user's machine,
+   *  so every text that says "this computer" says so instead, and answers carry REMOTE_LABEL. */
+  remote?: boolean }
+
+export const REMOTE_LABEL = "Checks run on r0's server. For checks on your own machine, use the local version.";
 
 type Json = Record<string, any>;
 const text = (t: string) => ({ type: 'text', text: t });
@@ -71,9 +76,17 @@ function cleanMessages(x: unknown): ChatMessage[] | string {
 const checkLines = (checks: { status: string; label: string; detail?: string }[]) =>
   checks.map((c) => `${c.status === 'pass' ? 'PASS' : c.status === 'fail' ? 'FAIL' : c.status === 'warn' ? 'NOTE' : c.status.toUpperCase()}  ${c.label}${c.status !== 'pass' && c.detail ? `: ${c.detail}` : ''}`).join('\n');
 
+const REMOTE_TEXT: Record<string, string> = {
+  r0_chat: "Sends a question (or a whole conversation) to an open AI model through r0. r0's server first checks the model's hardware enclave (Intel TDX or AMD SEV-SNP, and NVIDIA GPU attestation), then encrypts the text to a key inside that enclave; the provider's staff cannot read it. This is the remote version: r0's server receives the text in readable form to do this. Refuses to send if a check fails. Returns the answer and an r0 receipt. " + REMOTE_LABEL,
+  r0_models: "Lists the open models r0 offers right now. A model is listed only after r0's own attestation check passed; r0_chat checks it again before every call. " + REMOTE_LABEL,
+  r0_verify_enclave: "Asks the model's enclave for a fresh hardware report (with a random number) and checks it: chip maker and NVIDIA signatures, boot measurements, debug mode off, and that the encryption key belongs to that enclave. Returns each check's result. " + REMOTE_LABEL,
+};
+/** The tool list as this server describes it. */
+export const toolsFor = (remote?: boolean) => (remote ? TOOLS.map((t) => (REMOTE_TEXT[t.name] ? { ...t, description: REMOTE_TEXT[t.name] } : t)) : TOOLS);
+
 /** One tool call. Errors a model can act on come back as tool results with isError, not as protocol errors. */
 export async function callTool(o: McpOptions, name: string, args: Json = {}): Promise<Json> {
-  const { tokens: pool, strict, log: _l, version: _v, ...base } = o;
+  const { tokens: pool, strict, log: _l, version: _v, remote, ...base } = o;
   if (name === 'r0_models') {
     const cfg: any = await (await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config')).json();
     const models = (cfg.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, provider: m.provider, credits: m.credits, images: !!m.images, here: sendable(m) }));
@@ -101,11 +114,11 @@ export async function callTool(o: McpOptions, name: string, args: Json = {}): Pr
     const res = await chat({ ...base, model: typeof args.model === 'string' && args.model ? args.model : undefined, ...(messages ? { messages } : { question: args.question }), maxTokens: args.max_tokens, strict, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
     if (!res.sent) {
       const failed = res.checks.filter((c) => c.status === 'fail').map((c) => c.label);
-      return toolError(`Not sent: ${(res as any).strict ?? (failed.length ? 'failed checks: ' + failed.join('; ') : 'the check did not pass')}. Nothing left this computer in readable form.`);
+      return toolError(`Not sent: ${(res as any).strict ?? (failed.length ? 'failed checks: ' + failed.join('; ') : 'the check did not pass')}. ${remote ? 'Nothing was sent to the model.' : 'Nothing left this computer in readable form.'}`);
     }
     const v = { state: res.verification.state, provider: res.verification.provider, measurement: res.verification.identity?.measurement };
     return {
-      content: [text(res.answer), text(`r0: ${res.model}, ${v.state === 'verified' ? 'verified' : v.state === 'degraded' ? 'partly verified' : v.state} enclave${v.provider ? ` at ${v.provider}` : ''}.${res.receipt ? ` Receipt:\n${JSON.stringify(res.receipt)}` : ''}`)],
+      content: [text(res.answer), text(`r0: ${res.model}, ${v.state === 'verified' ? 'verified' : v.state === 'degraded' ? 'partly verified' : v.state} enclave${v.provider ? ` at ${v.provider}` : ''}.${remote ? ' ' + REMOTE_LABEL : ''}${res.receipt ? ` Receipt:\n${JSON.stringify(res.receipt)}` : ''}`)],
       structuredContent: { answer: res.answer, model: res.model, verification: v, ...(res.receipt ? { receipt: res.receipt } : {}), ...(res.usage ? { usage: res.usage } : {}) },
     };
   }
@@ -128,11 +141,13 @@ export function mcpHandler(o: McpOptions) {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'r0', title: 'r0: verifiable privacy for AI', version: o.version ?? '0' },
-          instructions: "Use r0_chat to ask an open model whose hardware enclave is checked on this computer before anything is sent; the text is encrypted to that enclave. Use r0_models to see the models, r0_verify_enclave to show the checks, r0_verify_receipt to check a receipt.",
+          instructions: o.remote
+            ? "Use r0_chat to ask an open model whose hardware enclave r0's server checks before anything is sent; the text is encrypted to that enclave. Use r0_models to see the models, r0_verify_enclave to show the checks, r0_verify_receipt to check a receipt. " + REMOTE_LABEL
+            : "Use r0_chat to ask an open model whose hardware enclave is checked on this computer before anything is sent; the text is encrypted to that enclave. Use r0_models to see the models, r0_verify_enclave to show the checks, r0_verify_receipt to check a receipt.",
         });
       }
       case 'ping': return ok({});
-      case 'tools/list': return ok({ tools: TOOLS });
+      case 'tools/list': return ok({ tools: toolsFor(o.remote) });
       case 'tools/call': {
         const name = msg.params?.name;
         if (typeof name !== 'string' || !TOOLS.some((t) => t.name === name)) return bad(-32602, `unknown tool: ${String(name).slice(0, 60)}`);
