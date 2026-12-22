@@ -97,4 +97,35 @@ describe('what goes in, and merging on restore', () => {
     expect(m.tokens).toBeUndefined();
     expect(m.report.creditsSkipped).toBe(2);
   });
+  // S1g: bought Shielded credits travel in the backup under their own key, with the same key-change rule.
+  it('Shielded credits: in a backup only when asked, survive sealing, merged under their own key', async () => {
+    const all = { index: [], chats: [], folders: [], personas: [], credits: { issuerKey: 'K', tokens: ['v1'] }, shieldedCredits: { issuerKey: 'S', tokens: ['s1', 's2'] } };
+    expect(backup.pick(all, false).shieldedCredits).toBeUndefined();
+    const { skipped, ...body } = backup.pick(all, true);
+    expect(body.shieldedCredits?.tokens).toEqual(['s1', 's2']);
+    const f = await backup.seal(body, 'correct horse battery', { kdf: FAST });
+    const back = await backup.open(JSON.stringify(f), 'correct horse battery');
+    expect(back.shieldedCredits).toEqual({ issuerKey: 'S', tokens: ['s1', 's2'] });
+    const m = backup.merge({ index: [], folders: [], personas: [], credits: { issuerKey: 'K', tokens: [] }, shieldedCredits: { issuerKey: 'S', tokens: ['s1'] } }, back, 'K', Date.now(), 'S');
+    expect(m.tokens).toEqual(['v1']);
+    expect(m.shieldedTokens).toEqual(['s2']); // never mixed with Verified tokens
+    expect(m.report).toMatchObject({ credits: 1, shielded: 1 });
+    expect(backup.describe(m.report)).toContain('1 Shielded credit');
+  });
+  it('Shielded credits from an older Shielded key are void; with Shielded off they stay in the file', () => {
+    const b = { exportedAt: '', chats: [], index: [], folders: [], personas: [], shieldedCredits: { issuerKey: 'OLD', tokens: ['a', 'b'] } };
+    const m = backup.merge({ index: [], folders: [], personas: [] }, b, 'K', Date.now(), 'NEW');
+    expect(m.shieldedTokens).toBeUndefined();
+    expect(m.report.shieldedSkipped).toBe(2);
+    const off = backup.merge({ index: [], folders: [], personas: [] }, b, 'K');
+    expect(off.shieldedTokens).toBeUndefined();
+    expect(off.report.shieldedOff).toBe(2);
+    expect(backup.describe(off.report)).toMatch(/left in the file/);
+  });
+  it('a crafted Shielded wallet is cleaned like the Verified one', async () => {
+    const f = await backup.seal({ exportedAt: '', chats: [], index: [], folders: [], personas: [], shieldedCredits: { issuerKey: 'S', tokens: ['ok', 7, 'x'.repeat(1001)] } } as any, 'correct horse battery', { kdf: FAST });
+    expect((await backup.open(JSON.stringify(f), 'correct horse battery')).shieldedCredits?.tokens).toEqual(['ok']);
+    const g = await backup.seal({ exportedAt: '', chats: [], index: [], folders: [], personas: [], shieldedCredits: { tokens: ['a'] } } as any, 'correct horse battery', { kdf: FAST });
+    expect((await backup.open(JSON.stringify(g), 'correct horse battery')).shieldedCredits).toBeUndefined();
+  });
 });

@@ -11,7 +11,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem, acctCredits } from './_acct.mjs';
+import { acctItem, acctCredits, waitCredits } from './_acct.mjs';
 import { createServer } from 'node:http';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shielded';
@@ -206,6 +206,43 @@ const wide = await q.evaluate(() => document.documentElement.scrollWidth);
 assert.ok(wide <= 390, `page wider than the phone: ${wide}`);
 for (const h of await q.locator('.sh-item').evaluateAll((l) => l.map((e) => e.getBoundingClientRect().height))) assert.ok(h >= 20, `item height ${h}`);
 await shot(q, 'shielded-preview-390');
+
+// 9. S1g: bought Shielded credits go into the encrypted backup (own field, own key) and come back on another device,
+// as Shielded credits, never as Verified ones.
+const pVerified = await acctCredits(p);
+await acctItem(p, 'Settings');
+await p.getByRole('button', { name: 'Back up (encrypted file)' }).click();
+await p.getByRole('button', { name: 'Generate a passphrase' }).click();
+const pass = await p.locator('#bk-pass').inputValue();
+await p.getByLabel(/Include my \d+ unspent credits? and 99 Shielded credits/).check();
+const dl = p.waitForEvent('download');
+await p.getByRole('button', { name: 'Download encrypted backup' }).click();
+const file = `${out}/shielded-backup.r0backup.json`;
+await (await dl).saveAs(file);
+await p.getByText(/Backup saved: .*, 99 Shielded credits/).waitFor({ timeout: 60000 });
+assert.ok(!fs.readFileSync(file, 'utf8').includes('Maria'), 'plaintext in the backup');
+await p.keyboard.press('Escape');
+const qVerified = await acctCredits(q);
+await acctItem(q, 'Settings');
+await q.getByRole('button', { name: 'Restore from a backup' }).click();
+await q.getByLabel('Backup file').setInputFiles(file);
+await q.locator('#bk-open').fill(pass);
+await q.getByRole('button', { name: 'Restore', exact: true }).click();
+await q.getByText(/Restored: .*99 Shielded credits/).waitFor({ timeout: 60000 });
+await shot(q, 'shielded-restore-390');
+await q.keyboard.press('Escape');
+await waitCredits(q, { eq: qVerified + pVerified }, 10000); // the Verified ones went to the Verified wallet, nothing more
+await acctItem(q, /^Credits/);
+await q.locator('.shield-credits').getByText(/You have 99\./).waitFor();
+// restoring the same file again adds no Shielded credit twice
+await q.keyboard.press('Escape');
+await acctItem(q, 'Settings');
+await q.getByRole('button', { name: 'Restore from a backup' }).click();
+await q.getByLabel('Backup file').setInputFiles(file);
+await q.locator('#bk-open').fill(pass);
+await q.getByRole('button', { name: 'Restore', exact: true }).click();
+await q.getByText(/Restored: 0 chats added/).waitFor({ timeout: 60000 });
+assert.ok(!(await q.getByText(/Restored: .*Shielded credit/).count()), 'Shielded credits added twice');
 
 assert.deepEqual(errors.filter((e) => !/Failed to load resource/.test(e)), []);
 await b.close();

@@ -1547,7 +1547,10 @@ function Backup({ onChanged }: { onChanged: () => void }) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [file, setFile] = useState<{ name: string; text: string; kind: 'encrypted' | 'plain' }>();
-  useEffect(() => { if (cfg) credits.balance(cfg).then(setBal).catch(() => {}); }, [mode]);
+  const [sBal, setSBal] = useState(0);
+  // S1g: bought Shielded credits go into the backup with the Verified ones (their own key; never synced, like Verified credits)
+  const shieldedSnap = (c: Config) => c.shielded?.creditKey ? credits.shielded.snapshot(c) : Promise.resolve(undefined);
+  useEffect(() => { if (cfg) { credits.balance(cfg).then(setBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
   const progress = (what: string) => (p: number) => setBusy(`${what} ${Math.round(p * 100)}%`);
   const reset = () => { setPass(''); setShow(false); setFile(undefined); setErr(''); };
   async function save() {
@@ -1557,11 +1560,11 @@ function Backup({ onChanged }: { onChanged: () => void }) {
     try {
       setBusy('Collecting…');
       const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list(), memories: await memory.list() };
-      const data = backup.pick({ ...src, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined }, withCredits);
+      const data = backup.pick({ ...src, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined, shieldedCredits: withCredits && cfg ? await shieldedSnap(cfg) : undefined }, withCredits);
       const { skipped, ...body } = data;
       const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
       download(`r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, new Blob([JSON.stringify(f)], { type: 'application/json' }));
-      setMsg(`Backup saved: ${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}. Keep the passphrase: without it nobody, including r0, can open the file.`);
+      setMsg(`Backup saved: ${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${body.shieldedCredits ? `, ${body.shieldedCredits.tokens.length} Shielded credit${body.shieldedCredits.tokens.length === 1 ? '' : 's'}` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}. Keep the passphrase: without it nobody, including r0, can open the file.`);
       reset(); setMode('');
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
   }
@@ -1573,11 +1576,12 @@ function Backup({ onChanged }: { onChanged: () => void }) {
       const data = await backup.open(file.text, pass, progress('Unlocking'));
       const book = await import('../lib/addressBook.ts');
       const src = { ...(await chats.backupSource()), addresses: await book.list(), memories: await memory.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds(), memories: await memory.removedIds() } };
-      const m = backup.merge({ ...src, credits: await credits.snapshot(cfg) }, data, cfg.issuerKey);
+      const m = backup.merge({ ...src, credits: await credits.snapshot(cfg), shieldedCredits: await shieldedSnap(cfg) }, data, cfg.issuerKey, Date.now(), cfg.shielded?.creditKey ?? '');
       await chats.applyRestore(m);
       if (m.newAddresses) await book.addEntries(m.newAddresses);
       if (m.newMemories) await memory.addEntries(m.newMemories);
       if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
+      if (m.shieldedTokens?.length) m.report.shielded = await credits.shielded.importTokens(cfg, m.shieldedTokens);
       setMsg('Restored: ' + backup.describe(m.report));
       reset(); setMode(''); onChanged();
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
@@ -1597,8 +1601,8 @@ function Backup({ onChanged }: { onChanged: () => void }) {
           <button class="btn ghost" onClick={() => { setPass(backup.generatePassphrase()); setShow(true); setErr(''); }}>Generate a passphrase</button>
         </div>
         {show && pass && <p class="small muted">Write this passphrase down or keep it in a password manager before you continue.</p>}
-        {bal > 0 && <label class="check"><input type="checkbox" checked={withCredits} onChange={(e) => setWithCredits((e.target as HTMLInputElement).checked)} />
-          Include my {bal} unspent credit{bal === 1 ? '' : 's'}. Each credit works once: if you spend the same credit on two devices, the second use is refused.</label>}
+        {bal + sBal > 0 && <label class="check"><input type="checkbox" checked={withCredits} onChange={(e) => setWithCredits((e.target as HTMLInputElement).checked)} />
+          Include my {bal ? `${bal} unspent credit${bal === 1 ? '' : 's'}` : ''}{bal && sBal ? ' and ' : ''}{sBal ? `${sBal} Shielded credit${sBal === 1 ? '' : 's'}` : ''}. Each credit works once: if you spend the same credit on two devices, the second use is refused.</label>}
         <button class="btn" disabled={!!busy} onClick={save}>{busy || 'Download encrypted backup'}</button>
       </div>}
       {mode === 'restore' && <div class="backup-form">
