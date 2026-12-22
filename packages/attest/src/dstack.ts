@@ -20,12 +20,21 @@ export function dstackEventDigest(e: DstackEvent): string {
   return bytesToHex(sha384(concat(t, enc.encode(':'), enc.encode(e.event), enc.encode(':'), hexToBytes(e.event_payload))));
 }
 
-/** Returns the payloads of RTMR3 runtime events after checking every digest. */
+/** Events the dstack OS writes once at boot. An app inside the enclave can add its own RTMR3 events later (the guest
+ *  agent's emit-event call), so a second event with one of these names could replace the identity r0 reads. */
+export const DSTACK_IDENTITY_EVENTS = ['system-preparing', 'app-id', 'compose-hash', 'instance-id', 'boot-mr-done', 'mr-kms', 'os-image-hash', 'key-provider', 'system-ready'];
+
+/** Returns the payloads of RTMR3 runtime events after checking every digest. The first event of a name wins; an identity
+ *  event that appears twice is refused. */
 export function rtmr3Events(events: DstackEvent[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const e of events) {
     if (e.imr !== 3) continue;
     if (dstackEventDigest(e) !== e.digest.toLowerCase()) throw new Error(`event digest mismatch: ${e.event}`);
+    if (Object.hasOwn(out, e.event)) {
+      if (DSTACK_IDENTITY_EVENTS.includes(e.event)) throw new Error(`boot event "${e.event}" appears twice: a later event could replace the app identity`);
+      continue;
+    }
     out[e.event] = e.event_payload;
   }
   return out;

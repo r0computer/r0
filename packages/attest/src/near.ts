@@ -200,8 +200,8 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
     const r = replayRtmrs(events);
     const quoteR = [td.rtmr0, td.rtmr1, td.rtmr2, td.rtmr3];
     const okR = r.every((x, i) => x === quoteR[i]);
+    const rt = rtmr3Events(events); // throws (eventlog fails below) on a bad digest or a repeated boot event
     add('eventlog', 'Boot event log replays to the measured registers in the quote', okR ? 'pass' : 'fail');
-    const rt = rtmr3Events(events);
     // Review 146: the enclave instance, from boot events that replayed to the quote (not the raw RTMR3, which runtime events change).
     if (okR && rt['instance-id']) instanceKey = `${rt['app-id'] ?? ''}:${rt['instance-id']}`;
     composeHash = rt['compose-hash'] ?? '';

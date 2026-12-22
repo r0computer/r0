@@ -61,8 +61,8 @@ export async function verifyOwnEnclave(doc: OwnEnclaveDoc, nonce: string, model:
       try {
         const r = replayRtmrs(doc.eventLog);
         const okR = [td.rtmr0, td.rtmr1, td.rtmr2, td.rtmr3].every((x, i) => x === r[i]);
+        const measured = rtmr3Events(doc.eventLog)['compose-hash'] ?? ''; // throws on a bad digest or a repeated boot event
         add('eventlog', 'Boot event log replays to the measured registers in the quote', okR ? 'pass' : 'fail');
-        const measured = rtmr3Events(doc.eventLog)['compose-hash'] ?? '';
         add('compose', 'The configuration was measured at boot (not only reported)', okR && measured === doc.build.compose ? 'pass' : 'fail', `measured ${measured.slice(0, 16)}…`);
       } catch (e: any) { add('eventlog', 'Boot event log replays to the measured registers in the quote', 'fail', e.message); }
     } else add('compose', 'The configuration was measured at boot (not only reported)', 'warn', 'no boot event log: the configuration hash is reported by the measured image');

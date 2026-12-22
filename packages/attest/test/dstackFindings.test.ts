@@ -70,6 +70,34 @@ describe('dstack attestation findings as regression tests (item 145)', () => {
     const r = await verifyNearReport(a, base);
     expect(st(r, 'eventlog')).toBe('fail');
   });
+  it('a second compose-hash event added after boot cannot replace the app identity (U-rtmr3dup)', async () => {
+    // An app inside the enclave can extend RTMR3 with its own events. Forge one that names another compose file and
+    // make the quote's RTMR3 match (the Intel signature is mocked here), so only the duplicate rule can stop it.
+    const { dstackEventDigest, replayRtmrs, sha256Hex } = await import('../src/dstack.ts');
+    const a = clone(); const ma = a.model_attestations[0]; const ti = ma.info.tcb_info;
+    const fake = ti.app_compose.replace('"docker_compose_file":', '"docker_compose_file": ').concat(' ');
+    const ev: any = { imr: 3, event_type: 134217729, event: 'compose-hash', event_payload: sha256Hex(fake), digest: '' };
+    ev.digest = dstackEventDigest(ev);
+    ti.event_log.push(ev); ti.app_compose = fake;
+    const r3 = replayRtmrs(ti.event_log)[3]; const off = (48 + 472) * 2;
+    ma.intel_quote = ma.intel_quote.slice(0, off) + r3 + ma.intel_quote.slice(off + 96);
+    const r = await verifyNearReport(a, base);
+    const evc = r.checks.filter((c) => c.id === 'eventlog');
+    expect(evc).toHaveLength(1);
+    expect(evc[0].status).toBe('fail');
+    expect(evc[0].detail).toMatch(/appears twice/);
+    expect(st(r, 'compose')).not.toBe('pass');
+    expect(r.state).toBe('failed');
+  });
+  it('extra app events with other names do not change what r0 reads', async () => {
+    const { dstackEventDigest, rtmr3Events } = await import('../src/dstack.ts');
+    const ev = structuredClone(report.model_attestations[0].info.tcb_info.event_log);
+    const before = rtmr3Events(ev);
+    for (const name of ['my-app-ready', 'my-app-ready']) { const e: any = { imr: 3, event_type: 134217729, event: name, event_payload: 'abcd', digest: '' }; e.digest = dstackEventDigest(e); ev.push(e); }
+    const after = rtmr3Events(ev);
+    expect(after['compose-hash']).toBe(before['compose-hash']);
+    expect(after['my-app-ready']).toBe('abcd');
+  });
   it('GPU evidence for another nonce fails (CPU-GPU binding by our nonce)', async () => {
     const a = clone(); const p = JSON.parse(a.model_attestations[0].nvidia_payload); p.nonce = 'cd'.repeat(32); a.model_attestations[0].nvidia_payload = JSON.stringify(p);
     const r = await verifyNearReport(a, base);
