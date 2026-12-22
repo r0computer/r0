@@ -4,7 +4,7 @@
 // use a Verified model instead.
 import { useEffect, useState } from 'preact/hooks';
 import { findPersonal, shield, looksSensitive, summary, KIND_WORD, type Span } from '../lib/shield.ts';
-import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, type ChatShield } from '../lib/shieldTurn.ts';
+import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, alwaysPreview, setAlwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { Icon } from './icons.tsx';
 import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../lib/shieldTickets.ts';
 import { trialOpen, trialCount } from '../lib/shieldTrial.ts';
@@ -107,7 +107,17 @@ export function ShieldHide() {
         <button class="btn ghost" type="submit" disabled={cleanTerm(word).length < 2 || (list?.length ?? 0) >= MAX_HIDE}>Add</button>
       </form>
       {err && <p class="small err" role="alert">{err}</p>}
+      <PreviewSetting />
     </section>
+  );
+}
+
+/** S1-ux: "Always show before sending". Off: the preview opens for the first Shielded message of a chat and whenever
+ *  something new or sensitive is found; other messages go at once with one line saying what was hidden. */
+function PreviewSetting() {
+  const [on, setOn] = useState(alwaysPreview());
+  return (
+    <label class="small sh-always-preview"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setAlwaysPreview(v); setOn(v); }} /> Always show what the provider will see before sending. When off, it is shown for the first Shielded message of a chat and whenever something new or sensitive is found.</label>
   );
 }
 

@@ -30,7 +30,10 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await p.getByRole('button', { name: 'Show all 12 Shielded models' }).click();
   await p.waitForFunction((n) => document.querySelectorAll('.sh-opt').length === n, 12).catch(async (e) => { throw new Error(`expected 12 Shielded rows, saw ${await sh.count()} (${(await sh.allInnerTexts()).map((t) => t.split('\n')[0]).join(' / ')})`); });
   const showMs = Date.now() - t0;
-  assert.deepEqual((await p.locator('.sh-maker').allInnerTexts()).map((x) => x.toLowerCase()), ['demo', 'demo b'], 'grouped by maker, each maker once');
+  // grouped by maker, each maker once per section (S1-ux: without an invite, invite-only models come last under their own heading)
+  const heads = await p.locator('.sh-maker, .sh-inv').evaluateAll((ls) => ls.map((l) => l.classList.contains('sh-inv') ? '|' : l.textContent.toLowerCase()));
+  for (const part of heads.join(',').split('|')) { const hs = part.split(',').filter(Boolean); assert.equal(new Set(hs).size, hs.length, `a maker twice in one section: ${heads}`); }
+  assert.deepEqual([...new Set(heads.filter((h) => h !== '|'))], ['demo', 'demo b'], `makers: ${heads}`);
   await p.screenshot({ path: `${out}/all-${w}.png`, fullPage: false });
   // search covers every Shielded model
   await p.getByRole('searchbox', { name: 'Find a model' }).fill('coder');

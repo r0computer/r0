@@ -86,7 +86,8 @@ export function cleanChat(c: any, now = Date.now(), restored?: { kind: 'backup' 
       saltSecret: (x) => isStr(x, 64) && /^[0-9a-f]{64}$/.test(x),
       shield: (x) => isObj(x) && Array.isArray(x.entries) && x.entries.length <= 5000 && x.entries.every((e: any) => isObj(e) && isStr(e.token, 24) && /^\[[A-Z_]+_\d{1,4}\]$/.test(e.token) && isStr(e.kind, 20) && isStr(e.value, 2000))
         && (x.show === undefined || (Array.isArray(x.show) && x.show.length <= 500 && x.show.every((t: unknown) => isStr(t, 2000))))
-        && (x.hide === undefined || (Array.isArray(x.hide) && x.hide.length <= 500 && x.hide.every((t: unknown) => isStr(t, 200)))),
+        && (x.hide === undefined || (Array.isArray(x.hide) && x.hide.length <= 500 && x.hide.every((t: unknown) => isStr(t, 200))))
+        && (x.sent === undefined || x.sent === true),
     }),
   };
 }

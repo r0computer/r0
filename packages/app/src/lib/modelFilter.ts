@@ -16,7 +16,7 @@ export function postQuantum(m: { e2ee?: string }): boolean { return m.e2ee === '
 /** "Verified" means the green badge: this browser's own check passed, with provider notes at most. */
 const TEST: Record<FilterId, (m: M, v?: Verified) => boolean> = {
   images: (m) => !!m.images,
-  cheap: (m) => m.credits <= LOW_COST,
+  cheap: (m) => m.credits <= LOW_COST, // "Small and cheap": 1 or 2 credits a message
   // S1-more: a coding model by its flag or its name; a model that thinks: it takes a reasoning setting (Shielded) or
   // has a least thinking level (Verified, U-effort)
   coding: (m) => !!m.code || /\b(?:code|coder|codex|codestral|devstral)\b/i.test(`${m.name} ${m.weights ?? ''}`),
@@ -25,7 +25,7 @@ const TEST: Record<FilterId, (m: M, v?: Verified) => boolean> = {
   pq: postQuantum,
   shielded: () => true, // S1-look: picks the Shielded section; the picker applies it, not narrow()
 };
-const LABEL: Record<FilterId, string> = { images: 'Reads images', cheap: `1-${LOW_COST} credits`, coding: 'Coding', reasoning: 'Reasoning', verified: 'Verified', shielded: 'Shielded', pq: 'Post-quantum' };
+const LABEL: Record<FilterId, string> = { images: 'Reads images', cheap: 'Small and cheap', coding: 'Coding', reasoning: 'Reasoning', verified: 'Verified', shielded: 'Shielded', pq: 'Post-quantum' };
 export const FILTERS = (Object.keys(LABEL) as FilterId[]).map((id) => ({ id, label: LABEL[id] }));
 
 /** Letters and digits only, so "qwen3.6", "qwen 3.6" and "Qwen-3.6" find the same rows. */

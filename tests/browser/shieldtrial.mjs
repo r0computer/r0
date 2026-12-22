@@ -54,8 +54,8 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   // U-shieldthink: a thinking model shows its reasoning (values restored on the device) before the answer
   await p.locator('textarea').fill('#reasoning please greet my colleague Anna Keller');
   await p.locator('.send').click();
-  await pv.waitFor();
-  await pv.getByRole('button', { name: 'Send as shown' }).click();
+  await p.locator('.sh-sent').getByText('A name hidden').waitFor(); // S1-ux: nothing new, so no full preview
+  assert.equal(await pv.count(), 0, 'the preview opened for a repeat');
   const ans2 = p.locator('.msg.assistant').nth(1);
   await ans2.getByText(/I see no e-mail address/).waitFor({ timeout: 30000 });
   const rs = ans2.locator('details.reasoning');

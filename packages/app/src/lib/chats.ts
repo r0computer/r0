@@ -135,7 +135,7 @@ export function mergeShield(a: Chat['shield'], b: NonNullable<Chat['shield']>): 
   const entries = [...a.entries];
   for (const e of b.entries) if (!entries.some((x) => x.token === e.token)) entries.push(e);
   const show = b.show ?? a.show, hide = b.hide ?? a.hide;
-  return { entries, ...(show?.length ? { show } : {}), ...(hide?.length ? { hide } : {}) };
+  return { entries, ...(show?.length ? { show } : {}), ...(hide?.length ? { hide } : {}), ...(a.sent || b.sent ? { sent: true } : {}) };
 }
 
 // ---- U-twotabs, U-syncfork: the same chat in two places ----

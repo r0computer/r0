@@ -46,7 +46,7 @@ export function canPick(v: Verified | undefined, last?: LastCheck, serverAt?: st
   return pickable(v) || ((!v || !!v.unreached) && (!!last || !!serverAt));
 }
 
-export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; /** S1c: models at providers that read the text; listed in their own section, never as verified */ shielded?: Model[]; /** S1-trial: Shielded model ids in the free trial (only when it is open) */ trial?: string[]; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
+export function ModelPicker({ models, shielded = [], trial = [], invited = true, vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; /** S1c: models at providers that read the text; listed in their own section, never as verified */ shielded?: Model[]; /** S1-trial: Shielded model ids in the free trial (only when it is open) */ trial?: string[]; /** S1-ux: this device holds an invite; without one only free-trial models can be picked */ invited?: boolean; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -76,7 +76,10 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
   // S1c: Shielded models come last, in their own section, grouped by maker; filters about the hardware check hide them.
   // S1-more: with a long list, only the recommended ones (and the current one) until "Show all", a search or a filter.
   const [shAll, setShAll] = useState(false);
-  const shSorted = byMaker(shielded);
+  // S1-ux: without an invite, free-trial models come first and the others say "Invite only"
+  const locked = (m: Model) => !invited && !trial.includes(m.id);
+  const shSorted = invited ? byMaker(shielded) : [...byMaker(shielded.filter((m) => !locked(m))), ...byMaker(shielded.filter(locked))];
+  const [shNote, setShNote] = useState<string>();
   const shMatch = on.some((f) => HW_ONLY.includes(f)) && !shOn ? [] : narrow(shSorted, q, hwOn, {});
   const shFew = !shAll && !q && !hwOn.length && !shOn && shielded.some((m) => m.recommended) && shielded.length > SH_FIRST;
   const shRows = shFew ? shMatch.filter((m) => m.recommended || m.id === current) : shMatch;
@@ -95,8 +98,8 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
   useLayoutEffect(() => {
     if (!open) return;
     onOpen?.();
-    setQ(''); setOn([]); setInfo(undefined); setWait(undefined); setShAll(false);
-    setHi(Math.max(0, [...groupByFamily(all).flatMap((g) => g.models), ...byMaker(shielded).filter((m) => !(shielded.some((x) => x.recommended) && shielded.length > SH_FIRST) || m.recommended || m.id === current)].findIndex(isCur)));
+    setQ(''); setOn([]); setInfo(undefined); setWait(undefined); setShAll(false); setShNote(undefined);
+    setHi(Math.max(0, [...groupByFamily(all).flatMap((g) => g.models), ...shSorted.filter((m) => !(shielded.some((x) => x.recommended) && shielded.length > SH_FIRST) || m.recommended || m.id === current)].findIndex(isCur)));
     setPhone(isPhone());
     list.current?.focus();
   }, [open]);
@@ -117,6 +120,7 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
   // one that failed shows why. Before, both did nothing.
   const [wait, setWait] = useState<string>();
   const choose = (m: Model) => {
+    if (isSh(m) && locked(m)) { setShNote(`${m.name} is invite only. Models marked "Free trial" work without an invite; add an invite code in Settings, under Shielded.`); return; }
     if (usable(m)) { onPick(m.id); close(); return; }
     if (vmap[m.id]) { setWait(undefined); setInfo(sameModelKey(m)); } else setWait(sameModelKey(m));
   };
@@ -212,10 +216,12 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
             {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded{shFew ? ', recommended' : ''} <span class="muted">· {SHIELDED_TEXT}</span></span></li>}
             {shRows.map((m, k) => {
               const i = shown.indexOf(m);
-              const maker = m.family && m.family !== shRows[k - 1]?.family ? <li key={'shm-' + m.family} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
-              return [maker, (
-                <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''}`}
-                  aria-label={`${m.name}, ${SHIELDED_LINE} Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message`}
+              const firstLocked = locked(m) && !(k > 0 && locked(shRows[k - 1]));
+              const inv = firstLocked ? <li key="sh-inv" role="row" class="picker-group sh-group sh-inv"><span role="gridcell">Invite only <span class="muted">· add an invite code in Settings to use these</span></span></li> : null;
+              const maker = m.family && (m.family !== shRows[k - 1]?.family || firstLocked) ? <li key={'shm-' + m.family + (locked(m) ? '-inv' : '')} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
+              return [inv, maker, (
+                <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${locked(m) ? 'off' : ''}`}
+                  aria-label={`${m.name}, ${SHIELDED_LINE} Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${locked(m) ? ', invite only' : trial.includes(m.id) && !invited ? ', free trial' : ''}`}
                   onMouseMove={() => { if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell">{m.name}</span>
@@ -226,10 +232,12 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
                     <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
                     <span class="tag">Personal data swapped on this device</span>
                     {trial.includes(m.id) && <span class="tag sh-trial">Free trial</span>}
+                    {locked(m) && <span class="tag sh-invonly">Invite only</span>}
                   </div>
                 </li>
               )];
             })}
+            {shNote && <li key="sh-note" role="row" class="picker-none small"><span role="gridcell" aria-live="polite">{shNote}</span></li>}
             {shMore > 0 && <li key="sh-more" role="row" class="picker-group sh-more"><span role="gridcell"><button type="button" class="link" onClick={() => { setShAll(true); list.current?.focus(); }}>Show all {shielded.length} Shielded models</button> <span class="muted">({shMore} more, by maker; search and filters work on all)</span></span></li>}
             {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}
           </ul>

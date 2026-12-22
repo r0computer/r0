@@ -102,6 +102,18 @@ export const SHIELDED_START: { id: string; name: string; family: string; only?: 
   { id: 'ibm-granite/granite-4.2-8b', name: 'Granite 4.2 8B', family: 'IBM' },
   { id: 'liquid/lfm-2.5-24b-a2b', name: 'LFM 2.5 24B', family: 'Liquid AI' },
   { id: 'google/gemma-4-26b-a4b-it', name: 'Gemma 4 26B', family: 'Google' },
+  // owner note on S1-more: small, mini, nano and micro models too
+  { id: 'mistralai/ministral-8b-2512', name: 'Ministral 8B', family: 'Mistral' },
+  { id: 'mistralai/ministral-3b-2512', name: 'Ministral 3B', family: 'Mistral' },
+  { id: 'mistralai/mistral-small-3.2-24b-instruct', name: 'Mistral Small 3.2 24B', family: 'Mistral' },
+  { id: 'openai/gpt-5.4-mini', name: 'GPT-5.4 Mini', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-5.4-nano', name: 'GPT-5.4 Nano', family: 'OpenAI', only: 'Azure' },
+  { id: 'google/gemma-3-12b-it', name: 'Gemma 3 12B', family: 'Google' },
+  { id: 'google/gemma-3-4b-it', name: 'Gemma 3 4B', family: 'Google' },
+  { id: 'qwen/qwen3.5-35b-a3b', name: 'Qwen3.5 35B', family: 'Qwen' },
+  { id: 'liquid/lfm-3-1.7b', name: 'LFM 3 1.7B', family: 'Liquid AI' },
+  { id: 'amazon/nova-micro-v1', name: 'Nova Micro', family: 'Amazon' },
+  { id: 'amazon/nova-lite-v1', name: 'Nova Lite', family: 'Amazon' },
 ];
 export const SHIELDED_PREFIX = 'shielded/';
 const MAX_OUT = 4096;
@@ -358,7 +370,7 @@ export const DEMO_SHIELDED_MANY: typeof SHIELDED_START = [{ ...DEMO_SHIELDED_STA
   ...Array.from({ length: 11 }, (_, i) => ({ id: `r0-demo/shielded-sim-${i + 2}`, name: `Shielded sim ${i + 2}${i === 9 ? ' Coder' : ''}`, family: i % 2 ? 'Demo B' : 'Demo', ...(i < 7 ? { rec: true as const } : {}), ...(i === 9 ? { code: true as const } : {}) }))];
 export function demoShieldedFetch(): typeof fetch {
   return (async (url: any, init?: any) => {
-    if (String(url) === ZDR_LIST) return new Response(JSON.stringify({ data: DEMO_SHIELDED_MANY.map((m, i) => ({ model_id: m.id, provider_name: 'Demo', tag: 'demo', safety_retention: false, status: 0, context_length: 32768, max_completion_tokens: 1024, pricing: { prompt: '0.0000001', completion: '0.0000004' }, ...(i % 3 === 1 ? { supported_parameters: ['reasoning', 'max_tokens'] } : {}) })) }));
+    if (String(url) === ZDR_LIST) return new Response(JSON.stringify({ data: DEMO_SHIELDED_MANY.map((m, i) => ({ model_id: m.id, provider_name: 'Demo', tag: 'demo', safety_retention: false, status: 0, context_length: 32768, max_completion_tokens: 1024, pricing: i === 11 ? { prompt: '0.00001', completion: '0.00004' } : { prompt: '0.0000001', completion: '0.0000004' }, ...(i % 3 === 1 ? { supported_parameters: ['reasoning', 'max_tokens'] } : {}) })) })); // the last one costs 80 credits: outside the free trial
     const b = JSON.parse(init.body);
     const last = String(b.messages[b.messages.length - 1].content);
     const seen = [...new Set(last.match(/\[[A-Z_]+_\d+\]/g) ?? [])];

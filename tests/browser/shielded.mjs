@@ -46,12 +46,35 @@ async function open(viewport, touch) {
 const plainStorage = (p) => p.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
 const pickShielded = async (p) => {
   await p.locator('.model-btn').click();
-  await p.locator('.sh-group').waitFor();
+  await p.locator('.sh-group').first().waitFor();
   await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
   await p.locator('.sh-badge').waitFor();
 };
 
 const p = await open({ width: 1280, height: 860 }, false);
+// 0. S1d part 2 and S1-ux: invite-only. Without a code (and no free trial on this stack) the picker marks every Shielded
+// model "Invite only" and picking one explains instead; Settings refuses a wrong code and takes the demo stack's code
+// (a batch of 10 blind-signed tickets).
+await p.locator('.model-btn').click();
+await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).locator('.sh-invonly', { hasText: 'Invite only' }).waitFor();
+await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
+await p.getByText('Shielded demo (simulated) is invite only.').first().waitFor();
+await p.locator('.picker-pop').getByRole('button', { name: 'Close model list' }).click();
+assert.equal(await p.locator('.sh-badge').count(), 0, 'an invite-only model was picked');
+await acctItem(p, 'Settings');
+const inv = p.locator('.sh-invite');
+await inv.waitFor();
+await inv.locator('#sh-inv-code').fill('r0i-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GG');
+await inv.getByRole('button', { name: 'Save' }).click();
+await inv.locator('[role=alert]').filter({ hasText: /not known/ }).waitFor();
+await inv.locator('#sh-inv-code').fill('r0i-demo-demo-demo-demo-demo-demo-de');
+await inv.getByRole('button', { name: 'Save' }).click();
+await inv.locator('.sh-inv-n', { hasText: '10 tickets' }).waitFor({ timeout: 20000 });
+await inv.scrollIntoViewIfNeeded();
+await shot(p, 'shielded-invite-1280');
+assert.ok(!(await plainStorage(p)).toUpperCase().includes('DEMO-DEMO'), 'invite code in plain storage');
+await p.keyboard.press('Escape');
+
 // 1. the picker: own section, blue chip with a shield, never "Verified"
 await p.locator('.model-btn').click();
 const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
@@ -114,37 +137,13 @@ await pv.waitFor({ state: 'detached' });
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
 assert.equal(await p.locator('.sh-badge').count(), 0);
 
-// 5b. S1d part 2: invite-only. Without a code nothing is sent and no credit is used; Settings refuses a wrong code and
-// takes the demo stack's code (a batch of 10 blind-signed tickets).
-await pickShielded(p);
-await p.locator('textarea').fill('hello there');
-await p.locator('.send').click();
-await pv.waitFor();
-await pv.getByRole('button', { name: 'Send as shown' }).click();
-await p.locator('.msg.assistant').getByText(/Shielded models are invite-only/).waitFor();
-await acctItem(p, 'Settings');
-const inv = p.locator('.sh-invite');
-await inv.waitFor();
-await inv.locator('#sh-inv-code').fill('r0i-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GG');
-await inv.getByRole('button', { name: 'Save' }).click();
-await inv.locator('[role=alert]').filter({ hasText: /not known/ }).waitFor();
-await inv.locator('#sh-inv-code').fill('r0i-demo-demo-demo-demo-demo-demo-de');
-await inv.getByRole('button', { name: 'Save' }).click();
-await inv.locator('.sh-inv-n', { hasText: '10 tickets' }).waitFor({ timeout: 20000 });
-await inv.scrollIntoViewIfNeeded();
-await shot(p, 'shielded-invite-1280');
-assert.ok(!(await plainStorage(p)).toUpperCase().includes('DEMO-DEMO'), 'invite code in plain storage');
-await p.keyboard.press('Escape');
-
 // 5c. S1f: no Shielded credits yet. The free Verified credits are not taken: nothing is sent, the balance stays. Then a
 // Shielded pack is bought in Credits (a payment wallet made on the device, the gateway's x402 route through the relay).
 const verifiedBefore = await acctCredits(p);
 assert.ok(verifiedBefore > 0, 'free Verified credits at start');
 await pickShielded(p);
 await p.locator('textarea').fill('hello again');
-await p.locator('.send').click();
-await pv.waitFor();
-await pv.getByRole('button', { name: 'Send as shown' }).click();
+await p.locator('.send').click(); // S1-ux: nothing to hide and nothing new, so no full preview
 await p.locator('.msg.assistant').getByText(/Not enough Shielded credits/).waitFor();
 assert.equal(await acctCredits(p), verifiedBefore, 'Verified credits were spent on Shielded');
 await acctItem(p, 'Account');
@@ -204,6 +203,11 @@ await shot(p, 'shielded-answer-1280');
 // the map is stored with the chat: after a reload the next message gets the same placeholders
 await p.reload();
 await p.locator('.sh-badge').waitFor({ timeout: 30000 });
+// S1-ux: nothing new here, so the preview opens only because of the "Always show" setting
+await acctItem(p, 'Settings');
+await p.getByLabel(/Always show what the provider will see/).check();
+await p.keyboard.press('Escape');
+await p.getByRole('dialog').waitFor({ state: 'detached' });
 await p.locator('textarea').fill('Thanks Maria Lopez, also cc maria@example.com');
 await p.locator('.send').click();
 await pv.waitFor();
@@ -226,6 +230,11 @@ await p.keyboard.press('Escape');
 
 // 8. phone: the preview fits, every item is a 24 px+ target
 const q = await open({ width: 390, height: 844 }, true);
+await acctItem(q, 'Settings'); // a new device: no invite yet
+await q.locator('#sh-inv-code').fill('r0i-demo-demo-demo-demo-demo-demo-de');
+await q.locator('.sh-invite').getByRole('button', { name: 'Save' }).click();
+await q.locator('.sh-inv-n').waitFor({ timeout: 20000 });
+await q.keyboard.press('Escape');
 await pickShielded(q);
 await q.locator('textarea').fill(MSG);
 await q.locator('.send').click();

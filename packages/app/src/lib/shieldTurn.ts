@@ -14,7 +14,7 @@ import type { TurnHooks } from './send.ts';
 import { toWire } from './send.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import type { ChatMessage, ContentPart } from '../../../attest/src/client.ts';
-import { findPersonal, shield, unshieldStream, emptyMap, type ShieldMap } from './shield.ts';
+import { findPersonal, shield, unshieldStream, emptyMap, looksSensitive, summary as summaryOf, type ShieldMap } from './shield.ts';
 import { ohttp } from './api.ts';
 import * as credits from './credits.ts';
 import { creditsFor } from '../../../attest/src/client.ts';
@@ -24,7 +24,7 @@ import { takeTicket, giveBackTicket, invite } from './shieldTickets.ts';
 import { inTrial, takeTrial, giveBackTrial, NOT_IN_TRIAL } from './shieldTrial.ts';
 
 /** The chat's placeholder map plus the words the user chose to show in this chat. Never sent. */
-export interface ChatShield extends ShieldMap { show?: string[]; /** words hidden by hand in this chat */ hide?: string[] }
+export interface ChatShield extends ShieldMap { show?: string[]; /** words hidden by hand in this chat */ hide?: string[]; /** S1-ux: a Shielded message went out in this chat (the preview is not forced again) */ sent?: boolean }
 
 /** The plain sentence on every Shielded surface. Never green, never "private". */
 export const SHIELDED_TEXT = 'The provider reads the text. Personal details we detect are swapped on your device first.';
@@ -74,7 +74,7 @@ export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): {
   const wire = r.wire[0]?.role === 'system'
     ? [{ role: 'system' as const, content: `${date}\n\n${r.wire[0].content as string}` }, ...r.wire.slice(1)]
     : [{ role: 'system' as const, content: date }, ...r.wire];
-  return { wire, map: r.map };
+  return { wire, map: { ...r.map, sent: true } };
 }
 
 /** The transport: the gateway's Shielded route through the same OHTTP relay, paid with blind credits (S1d).
@@ -139,3 +139,26 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     return { ...base, content: text, error: msg };
   }
 }
+
+/** S1-ux: the setting "Always show before sending" (Settings, under Shielded). Off: the preview opens only when needed. */
+const ALWAYS_KEY = 'r0-shield-always-preview';
+export function alwaysPreview(): boolean { try { return localStorage.getItem(ALWAYS_KEY) === '1'; } catch { return true; } }
+export function setAlwaysPreview(on: boolean): void { try { if (on) localStorage.setItem(ALWAYS_KEY, '1'); else localStorage.removeItem(ALWAYS_KEY); } catch { /* stays on its default */ } }
+
+/** S1-ux: does this message need the full preview before it is sent? Yes for the first Shielded message of a chat,
+ *  when the draft (or an attached document, or the chat's instructions) has a value or a kind of detail this chat has
+ *  not hidden before, when it looks sensitive, and always with the setting on. Otherwise it is sent at once and one
+ *  line says what was hidden. `texts`: the draft, then documents and instructions. */
+export function needsPreview(map: ChatShield | undefined, texts: string[], always: string[], alwaysOn: boolean): { show: boolean; why: 'setting' | 'first' | 'new' | 'sensitive' | ''; line: string } {
+  const m: ChatShield = map ?? { entries: [] };
+  const found = texts.filter(Boolean).flatMap((t) => findPersonal(t, { hide: [...always, ...(m.hide ?? [])], show: m.show, known: m.entries.map((e) => ({ kind: e.kind, value: e.value })) }));
+  const line = found.length ? `${summaryCap(summaryOf(found))} hidden` : 'Nothing found to hide';
+  if (alwaysOn) return { show: true, why: 'setting', line };
+  if (!map || !map.entries.length && !(map.show ?? []).length && !(map.hide ?? []).length && !map.sent) return { show: true, why: 'first', line };
+  if (texts.some((t) => t && looksSensitive(t, found))) return { show: true, why: 'sensitive', line };
+  const norm = (v: string) => v.replace(/\s+/g, ' ').trim().toLowerCase();
+  const kinds = new Set(m.entries.map((e) => e.kind)), values = new Set(m.entries.map((e) => norm(e.value)));
+  if (found.some((s) => !values.has(norm(s.text)) || !kinds.has(s.kind))) return { show: true, why: 'new', line };
+  return { show: false, why: '', line };
+}
+const summaryCap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

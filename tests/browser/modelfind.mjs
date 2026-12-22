@@ -40,9 +40,9 @@ assert.equal(await find.inputValue(), ''); assert.equal((await names()).length, 
 await press(chip('Reads images'));
 assert.equal(await p.locator('.picker-pop').count(), 1, 'a chip does not close the list');
 assert.equal((await names()).length, 4);
-await press(chip('1-2 credits'));
+await press(chip('Small and cheap'));
 assert.deepEqual((await names()).map((n) => n.split(' (')[0]), ['Demo model 2', 'Beta 3B']);
-assert.equal(await chip('1-2 credits').getAttribute('aria-pressed'), 'true');
+assert.equal(await chip('Small and cheap').getAttribute('aria-pressed'), 'true');
 await p.screenshot({ path: `${out}/${tag}-filtered.png`, caret: 'initial' });
 await press(find); await p.keyboard.type('zzz');
 await p.getByText('No listed model matches.').waitFor();

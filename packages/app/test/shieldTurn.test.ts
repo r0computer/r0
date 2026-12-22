@@ -142,3 +142,23 @@ describe('shieldTurn: stored with the chat', () => {
     expect(preview('my therapist said I have anxiety', { entries: [] }, []).sensitive).toBe(true);
   });
 });
+
+describe('S1-ux: when the full preview opens', () => {
+  it('first message of a chat, a new value or kind, sensitive text and the setting open it; a repeat sends with one line', async () => {
+    const { needsPreview } = await import('../src/lib/shieldTurn');
+    expect(needsPreview(undefined, ['hello'], [], false)).toMatchObject({ show: true, why: 'first' });
+    const r = shieldedRequest(chatOf([['user', 'My name is Maria Lopez']]), [], new Date(at));
+    expect(r.map.sent).toBe(true);
+    expect(needsPreview(r.map, ['Thanks Maria Lopez, shorter please'], [], false)).toEqual({ show: false, why: '', line: 'A name hidden' });
+    expect(needsPreview(r.map, ['shorter please'], [], false)).toEqual({ show: false, why: '', line: 'Nothing found to hide' });
+    expect(needsPreview(r.map, ['Also write to maria@example.com'], [], false)).toMatchObject({ show: true, why: 'new' }); // a new kind
+    expect(needsPreview(r.map, ['My colleague Ann Lee too'], [], false)).toMatchObject({ show: true, why: 'new' }); // a new value
+    expect(needsPreview(r.map, ['', 'Doc: call +44 20 7946 0958'], [], false)).toMatchObject({ show: true, why: 'new' }); // in a document
+    expect(needsPreview(r.map, ['Maria Lopez has a cancer diagnosis'], [], false)).toMatchObject({ show: true, why: 'sensitive' });
+    expect(needsPreview(r.map, ['shorter please'], [], true)).toMatchObject({ show: true, why: 'setting' });
+    // a chat whose first Shielded message had nothing to hide is not "first" again
+    const empty = shieldedRequest(chatOf([['user', 'hello']]), [], new Date(at)).map;
+    expect(empty.entries).toEqual([]); expect(needsPreview(empty, ['and again'], [], false).show).toBe(false);
+    expect(mergeShield(undefined, empty).sent).toBe(true); expect(mergeShield({ entries: [], sent: true }, { entries: [] }).sent).toBe(true);
+  });
+});

@@ -6,7 +6,7 @@ import { padLast30, formatBytes } from '../lib/padUsage.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CHECK_MAX_AGE_MS } from '../lib/freshness.ts';
 import type { ComponentChildren } from 'preact';
-import { loadConfig, refreshModels, cachedConfig, nCredits, providerName, type Config } from '../lib/api.ts';
+import { loadConfig, refreshModels, cachedConfig, nCredits, providerName, type Config, type Model } from '../lib/api.ts';
 import * as vault from '../lib/vault.ts';
 import * as chats from '../lib/chats.ts';
 import { recheckDue, revokedCount } from '../lib/revocation.ts';
@@ -99,9 +99,10 @@ import { LOCK_CHOICES, lockAfter, lockLabel, setLockAfter, watchIdle } from '../
 import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
-import { ShieldPanel, ShieldHide, ShieldInvite } from './ShieldPanel.tsx';
-import { trialOpen, claimTrial } from '../lib/shieldTrial.ts';
-import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, type ChatShield } from '../lib/shieldTurn.ts';
+import { ShieldPanel, ShieldHide, ShieldInvite, preview as shieldPreview } from './ShieldPanel.tsx';
+import { trialOpen, claimTrial, inTrial } from '../lib/shieldTrial.ts';
+import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
+import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 
 function useHash() {
@@ -387,8 +388,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   // S1c: the "what the provider will see" preview of a message to a Shielded model, and the "always hide" list
   const [shPrev, setShPrev] = useState(false);
   const [always, setAlways] = useState<string[]>([]);
+  // S1-ux: does this device hold an invite for Shielded (read again when a sheet closes: Settings may have changed it)
+  const [invited, setInvited] = useState(false);
+  useEffect(() => { if (!sheet && cfg?.shielded) void inviteState().then((v) => setInvited(!!v && v.ticketKey === cfg.shielded?.ticketKey)).catch(() => {}); }, [sheet, cfg?.shielded?.ticketKey]);
+  // S1-ux: a Shielded message sent without the full preview: one line with what was hidden, and the text as sent on View
+  const [shSent, setShSent] = useState<{ line: string; text: string; open?: boolean }>();
   useEffect(() => { if (shModels.length) void hideList().then(setAlways).catch(() => {}); }, [shModels.length > 0]);
-  useEffect(() => setShPrev(false), [chat.id, chat.model]);
+  useEffect(() => { setShPrev(false); setShSent(undefined); }, [chat.id, chat.model]);
   const [compare, setCompare] = useState(false);
   // U-websearch: on for the next message only, because each one costs extra and sends words out of the enclave.
   const [web, setWeb] = useState(false), [webElse, setWebElse] = useState(false);
@@ -719,8 +725,17 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
     if (isShielded(cfg, chat.model)) {
       if (imgs.length) { setNote('Shielded models do not take pictures, so nothing was sent. Remove the pictures or pick a Verified model.'); return; }
-      // S1c: every message to a Shielded model is shown first as the provider will get it (checked on this device)
-      if (!force) { setGuard(undefined); setShPrev(true); void hideList().then(setAlways).catch(() => {}); setAnnounce('Check what the provider will see, then send.'); return; }
+      // S1-ux: without an invite only free-trial models answer: said before any preview, the text stays
+      if (!invited && !inTrial(cfg, chat.model)) { setNote(trialOpen(cfg) ? `${model?.name ?? 'This model'} is invite only. Switch to a model marked "Free trial" (above the message box), or add an invite code in Settings, under Shielded. Nothing was sent.` : NO_INVITE); return; }
+      // S1c, S1-ux: the preview opens for the first Shielded message of a chat, for anything new or sensitive, and
+      // always with the setting on; otherwise the message goes at once and one line says what was hidden
+      setShSent(undefined);
+      if (!force) {
+        const hide = await hideList().catch(() => [] as string[]); setAlways(hide);
+        const n = needsPreview(chat.shield, [text, ...docs.filter((d) => !d.wallet).map((d) => d.text), chat.persona?.prompt ?? ''], hide, alwaysPreview());
+        if (n.show) { setGuard(undefined); setShPrev(true); setAnnounce('Check what the provider will see, then send.'); return; }
+        setShSent({ line: n.line, text: shieldPreview(text, chat.shield ?? { entries: [] }, hide).text });
+      }
       setShPrev(false);
     }
     if (!force && guardEnabled()) {
@@ -1113,7 +1128,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         <h1 class="sr-only">r0 chat</h1>
         <header class="top">
           <button class="icon mobile" onClick={() => setDrawer(true)} aria-label="Menu"><Icon name="menu" size={18} /></button>
-          <ModelPicker models={models} shielded={shModels} trial={cfg.shielded?.trial?.models} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
+          <ModelPicker models={models} shielded={shModels} trial={cfg.shielded?.trial?.models} invited={invited} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
             details={({ m, close, use }) => <Sheet title={`Verification: ${m.name}`} onClose={close}><VerifySheet key={m.id} v={vmap[m.id] ?? (m.id === chat.model ? v : undefined)} cfg={cfg} busy={rowBusy === m.id || !vmap[m.id]} onReverify={() => recheckRow(m.id)} same={sameCount(m)} pick={{ use }} /></Sheet>} />
           {shOn ? <span class="sh-badge small" role="status" title={SHIELDED_LINE}><ShBadge /><span class="sr-only">{SHIELDED_LINE}</span></span>
             : <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />}
@@ -1214,6 +1229,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
+          {shOn && !invited && !inTrial(cfg, chat.model) && (() => { const to = closestTrial(cfg, chat.model); return <div class="chip notice sh-locked" role="status"><span>{model?.name ?? 'This model'} is invite only.</span>{to && <button class="link" onClick={() => { setChat((x) => ({ ...x, model: to.id })); setNote(''); box.current?.focus(); }}>Switch to {to.name} (free trial)</button>}</div>; })()}
+          {shSent && shOn && !shPrev && <div class="chip notice short sh-sent" role="status"><span>{shSent.line}</span> · <button class="link" aria-expanded={!!shSent.open} onClick={() => setShSent({ ...shSent, open: !shSent.open })}>{shSent.open ? 'Hide' : 'View'}</button>{shSent.open && <span class="sh-sent-text small">As sent: <span class="mono">{shSent.text}</span></span>}</div>}
           {shPrev && shOn && <ShieldPanel text={draft} persona={chat.persona?.prompt} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
             canVerified={models.length > 0} incognito={!!chat.incognito}
             onChange={(m) => setChat((x) => ({ ...x, shield: m }))} onAlways={(t) => { void setHideList([...always, t]).then(setAlways).catch(() => setNote('Not saved on this device.')); }}
@@ -1837,4 +1854,12 @@ function Wiped({ w }: { w?: { removed: string[]; syncLeft?: boolean; elsewhere?:
       <button class="btn" onClick={() => location.replace('/')}>Start again</button>
     </div>
   );
+}
+
+/** S1-ux: the free-trial Shielded model closest to `id`: the same maker first, then the nearest price. */
+export function closestTrial(cfg: Config, id: string): Model | undefined {
+  const all = cfg.shielded?.models ?? [], cur = all.find((m) => m.id === id);
+  const ok = all.filter((m) => inTrial(cfg, m.id));
+  const score = (m: Model) => (cur && m.family === cur.family ? 0 : 1e6) + Math.abs(m.credits - (cur?.credits ?? 0));
+  return [...ok].sort((a, b) => score(a) - score(b))[0];
 }
