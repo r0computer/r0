@@ -25,6 +25,8 @@ export const CODE_TTL = 600_000;
 export const PENDING_TTL = 600_000;
 const MAX_CLIENTS = 10_000, MAX_GRANTS = 50_000, MAX_POOL = 2_000, MAX_PENDING = 5_000, CLIENT_IDLE = 30 * 86_400_000;
 const MAX_BUSY = 2; // messages at the same time per connection
+export const EMPTY_IDLE = 7 * 86_400_000; // a connection without credits, unused this long, is removed
+export const CALLS_PER_MIN = 30, CHECKS_PER_MIN = 6; // per connection: tool calls; fresh enclave checks (they fetch upstream evidence)
 const SCOPE = 'r0';
 
 export interface RemoteMcpOptions {
@@ -94,6 +96,9 @@ export function remoteMcp(o: RemoteMcpOptions) {
   const byRefresh = new Map<string, string>();
   const busy = new Map<string, number>();
   const regLimit = new RateLimiter(20, 3_600_000), authLimit = new RateLimiter(120, 60_000), tokenLimit = new RateLimiter(120, 60_000);
+  const callLimit = new RateLimiter(CALLS_PER_MIN, 60_000), checkLimit = new RateLimiter(CHECKS_PER_MIN, 60_000);
+  // The app reaches these only through the relay, so r0 never sees an address next to a connection; direct calls are refused.
+  const appOnly = (r: Req): Res | undefined => (r.via === 'ohttp' ? undefined : json(403, { error: 'Only the r0 app answers this, through its relay.' }, noStore));
 
   if (o.file && fs.existsSync(o.file)) {
     try {
@@ -117,6 +122,9 @@ export function remoteMcp(o: RemoteMcpOptions) {
     const t = now();
     for (const [k, p] of pending) if (p.created + PENDING_TTL < t) pending.delete(k);
     for (const [k, c] of codes) if (c.exp < t) codes.delete(k);
+    let dropped = false;
+    for (const g of [...grants.values()]) if (!g.tokens.length && g.used + EMPTY_IDLE < t) { forget(g); dropped = true; }
+    if (dropped) save();
     if (clients.size > MAX_CLIENTS) { // clients nobody connected with, oldest first
       const inUse = new Set([...grants.values()].map((g) => g.clientId));
       for (const c of [...clients.values()].sort((a, b) => a.used - b.used)) if (!inUse.has(c.id) && c.used + CLIENT_IDLE < t) clients.delete(c.id);
@@ -227,6 +235,7 @@ export function remoteMcp(o: RemoteMcpOptions) {
 
     // The app's consent page reads what it is asked to approve. The pending id is the capability.
     'GET /oauth/pending': async (r) => {
+      const no = appOnly(r); if (no) return no;
       const p = pending.get(r.query.get('id') ?? '');
       if (!p || p.created + PENDING_TTL < now()) return json(404, { error: 'This request has expired or was already answered. Start connecting again from the assistant.' }, noStore);
       const c = clients.get(p.clientId)!;
@@ -235,6 +244,8 @@ export function remoteMcp(o: RemoteMcpOptions) {
 
     // The app approves (with credits) or declines. Answers where the browser goes next.
     'POST /oauth/approve': async (r) => {
+      const no = appOnly(r); if (no) return no;
+      prune();
       const b = jsonOf(r), p = pending.get(b?.id ?? '');
       if (!p || p.created + PENDING_TTL < now()) return json(404, { error: 'This request has expired or was already answered. Start connecting again from the assistant.' }, noStore);
       const to = (params: Record<string, string>) => {
@@ -294,6 +305,7 @@ export function remoteMcp(o: RemoteMcpOptions) {
 
     // The app manages a connection with its secret: status, add credits, take unspent credits back, disconnect.
     'POST /oauth/grant': async (r) => {
+      const no = appOnly(r); if (no) return no;
       const b = jsonOf(r), g = grants.get(b?.id ?? '');
       if (!g || typeof b.secret !== 'string' || !sameHash(sha(b.secret), g.secretHash)) return json(404, { error: 'This connection does not exist any more.' }, noStore);
       const status = () => ({ id: g.id, client: g.clientName, credits: g.tokens.length, calls: g.calls, created: g.created, used: g.used, connected: g.refresh.some((x) => x.exp > now()) });
@@ -331,6 +343,10 @@ export function remoteMcp(o: RemoteMcpOptions) {
       try { msg = JSON.parse(text(r.body)); } catch { return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'parse error' } }); }
       if (Array.isArray(msg)) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'batches are not supported' } });
       const isChat = msg?.method === 'tools/call' && msg?.params?.name === 'r0_chat';
+      if (msg?.method === 'tools/call') {
+        const slow = callLimit.hit(g.id) < 0 || (msg?.params?.name === 'r0_verify_enclave' && checkLimit.hit(g.id) < 0);
+        if (slow) return json(200, { jsonrpc: '2.0', id: msg.id ?? null, result: { content: [{ type: 'text', text: `Too many calls on this connection: at most ${CALLS_PER_MIN} a minute, ${CHECKS_PER_MIN} of them fresh enclave checks. Wait a minute.` }], isError: true } });
+      }
       if (isChat) {
         if ((busy.get(g.id) ?? 0) >= MAX_BUSY) return json(200, { jsonrpc: '2.0', id: msg.id ?? null, result: { content: [{ type: 'text', text: `This connection already has ${MAX_BUSY} messages in progress; wait for one to finish.` }], isError: true } });
         busy.set(g.id, (busy.get(g.id) ?? 0) + 1);

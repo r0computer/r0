@@ -11,7 +11,7 @@ import { loadOrCreateGatewayKey, gatewayKeys } from '../src/ohttpLayer.ts';
 import { KeyLog } from '../src/keyLog.ts';
 import { setLogSink } from '../src/log.ts';
 import { ReceiptBook } from '../src/receipts.ts';
-import { remoteMcp, goodRedirect, pkceOk, REMOTE_LABEL, ACCESS_TTL } from '../src/remoteMcp.ts';
+import { remoteMcp, goodRedirect, pkceOk, REMOTE_LABEL, ACCESS_TTL, EMPTY_IDLE, CALLS_PER_MIN, CHECKS_PER_MIN } from '../src/remoteMcp.ts';
 import { prepareToken } from '../../attest/src/credits.ts';
 import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
 import { inProcessFetch } from './helpers.ts';
@@ -31,11 +31,14 @@ async function mint(n: number) {
 }
 
 /** Calls the server as an outside client would (no /api prefix, as on mcp.r0.computer). */
-async function call(method: string, p: string, o: { body?: any; form?: Record<string, string>; headers?: Record<string, string>; ip?: string } = {}) {
+/** The app's calls (pending, approve, grant) arrive through the relay; everything else directly. */
+const APP_ONLY = /^\/oauth\/(pending|approve|grant)$/;
+async function call(method: string, p: string, o: { body?: any; form?: Record<string, string>; headers?: Record<string, string>; ip?: string; via?: 'direct' | 'ohttp' } = {}) {
   const url = new URL(p, ISSUER);
   const body = o.form ? new URLSearchParams(o.form).toString() : o.body === undefined ? '' : typeof o.body === 'string' ? o.body : JSON.stringify(o.body);
   const headers: Record<string, string> = { ...(o.form ? { 'content-type': 'application/x-www-form-urlencoded' } : o.body !== undefined ? { 'content-type': 'application/json' } : {}), ...(o.headers ?? {}) };
-  const res = await handle({ method, path: url.pathname, query: url.searchParams, headers, body: new TextEncoder().encode(body), ip: o.ip ?? '198.51.100.9', via: 'direct' });
+  const via = o.via ?? (APP_ONLY.test(url.pathname) ? 'ohttp' : 'direct');
+  const res = await handle({ method, path: url.pathname, query: url.searchParams, headers, body: new TextEncoder().encode(body), ...(via === 'direct' ? { ip: o.ip ?? '198.51.100.9' } : {}), via });
   const raw = res.body === undefined ? '' : typeof res.body === 'string' ? res.body : res.body instanceof Uint8Array ? new TextDecoder().decode(res.body) : JSON.stringify(res.body);
   let j: any; try { j = raw ? JSON.parse(raw) : undefined; } catch { j = undefined; }
   return { status: res.status, headers: res.headers ?? {}, json: j };
@@ -244,9 +247,45 @@ describe('M1 remote MCP: connect, use, manage', () => {
     const h2 = second.routes['POST /mcp'];
     const ping = (t: string) => h2({ method: 'POST', path: '/mcp', query: new URLSearchParams(), headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' }, body: new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })), via: 'direct' });
     expect((await ping(tokens.access_token)).status).toBe(200);
-    const st = await second.routes['POST /oauth/grant']({ method: 'POST', path: '/oauth/grant', query: new URLSearchParams(), headers: {}, body: new TextEncoder().encode(JSON.stringify({ id: connection.id, secret: connection.secret, op: 'status' })), via: 'direct' });
+    const st = await second.routes['POST /oauth/grant']({ method: 'POST', path: '/oauth/grant', query: new URLSearchParams(), headers: {}, body: new TextEncoder().encode(JSON.stringify({ id: connection.id, secret: connection.secret, op: 'status' })), via: 'ohttp' });
     expect((st.body as any).credits).toBe(1);
     clock += ACCESS_TTL + 1000;
     try { expect((await ping(tokens.access_token)).status).toBe(401); } finally { clock -= ACCESS_TTL + 1000; }
+  });
+
+  it('the app routes answer only through the relay', async () => {
+    const { connection } = await connect([]);
+    expect((await call('POST', '/oauth/grant', { body: { id: connection.id, secret: connection.secret, op: 'status' }, via: 'direct' })).status).toBe(403);
+    expect((await call('POST', '/oauth/approve', { body: { id: 'x', credits: [] }, via: 'direct' })).status).toBe(403);
+    expect((await call('GET', '/oauth/pending?id=x', { via: 'direct' })).status).toBe(403);
+  });
+
+  it('limits tool calls per connection, fresh enclave checks more tightly', async () => {
+    const { tokens } = await connect([]);
+    let refused = 0;
+    for (let i = 0; i < CHECKS_PER_MIN + 1; i++) {
+      const r = await rpc(tokens.access_token, i, 'tools/call', { name: 'r0_verify_enclave', arguments: { model: 'none' } });
+      if (/Too many calls/.test(r.json.result.content[0].text)) refused++;
+    }
+    expect(refused).toBe(1);
+    for (let i = CHECKS_PER_MIN + 1; i < CALLS_PER_MIN + 1; i++) await rpc(tokens.access_token, i, 'tools/call', { name: 'r0_models', arguments: {} });
+    const over = await rpc(tokens.access_token, 99, 'tools/call', { name: 'r0_models', arguments: {} });
+    expect(over.json.result.content[0].text).toContain('Too many calls');
+    expect((await rpc(tokens.access_token, 100, 'ping')).json.result).toEqual({}); // only tool calls count
+  }, 60_000);
+
+  it('removes connections without credits that nobody used for a week', async () => {
+    const empty = await connect([]);
+    const full = await connect(await mint(1));
+    clock += EMPTY_IDLE + 60_000;
+    try {
+      await call('POST', '/oauth/register', { body: { redirect_uris: [REDIRECT] } }); // any approve or authorize prunes; start one
+      const reg = await call('POST', '/oauth/register', { body: { redirect_uris: [REDIRECT] } });
+      const auth = await call('GET', `/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: reg.json.client_id, redirect_uri: REDIRECT, code_challenge: challengeOf(verifier()), code_challenge_method: 'S256' })}`);
+      await call('POST', '/oauth/approve', { body: { id: auth.headers.location.slice(CONNECT.length), deny: true } });
+      const g = (k: any) => call('POST', '/oauth/grant', { body: { id: k.id, secret: k.secret, op: 'status' } });
+      expect((await g(empty.connection)).status).toBe(404);
+      expect((await g(full.connection)).status).toBe(200);
+    } finally { clock -= EMPTY_IDLE + 60_000; }
   });
 });

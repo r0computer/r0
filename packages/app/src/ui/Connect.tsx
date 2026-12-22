@@ -45,6 +45,7 @@ export function ConnectPage({ cfg, id, onDone }: { cfg: Config; id: string; onDo
         {err && !p && <><p class="error" role="alert">{err}</p><button class="btn ghost" onClick={onDone}>Back to r0</button></>}
         {p && <>
           <p><b class="connect-client">{p.client}</b> asks to use r0 models through r0's remote MCP server. After you answer, you go back to <b class="mono">{p.redirectHost}</b>.</p>
+          <p class="small">Continue only if you started this in an assistant at that address. Any website can give itself any name; the address is what r0 checked.</p>
           <Sees />
           <h3>Credits for this connection</h3>
           <p class="small muted">The assistant pays for each message with credits you move to it now. Unspent ones come back when you take them back or disconnect, in Settings, Connected assistants. You have {have === undefined ? '…' : nCredits(have)} on this device.</p>
