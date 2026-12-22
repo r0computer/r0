@@ -25,7 +25,7 @@ export function v1Routes(upstream: Pick<Upstream, 'models'>, chat: Handler): Rec
       object: 'list',
       data: upstream.models().map((m) => ({
         id: m.id, object: 'model', created: m.checkedAt ? Math.floor(Date.parse(m.checkedAt) / 1000) : 0, owned_by: m.provider,
-        r0: { name: m.name, credits: m.credits, context: m.context, max_output: m.maxOutput, images: !!m.images, encryption: m.e2ee ?? 'near-v4', ...(m.checkedAt ? { checked_at: m.checkedAt } : {}), ...(m.checkedPartly ? { checked_partly: true } : {}) },
+        r0: { name: m.name, credits: m.credits, context: m.context, max_output: m.maxOutput, images: !!m.images, ...(m.experimental ? { experimental: true } : {}), encryption: m.e2ee ?? 'near-v4', ...(m.checkedAt ? { checked_at: m.checkedAt } : {}), ...(m.checkedPartly ? { checked_partly: true } : {}) },
       })),
     }, { 'cache-control': 'max-age=60', 'access-control-allow-origin': '*' }),
 

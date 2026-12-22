@@ -14,6 +14,8 @@ export interface ModelInfo {
   creditsPer64k?: number;
   /** Takes images as input (from the provider's catalog). */
   images?: boolean;
+  /** U-inkling2: the provider marks the model experimental (it may change or answer less reliably); the picker says so. */
+  experimental?: boolean;
   /** U-websearch: extra credits for a message with web search; absent when the model has none (or today's searches are used up). */
   webSearch?: number;
   /** U-effort: the least thinking the provider lists for this model (none, else low); absent when it lists neither. */

@@ -1,6 +1,6 @@
 // Operator live smoke test (P1e). Runs on the server only; uses the operator test grant, never the public free tier.
 //   node scripts/bundle-node.mjs tools/smoke.ts dist/tools/smoke.mjs
-//   node dist/tools/smoke.mjs --model ID [--image FILE.jpg] [--direct-near] "short question"
+//   node dist/tools/smoke.mjs --model ID [--image FILE.jpg] [--direct-near] [--api URL] "short question"
 // Default path: exactly what a user's device does (r0 key log + enclave checked, question encrypted end to end to the
 // enclave key, sent through the relay to app.r0.computer), paid with tokens minted here from the issuer key.
 // --direct-near: for a model r0 does not list yet. The attestation is checked with r0's full check, the question is
@@ -26,6 +26,8 @@ const argv = process.argv.slice(2);
 const flag = (k: string) => { const i = argv.indexOf('--' + k); if (i < 0) return undefined; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const direct = argv.includes('--direct-near'); if (direct) argv.splice(argv.indexOf('--direct-near'), 1);
 const model = flag('model'), imageFile = flag('image'), maxTokens = Number(flag('max-tokens')) || undefined;
+// --api: a temporary local gateway with a model production does not list yet (U-inkling2); default app.r0.computer
+const api = flag('api');
 const question = argv.join(' ').trim();
 if (!model || !question) { console.error('usage: smoke --model ID [--image FILE] [--direct-near] "question"'); process.exit(2); }
 
@@ -65,12 +67,12 @@ async function viaNear(img?: string): Promise<{ answer: string; detail: string }
 
 async function viaR0(img?: string): Promise<{ answer: string; detail: string }> {
   let minted = 0;
-  const res = await chat({ question, model, receipt: false, image: img, maxTokens, tokens: async (n) => { minted = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n); } });
+  const res = await chat({ ...(api ? { api } : {}), question, model, receipt: false, image: img, maxTokens, tokens: async (n) => { minted = n; return mintTokens(path.join(SECRETS, 'issuer-key.json'), n); } });
   if (!res.sent) throw new Error(`a check failed, nothing was sent: ${res.checks.filter((c) => c.status === 'fail').map((c) => c.label).join('; ').slice(0, 200)}`);
   return { answer: res.answer || (res.reasoning ? `(reasoning only) ${res.reasoning}` : ''), detail: `${res.verification.provider}, ${res.verification.state}, ${minted} operator credit(s)${res.cut ? ', ended at the length limit' : ''}` };
 }
 
-const g = takeRequest(path.join(DATA, 'operator-grant.json'));
+const g = takeRequest(path.join(DATA, 'operator-grant.json'), Date.now(), 20); // TASK.md: 20 live requests a day
 const t0 = Date.now();
 let line: string;
 let code = 0;
@@ -86,5 +88,5 @@ try {
   console.error(line);
 }
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today): ${model}, ${direct ? 'device -> provider direct (not listed yet)' : `through r0 (${DEFAULT_API})`}${imageFile ? ', with a small image' : ''}, ${Math.round((Date.now() - t0) / 100) / 10} s: ${line}\n`);
+fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/20 today): ${model}, ${direct ? 'device -> provider direct (not listed yet)' : `through r0 (${api ?? DEFAULT_API}${api ? ", temporary local gateway" : ""})`}${imageFile ? ', with a small image' : ''}, ${Math.round((Date.now() - t0) / 100) / 10} s: ${line}\n`);
 process.exit(code);

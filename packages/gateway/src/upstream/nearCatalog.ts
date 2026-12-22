@@ -115,7 +115,7 @@ export function creditsPer64kFromPrice(inPrice: number): number {
   return Math.max(1, Math.ceil((16384 * inPrice) / CREDIT_USD - 1e-9));
 }
 
-const FAMILY: Record<string, string> = { qwen: 'Qwen', 'deepseek-ai': 'DeepSeek', 'z-ai': 'GLM', 'zai-org': 'GLM', moonshotai: 'Kimi', 'meta-llama': 'Llama', mistralai: 'Mistral', google: 'Gemma', openai: 'gpt-oss' };
+const FAMILY: Record<string, string> = { qwen: 'Qwen', 'deepseek-ai': 'DeepSeek', 'z-ai': 'GLM', 'zai-org': 'GLM', moonshotai: 'Kimi', 'meta-llama': 'Llama', mistralai: 'Mistral', google: 'Gemma', openai: 'gpt-oss', thinkingmachines: 'Inkling' };
 export function familyOf(id: string): string {
   const p = id.includes('/') ? id.slice(0, id.indexOf('/')) : id;
   return FAMILY[p.toLowerCase()] ?? p;

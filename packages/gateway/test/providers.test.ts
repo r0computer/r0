@@ -140,6 +140,14 @@ describe('TinfoilUpstream (recorded attestation, no network)', () => {
     await t.refresh(meta.nonce);
     expect(Object.fromEntries(t.models().map((m) => [m.id.slice(8), m.quick]))).toEqual({ 'gpt-oss-120b': 'low', 'gemma4-31b': 'none', 'glm-5-3': undefined, 'llama3-3-70b': undefined, 'kimi-k3-1-pro': undefined });
   });
+  it('U-inkling2: Inkling 2 Small is offered when listed, marked experimental, reads images, priced from Tinfoil', async () => {
+    const f = (async (url: string, init: any) => url.endsWith('/v1/models') ? new Response(JSON.stringify({ data: [{ id: 'gpt-oss-120b' }, { id: 'inkling-2-small', experimental: true, multimodal: true }] })) : fake(url, init)) as any;
+    const t = new TinfoilUpstream('KEY', f, undefined, () => new Date(meta.fetchedAt));
+    await t.refresh(meta.nonce);
+    const m = t.models().find((x) => x.id === 'tinfoil/inkling-2-small')!;
+    expect(m).toMatchObject({ name: 'Inkling 2 Small', experimental: true, images: true, credits: 3, creditsPer64k: 5, family: 'Inkling', e2ee: 'ehbp', weights: 'thinkingmachines/Inkling-2-Small' });
+    expect(t.models().find((x) => x.id === 'tinfoil/gpt-oss-120b')!.experimental).toBeUndefined();
+  });
   it('offers only listed models after the router attestation verifies', async () => {
     const t = new TinfoilUpstream('KEY', fake, undefined, () => new Date(meta.fetchedAt));
     await t.refresh(meta.nonce);

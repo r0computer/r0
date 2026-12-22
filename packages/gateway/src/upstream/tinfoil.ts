@@ -6,7 +6,7 @@ import type { Upstream, ModelInfo, AudioModelInfo, UpstreamReply } from './types
 import { log } from '../log.ts';
 import { verifyTinfoilDocument, TINFOIL_HOST_RE, TINFOIL_PROVIDER } from '../../../attest/src/tinfoil.ts';
 import { newNonce } from '../../../attest/src/near.ts';
-import { familyOf, creditsFromPrices } from './nearCatalog.ts';
+import { familyOf, creditsFromPrices, creditsPer64kFromPrice } from './nearCatalog.ts';
 import { KEEP_UNCHECKED_ROUNDS } from './near.ts';
 import { loadList, saveList } from './savedList.ts';
 import { trailerPost, fetchPost, searchCalls, DailyCount, SEARCHES_PER_DAY, type TrailerPost } from './trailerPost.ts';
@@ -22,10 +22,12 @@ export const TINFOIL_CANDIDATES: ModelInfo[] = [
   { id: 'tinfoil/gpt-oss-120b', name: 'gpt-oss 120B', provider: TINFOIL_PROVIDER, credits: 1, context: 131072, maxOutput: 4096, weights: 'openai/gpt-oss-120b', family: familyOf('openai/gpt-oss-120b'), e2ee: 'ehbp' },
   { id: 'tinfoil/gemma4-31b', name: 'Gemma 4 31B', provider: TINFOIL_PROVIDER, credits: 2, context: 131072, maxOutput: 4096, weights: 'google/gemma-4-31B-it', family: familyOf('google/gemma-4-31B-it'), e2ee: 'ehbp' },
   // P6i (2026-12-21): more chat models from Tinfoil's public list; credits from Tinfoil's token prices with r0's formula
-  // (creditsFromPrices). Not added: inkling-2-small (marked experimental), gpt-oss-safeguard-120b (a classifier).
+  // (creditsFromPrices). Not added: gpt-oss-safeguard-120b (a classifier).
   { id: 'tinfoil/deepseek-v4-1-flash', name: 'DeepSeek V4.1 Flash 1017', provider: TINFOIL_PROVIDER, credits: 3, context: 131072, maxOutput: 4096, weights: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', family: familyOf('deepseek-ai/DeepSeek-V4.1-Flash-1017'), e2ee: 'ehbp' },
   { id: 'tinfoil/glm-5-3', name: 'GLM 5.3', provider: TINFOIL_PROVIDER, credits: creditsFromPrices(1.8e-6, 5.75e-6), context: 131072, maxOutput: 4096, weights: 'zai-org/GLM-5.3', family: familyOf('zai-org/GLM-5.3'), e2ee: 'ehbp' },
   { id: 'tinfoil/kimi-k3-1-pro', name: 'Kimi K3.1 Pro', provider: TINFOIL_PROVIDER, credits: creditsFromPrices(4e-6, 20e-6), context: 131072, maxOutput: 4096, weights: 'moonshotai/Kimi-K3.1-Pro', family: familyOf('moonshotai/Kimi-K3.1-Pro'), e2ee: 'ehbp' },
+  // U-inkling2 (2026-12-22): the provider marks it experimental, and r0 shows that word with it. Reads images.
+  { id: 'tinfoil/inkling-2-small', name: 'Inkling 2 Small', provider: TINFOIL_PROVIDER, credits: creditsFromPrices(0.3e-6, 1e-6), creditsPer64k: creditsPer64kFromPrice(0.3e-6), context: 131072, maxOutput: 4096, weights: 'thinkingmachines/Inkling-2-Small', family: familyOf('thinkingmachines/Inkling-2-Small'), e2ee: 'ehbp', images: true, experimental: true },
   { id: 'tinfoil/llama3-3-70b', name: 'Llama 3.3 70B', provider: TINFOIL_PROVIDER, credits: creditsFromPrices(1.75e-6, 2.75e-6), context: 131072, maxOutput: 4096, weights: 'meta-llama/Llama-3.3-70B-Instruct', family: familyOf('meta-llama/Llama-3.3-70B-Instruct'), e2ee: 'ehbp' },
 ];
 

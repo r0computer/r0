@@ -169,7 +169,7 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
               const sp = summary(speeds[m.id]);
               return (
                 <li key={sameModelKey(m)} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${can ? '' : 'off'}`}
-                  aria-label={`${m.name}, ${badgeSpoken(b)}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
+                  aria-label={`${m.name}, ${badgeSpoken(b)}${m.experimental ? ', experimental' : ''}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
                   onMouseMove={() => { /* not on enter: a list opening under a resting pointer must keep the current model highlighted */ if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell" aria-disabled={!can /* not on the row: that would mark the status chip as disabled too */}>{m.name}</span>
@@ -184,6 +184,7 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
                     {wait === sameModelKey(m) && <span class="tag waiting" role="status">Picked when its check passes</span>}
                     <span class="tag">{contextLabel(m.context)} context</span>
                     <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
+                    {m.experimental && <span class="tag" title="The provider marks this model experimental: it may change, and its answers may be less reliable.">Experimental</span>}
                     {m.images && <span class="tag img">Reads images</span>}
                     {sp && <span class="tag speed" title={`Measured on this device over your last ${sp.n} answer${sp.n === 1 ? '' : 's'} from this model. Not sent anywhere.`}>{speedLabel(sp)}</span>}
                     {postQuantum(m) && <span class="tag">Post-quantum encryption</span>}

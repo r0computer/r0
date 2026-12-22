@@ -212,6 +212,6 @@ describe('U-picker: open weights id on NEAR models, family on Tinfoil models', (
     expect(toModelInfo(e, 'near-ai').weights).toBe('deepseek-ai/DeepSeek-V4.1-Flash-1214');
     expect(toModelInfo({ ...e, id: 'plain-name' }, 'near-ai').weights).toBeUndefined();
     const { TINFOIL_CANDIDATES } = await import('../src/upstream/tinfoil.ts');
-    expect(TINFOIL_CANDIDATES.map((m) => m.family)).toEqual(['DeepSeek', 'gpt-oss', 'Gemma', 'DeepSeek', 'GLM', 'Kimi', 'Llama']);
+    expect(TINFOIL_CANDIDATES.map((m) => m.family)).toEqual(['DeepSeek', 'gpt-oss', 'Gemma', 'DeepSeek', 'GLM', 'Kimi', 'Inkling', 'Llama']);
   });
 });

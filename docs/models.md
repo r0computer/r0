@@ -36,6 +36,28 @@ and listed since 2026-12-20, after end-to-end encrypted test messages to DeepSee
 decrypted on the sending machine. Their warnings (no signed deploy log on AMD; containers next to the model) show in
 the app.
 
+## Tinfoil (8 chat models)
+
+Tinfoil's list is read from its attested router (`/v1/models` on the host the router attestation names) every hour.
+r0 offers only the models below, and only while the router's check passes; at the moment they are "Partly verified"
+because the AMD firmware lacks the AMD-SB-3059 fix (see security.md). Generated 2026-12-22 from
+`TINFOIL_CANDIDATES` in packages/gateway/src/upstream/tinfoil.ts.
+
+| r0 id | Weights | Kind | Context | Credits per message | Credits per extra 64 KiB |
+|---|---|---|---|---|---|
+| `tinfoil/deepseek-v4-1-flash-1214` | deepseek-ai/DeepSeek-V4.1-Flash-1214 | chat | 128K | 3 | 1 |
+| `tinfoil/gpt-oss-120b` | openai/gpt-oss-120b | chat | 128K | 1 | 1 |
+| `tinfoil/gemma4-31b` | google/gemma-4-31B-it | chat | 128K | 2 | 1 |
+| `tinfoil/deepseek-v4-1-flash` | deepseek-ai/DeepSeek-V4.1-Flash-1017 | chat | 128K | 3 | 1 |
+| `tinfoil/glm-5-3` | zai-org/GLM-5.3 | chat | 128K | 13 | 1 |
+| `tinfoil/kimi-k3-1-pro` | moonshotai/Kimi-K3.1-Pro | chat | 128K | 38 | 1 |
+| `tinfoil/inkling-2-small` | thinkingmachines/Inkling-2-Small | chat, reads images, **experimental** | 128K | 3 | 5 |
+| `tinfoil/llama3-3-70b` | meta-llama/Llama-3.3-70B-Instruct | chat | 128K | 8 | 1 |
+
+Inkling 2 Small is listed since 2026-12-22 after two live checks (a text and an image answer). Tinfoil marks it
+experimental; the picker shows that word next to it. Not listed: `gpt-oss-safeguard-120b` (a classifier, not a chat
+model). Open weights of Gemma 4 31B read images at Tinfoil too; r0 does not send it images yet.
+
 ## Checked but not listed yet
 
 Some open chat models run in enclaves r0 checks but does not list yet. r0 does not list a model on the
