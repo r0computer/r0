@@ -2,7 +2,7 @@
 // (timeout, crash). An authorization that was used is public, so on its own it proves nothing about who is asking: the
 // caller (x402.ts) asks only for a request it had itself verified before settlement, once per authorization.
 import { createPublicClient, http, parseAbi, parseAbiItem, parseEventLogs, type Address, type Hex } from 'viem';
-import { baseSepolia } from 'viem/chains';
+import { base, baseSepolia } from 'viem/chains';
 
 export interface PaidQuery { from: string; nonce: string; asset: string; payTo: string; amount: string; /** chain height when settlement was tried */ block: bigint }
 export interface PaidLookup { height(): Promise<bigint>; paid(q: PaidQuery): Promise<string | undefined> }
@@ -14,6 +14,7 @@ export const LOOK_BLOCKS = 900n;
 /** Base's public RPC answers log queries over at most 200 blocks. */
 export const LOG_RANGE = 200n;
 
+/** MAIN2: `mainnet` reads Base mainnet instead (its public node refuses log queries: give an RPC that allows them). */
 export function paidLookup(rpc = process.env.R0_BASE_RPC ?? 'https://sepolia.base.org', client: any = createPublicClient({ chain: baseSepolia, transport: http(rpc, { timeout: 8000 }) })): PaidLookup {
   return {
     height: () => client.getBlockNumber(),
@@ -39,3 +40,4 @@ export function paidLookup(rpc = process.env.R0_BASE_RPC ?? 'https://sepolia.bas
     },
   };
 }
+export const mainnetPaidLookup = (rpc: string) => paidLookup(rpc, createPublicClient({ chain: base, transport: http(rpc, { timeout: 8000 }) }));

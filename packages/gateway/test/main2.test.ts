@@ -1,0 +1,187 @@
+// MAIN2 (prepared, switched off): the gate, CDP facilitator auth, launch limits, stop switch, ledger, reconciliation,
+// and attacks on a mainnet purchase: parallel purchases, replay, wrong network, wrong amount, stop, foreign credits.
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateKeyPairSync, verify as cverify } from 'node:crypto';
+import { main2Gate, cdpJwt, cdpAuthHeaders, Main2Guard, reconcile, runReconcile, MAIN2_ORIGIN, USDC_BASE, BASE_MAINNET, GO_LINE } from '../src/main2.ts';
+import { createPayments, PACKS } from '../src/x402.ts';
+import { CreditIssuer } from '../src/credits.ts';
+import { prepareToken } from '../../attest/src/credits.ts';
+import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
+import { encodePaymentSignatureHeader, decodePaymentRequiredHeader } from '@x402/core/http';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'r0-main2-'));
+const PAYTO = '0x' + '11'.repeat(20);
+
+describe('MAIN2 gate', () => {
+  const d = tmp(), task = path.join(d, 'TASK.md'), off = path.join(d, 'off'), cdp = path.join(d, 'cdp.env');
+  const gate = (env: Record<string, string>, hot: string[] = []) => main2Gate({ env, taskFile: task, offFile: off, cdpFile: cdp, hot }) as { on: boolean; why?: string };
+  it('stays off until every condition holds, the owner line included', () => {
+    fs.writeFileSync(task, 'notes\nMAIN2 GO soon?\n');
+    expect(gate({})).toEqual({ on: false, why: 'R0_MAIN2 is not 1' });
+    expect(gate({ R0_MAIN2: '1' }).why).toMatch(/has not written "MAIN2 GO"/); // a line that only mentions it is not the line
+    fs.writeFileSync(task, `notes\n${GO_LINE}\n`);
+    expect(gate({ R0_MAIN2: '1' }).why).toMatch(/PAYTO is not an address/);
+    expect(gate({ R0_MAIN2: '1', R0_MAIN2_PAYTO: '0x' + '00'.repeat(20) }).why).toMatch(/not an address/);
+    expect(gate({ R0_MAIN2: '1', R0_MAIN2_PAYTO: PAYTO }, [PAYTO.toUpperCase().replace('0X', '0x')]).why).toMatch(/cold wallet/);
+    expect(gate({ R0_MAIN2: '1', R0_MAIN2_PAYTO: PAYTO }).why).toMatch(/CDP API key missing/);
+    fs.writeFileSync(cdp, 'CDP_API_KEY_ID=k1\nCDP_API_KEY_SECRET="abc"\n');
+    const g = gate({ R0_MAIN2: '1', R0_MAIN2_PAYTO: PAYTO });
+    expect(g.on).toBe(true);
+    fs.writeFileSync(off, 'reconciliation: 1 received not booked\n');
+    expect(gate({ R0_MAIN2: '1', R0_MAIN2_PAYTO: PAYTO }).why).toBe('stopped: reconciliation: 1 received not booked');
+  });
+});
+
+describe('CDP facilitator auth', () => {
+  const decode = (jwt: string) => jwt.split('.').slice(0, 2).map((p) => JSON.parse(Buffer.from(p, 'base64url').toString()));
+  it('Ed25519 key (64 base64 bytes): a signed JWT for exactly one method, host and path, 2 minutes', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const seed = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(16), pub = publicKey.export({ format: 'der', type: 'spki' }).subarray(12);
+    const k = { id: 'organizations/o/apiKeys/k', secret: Buffer.concat([seed, pub]).toString('base64') };
+    const jwt = cdpJwt(k, 'POST', 'https://api.cdp.coinbase.com/platform/v2/x402/settle', 1000);
+    const [h, b] = decode(jwt);
+    expect(h).toMatchObject({ alg: 'EdDSA', kid: k.id, typ: 'JWT' });
+    expect(b).toMatchObject({ sub: k.id, iss: 'cdp', aud: ['cdp_service'], nbf: 1000, exp: 1120, uris: ['POST api.cdp.coinbase.com/platform/v2/x402/settle'] });
+    const [hp, bp, sig] = jwt.split('.');
+    expect(cverify(null, Buffer.from(`${hp}.${bp}`), publicKey, Buffer.from(sig, 'base64url'))).toBe(true);
+  });
+  it('EC key (PEM, ES256) and the per-path headers the x402 client wants', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const k = { id: 'kid', secret: privateKey.export({ format: 'pem', type: 'sec1' }) as string };
+    const hs = await cdpAuthHeaders(k)();
+    expect(Object.keys(hs)).toEqual(['verify', 'settle', 'supported']);
+    const jwt = hs.supported.Authorization.slice(7);
+    expect(decode(jwt)[1].uris).toEqual(['GET api.cdp.coinbase.com/platform/v2/x402/supported']);
+    const [hp, bp, sig] = jwt.split('.');
+    expect(cverify('sha256', Buffer.from(`${hp}.${bp}`), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'))).toBe(true);
+    expect(() => cdpJwt({ id: 'x', secret: 'short' }, 'GET', 'https://a/b')).toThrow(/CDP key secret/);
+  });
+});
+
+describe('MAIN2 limits, stop and ledger', () => {
+  const A = '0x' + 'aa'.repeat(20), B = '0x' + 'bb'.repeat(20);
+  it('1 USD per wallet and 25 USD in total per UTC day, reservations count, a new day starts fresh', () => {
+    const d = tmp(); let now = Date.parse('2027-01-05T10:00:00Z');
+    const g = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), () => now);
+    const r1 = g.reserve(A, 0.5) as any, r2 = g.reserve(A, 0.5) as any;
+    expect(typeof r1).toBe('object'); expect(typeof r2).toBe('object');
+    expect(g.reserve(A, 0.1)).toMatch(/at most 1 USD/); // two held reservations already fill the wallet's day
+    g.release(r2);
+    expect(typeof g.reserve(A, 0.5)).toBe('object');
+    g.commit(r1, '0xt1', 500);
+    for (let i = 0; i < 24; i++) g.commit(g.reserve('0x' + (i + 16).toString(16).padStart(40, '0'), 1) as any, '0xx' + i, 1000);
+    expect(g.reserve(B, 0.5)).toMatch(/limit for credit sales is reached/);
+    now += 24 * 3600_000;
+    expect(typeof g.reserve(B, 1)).toBe('object');
+    // a restart reads today's bookings back from the ledger
+    const again = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), () => Date.parse('2027-01-05T23:00:00Z'));
+    expect(again.reserve(A, 0.6)).toMatch(/at most 1 USD/);
+  });
+  it('the stop file refuses everything; a broken ledger line stops sales', () => {
+    const d = tmp(), led = path.join(d, 'ledger.jsonl'), off = path.join(d, 'off');
+    const g = new Main2Guard(led, off);
+    g.stop('by hand');
+    expect(g.reserve(A, 0.1)).toMatch(/paused/);
+    fs.rmSync(off);
+    fs.writeFileSync(led, '{"at":"2027-01-05T00:00:00Z","from":"' + A + '","usd":0.1,"tx":"0x1","credits":100}\nnot json\n');
+    new Main2Guard(led, off);
+    expect(fs.readFileSync(off, 'utf8')).toMatch(/broken line/);
+  });
+  it('reconciliation: booked must equal received, transaction by transaction; unexplained money goes to the refund list', () => {
+    const b = (tx: string, usd: number) => ({ at: '2027-01-05T00:00:00Z', from: A, usd, tx, credits: usd * 1000 });
+    expect(reconcile([b('0x1', 0.1), b('0x2', 0.5)], [{ tx: '0x1', from: A, usd: 0.1 }, { tx: '0X2', from: A, usd: 0.5 }]).ok).toBe(true);
+    const r = reconcile([b('0x1', 0.1), b('0x3', 1)], [{ tx: '0x1', from: A, usd: 0.5 }, { tx: '0x4', from: B, usd: 0.1 }]);
+    expect(r).toMatchObject({ ok: false, missing: ['0x3'], unbooked: ['0x4'], mismatched: ['0x1'] });
+    const d = tmp(), g = new Main2Guard(path.join(d, 'l'), path.join(d, 'off'));
+    g.paidLate(A, 0.1, '0x1', 100);
+    const rf = path.join(d, 'refunds.txt');
+    runReconcile(g, [{ tx: '0x1', from: A, usd: 0.1 }, { tx: '0x9', from: B, usd: 0.5 }], rf);
+    runReconcile(g, [{ tx: '0x1', from: A, usd: 0.1 }, { tx: '0x9', from: B, usd: 0.5 }], rf);
+    expect(fs.readFileSync(rf, 'utf8')).toBe(`0x9 ${B} 0.5\n`); // once
+    expect(g.stopped()).toMatch(/1 received not booked/);
+  });
+});
+
+describe('a mainnet purchase through the guard (fake facilitator, nothing onchain)', () => {
+  const fac = (network = BASE_MAINNET) => ({
+    calls: [] as string[],
+    async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network }], extensions: [], signers: {} } as any; },
+    async verify(p: any) { this.calls.push('verify'); return { isValid: true, payer: p?.payload?.authorization?.from } as any; },
+    async settle(p: any) { this.calls.push('settle'); await new Promise((r) => setTimeout(r, 20)); return { success: true, transaction: '0x' + String(p?.payload?.authorization?.nonce).slice(2, 10).padEnd(64, '0'), network, payer: p?.payload?.authorization?.from } as any; },
+  });
+  const req = (body: object, headers: Record<string, string> = {}) => ({ method: 'POST', path: '/credits/buy', query: new URLSearchParams('pack=p100'), headers, body: new TextEncoder().encode(JSON.stringify(body)), via: 'direct' as const });
+  it('facilitator down: an unknown outcome keeps the reservation; a payment the chain shows as not made releases it', async () => {
+    const d = tmp(), issuer = await CreditIssuer.create({ origin: MAIN2_ORIGIN });
+    const guard = new Main2Guard(path.join(d, 'l'), path.join(d, 'off'), Date.now, { walletUsdPerDay: 0.1, totalUsdPerDay: 1 });
+    let chain: 'down' | 'none' = 'down';
+    const f = { ...fac(), async settle() { throw new Error('facilitator down'); } };
+    const lookup = { height: async () => 100n, paid: async () => { if (chain === 'down') throw new Error('rpc down'); return undefined; } };
+    const { routes } = createPayments(issuer, { payTo: PAYTO, network: BASE_MAINNET, allowMainnet: true, facilitator: f as any, guard, lookup });
+    const pend = await Promise.all(Array.from({ length: PACKS[0].credits }, () => prepareToken(issuer.publicKeyBytes, MAIN2_ORIGIN)));
+    const body = { requests: pend.map((p) => b64url(p.request)) };
+    const pr = decodePaymentRequiredHeader(((await routes['POST /credits/buy'](req(body))) as any).headers['payment-required']);
+    const W = '0x' + 'c1'.repeat(20);
+    const h = (nonce: string) => encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from: W, nonce } }, resource: pr.resource } as any);
+    expect(((await routes['POST /credits/buy'](req(body, { 'payment-signature': h('0x' + '0a'.repeat(32)) }))) as any).status).toBe(503);
+    expect(guard.reserve(W, 0.1)).toMatch(/at most/); // still held: it may have been paid
+    chain = 'none';
+    const pend2 = await Promise.all(Array.from({ length: PACKS[0].credits }, () => prepareToken(issuer.publicKeyBytes, MAIN2_ORIGIN)));
+    const body2 = { requests: pend2.map((p) => b64url(p.request)) };
+    const W2 = '0x' + 'c2'.repeat(20);
+    const h2 = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from: W2, nonce: '0x' + '0b'.repeat(32) } }, resource: pr.resource } as any);
+    expect(((await routes['POST /credits/buy'](req(body2, { 'payment-signature': h2 }))) as any).status).toBe(402);
+    expect(typeof guard.reserve(W2, 0.1)).toBe('object'); // released: nothing was paid
+    expect(guard.ledger()).toEqual([]);
+  }, 60_000);
+  it('refuses to start on mainnet without the guard', async () => {
+    expect(() => createPayments({} as any, { payTo: PAYTO, network: BASE_MAINNET, allowMainnet: true })).toThrow(/MAIN2 guard/);
+  });
+  it('limits hold under parallel purchases; replay, wrong network, wrong amount and the stop pay nothing; test credits are not mainnet credits', async () => {
+    const d = tmp();
+    const issuer = await CreditIssuer.create({ origin: MAIN2_ORIGIN }), test = await CreditIssuer.create();
+    const guard = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), Date.now, { walletUsdPerDay: 0.1, totalUsdPerDay: 0.3 });
+    const f = fac();
+    const { routes } = createPayments(issuer, { payTo: PAYTO, network: BASE_MAINNET, allowMainnet: true, facilitator: f as any, guard });
+    const buy = routes['POST /credits/buy'];
+    const pending = () => Promise.all(Array.from({ length: PACKS[0].credits }, () => prepareToken(issuer.publicKeyBytes, MAIN2_ORIGIN)));
+    const p1 = await pending(), body1 = { requests: p1.map((p) => b64url(p.request)) };
+    const r402: any = await buy(req(body1));
+    const pr = decodePaymentRequiredHeader(r402.headers['payment-required']);
+    expect(pr.accepts[0]).toMatchObject({ network: BASE_MAINNET, amount: '100000', payTo: PAYTO });
+    expect(pr.accepts[0].asset.toLowerCase()).toBe(USDC_BASE.toLowerCase());
+    const pay = (from: string, nonce: string, accepted = pr.accepts[0]) => encodePaymentSignatureHeader({ x402Version: 2, accepted, payload: { signature: '0x', authorization: { from, nonce } }, resource: pr.resource } as any);
+    const W1 = '0x' + 'a1'.repeat(20), W2 = '0x' + 'a2'.repeat(20);
+    // two purchases from one wallet at the same moment: the wallet's day allows one
+    const p2 = await pending(), body2 = { requests: p2.map((p) => b64url(p.request)) };
+    const [x, y]: any[] = await Promise.all([buy(req(body1, { 'payment-signature': pay(W1, '0x' + '01'.repeat(32)) })), buy(req(body2, { 'payment-signature': pay(W1, '0x' + '02'.repeat(32)) }))]);
+    expect([x.status, y.status].sort()).toEqual([200, 429]);
+    expect(f.calls.filter((c) => c === 'settle').length).toBe(1); // the refused one never reached settlement
+    const ok = x.status === 200 ? x : y, okBody = x.status === 200 ? body1 : body2, okPend = x.status === 200 ? p1 : p2, okHeader = x.status === 200 ? pay(W1, '0x' + '01'.repeat(32)) : pay(W1, '0x' + '02'.repeat(32));
+    // replay: the same payment again gives the same signatures (lost answer), books nothing new, settles nothing new
+    const again: any = await buy(req(okBody, { 'payment-signature': okHeader }));
+    expect(again.status).toBe(200); expect(again.body.responses).toEqual(ok.body.responses);
+    expect(guard.ledger().length).toBe(1);
+    // the same authorization with other token requests: refused
+    const p3 = await pending(), body3 = { requests: p3.map((p) => b64url(p.request)) };
+    expect(((await buy(req(body3, { 'payment-signature': okHeader }))) as any).status).toBe(402);
+    // wrong network or wrong amount in the payment: no match, nothing settled
+    const settles = f.calls.length;
+    expect(((await buy(req(body3, { 'payment-signature': pay(W2, '0x' + '03'.repeat(32), { ...pr.accepts[0], network: 'eip155:84532' }) }))) as any).status).toBe(402);
+    expect(((await buy(req(body3, { 'payment-signature': pay(W2, '0x' + '04'.repeat(32), { ...pr.accepts[0], amount: '1' }) }))) as any).status).toBe(402);
+    expect(f.calls.length).toBe(settles);
+    // credits work only under their own key and origin
+    const tokens = await Promise.all(okPend.map((p, i) => p.finalize(b64urlDecode(ok.body.responses[i]))));
+    expect((await test.redeem(tokens.slice(0, 1))).ok).toBe(false);
+    expect((await issuer.redeem(tokens.slice(1, 2))).ok).toBe(true);
+    const tp = await prepareToken(test.publicKeyBytes), [ts] = await test.issue([tp.request]);
+    expect((await issuer.redeem([await tp.finalize(ts)])).ok).toBe(false);
+    // the stop: refused before settlement
+    guard.stop('by hand');
+    const r: any = await buy(req(body3, { 'payment-signature': pay(W2, '0x' + '05'.repeat(32)) }));
+    expect(r.status).toBe(429); expect(r.body.error).toMatch(/paused/);
+    expect(f.calls.length).toBe(settles + 1); // verify only
+  }, 60_000);
+});

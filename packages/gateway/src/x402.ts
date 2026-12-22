@@ -12,6 +12,7 @@ import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
 import type { PaidLookup } from './x402Paid.ts';
 import { routeSmartPayments, smartFacilitator } from './x402Smart.ts';
+import type { Main2Guard, Reservation } from './main2.ts';
 
 export interface Pack { id: string; credits: number; price: string; usd: number }
 export const PACKS: Pack[] = [
@@ -25,10 +26,12 @@ export interface X402Opts { payTo: string; network: string; facilitatorUrl?: str
   /** P4e: r0's own settlement for passkey (smart) accounts; given only with the Base Sepolia testnet key */ smart?: FacilitatorClient | `0x${string}`;
   /** U-payresume: file that remembers settled purchases (a hash of payment and token requests, and the transaction) */ settledFile?: string;
   /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup;
+  /** MAIN2 (switched off): launch limits, stop switch and ledger for Base mainnet purchases */ guard?: Main2Guard;
   /** S1f: the issuer of bought Shielded credits (POST /credits/buy?pack=..&kind=shielded); absent while Shielded is off */ shielded?: () => CreditIssuer | undefined }
 
 export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   if (o.network !== 'eip155:84532' && !o.allowMainnet) throw new Error('x402: only Base Sepolia (eip155:84532) is enabled');
+  if (o.network !== 'eip155:84532' && !o.guard) throw new Error('x402: mainnet purchases need the MAIN2 guard (limits, stop, ledger)');
   const pub = o.facilitator ?? new HTTPFacilitatorClient({ url: o.facilitatorUrl ?? 'https://x402.org/facilitator' });
   const smart = typeof o.smart === 'string' ? smartFacilitator(o.smart) : o.smart;
   const fac = smart && o.network === 'eip155:84532' ? routeSmartPayments(pub, smart) : pub;
@@ -96,7 +99,9 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         const t = authKey ? tried.get(authKey) : undefined;
         return t && o.lookup ? o.lookup.paid({ from: auth.from, nonce: auth.nonce, asset: req.asset, payTo: req.payTo, amount: String(req.amount), block: t.block }) : undefined;
       };
+      let held: Reservation | undefined;
       const issued = async (tx: string, paymentResponse?: string): Promise<Res> => {
+        if (o.guard) { if (held) o.guard.commit(held, tx, pack.credits); else o.guard.paidLate(String(auth.from), pack.usd, tx, pack.credits); held = undefined; }
         const resps = await issuer.issue(reqs.map(b64urlDecode));
         settled.set(id, tx);
         if (o.settledFile) fs.appendFileSync(o.settledFile, `${id} ${tx}\n`, { mode: 0o600 });
@@ -124,12 +129,20 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         tried.set(authKey, { id, block });
         if (o.settledFile) fs.appendFileSync(o.settledFile, `try ${authKey} ${id} ${block}\n`, { mode: 0o600 });
       }
+      // MAIN2: limits are taken before any money moves; refused means nothing was settled.
+      if (o.guard) {
+        const g = o.guard.reserve(String(auth.from ?? ''), pack.usd);
+        if (typeof g === 'string') return json(429, { error: g });
+        held = g;
+      }
       let s: any;
       try { s = await server.settlePayment(payload, req); } catch (e: any) { s = { success: false, errorReason: String(e?.name ?? 'error') }; }
       if (!s.success) {
         let tx: string | undefined;
+        // unknown outcome: the reservation stays held (counts against the limits) until this process ends
         try { tx = await onchain(); } catch { log({ event: 'x402_lookup_fail' }); return unknown(); }
         if (tx) return issued(tx);
+        if (held) { o.guard!.release(held); held = undefined; }
         log({ event: 'x402_settle_fail', reason: String(s.errorReason ?? '').slice(0, 80) });
         return json(402, { error: 'payment settlement failed' });
       }

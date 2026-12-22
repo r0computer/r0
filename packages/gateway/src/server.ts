@@ -10,7 +10,8 @@ import { startTlsWatch } from './tlsWatch.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import type { Hex } from 'viem';
+import { createPublicClient, http, type Hex } from 'viem';
+import { base } from 'viem/chains';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createApp } from './app.ts';
 import { kdsFetcher } from './amdKds.ts';
@@ -40,7 +41,9 @@ import { RegistryWatch } from './registryWatch.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
-import { paidLookup } from './x402Paid.ts';
+import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
+import { main2Gate, Main2Guard, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR } from './main2.ts';
+import { HTTPFacilitatorClient } from '@x402/core/server';
 import { AnchorSchedule } from './anchorSchedule.ts';
 import { log } from './log.ts';
 import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
@@ -190,6 +193,22 @@ async function main() {
   const payTo = testnet.TESTNET_ADDRESS ?? '0x0000000000000000000000000000000000000000';
   const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), shielded: () => (shielded ? shieldCredits : undefined), ...(pk ? { smart: pk } : {}) });
 
+  // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
+  // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
+  const gate = main2Gate({ env: process.env, taskFile: path.join(os.homedir(), 'work', 'TASK.md'), offFile: path.join(DATA, 'main2-off'), cdpFile: path.join(SECRETS, 'cdp.env'),
+    hot: [payTo, ...(mainnetKey ? [privateKeyToAccount(mainnetKey).address] : [])] });
+  let mainRoutes: Record<string, any> = {};
+  if (gate.on) {
+    const mainIssuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'main2-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'main2-credits-spent.txt')), origin: MAIN2_ORIGIN });
+    const guard = new Main2Guard(path.join(DATA, 'main2-ledger.jsonl'), path.join(DATA, 'main2-off'));
+    const rpc = process.env.R0_MAIN2_RPC ?? 'https://base-rpc.publicnode.com';
+    const mp = createPayments(mainIssuer, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
+      facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }) });
+    mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
+    startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m) });
+    console.log(`r0 gateway: MAIN2 mainnet purchases ON, paying to ${gate.payTo}`);
+  } else console.log(`r0 gateway: MAIN2 mainnet purchases off (${gate.why})`);
+
   const sync = new SyncStore(path.join(DATA, 'sync'));
   // Review 110: R0_SYNC_HOLD_MS (0 to 1 hour) shortens the delete hold for the demo stack's browser tests.
   const hold = process.env.R0_SYNC_HOLD_MS;
@@ -243,7 +262,7 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

@@ -1,0 +1,220 @@
+// MAIN2 (PREPARED, SWITCHED OFF): x402 credit purchases paid with real USDC on Base mainnet.
+//
+// Nothing here runs unless every condition of main2Gate() holds, and one of them is the owner's own line "MAIN2 GO" in
+// ~/work/TASK.md. Until then the gateway sells test credits on Base Sepolia only (x402.ts).
+//
+// Design:
+// - one switch (R0_MAIN2=1) plus the owner's line plus a payee address the owner gives (a cold wallet: no key for it
+//   is ever on this server; the gate refuses r0's own hot addresses), plus CDP API keys for Coinbase's facilitator;
+// - a separate blind issuer (own key, own origin, own spent list): a test credit is never a mainnet credit and the
+//   reverse, because a token only verifies under the key and origin it was made for;
+// - launch limits checked BEFORE settlement and booked after: 1 USD per paying wallet per UTC day, 25 USD per UTC day
+//   in total; a reservation is taken atomically, so parallel purchases cannot pass a limit together;
+// - an automatic stop (a file next to the ledger) on any accounting mismatch, a broken ledger, or by hand
+//   (tools/main2-off.sh); while the file exists every mainnet purchase is refused before anything is signed or settled;
+// - hourly reconciliation: USDC received by the payee onchain must equal what the ledger booked as paid.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createPrivateKey, randomBytes, sign as edSign, type KeyObject } from 'node:crypto';
+import { getAddress, isAddress, parseAbiItem, type Address } from 'viem';
+
+export const BASE_MAINNET = 'eip155:8453';
+export const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+export const CDP_FACILITATOR = 'https://api.cdp.coinbase.com/platform/v2/x402';
+/** Origin of mainnet credits: tokens made for app.r0.computer (test credits) do not verify here, and the reverse. */
+export const MAIN2_ORIGIN = ['credits-base.r0.computer'];
+export const LIMITS = { walletUsdPerDay: 1, totalUsdPerDay: 25 } as const;
+export const GO_LINE = 'MAIN2 GO';
+
+export interface CdpKey { id: string; secret: string }
+export type Gate = { on: false; why: string } | { on: true; payTo: `0x${string}`; cdp: CdpKey };
+
+/** Every condition, in the order an owner would fix them. `hot`: r0's own addresses whose keys are on this server. */
+export function main2Gate(o: { env: Record<string, string | undefined>; taskFile: string; offFile: string; cdpFile: string; hot: string[] }): Gate {
+  if (o.env.R0_MAIN2 !== '1') return { on: false, why: 'R0_MAIN2 is not 1' };
+  let task = '';
+  try { task = fs.readFileSync(o.taskFile, 'utf8'); } catch { return { on: false, why: 'TASK.md not readable' }; }
+  if (!task.split('\n').some((l) => l.trim() === GO_LINE)) return { on: false, why: `the owner has not written "${GO_LINE}" in TASK.md` };
+  if (fs.existsSync(o.offFile)) return { on: false, why: `stopped: ${firstLine(o.offFile)}` };
+  const to = o.env.R0_MAIN2_PAYTO ?? '';
+  if (!isAddress(to, { strict: false }) || /^0x0{40}$/i.test(to)) return { on: false, why: 'R0_MAIN2_PAYTO is not an address' };
+  if (o.hot.some((h) => h.toLowerCase() === to.toLowerCase())) return { on: false, why: 'R0_MAIN2_PAYTO is a key on this server; it must be a cold wallet' };
+  const cdp = readCdp(o.cdpFile);
+  if (!cdp) return { on: false, why: 'CDP API key missing (see OWNER_TODO.md)' };
+  return { on: true, payTo: getAddress(to), cdp };
+}
+const firstLine = (f: string) => { try { return fs.readFileSync(f, 'utf8').split('\n')[0].slice(0, 200); } catch { return 'off'; } };
+
+/** .secrets/cdp.env: CDP_API_KEY_ID=... and CDP_API_KEY_SECRET=... (never printed). */
+export function readCdp(file: string): CdpKey | undefined {
+  let t = '';
+  try { t = fs.readFileSync(file, 'utf8'); } catch { return undefined; }
+  const v = (k: string) => new RegExp(`^${k}=(.*)$`, 'm').exec(t)?.[1]?.trim().replace(/^"(.*)"$/s, '$1').replace(/\\n/g, '\n');
+  const id = v('CDP_API_KEY_ID'), secret = v('CDP_API_KEY_SECRET');
+  return id && secret ? { id, secret } : undefined;
+}
+
+const b64u = (b: Buffer | string) => Buffer.from(b).toString('base64url');
+/** The private key of a CDP API key: a PEM EC key (ES256) or a base64 Ed25519 key (64 bytes: seed then public key). */
+function cdpPrivate(secret: string): { key: KeyObject; alg: 'ES256' | 'EdDSA' } {
+  if (secret.includes('BEGIN')) return { key: createPrivateKey(secret), alg: 'ES256' };
+  const raw = Buffer.from(secret, 'base64');
+  if (raw.length !== 64) throw new Error('CDP key secret: expected a PEM key or 64 base64 bytes');
+  const der = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw.subarray(0, 32)]); // PKCS#8 Ed25519
+  return { key: createPrivateKey({ key: der, format: 'der', type: 'pkcs8' }), alg: 'EdDSA' };
+}
+
+/** A short-lived bearer JWT for one CDP REST call (method, host and path are inside the token). */
+export function cdpJwt(k: CdpKey, method: string, url: string, now = Math.floor(Date.now() / 1000)): string {
+  const { key, alg } = cdpPrivate(k.secret);
+  const u = new URL(url);
+  const head = { alg, kid: k.id, typ: 'JWT', nonce: randomBytes(16).toString('hex') };
+  const body = { sub: k.id, iss: 'cdp', aud: ['cdp_service'], nbf: now, exp: now + 120, uris: [`${method} ${u.host}${u.pathname}`] };
+  const data = `${b64u(JSON.stringify(head))}.${b64u(JSON.stringify(body))}`;
+  const sig = alg === 'EdDSA' ? edSign(null, Buffer.from(data), key) : edSign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' });
+  return `${data}.${b64u(sig)}`;
+}
+
+/** For HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders }). */
+export function cdpAuthHeaders(k: CdpKey, base = CDP_FACILITATOR) {
+  return async () => {
+    const h = (method: string, p: string) => ({ Authorization: `Bearer ${cdpJwt(k, method, `${base}/${p}`)}` });
+    return { verify: h('POST', 'verify'), settle: h('POST', 'settle'), supported: h('GET', 'supported') };
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Limits and ledger
+
+export interface Booked { at: string; from: string; usd: number; tx: string; credits: number }
+interface Day { day: string; wallets: Record<string, number>; total: number }
+export interface Reservation { id: string; from: string; usd: number }
+
+/** Per-day limits with reservations, and an append-only ledger of paid purchases (one JSON line each). */
+export class Main2Guard {
+  private d: Day;
+  private held = new Map<string, Reservation>();
+  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: { walletUsdPerDay: number; totalUsdPerDay: number } = LIMITS) {
+    this.d = { day: this.today(), wallets: {}, total: 0 };
+    for (const b of this.ledger()) if (b.at.slice(0, 10) === this.d.day) this.add(b.from, b.usd);
+  }
+  private today() { return new Date(this.now()).toISOString().slice(0, 10); }
+  private roll() { const t = this.today(); if (t !== this.d.day) this.d = { day: t, wallets: {}, total: 0 }; }
+  private add(from: string, usd: number) { const f = from.toLowerCase(); this.d.wallets[f] = round((this.d.wallets[f] ?? 0) + usd); this.d.total = round(this.d.total + usd); }
+  private heldBy(from?: string) { let n = 0; for (const r of this.held.values()) if (!from || r.from === from) n += r.usd; return n; }
+
+  stopped(): string | undefined { return fs.existsSync(this.offFile) ? firstLine(this.offFile) : undefined; }
+  stop(reason: string) {
+    try { fs.mkdirSync(path.dirname(this.offFile), { recursive: true }); fs.writeFileSync(this.offFile, `${reason.replace(/\n/g, ' ').slice(0, 300)}\n${new Date(this.now()).toISOString()}\n`, { mode: 0o600, flag: 'wx' }); } catch { /* already stopped */ }
+  }
+  /** Taken before settlement; refused (with the reason a buyer may see) when a limit or the stop says no. Synchronous,
+   *  so two purchases at the same moment cannot both pass a limit. */
+  reserve(from: string, usd: number): Reservation | string {
+    if (this.stopped()) return 'Mainnet purchases are paused. Nothing was charged.';
+    this.roll();
+    const f = from.toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(f) || !(usd > 0)) return 'bad purchase';
+    if ((this.d.wallets[f] ?? 0) + this.heldBy(f) + usd > this.limits.walletUsdPerDay + 1e-9) return `This wallet can buy at most ${this.limits.walletUsdPerDay} USD of credits per UTC day for now. Nothing was charged.`;
+    if (this.d.total + this.heldBy() + usd > this.limits.totalUsdPerDay + 1e-9) return 'Today\'s limit for credit sales is reached. Try again after 00:00 UTC. Nothing was charged.';
+    const r = { id: randomBytes(12).toString('hex'), from: f, usd };
+    this.held.set(r.id, r);
+    return r;
+  }
+  release(r: Reservation) { this.held.delete(r.id); }
+  /** Books a settled purchase. A ledger that cannot be written stops sales (the payment itself already went through). */
+  commit(r: Reservation, tx: string, credits: number) {
+    if (!this.held.delete(r.id)) return;
+    this.roll(); this.add(r.from, r.usd);
+    const b: Booked = { at: new Date(this.now()).toISOString(), from: r.from, usd: r.usd, tx, credits };
+    try { fs.mkdirSync(path.dirname(this.ledgerFile), { recursive: true }); fs.appendFileSync(this.ledgerFile, JSON.stringify(b) + '\n', { mode: 0o600 }); }
+    catch { this.stop('ledger could not be written'); }
+  }
+  /** A purchase found paid onchain after its reservation was gone (the device asked again after a lost answer): booked
+   *  without a limit check, because the money already moved. */
+  paidLate(from: string, usd: number, tx: string, credits: number) {
+    const r = { id: randomBytes(12).toString('hex'), from: from.toLowerCase(), usd };
+    this.held.set(r.id, r); this.commit(r, tx, credits);
+  }
+  ledger(): Booked[] {
+    let t = '';
+    try { t = fs.readFileSync(this.ledgerFile, 'utf8'); } catch { return []; }
+    const out: Booked[] = [];
+    for (const l of t.split('\n')) {
+      if (!l) continue;
+      try { const b = JSON.parse(l); if (typeof b.tx === 'string' && typeof b.usd === 'number' && typeof b.from === 'string' && typeof b.at === 'string') { out.push(b); continue; } } catch { /* below */ }
+      this.stop('ledger has a broken line'); break;
+    }
+    return out;
+  }
+  today_(): { day: string; total: number } { this.roll(); return { day: this.d.day, total: this.d.total }; }
+}
+const round = (x: number) => Math.round(x * 1e6) / 1e6;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reconciliation
+
+/** A USDC transfer to the payee, read from the chain. */
+export interface Received { tx: string; from: string; usd: number }
+export interface Recon { ok: boolean; booked: number; received: number; missing: string[]; unbooked: string[]; mismatched: string[] }
+
+/** Paid and booked must match transaction by transaction. `missing`: booked but not onchain (credits given without
+ *  payment: stop). `unbooked`: received but not booked (paid, not delivered: goes to the refund list, and stops sales
+ *  while unexplained; any transfer to the payee counts, as r0 cannot tell a lost purchase from a gift). `mismatched`:
+ *  amounts differ. */
+export function reconcile(booked: Booked[], received: Received[]): Recon {
+  const on = new Map<string, number>();
+  for (const r of received) on.set(r.tx.toLowerCase(), round((on.get(r.tx.toLowerCase()) ?? 0) + r.usd));
+  const bk = new Map<string, number>();
+  for (const b of booked) bk.set(b.tx.toLowerCase(), round((bk.get(b.tx.toLowerCase()) ?? 0) + b.usd));
+  const missing = [...bk.keys()].filter((t) => !on.has(t));
+  const unbooked = [...on.keys()].filter((t) => !bk.has(t));
+  const mismatched = [...bk.keys()].filter((t) => on.has(t) && Math.abs(on.get(t)! - bk.get(t)!) > 1e-6);
+  const sum = (m: Map<string, number>) => round([...m.values()].reduce((a, b) => a + b, 0));
+  return { ok: !missing.length && !unbooked.length && !mismatched.length, booked: sum(bk), received: sum(on), missing, unbooked, mismatched };
+}
+
+/** One reconciliation run: stops sales on any mismatch and writes the refund list (paid, not delivered). */
+export function runReconcile(g: Main2Guard, received: Received[], refundFile: string, since?: string): Recon {
+  const booked = g.ledger().filter((b) => !since || b.at >= since);
+  const r = reconcile(booked, received);
+  if (r.unbooked.length) {
+    const lines = received.filter((x) => r.unbooked.includes(x.tx.toLowerCase())).map((x) => `${x.tx} ${x.from} ${x.usd}`);
+    let cur = ''; try { cur = fs.readFileSync(refundFile, 'utf8'); } catch { /* new */ }
+    const add = lines.filter((l) => !cur.includes(l.split(' ')[0]));
+    if (add.length) fs.appendFileSync(refundFile, add.join('\n') + '\n', { mode: 0o600 });
+  }
+  if (!r.ok) g.stop(`reconciliation: ${r.missing.length} booked not onchain, ${r.unbooked.length} received not booked, ${r.mismatched.length} amounts differ`);
+  return r;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Reading what the payee received, and the wiring the server uses when the gate is open
+
+const TRANSFER_EV = parseAbiItem('event Transfer(address indexed from, address indexed to, uint256 value)');
+
+/** USDC transfers to the payee between two blocks, in windows the node accepts. */
+export async function receivedBetween(client: any, payTo: string, fromBlock: bigint, toBlock: bigint, window = 10_000n): Promise<Received[]> {
+  const out: Received[] = [];
+  for (let a = fromBlock; a <= toBlock; a += window) {
+    const end = a + window - 1n < toBlock ? a + window - 1n : toBlock;
+    const logs: any[] = await client.getLogs({ address: USDC_BASE as Address, event: TRANSFER_EV, args: { to: payTo as Address }, fromBlock: a, toBlock: end });
+    for (const l of logs) out.push({ tx: l.transactionHash, from: String(l.args.from).toLowerCase(), usd: Number(l.args.value) / 1e6 });
+  }
+  return out;
+}
+
+/** Hourly: everything since the first booking day's start must match. The start block is kept in a small state file. */
+export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; stateFile: string; refundFile: string; everyMs?: number; log?: (m: string) => void }) {
+  const run = async () => {
+    try {
+      let st: { from: string; at: string } | undefined;
+      try { st = JSON.parse(fs.readFileSync(o.stateFile, 'utf8')); } catch { /* first run */ }
+      const head: bigint = await o.client.getBlockNumber();
+      if (!st) { st = { from: String(head), at: new Date().toISOString() }; fs.writeFileSync(o.stateFile, JSON.stringify(st), { mode: 0o600 }); }
+      const r = runReconcile(g, await receivedBetween(o.client, o.payTo, BigInt(st.from), head), o.refundFile, st.at);
+      o.log?.(`main2 reconcile: ${r.ok ? 'ok' : 'MISMATCH, sales stopped'} (booked ${r.booked} USD, received ${r.received} USD)`);
+    } catch (e: any) { o.log?.(`main2 reconcile: chain not readable (${String(e?.message ?? e).slice(0, 80)}); tried again next hour`); }
+  };
+  setTimeout(run, 60_000).unref();
+  return setInterval(run, o.everyMs ?? 3600_000).unref();
+}
