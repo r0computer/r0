@@ -51,7 +51,7 @@ This checks:
 
 - The receipt hash matches its contents.
 - r0's signature: the signer must be the key r0 publishes in `/api/config`.
-- r0's post-quantum signature (ML-DSA-65), with the published key id.
+- r0's post-quantum signature (ML-DSA-65), with the published key id. Missing on a receipt made since 2026-12-20: fail.
 - The enclave's own signature over the encrypted request and answer, when the provider gives one.
 - Your conversation against the salted hash, when you downloaded the copy with the conversation.
 - What the browser had checked before sending, and that the key log head it recorded is still part of r0's

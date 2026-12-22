@@ -18,6 +18,16 @@ export function describeChecked(c: CheckedState): string {
 import type { Check } from './types.ts';
 
 
+/** U-pqstrip: r0's gateway has signed every receipt with ML-DSA-65 since 2026-12-19 17:21 UTC. A receipt that must be
+ *  newer has to carry that signature: one dated from 2026-12-20, or one with a field added after it (what was checked
+ *  before sending, 2026-12-19 20:18 UTC; the reasoning hash, 2026-12-20). Otherwise whoever could forge the ECDSA
+ *  signature (the future attacker the ML-DSA signature is there for) could simply drop it. */
+export const PQ_REQUIRED_FROM = '2026-12-20T00:00:00Z';
+export function pqExpected(core: Receipt['core']): boolean {
+  const t = Date.parse(String(core?.answeredAt ?? ''));
+  return core?.checked !== undefined || core?.reasoningHash !== undefined || (Number.isFinite(t) && t >= Date.parse(PQ_REQUIRED_FROM));
+}
+
 /** Has the parts every r0 receipt has (nothing is checked yet). Anything else is not a receipt, rather than a bad one. */
 export const isReceipt = (r: any): r is Receipt => !!r && typeof r === 'object' && !!r.core && typeof r.core === 'object' && typeof r.receiptHash === 'string'
   && !!r.r0 && typeof r.r0.signer === 'string' && typeof r.r0.signature === 'string';
@@ -41,7 +51,8 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
     try { ok = pqVerify(rh, r.r0pq); id = pqKeyId(r.r0pq.publicKey); } catch { ok = false; /* malformed */ }
     const known = !receiptPqKeyId || receiptPqKeyId === id;
     add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', ok ? (known ? 'pass' : 'warn') : 'fail', `key ${id}${known ? '' : ' (not the current r0 key)'}`);
-  } else add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'skip', 'older receipt, made before r0 added this signature');
+  } else if (pqExpected(r.core)) add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'fail', 'missing: every receipt r0 made since 2026-12-19 carries it, so it was removed (a receipt without it would rest on the ECDSA signature alone)');
+  else add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'skip', 'older receipt, made before r0 added this signature');
   let encOk = false;
   try { encOk = !!r.core.enclaveSig && verifyEnclaveSig(r.core); } catch { /* malformed */ }
   if (r.core.enclaveSig) add('enclave', 'Answer signed inside the enclave (hash of encrypted request and response)', encOk ? 'pass' : 'fail', r.core.enclaveSig.text.slice(0, 90) + '…', `${me} (enclave key from the attested quote)`);
