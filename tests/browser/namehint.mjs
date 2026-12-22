@@ -22,8 +22,8 @@ const send = async (text, n) => {
   return m.innerText();
 };
 const on = await send('name test', 0);
-const named = /The request named the model: (You are [^\n]+)/.exec(on)?.[1];
-if (!named || !/through r0\. If asked which model you are/.test(named)) await fail('no name line: ' + on.slice(-300));
+const named = /The request named the model: (Your model name is [^\n]+)/.exec(on)?.[1];
+if (!named || !/\. If asked which model you are, say /.test(named)) await fail('no name line: ' + on.slice(-300));
 if (/persona instructions/.test(on)) await fail('name line counted as persona text');
 await acctItem(p, 'Settings');
 const box = p.getByText('Tell the model its own name', { exact: false });

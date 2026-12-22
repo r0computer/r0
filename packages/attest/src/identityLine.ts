@@ -7,6 +7,6 @@ const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]
 
 export function identityLine(m: IdentityOf): string {
   const name = clean(m.name), w = m.weights ? clean(m.weights) : '', p = m.provider ? clean(m.provider) : '';
-  return `You are ${name}${w && w.toLowerCase() !== name.toLowerCase() ? ` (open weights ${w})` : ''}${p ? `, served by ${p}` : ''} through r0. If asked which model you are, give this name and do not guess another.`;
+  return `Your model name is ${name}${w && w.toLowerCase() !== name.toLowerCase() ? ` (open weights ${w})` : ''}, an open model${p ? ` served by ${p}` : ''} on a remote server inside a hardware enclave, used through r0. You are not ChatGPT, and you cannot check your own hardware. If asked which model you are, say ${name} and do not guess another name.`;
 }
-export const IDENTITY_RE = /^You are [^\n]{1,400}? through r0\. If asked which model you are, give this name and do not guess another\.(?:\n\n)?/;
+export const IDENTITY_RE = /^Your model name is [^\n]{1,600}?\. You are not ChatGPT, and you cannot check your own hardware\. If asked which model you are, say [^\n]{1,130} and do not guess another name\.(?:\n\n)?/;
