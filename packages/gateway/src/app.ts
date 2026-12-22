@@ -381,6 +381,8 @@ export function createApp(d: AppDeps) {
     },
     // S1d: Shielded models (shielded.ts); 404 while switched off.
     'POST /v1/shielded': async (r) => (d.shielded ? d.shielded.handle(r, d.maxBody) : json(404, { error: 'Shielded models are not switched on' })),
+    // S1-seal (prepared, off): the forwarder's attestation document, for the device to check before it seals.
+    'GET /v1/shielded/seal': async (r) => (d.shielded ? d.shielded.sealAttestation(r) : json(404, { error: 'Shielded models are not switched on' })),
     // S1d part 2: invite tickets (shieldedTickets.ts), relay only.
     // S1-trial: free trial tokens, direct only (IP counter), 404 unless the trial is switched on (shieldedTrial.ts).
     'POST /credits/shielded-trial': async (r) => (d.shielded?.trialOpen() ? d.shielded.trialOpen()!.issue(r) : json(404, { error: 'The free Shielded trial is not open.' })),

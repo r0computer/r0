@@ -1,5 +1,15 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, DEMO_SHIELDED_MANY, demoShieldedFetch } from './shielded.ts';
+
+/** S1-seal (prepared, off): the sealed Shielded path needs R0_SHIELDED_SEAL=1 and .secrets/forwarder.env (written by
+ *  r0-provision after it checked the forwarder's attestation). Production has neither today. */
+function sealFromEnv() {
+  const file = path.join(SECRETS, 'forwarder.env');
+  if (process.env.R0_SHIELDED_SEAL !== '1' || !fs.existsSync(file)) return undefined;
+  const read = () => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n').map((l) => l.split(/=(.*)/s, 2)).filter((x) => x.length === 2)) as Record<string, string>;
+  const url = read().R0_FORWARDER_URL;
+  return url ? { url, token: () => read().R0_FORWARDER_TOKEN } : undefined;
+}
 import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
 import { ShieldedTrial } from './shieldedTrial.ts';
 import { SHIELDED_TRIAL_ORIGIN } from '../../attest/src/shieldedTrial.ts';
@@ -234,7 +244,7 @@ async function main() {
   const dailyFile = process.env.R0_SHIELDED_DAILY_FILE || undefined;
   const shielded = demoShielded
     ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: process.env.R0_DEMO_MANY === '1' ? DEMO_SHIELDED_MANY : DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }); // off unless key file + R0_SHIELDED=1
+    : shieldedFromEnv(SECRETS, readEnv, { seal: sealFromEnv(), creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
   // S1f: both Shielded blind keys are in the public key log, so a device can see it got the same keys as everyone else
   // (a key made for one user would link that user's messages).

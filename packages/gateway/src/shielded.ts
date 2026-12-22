@@ -11,6 +11,8 @@
 // before sending, the provider's actual cost is booked after.
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
 import { json, type Req, type Res } from './types.ts';
 import { creditsFor } from '../../attest/src/client.ts';
 import type { CreditIssuer } from './credits.ts';
@@ -189,7 +191,11 @@ export function appendDayLine(file: string, t: DayTotals) {
   fs.appendFileSync(file, add);
 }
 
-export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** S1-trial: public free trial (off unless R0_SHIELDED_TRIAL=1) */ trial?: ShieldedTrial; /** S1-open: true while the owner's stop file exists (tools/trial-off.sh): the trial is closed at once */ trialOff?: () => boolean; /** the owner's daily line goes here (OWNER_TODO.md) */ dailyFile?: string; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
+export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** S1-trial: public free trial (off unless R0_SHIELDED_TRIAL=1) */ trial?: ShieldedTrial; /** S1-open: true while the owner's stop file exists (tools/trial-off.sh): the trial is closed at once */ trialOff?: () => boolean; /** the owner's daily line goes here (OWNER_TODO.md) */ dailyFile?: string; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number;
+  /** S1-seal (prepared, off): the forwarder in a CPU enclave. With it, a request marked x-r0-sealed is passed on still
+   *  sealed, so the gateway never reads it (forwarder.ts). The gateway keeps credits, tickets, trial and the cap. */
+  seal?: SealTarget }
+export interface SealTarget { url: string; token: () => string | undefined }
 
 export class ShieldedService {
   private list: ShieldedModel[] = [];
@@ -227,12 +233,15 @@ export class ShieldedService {
   async handle(r: Req, maxBody: number): Promise<Res> {
     if (r.via !== 'ohttp') return json(403, { error: 'only through the relay' });
     if (r.body.length > maxBody) return json(413, { error: 'message too large' });
-    let b: any;
-    try { b = JSON.parse(new TextDecoder().decode(r.body)); } catch { return json(400, { error: 'bad json' }); }
-    const m = this.list.find((x) => x.id === b?.model);
+    const sealed = r.headers['x-r0-sealed'] === '1';
+    if (sealed && !this.o.seal) return json(404, { error: 'the sealed Shielded path is not open' });
+    let b: any = {};
+    if (!sealed) try { b = JSON.parse(new TextDecoder().decode(r.body)); } catch { return json(400, { error: 'bad json' }); }
+    const m = this.list.find((x) => x.id === (sealed ? r.headers['x-r0-model'] : b?.model));
     if (!m) return json(404, { error: 'unknown model' });
-    const msgs = cleanMessages(b.messages);
-    if (!msgs) return json(400, { error: 'messages must be text with roles system, user and assistant' });
+    // S1-seal: the gateway cannot read a sealed body; the forwarder checks the messages and that the model inside matches
+    const msgs = sealed ? undefined : cleanMessages(b.messages);
+    if (!sealed && !msgs) return json(400, { error: 'messages must be text with roles system, user and assistant' });
     if (r.headers['x-r0-trial'] !== undefined) return this.trialMessage(r, m, msgs, b.max_tokens);
     const maxTokens = Number.isSafeInteger(b.max_tokens) && b.max_tokens > 0 ? Math.min(b.max_tokens, m.maxOutput) : m.maxOutput;
     const tokens = (r.headers['x-r0-credits'] ?? '').split(',').filter(Boolean);
@@ -252,11 +261,11 @@ export class ShieldedService {
     const red = await issuer.redeem(tokens);
     if (!red.ok) { tk.issuer.release(tred.ids!); this.cap.settle(est, 0); return json(402, { error: red.reason }); }
     const back = () => { issuer.release(red.ids!); tk.issuer.release(tred.ids!); };
-    return this.send(m, msgs, maxTokens, est, back, false);
+    return this.send(m, msgs, maxTokens, est, back, false, r);
   }
 
   /** S1-trial: one trial token pays for the whole message; trial models only, short answers, first 64 KiB only. */
-  private async trialMessage(r: Req, m: ShieldedModel, msgs: { role: string; content: string }[], askedMax: unknown): Promise<Res> {
+  private async trialMessage(r: Req, m: ShieldedModel, msgs: { role: string; content: string }[] | undefined, askedMax: unknown): Promise<Res> {
     const trial = this.trialOpen();
     if (!trial) return json(404, { error: 'The free Shielded trial is not open. Shielded models are invite-only for now.' });
     if (!trial.allows(m)) return json(403, { error: `${m.name} is not in the free trial. Pick a cheaper Shielded model, or use an invite.`, trial: 'model' });
@@ -270,10 +279,25 @@ export class ShieldedService {
     if (!this.cap.reserve(est)) { log({ event: 'shielded_cap' }); return json(503, { error: 'Shielded models have reached their limit for today, your trial message was not used. Verified models are not affected.' }); }
     const red = await trial.issuer.redeem([tok]);
     if (!red.ok) { this.cap.settle(est, 0); return json(402, { error: `The trial token was refused (${red.reason}).`, trial: 'refused' }); }
-    return this.send(m, msgs, maxTokens, est, () => trial.issuer.release(red.ids!), true);
+    return this.send(m, msgs, maxTokens, est, () => trial.issuer.release(red.ids!), true, r);
   }
 
-  private async send(m: ShieldedModel, msgs: { role: string; content: string }[], maxTokens: number, est: number, back: () => void, trial: boolean): Promise<Res> {
+  private sendSealed(m: ShieldedModel, r: Req, maxTokens: number, est: number, back: () => void, trial: boolean): Promise<Res> {
+    return sendSealedTo({ cap: this.cap, seal: this.o.seal! }, m, r, maxTokens, est, back, trial);
+  }
+  /** S1-seal: GET /v1/shielded/seal?nonce= passes the forwarder's attestation document on (the device checks it). */
+  async sealAttestation(r: Req): Promise<Res> {
+    if (!this.o.seal) return json(404, { error: 'the sealed Shielded path is not open' });
+    const nonce = r.query.get('nonce') ?? '';
+    if (!/^[0-9a-f]{64}$/.test(nonce)) return json(400, { error: 'nonce must be 32 bytes hex' });
+    try {
+      const a = await this.f(new URL(`/attestation?nonce=${nonce}`, this.o.seal.url).toString(), { signal: AbortSignal.timeout(20_000) });
+      return json(a.ok ? 200 : 502, a.ok ? await a.json() : { error: 'forwarder unavailable' });
+    } catch { return json(502, { error: 'forwarder unavailable' }); }
+  }
+  sealOpen(): boolean { return !!this.o.seal; }
+  private async send(m: ShieldedModel, msgs: { role: string; content: string }[] | undefined, maxTokens: number, est: number, back: () => void, trial: boolean, r: Req): Promise<Res> {
+    if (!msgs) return this.sendSealed(m, r, maxTokens, est, back, trial);
     const key = this.o.key()!;
     const t0 = Date.now();
     let up: Response;
@@ -334,6 +358,44 @@ export class ShieldedService {
     })();
     return { status: 200, headers: { 'content-type': 'text/event-stream' }, stream };
   }
+}
+
+/** S1-seal: pass a sealed request on to the forwarder and its sealed answer back. Only the cost (a trailer) is read. */
+async function postSealed(url: string, headers: Record<string, string>, body: Uint8Array): Promise<{ status: number; headers: http.IncomingHttpHeaders; res: http.IncomingMessage }> {
+  const u = new URL(url);
+  return new Promise((resolve, reject) => {
+    const q = (u.protocol === 'https:' ? https : http).request(u, { method: 'POST', headers: { ...headers, 'content-length': String(body.length) }, timeout: 300_000 }, (res) => resolve({ status: res.statusCode ?? 502, headers: res.headers, res }));
+    q.on('error', reject); q.on('timeout', () => q.destroy(new Error('timeout')));
+    q.end(body);
+  });
+}
+export interface SealedSend { cap: SpendCap; seal: SealTarget }
+export async function sendSealedTo(o: SealedSend, m: ShieldedModel, r: Req, maxTokens: number, est: number, back: () => void, trial: boolean): Promise<Res> {
+  const token = o.seal.token(), t0 = Date.now();
+  const fail = (status: number, why: string) => { back(); o.cap.settle(est, 0); log({ event: 'shielded_seal_error', reason: why }); return json(status, { error: trial ? 'provider unavailable, your trial message was not used' : 'provider unavailable, your credits and ticket were not used' }); };
+  if (!token) return fail(503, 'no token');
+  let up;
+  try {
+    up = await postSealed(new URL('/v1/shielded', o.seal.url).toString(), { 'content-type': 'application/octet-stream', 'ehbp-encapsulated-key': r.headers['ehbp-encapsulated-key'] ?? '',
+      'x-r0-gateway': token, 'x-r0-model': m.id, 'x-r0-upstream': m.upstream, 'x-r0-only': m.tags.join(','), 'x-r0-max-tokens': String(maxTokens) }, r.body);
+  } catch (e: any) { return fail(502, String(e?.message ?? 'error').slice(0, 40)); }
+  if (up.status !== 200) {
+    let detail = ''; for await (const c of up.res) detail += c; // the forwarder's errors are plain JSON without content
+    back(); o.cap.settle(est, 0); log({ event: 'shielded_seal_status', status: up.status });
+    let msg: string | undefined; try { msg = JSON.parse(detail).error; } catch { /* not json */ }
+    return json(up.status === 400 ? 400 : up.status === 503 ? 503 : 502, { error: up.status === 400 && msg ? msg : trial ? 'provider unavailable, your trial message was not used' : 'provider unavailable, your credits and ticket were not used' });
+  }
+  const res = up.res, cap = o.cap;
+  const stream = (async function* () {
+    let bytes = 0;
+    try { for await (const c of res) { bytes += c.length; yield new Uint8Array(c as Buffer); } }
+    finally {
+      const c = Number(res.trailers['x-r0-cost']);
+      cap.settle(est, Number.isFinite(c) && c >= 0 ? c : est, { trial }); // no cost reported: the estimate is booked
+      log({ event: 'shielded_done', sealed: true, ms: Date.now() - t0, bytes, ...(trial ? { trial: true } : {}) });
+    }
+  })();
+  return { status: 200, headers: { 'content-type': 'application/octet-stream', 'ehbp-response-nonce': String(up.headers['ehbp-response-nonce'] ?? '') }, stream };
 }
 
 /** The upper bound of what one request can cost: every body byte a token, plus the full output. */

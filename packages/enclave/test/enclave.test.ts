@@ -92,3 +92,26 @@ describe('own enclave (TDX path, with a real recorded Intel quote)', () => {
     expect(bad.checks.find((c) => c.id === 'compose')?.status).toBe('fail');
   });
 });
+
+describe('S1-seal forwarder (TDX path, with a real recorded Intel quote)', () => {
+  const dir = new URL('../../attest/test/fixtures/', import.meta.url);
+  const report = JSON.parse(fs.readFileSync(new URL('near-qwen3.8-27b-ed25519.json', dir), 'utf8'));
+  const col = JSON.parse(fs.readFileSync(new URL('near-collateral.json', dir), 'utf8'));
+  const fetchCollateral = async (q: Uint8Array) => col.collateral[bytesToHex(sha256(q))];
+  it('checks the Intel chain and the boot event log, and refuses a quote made for something else', async () => {
+    const { createForwarder } = await import('../src/forwarder.ts');
+    const { checkSealDoc } = await import('../../attest/src/shieldSeal.ts');
+    const { rtmr3Events } = await import('../../attest/src/dstack.ts');
+    const ma = report.model_attestations[0];
+    const events = Array.isArray(ma.info?.tcb_info?.event_log) ? ma.info.tcb_info.event_log : JSON.parse(ma.event_log ?? '[]');
+    const measured = rtmr3Events(events)['compose-hash'];
+    const fw = createForwarder({ compose: measured, eventLog: events, quote: async () => hexToBytes(ma.intel_quote) });
+    const doc = { ...(await fw.attestation(NONCE)), provisioned: true };
+    expect(doc.tee).toBe('tdx');
+    const c = await checkSealDoc(doc, NONCE, { fetchCollateral, published: { compose: [measured] }, now: col.recordedAt });
+    expect(c.ok).toBe(false);
+    expect(c.problems).toEqual(['quote does not bind this request, key and configuration']); // Intel, debug, event log, compose all pass
+    const noLog = await checkSealDoc({ ...doc, eventLog: undefined }, NONCE, { fetchCollateral, published: { compose: [measured] }, now: col.recordedAt });
+    expect(noLog.problems).toContain('no boot event log: the configuration is not measured');
+  });
+});

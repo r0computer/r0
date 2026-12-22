@@ -1,0 +1,15 @@
+# r0 Shielded forwarder (S1-seal, PREPARED, NOT LIVE): opens sealed Shielded messages inside an Intel TDX confidential
+# VM and calls OpenRouter over TLS from inside, so r0's gateway cannot read them. See research/s1-seal.md.
+# Deployed as-is; its SHA-256 is bound into every attestation quote and must be on r0's published list.
+# Image digests are pinned before a release; "PIN-ME" makes a deploy fail on purpose.
+services:
+  forwarder:
+    image: ghcr.io/r0computer/r0-forwarder@sha256:PIN-ME
+    environment:
+      R0_COMPOSE_FILE: "/app/docker-compose.yml"
+      PORT: "8444"
+      # the only outbound host; the VM firewall allows nothing else
+      R0_UPSTREAM: "https://openrouter.ai/api/v1/chat/completions"
+    volumes: ["/sys/kernel/config:/sys/kernel/config", "./docker-compose.yml:/app/docker-compose.yml:ro"]
+    network_mode: host
+    restart: always

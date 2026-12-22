@@ -10,8 +10,6 @@
 // server refuses to start unless R0_ENCLAVE_SIMULATED=1, and then every document says "simulated".
 import http from 'node:http';
 import fs from 'node:fs';
-import path from 'node:path';
-import { randomBytes as nodeRandom } from 'node:crypto';
 import { xwing, KEM_XWING } from '../../attest/src/hpke.ts';
 import { openRequest, responseSealer, EhbpError } from '../../attest/src/ehbp.ts';
 import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
@@ -31,18 +29,8 @@ export interface EnclaveOpts {
   maxBody?: number;
 }
 
-const TSM = '/sys/kernel/config/tsm/report';
-/** TDX quote through configfs-tsm (Linux 6.7+). */
-export async function tsmQuote(reportData: Uint8Array): Promise<Uint8Array> {
-  const dir = path.join(TSM, 'r0-' + nodeRandom(6).toString('hex'));
-  fs.mkdirSync(dir);
-  try {
-    fs.writeFileSync(path.join(dir, 'inblob'), reportData);
-    const provider = fs.readFileSync(path.join(dir, 'provider'), 'utf8').trim();
-    if (provider !== 'tdx_guest') throw new Error('not a TDX guest: ' + provider);
-    return new Uint8Array(fs.readFileSync(path.join(dir, 'outblob')));
-  } finally { fs.rmdirSync(dir); }
-}
+import { tsmQuote, TSM } from './tsm.ts';
+export { tsmQuote };
 
 export function createEnclave(o: EnclaveOpts) {
   if (!o.simulated && !o.quote && !fs.existsSync(TSM)) throw new Error('no TDX quote interface (configfs-tsm); set R0_ENCLAVE_SIMULATED=1 for a labelled simulation');
