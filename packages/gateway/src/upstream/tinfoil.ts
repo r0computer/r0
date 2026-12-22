@@ -20,7 +20,8 @@ export const TINFOIL_MODEL_PREFIX = 'tinfoil/';
 export const TINFOIL_CANDIDATES: ModelInfo[] = [
   { id: 'tinfoil/deepseek-v4-1-flash-1214', name: 'DeepSeek V4.1 Flash 1214', provider: TINFOIL_PROVIDER, credits: 3, creditsPer64k: creditsPer64kFromPrice(0.6e-6), context: 131072, maxOutput: 4096, weights: 'deepseek-ai/DeepSeek-V4.1-Flash-1214', family: familyOf('deepseek-ai/DeepSeek-V4.1-Flash-1214'), e2ee: 'ehbp' },
   { id: 'tinfoil/gpt-oss-120b', name: 'gpt-oss 120B', provider: TINFOIL_PROVIDER, credits: 1, creditsPer64k: creditsPer64kFromPrice(0.15e-6), context: 131072, maxOutput: 4096, weights: 'openai/gpt-oss-120b', family: familyOf('openai/gpt-oss-120b'), e2ee: 'ehbp' },
-  { id: 'tinfoil/gemma4-31b', name: 'Gemma 4 31B', provider: TINFOIL_PROVIDER, credits: 2, creditsPer64k: creditsPer64kFromPrice(0.4e-6), context: 131072, maxOutput: 4096, weights: 'google/gemma-4-31B-it', family: familyOf('google/gemma-4-31B-it'), e2ee: 'ehbp' },
+  // U-gemmaimages (2026-12-22): the provider marks it multimodal; one live image check passed before images: true.
+  { id: 'tinfoil/gemma4-31b', name: 'Gemma 4 31B', provider: TINFOIL_PROVIDER, credits: 2, creditsPer64k: creditsPer64kFromPrice(0.4e-6), context: 131072, maxOutput: 4096, weights: 'google/gemma-4-31B-it', family: familyOf('google/gemma-4-31B-it'), e2ee: 'ehbp', images: true },
   // P6i (2026-12-21): more chat models from Tinfoil's public list; credits from Tinfoil's token prices with r0's formula
   // (creditsFromPrices). Not added: gpt-oss-safeguard-120b (a classifier).
   { id: 'tinfoil/deepseek-v4-1-flash', name: 'DeepSeek V4.1 Flash 1017', provider: TINFOIL_PROVIDER, credits: 3, creditsPer64k: creditsPer64kFromPrice(0.6e-6), context: 131072, maxOutput: 4096, weights: 'deepseek-ai/DeepSeek-V4.1-Flash-1017', family: familyOf('deepseek-ai/DeepSeek-V4.1-Flash-1017'), e2ee: 'ehbp' },

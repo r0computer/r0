@@ -152,6 +152,10 @@ describe('TinfoilUpstream (recorded attestation, no network)', () => {
     expect(m).toMatchObject({ name: 'Inkling 2 Small', experimental: true, images: true, credits: 3, creditsPer64k: 5, family: 'Inkling', e2ee: 'ehbp', weights: 'thinkingmachines/Inkling-2-Small' });
     expect(t.models().find((x) => x.id === 'tinfoil/gpt-oss-120b')!.experimental).toBeUndefined();
   });
+  it('U-gemmaimages: Gemma 4 31B reads images (live image check 2026-12-22), Llama does not', () => {
+    const img = Object.fromEntries(TINFOIL_CANDIDATES.map((m) => [m.id.slice(8), !!m.images]));
+    expect(img).toMatchObject({ 'gemma4-31b': true, 'inkling-2-small': true, 'llama3-3-70b': false, 'gpt-oss-120b': false });
+  });
   it('offers only listed models after the router attestation verifies', async () => {
     const t = new TinfoilUpstream('KEY', fake, undefined, () => new Date(meta.fetchedAt));
     await t.refresh(meta.nonce);
