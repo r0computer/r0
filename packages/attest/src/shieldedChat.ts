@@ -5,7 +5,7 @@ import { ohttpFetch, collect, collectBody, type OhttpClientOpts, type ChatMessag
 import { PadStripper, PAD_HEADER } from './ssePad.ts';
 import { enc, dec } from './bytes.ts';
 
-export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; messages: ChatMessage[]; maxTokens?: number; /** S1d part 2: one invite ticket */ ticket?: string; /** S1-trial: one free trial token instead of a ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]>; signal?: AbortSignal }): AsyncGenerator<{ delta?: string; finish?: { reason: string } }> {
+export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; messages: ChatMessage[]; maxTokens?: number; /** S1d part 2: one invite ticket */ ticket?: string; /** S1-trial: one free trial token instead of a ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]>; signal?: AbortSignal }): AsyncGenerator<{ delta?: string; /** U-shieldthink: the model's reasoning, before the answer */ reasoning?: string; finish?: { reason: string } }> {
   const body = enc.encode(JSON.stringify({ model: p.model, messages: p.messages, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}) }));
   const pay: [string, string][] = p.trial ? [['x-r0-trial', p.trial]] : [['x-r0-credits', (await p.credits(body.length)).join(',')], ...(p.ticket ? [['x-r0-ticket', p.ticket] as [string, string]] : [])];
   const outer = await ohttpFetch(o, 'POST', '/v1/shielded', [...pay, ...(o.plain ? [] : [[PAD_HEADER, '1'] as [string, string]])], body, false, p.signal);
@@ -28,8 +28,9 @@ export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; mess
       const data = line.slice(5).trim();
       if (data === '[DONE]') { done = true; continue; }
       let j: any; try { j = JSON.parse(data); } catch { continue; }
-      const d = j?.choices?.[0]?.delta?.content, f = j?.choices?.[0]?.finish_reason;
+      const d = j?.choices?.[0]?.delta?.content, f = j?.choices?.[0]?.finish_reason, rs = j?.choices?.[0]?.delta?.reasoning;
       if (typeof f === 'string') reason = f;
+      if (typeof rs === 'string' && rs) yield { reasoning: rs };
       if (typeof d === 'string' && d) yield { delta: d };
     }
   };

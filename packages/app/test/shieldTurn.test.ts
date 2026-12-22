@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { shieldWire, shieldedRequest, runShielded, setShieldedTransport, isShielded, NOT_YET, type ChatShield } from '../src/lib/shieldTurn';
+import { shieldWire, shieldedRequest, runShielded, setShieldedTransport, isShielded, NOT_YET, THOUGHT_TOO_LONG, type ChatShield } from '../src/lib/shieldTurn';
 import { runTurn } from '../src/lib/send';
 import { mergeShield, type Chat } from '../src/lib/chats';
 import { cleanChat } from '../src/lib/chatSchema';
@@ -81,6 +81,23 @@ describe('shieldTurn: one turn', () => {
     expect(deltas.every((d) => !/\[(PER|EMAIL_)$/.test(d))).toBe(true);
     expect(isShielded(cfg, model.id)).toBe(true);
     expect(isShielded(cfg, 'demo/llama-sim')).toBe(false);
+  });
+
+  it('U-shieldthink: the reasoning is shown while the model thinks, with values restored; thinking to the limit says so', async () => {
+    setShieldedTransport(async function* () {
+      for (const r of ['I should greet [PER', 'SON_1] ', 'warmly.']) yield { reasoning: r };
+      yield { delta: 'Hello [PERSON_1].' };
+      yield { finish: { reason: 'stop' } };
+    });
+    const seen: string[] = [];
+    const m = await runTurn(cfg, chatOf([['user', 'My name is Maria Lopez']]), { onVerified() {}, onDelta() {}, onReasoning: (t) => seen.push(t) });
+    expect(m.reasoning).toBe('I should greet Maria Lopez warmly.');
+    expect(m.content).toBe('Hello Maria Lopez.');
+    expect(seen.every((t) => !t.includes('[PER'))).toBe(true);
+    setShieldedTransport(async function* () { yield { reasoning: 'long thought' }; yield { finish: { reason: 'length' } }; });
+    const cut = await runTurn(cfg, chatOf([['user', 'hi']]), { onVerified() {}, onDelta() {} });
+    expect(cut.error).toBe(THOUGHT_TOO_LONG);
+    expect(cut.reasoning).toBe('long thought');
   });
 
   it('web search is refused for a Shielded model', async () => {

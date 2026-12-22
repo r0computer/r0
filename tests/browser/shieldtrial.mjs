@@ -51,11 +51,23 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   assert.equal(await acctCredits(p), verifiedBefore, 'a trial message spent Verified credits');
   await shot(p, `trial-answer-${w}`);
 
+  // U-shieldthink: a thinking model shows its reasoning (values restored on the device) before the answer
+  await p.locator('textarea').fill('#reasoning please greet my colleague Anna Keller');
+  await p.locator('.send').click();
+  await pv.waitFor();
+  await pv.getByRole('button', { name: 'Send as shown' }).click();
+  const ans2 = p.locator('.msg.assistant').nth(1);
+  await ans2.getByText(/I see no e-mail address/).waitFor({ timeout: 30000 });
+  const rs = ans2.locator('details.reasoning');
+  await rs.locator('summary', { hasText: /^Reasoning \(\d+ words\)$/ }).waitFor();
+  await rs.locator('summary').click();
+  assert.match(await rs.locator('.reasoning-text').innerText(), /I am thinking about Anna Keller for a moment\./);
+
   // Settings: how many are left
   await acctItem(p, 'Settings');
   const inv = p.locator('.sh-invite');
   await inv.waitFor();
-  await inv.locator('.sh-trial-n', { hasText: /Free trial: 4 free Shielded messages left on this device today/ }).waitFor();
+  await inv.locator('.sh-trial-n', { hasText: /Free trial: 3 free Shielded messages left on this device today/ }).waitFor();
   await inv.scrollIntoViewIfNeeded();
   await shot(p, `trial-settings-${w}`);
   const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

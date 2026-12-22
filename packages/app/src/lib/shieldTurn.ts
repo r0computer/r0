@@ -29,6 +29,7 @@ export interface ChatShield extends ShieldMap { show?: string[]; /** words hidde
 /** The plain sentence on every Shielded surface. Never green, never "private". */
 export const SHIELDED_LINE = 'Shielded: the provider reads the text, not who you are.';
 export const MISSES_LINE = 'Removal runs on this device and does not catch everything: a name without a cue, an unusual address, or a detail that identifies someone in context can still reach the provider.';
+export const THOUGHT_TOO_LONG = 'The model used its whole length limit thinking and wrote no answer. Try a shorter question, or another model.';
 export const NOT_YET = 'Shielded models are not switched on, so nothing was sent. Pick a Verified model.';
 
 export function shieldedModels(c: Config | undefined): Model[] { return c?.shielded?.models ?? []; }
@@ -77,7 +78,7 @@ export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): {
 
 /** The transport: the gateway's Shielded route through the same OHTTP relay, paid with blind credits (S1d).
  *  Replaceable in tests. `credits` is called once the body size is known. */
-export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; /** S1-trial: one free trial token instead of ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
+export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; /** S1-trial: one free trial token instead of ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; reasoning?: string; finish?: { reason?: string } | unknown }>;
 const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.trial ? Math.min(a.model.maxOutput, c.shielded?.trial?.maxOutput ?? 800) : a.model.maxOutput, ticket: a.ticket, trial: a.trial, credits: a.credits, signal: a.signal });
 let transport: ShieldedTransport = relayTransport;
 export function setShieldedTransport(t: ShieldedTransport | undefined) { transport = t ?? relayTransport; }
@@ -87,9 +88,9 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, shielded: true };
   const { wire, map } = shieldedRequest(chat, await hideList().catch(() => []));
   hooks.onShield?.(map);
-  const back = unshieldStream(map);
+  const back = unshieldStream(map), backR = unshieldStream(map); // U-shieldthink: the reasoning gets the values back too
   const quiet = !!chat.incognito;
-  let text = '', taken: string[] = [], fin = false, ticket: string | undefined, trial: string | undefined;
+  let text = '', reasoning = '', finReason = '', taken: string[] = [], fin = false, ticket: string | undefined, trial: string | undefined;
   // S1-trial: without an invite, a trial model is paid with one free trial token (no ticket, no credits)
   const useTrial = !!c.shielded?.trial && !(await invite().catch(() => undefined));
   if (useTrial) {
@@ -111,11 +112,16 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   try {
     for await (const ev of transport(c, { model, messages: wire, signal, ticket, trial, credits: pay })) {
       if (ev.delta) { text += back.push(ev.delta); hooks.onDelta(text); }
-      if (ev.finish) fin = true;
+      if (ev.reasoning) { reasoning += backR.push(ev.reasoning); hooks.onReasoning?.(reasoning); }
+      if (ev.finish) { fin = true; finReason = String((ev.finish as any)?.reason ?? ''); }
     }
     text += back.end();
-    if (signal?.aborted) return { ...base, content: text, stopped: true };
-    return { ...base, content: text, at: new Date().toISOString(), ...(fin ? {} : { error: 'The answer was cut off.' }) };
+    if (reasoning) { reasoning += backR.end(); hooks.onReasoning?.(reasoning); }
+    const r = reasoning ? { reasoning } : {};
+    if (signal?.aborted) return { ...base, ...r, content: text, stopped: true };
+    // U-shieldthink: a thinking model can use its whole length limit before the first word of the answer
+    if (fin && finReason === 'length' && !text.trim()) return { ...base, ...r, content: '', at: new Date().toISOString(), error: THOUGHT_TOO_LONG };
+    return { ...base, ...r, content: text, at: new Date().toISOString(), ...(fin ? {} : { error: 'The answer was cut off.' }) };
   } catch (e: any) {
     text += back.end();
     // credits of a request that never started come back (same rules as for Verified models)

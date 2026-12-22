@@ -88,13 +88,14 @@ describe('S1d: switched off', () => {
 });
 
 describe('S1d: a Shielded message through the relay', () => {
+  let reasoningChunks: any[] = [];
   let f: typeof fetch, cfg: any, o: any, sent: any[] = [], answer: string[] = [], status = 200, svc: ShieldedService, tIssuer: CreditIssuer, sIssuer: CreditIssuer;
   const fake = (async (url: any, init?: any) => {
     if (String(url) === ZDR_LIST) return new Response(JSON.stringify(LIST));
     expect(String(url)).toBe(CHAT_URL);
     sent.push({ headers: init.headers, body: JSON.parse(init.body) });
     if (status !== 200) return new Response('{"error":"x"}', { status });
-    const sse = answer.map((d) => `data: ${JSON.stringify({ id: 'gen-1', provider: 'Google', model: 'x', choices: [{ delta: { content: d } }] })}\n\n`).join('')
+    const sse = reasoningChunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + answer.map((d) => `data: ${JSON.stringify({ id: 'gen-1', provider: 'Google', model: 'x', choices: [{ delta: { content: d } }] })}\n\n`).join('')
       + `: OPENROUTER PROCESSING\n\ndata: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 10, cost: 0.0021 } })}\n\ndata: [DONE]\n\n`;
     return new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
   }) as typeof fetch;
@@ -156,6 +157,18 @@ describe('S1d: a Shielded message through the relay', () => {
     expect(Object.keys(sent[0].headers).sort()).toEqual(['authorization', 'content-type']);
     expect(svc.cap.state().spent).toBeCloseTo(0.0021);
     expect(logs.join('\n')).not.toContain('PERSON_1');
+  });
+
+  it('U-shieldthink: reasoning goes on as text only, nothing else of the provider chunk', async () => {
+    sent = []; answer = ['done'];
+    const r: any[] = [];
+    const { shieldedChat: sc } = await import('../../attest/src/shieldedChat.ts');
+    // a provider chunk with reasoning and extra fields; the gateway passes on only the text
+    reasoningChunks = [{ id: 'gen-1', provider: 'Google', choices: [{ delta: { reasoning: 'think [PERSON_1]', reasoning_details: [{ type: 'x', signature: 'abc' }] } }] }];
+    for await (const ev of sc(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], maxTokens: 50, ticket: await ticket(), credits: () => getCredits(8) })) r.push(ev);
+    reasoningChunks = [];
+    expect(r[0]).toEqual({ reasoning: 'think [PERSON_1]' });
+    expect(r.some((e) => e.delta === 'done')).toBe(true);
   });
 
   it('refuses direct requests, wrong credit counts and unknown models; a provider failure gives the credits back', async () => {

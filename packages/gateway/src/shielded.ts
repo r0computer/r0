@@ -238,7 +238,9 @@ export class ShieldedService {
             if (data === '[DONE]') { done = true; break; }
             let j: any; try { j = JSON.parse(data); } catch { continue; }
             if (typeof j?.usage?.cost === 'number') cost = j.usage.cost;
-            const delta = j?.choices?.[0]?.delta?.content, fin = j?.choices?.[0]?.finish_reason;
+            const delta = j?.choices?.[0]?.delta?.content, fin = j?.choices?.[0]?.finish_reason, rs = j?.choices?.[0]?.delta?.reasoning;
+            // U-shieldthink: the reasoning goes on as text only (no provider fields), so the device can show that the model thinks
+            if (typeof rs === 'string' && rs) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { reasoning: rs } }] })}\n\n`);
             if (typeof delta === 'string' && delta) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`);
             if (typeof fin === 'string' && fin) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: fin === 'length' ? 'length' : 'stop' }] })}\n\n`);
           }
@@ -292,7 +294,9 @@ export function demoShieldedFetch(): typeof fetch {
     const notes = b.messages.some((m: any) => String(typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).includes('Notes the user saved in r0 memory')); // U-shieldmemory
     const text = `Simulated provider. Placeholders I received: (${seen.join(', ') || 'none'}). ${leak ? 'I can see an e-mail address or a long number.' : 'I see no e-mail address or long number.'} ${notes ? 'Memory notes reached me.' : 'No memory notes reached me.'} Reply to ${seen[0] ?? 'you'}.`;
     const pieces = text.match(/.{1,7}/gs) ?? [];
-    const sse = pieces.map((p) => `data: ${JSON.stringify({ id: 'gen-demo', provider: 'Demo', choices: [{ delta: { content: p } }] })}\n\n`).join('')
+    // "#reasoning": the model thinks first (U-shieldthink), naming the first placeholder so the device restores it there too
+    const think = last.includes('#reasoning') ? [`I am thinking about ${seen[0] ?? 'this'} `, 'for a moment.'].map((r) => `data: ${JSON.stringify({ choices: [{ delta: { reasoning: r } }] })}\n\n`).join('') : '';
+    const sse = think + pieces.map((p) => `data: ${JSON.stringify({ id: 'gen-demo', provider: 'Demo', choices: [{ delta: { content: p } }] })}\n\n`).join('')
       + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { cost: 0.00001 } })}\n\ndata: [DONE]\n\n`;
     return new Response(sse, { headers: { 'content-type': 'text/event-stream' } });
   }) as typeof fetch;
