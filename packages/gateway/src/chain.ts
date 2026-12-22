@@ -10,6 +10,7 @@ import { costOf, ethText, ownerNote, type SpendGuard } from './spendGuard.ts';
 import fs from 'node:fs';
 import { log } from './log.ts';
 import { inTurn } from './sendQueue.ts';
+import { operatorSuffix, withSuffix } from './builderCode.ts';
 
 export const REGISTRY_ABI = parseAbi([
   'function recordOffchain(bytes32 measurement, bytes32 quoteHash, bytes32 composeHash, bytes mrtd, string provider, string model, uint64 verifiedAt) returns (uint256)',
@@ -59,6 +60,8 @@ export class Chain {
     this.pub = createPublicClient({ chain, transport: http(info.rpc) });
     if (privateKey) this.wallet = createWalletClient({ chain, transport: http(info.rpc), account: privateKeyToAccount(privateKey) });
   }
+  /** B-code: the Base Builder Code suffix appended to every anchor and registry transaction ('' = off). */
+  suffix: Hex | '' = operatorSuffix();
   get writable() { return !!this.wallet && !!this.info.anchor; }
   /** C1: anchoring waits for a later round while the latest block's base fee is above this (default 0.5 gwei; Base
    *  Sepolia normally sits near 0.001 gwei). R0_ANCHOR_MAX_GWEI overrides it. */
@@ -112,9 +115,9 @@ export class Chain {
   /** Sends one call to r0's own contract. On mainnet it is priced first (execution at the max fee + L1 data fee) and
    *  refused when today's limit would be passed; the owner gets a note and the work waits for the next round. */
   private async send(address: Address, abi: any, functionName: string, args: unknown[], what: string, onSigned?: (tx: Hex) => void): Promise<Hex> {
-    if (this.info.network !== 'base') { const h: Hex = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account! }); onSigned?.(h); return h; }
+    if (this.info.network !== 'base') { const h: Hex = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account!, ...(this.suffix ? { dataSuffix: this.suffix } : {}) }); onSigned?.(h); return h; }
     const account = this.wallet.account!;
-    const data = encodeFunctionData({ abi, functionName, args } as any);
+    const data = withSuffix(encodeFunctionData({ abi, functionName, args } as any), this.suffix);
     const [gas, fees]: [bigint, { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }] = await Promise.all([this.pub.estimateGas({ account, to: address, data }), this.pub.estimateFeesPerGas()]);
     const l1: bigint = await estimateL1Fee(this.pub, { account, to: address, data, chain: this.pub.chain } as any).catch(() => 10_000_000_000_000n);
     // The limit is checked against the most the transaction can cost: the gas limit actually sent (estimate + 20%)
