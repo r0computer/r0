@@ -49,6 +49,7 @@ function cleanMsg(m: any, now: number, depth = 0): Msg | undefined {
     failover: (x) => isObj(x) && isStr(x.from, 200) && isStr(x.fromProvider, 200) && isStr(x.reason, 1000),
     restored: (x) => isObj(x) && okDate(x.at, now) && ['backup', 'export', 'chatgpt', 'claude'].includes(x.kind),
     memory: (x) => Array.isArray(x) && x.length <= 20 && x.every((t: unknown) => isStr(t, 2000)),
+    shielded: (x) => x === true,
     page: (x) => isObj(x) && Number.isSafeInteger(x.changes) && x.changes >= 0 && typeof x.watched === 'boolean' && (x.first === undefined || isStr(x.first, 300)),
   }) };
   const verify = cleanVerify(m.verify);
@@ -83,6 +84,9 @@ export function cleanChat(c: any, now = Date.now(), restored?: { kind: 'backup' 
       memoryOff: (x) => x === true,
       cacheSecret: (x) => isStr(x, 64) && /^[0-9a-f]{64}$/.test(x),
       saltSecret: (x) => isStr(x, 64) && /^[0-9a-f]{64}$/.test(x),
+      shield: (x) => isObj(x) && Array.isArray(x.entries) && x.entries.length <= 5000 && x.entries.every((e: any) => isObj(e) && isStr(e.token, 24) && /^\[[A-Z_]+_\d{1,4}\]$/.test(e.token) && isStr(e.kind, 20) && isStr(e.value, 2000))
+        && (x.show === undefined || (Array.isArray(x.show) && x.show.length <= 500 && x.show.every((t: unknown) => isStr(t, 2000))))
+        && (x.hide === undefined || (Array.isArray(x.hide) && x.hide.length <= 500 && x.hide.every((t: unknown) => isStr(t, 200)))),
     }),
   };
 }

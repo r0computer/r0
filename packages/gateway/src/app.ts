@@ -1,4 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
+import { MOCK_SHIELDED } from './upstream/mock.ts';
 import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src/nvidia.ts';
 import type { Handler, Req, Res } from './types.ts';
 import { json } from './types.ts';
@@ -140,6 +141,7 @@ export function createApp(d: AppDeps) {
       gatewayKeyConfigs: bytesToHex(serializeKeyConfigList(offered().map((k) => k.config))), // RFC 9458 list, X-Wing first
       ...(d.keyRing ? { gatewayKeys: d.keyRing.info(), gatewayKeysExt: bytesToHex(extKeys()) } : {}), // ids and validity (not before / offered until / accepted until); item 85: the same in the standard binary form
       freeCreditsPerDay: d.freeCreditsPerDay,
+      ...(d.upstream.mode === 'demo' && MOCK_SHIELDED.length ? { shielded: { models: MOCK_SHIELDED, invite: true } } : {}), // S1c: demo only until S1d
       ...(d.publicConfig?.() ?? {}),
     }, { 'cache-control': 'no-store' }),
 

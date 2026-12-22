@@ -1,0 +1,105 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { shieldWire, shieldedRequest, runShielded, setShieldedTransport, isShielded, NOT_YET, type ChatShield } from '../src/lib/shieldTurn';
+import { runTurn } from '../src/lib/send';
+import { mergeShield, type Chat } from '../src/lib/chats';
+import { cleanChat } from '../src/lib/chatSchema';
+import { preview } from '../src/ui/ShieldPanel';
+import type { Config, Model } from '../src/lib/api';
+
+const model: Model = { id: 'shielded/x', name: 'X', provider: 'p', credits: 3, context: 1000, maxOutput: 100 };
+const cfg = { models: [], shielded: { models: [model] } } as unknown as Config;
+const at = '2026-12-22T00:00:00.000Z';
+const chatOf = (msgs: [string, string][], shield?: ChatShield): Chat => ({
+  id: 'ab', title: 'New chat', model: model.id, createdAt: at, updatedAt: at, ttl: null,
+  messages: msgs.map(([role, content]) => ({ role: role as 'user', content, at })), ...(shield ? { shield } : {}),
+});
+const text = (c: unknown) => (typeof c === 'string' ? c : JSON.stringify(c));
+
+afterEach(() => setShieldedTransport(undefined));
+
+describe('shieldTurn: the request a Shielded provider gets', () => {
+  it('swaps personal data in every message and keeps placeholders across turns', () => {
+    const c = chatOf([['user', 'My name is Maria Lopez, mail maria@example.com'], ['assistant', 'Hello Maria Lopez.'], ['user', 'Write to maria@example.com for me']]);
+    const r = shieldedRequest(c, [], new Date(at));
+    const all = r.wire.map((w) => text(w.content)).join('\n');
+    expect(all).not.toContain('Maria Lopez');
+    expect(all).not.toContain('maria@example.com');
+    expect(r.wire[2].content).toBe('Hello [PERSON_1].'); // the answer as stored is swapped again the same way
+    expect(text(r.wire[3].content)).toContain('[EMAIL_1]');
+    expect(r.wire[0].role).toBe('system'); // date line only, no cache tag
+    expect(text(r.wire[0].content)).toMatch(/^Today is /);
+    // the next turn hands out the same placeholders
+    const again = shieldedRequest({ ...c, shield: r.map }, []);
+    expect(again.map.entries).toEqual(r.map.entries);
+  });
+
+  it('follows shown words, words hidden in the chat and the always-hide list', () => {
+    const c = chatOf([['user', 'My name is Maria Lopez and I work on Project Falcon at Northwind']]);
+    const r = shieldWire([{ role: 'user', content: c.messages[0].content }], { entries: [], show: ['Maria Lopez'], hide: ['Northwind'] }, ['Project Falcon']);
+    expect(r.wire[0].content).toBe('My name is Maria Lopez and I work on [HIDDEN_1] at [HIDDEN_2]');
+    expect(r.map.show).toEqual(['Maria Lopez']);
+    expect(r.map.hide).toEqual(['Northwind']);
+  });
+
+  it('sends no pictures', () => {
+    const r = shieldWire([{ role: 'user', content: [{ type: 'text', text: 'see a@example.com' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }] }], { entries: [] }, []);
+    expect(r.wire[0].content).toEqual([{ type: 'text', text: 'see [EMAIL_1]' }]);
+  });
+});
+
+describe('shieldTurn: one turn', () => {
+  it('sends nothing while there is no Shielded route, and says so', async () => {
+    let map: ChatShield | undefined;
+    const m = await runShielded(cfg, chatOf([['user', 'mail a@example.com']]), model, { onVerified() {}, onDelta() {}, onShield: (x) => (map = x) });
+    expect(m.error).toBe(NOT_YET);
+    expect(m.shielded).toBe(true);
+    expect(map?.entries[0].value).toBe('a@example.com');
+  });
+
+  it('runTurn takes the Shielded path, the answer is restored on the device, also when a placeholder is split', async () => {
+    let seen = '';
+    setShieldedTransport(async function* (_c, a) {
+      seen = a.messages.map((x) => text(x.content)).join('\n');
+      for (const d of ['Sure [PER', 'SON_1], I will write to [EMAIL_', '1].']) yield { delta: d };
+      yield { finish: {} };
+    });
+    const deltas: string[] = [];
+    const m = await runTurn(cfg, chatOf([['user', 'My name is Maria Lopez, mail maria@example.com']]), { onVerified() { throw new Error('no enclave check'); }, onDelta: (t) => deltas.push(t) });
+    expect(seen).not.toContain('Maria');
+    expect(m.content).toBe('Sure Maria Lopez, I will write to maria@example.com.');
+    expect(deltas.every((d) => !/\[(PER|EMAIL_)$/.test(d))).toBe(true);
+    expect(isShielded(cfg, model.id)).toBe(true);
+    expect(isShielded(cfg, 'demo/llama-sim')).toBe(false);
+  });
+
+  it('web search is refused for a Shielded model', async () => {
+    const m = await runTurn(cfg, chatOf([['user', 'hi']]), { onVerified() {}, onDelta() {} }, undefined, true);
+    expect(m.error).toMatch(/Web search is not available/);
+  });
+});
+
+describe('shieldTurn: stored with the chat', () => {
+  it('the vault schema keeps a well-formed map and drops a bad one', () => {
+    const shield = { entries: [{ token: '[EMAIL_1]', kind: 'email', value: 'a@example.com' }], show: ['Maria'], hide: ['Falcon'] };
+    const c = chatOf([['user', 'x']], shield as ChatShield);
+    c.messages.push({ role: 'assistant', content: 'y', at, shielded: true });
+    const ok = cleanChat(c, Date.parse(at) + 1000)!;
+    expect(ok.shield).toEqual(shield);
+    expect(ok.messages[1].shielded).toBe(true);
+    expect(cleanChat({ ...c, shield: { entries: [{ token: 'EMAIL', kind: 'email', value: 'a' }] } }, Date.parse(at) + 1000)!.shield).toBeUndefined();
+  });
+
+  it('a stored map only grows, a placeholder keeps its value', () => {
+    const a = { entries: [{ token: '[EMAIL_1]', kind: 'email' as const, value: 'a@example.com' }] };
+    const b = { entries: [{ token: '[EMAIL_1]', kind: 'email' as const, value: 'other@example.com' }, { token: '[PERSON_1]', kind: 'name' as const, value: 'Ann' }], show: ['x'] };
+    expect(mergeShield(a, b)).toEqual({ entries: [a.entries[0], b.entries[1]], show: ['x'] });
+  });
+
+  it('the preview shows placeholders for hidden items and the words shown on purpose', () => {
+    const p = preview('My name is Maria Lopez, card 4111 1111 1111 1111', { entries: [], show: ['Maria Lopez'] }, []);
+    expect(p.all.map((s) => s.text)).toEqual(['Maria Lopez', '4111 1111 1111 1111']);
+    expect(p.text).toBe('My name is Maria Lopez, card [CARD_1]');
+    expect(p.sensitive).toBe(false);
+    expect(preview('my therapist said I have anxiety', { entries: [] }, []).sensitive).toBe(true);
+  });
+});

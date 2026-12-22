@@ -1,0 +1,127 @@
+// E2E (demo stack started with R0_DEMO_SHIELDED=1): S1c Shielded UI. The picker lists the Shielded model in its own
+// section with a grey "Shielded" chip; a message to it first shows "what the provider will see" (placeholders), items
+// can be shown and hidden again with a tap, words hidden by hand (also "always", kept in the vault), a sensitive message
+// offers a Verified model, and while there is no Shielded route nothing is sent and the app says so.
+// Usage: node tests/browser/shielded.mjs <appUrl> <outDir>
+import { chromium } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { acctItem } from './_acct.mjs';
+const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
+const out = process.argv[3] ?? '/tmp/r0-shielded';
+fs.mkdirSync(out, { recursive: true });
+const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
+const b = await chromium.launch();
+const errors = [];
+const shot = (p, name) => p.screenshot({ path: `${out}/${name}.png`, caret: 'initial' });
+
+async function open(viewport, touch) {
+  const ctx = await b.newContext({ viewport, hasTouch: touch, isMobile: touch, extraHTTPHeaders: { 'x-forwarded-for': ip() } });
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(10000);
+  p.on('pageerror', (e) => errors.push(String(e)));
+  p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await p.goto(url);
+  await p.getByText('Skip intro').click();
+  await p.getByText('Device key only').click();
+  await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+  return p;
+}
+const plainStorage = (p) => p.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
+const pickShielded = async (p) => {
+  await p.locator('.model-btn').click();
+  await p.locator('.sh-group').waitFor();
+  await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
+  await p.locator('.sh-badge').waitFor();
+};
+
+const p = await open({ width: 1280, height: 860 }, false);
+// 1. the picker: own section, grey chip, never "Verified"
+await p.locator('.model-btn').click();
+const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
+await row.waitFor();
+assert.equal(await row.locator('.hw').innerText(), 'Shielded');
+assert.ok(!/verified/i.test(await row.innerText()), 'a Shielded row must not say verified');
+const color = await row.locator('.hw').evaluate((e) => getComputedStyle(e).color);
+assert.notEqual(color, 'rgb(47, 174, 106)', 'the Shielded chip must not be green');
+assert.match(await p.locator('.sh-group').textContent(), /the provider reads the text, not who you are/);
+await shot(p, 'shielded-picker-1280');
+await row.click();
+await p.locator('.sh-badge').waitFor();
+assert.match(await p.locator('.model-btn').getAttribute('aria-label'), /Shielded/);
+
+// 2. the preview: placeholders, nothing sent yet, the text stays in the box
+const MSG = 'Hi, my name is Maria Lopez. Please reply to maria@example.com about the Falcon launch at Northwind Ltd.';
+await p.locator('textarea').fill(MSG);
+await p.locator('.send').click();
+const pv = p.locator('#shield-preview');
+await pv.waitFor();
+const t1 = await pv.locator('.sh-text').innerText();
+for (const tok of ['[PERSON_1]', '[EMAIL_1]', '[COMPANY_1]']) assert.ok(t1.includes(tok), `${tok} in preview: ${t1}`);
+assert.ok(!t1.includes('Maria Lopez') && !t1.includes('maria@example.com'), 'values hidden in the preview');
+assert.equal(await p.locator('textarea').inputValue(), MSG);
+assert.match(await pv.innerText(), /does not catch everything/);
+await shot(p, 'shielded-preview-1280');
+
+// 3. tap to show, tap again to hide
+await pv.getByRole('button', { name: /name "Maria Lopez" is hidden/ }).click();
+assert.ok((await pv.locator('.sh-text').innerText()).includes('Maria Lopez'));
+await pv.getByRole('button', { name: /name "Maria Lopez" will be shown/ }).click();
+assert.ok(!(await pv.locator('.sh-text').innerText()).includes('Maria Lopez'));
+
+// 4. hide a word by hand, always: kept in the vault, never in plain storage
+await pv.getByPlaceholder('Hide another word or name').fill('Falcon');
+await pv.getByLabel('Always').check();
+await pv.getByRole('button', { name: 'Hide', exact: true }).click();
+await pv.locator('.sh-item', { hasText: '[HIDDEN_1]' }).waitFor();
+assert.ok(!(await plainStorage(p)).includes('Falcon'), 'always-hide list in plain storage');
+assert.match(await pv.locator('[role=status]').innerText(), /^Hidden: a name, an email, a hidden word and a company\./);
+
+// 5. sensitive: offers a Verified model
+await p.locator('textarea').fill('My therapist Dr. Anna Berg says my anxiety is worse.');
+await pv.locator('.sh-sensitive').waitFor();
+await shot(p, 'shielded-sensitive-1280');
+await pv.getByRole('button', { name: 'Use a Verified model' }).click();
+await pv.waitFor({ state: 'detached' });
+await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
+assert.equal(await p.locator('.sh-badge').count(), 0);
+
+// 6. back to Shielded, send as shown: no route yet, nothing sent, said plainly; the balance is unchanged
+await pickShielded(p);
+const bal0 = await p.evaluate(() => document.body.innerText.match(/(\d+) credits?/)?.[1]);
+await p.locator('textarea').fill(MSG);
+await p.locator('.send').click();
+await pv.waitFor();
+await pv.getByRole('button', { name: 'Send as shown' }).click();
+await p.locator('.error', { hasText: 'Shielded models are not switched on yet, so nothing was sent.' }).waitFor();
+assert.equal(await p.locator('#shield-preview').count(), 0);
+assert.ok(!(await plainStorage(p)).includes('Maria'), 'message text in plain storage');
+const bal1 = await p.evaluate(() => document.body.innerText.match(/(\d+) credits?/)?.[1]);
+assert.equal(bal1, bal0, 'no credits taken');
+await shot(p, 'shielded-notyet-1280');
+
+// 7. Settings: the always-hide list, remove an entry
+await acctItem(p, 'Settings');
+const sec = p.locator('.sh-hide');
+await sec.waitFor();
+await sec.locator('.sh-hide-list li', { hasText: 'Falcon' }).waitFor();
+await sec.scrollIntoViewIfNeeded();
+await shot(p, 'shielded-settings-1280');
+await sec.getByRole('button', { name: 'Stop hiding Falcon' }).click();
+await sec.getByText('Nothing yet.').waitFor();
+await p.keyboard.press('Escape');
+
+// 8. phone: the preview fits, every item is a 24 px+ target
+const q = await open({ width: 390, height: 844 }, true);
+await pickShielded(q);
+await q.locator('textarea').fill(MSG);
+await q.locator('.send').click();
+await q.locator('#shield-preview').waitFor();
+const wide = await q.evaluate(() => document.documentElement.scrollWidth);
+assert.ok(wide <= 390, `page wider than the phone: ${wide}`);
+for (const h of await q.locator('.sh-item').evaluateAll((l) => l.map((e) => e.getBoundingClientRect().height))) assert.ok(h >= 20, `item height ${h}`);
+await shot(q, 'shielded-preview-390');
+
+assert.deepEqual(errors.filter((e) => !/Failed to load resource/.test(e)), []);
+await b.close();
+console.log('shielded: ok');

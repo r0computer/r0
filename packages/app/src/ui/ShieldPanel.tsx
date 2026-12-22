@@ -1,0 +1,107 @@
+// S1c: "what the provider will see" before a message goes to a Shielded model. Everything here runs on the device.
+// Each found item is a button: tap to show it to the provider, tap again to hide it. Words can be hidden by hand,
+// in this chat or always (the "always hide" list in the vault). A message that looks sensitive gets a plain offer to
+// use a Verified model instead.
+import { useEffect, useState } from 'preact/hooks';
+import { findPersonal, shield, looksSensitive, summary, KIND_WORD, type Span } from '../lib/shield.ts';
+import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, type ChatShield } from '../lib/shieldTurn.ts';
+import { Icon } from './icons.tsx';
+
+const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** The draft as the provider gets it: found items and their placeholders, with which are hidden now. */
+export function preview(text: string, map: ChatShield, always: string[]) {
+  const hide = [...always, ...(map.hide ?? [])];
+  const known = map.entries.map((e) => ({ kind: e.kind, value: e.value }));
+  const all = findPersonal(text, { hide, known }); // what could be hidden, also the items shown on purpose
+  const shown = new Set((map.show ?? []).map(norm));
+  const on = all.filter((s) => !shown.has(norm(s.text)));
+  const r = shield(text, on, map);
+  const token = (s: Span) => r.map.entries.find((e) => norm(e.value) === norm(s.text))?.token ?? '';
+  return { all, on, text: r.text, token, sensitive: looksSensitive(text, all) };
+}
+
+export function ShieldPanel({ text, docText, map, always, modelName, canVerified, incognito, onChange, onAlways, onSend, onEdit, onVerified }: {
+  text: string; /** text of attached documents (also swapped) */ docText?: string; map: ChatShield; always: string[]; modelName: string; canVerified: boolean; incognito: boolean;
+  onChange: (m: ChatShield) => void; onAlways: (term: string) => void; onSend: () => void; onEdit: () => void; onVerified: () => void;
+}) {
+  const p = preview(text, map, always);
+  const inDocs = docText ? preview(docText, map, always).on.length : 0;
+  const [word, setWord] = useState('');
+  const [keep, setKeep] = useState(false);
+  const shownSet = new Set((map.show ?? []).map(norm));
+  const toggle = (s: Span) => {
+    const k = norm(s.text);
+    const show = shownSet.has(k) ? (map.show ?? []).filter((x) => norm(x) !== k) : [...(map.show ?? []), s.text];
+    onChange({ ...map, show });
+  };
+  const addWord = (e: Event) => {
+    e.preventDefault();
+    const w = word.replace(/\s+/g, ' ').trim();
+    if (w.length < 2) return;
+    if (keep) onAlways(w);
+    onChange({ ...map, hide: [...(map.hide ?? []).filter((x) => norm(x) !== norm(w)), w], show: (map.show ?? []).filter((x) => norm(x) !== norm(w)) });
+    setWord('');
+  };
+  // the draft with each found item as a button
+  const parts: (string | Span)[] = [];
+  let at = 0;
+  for (const s of p.all) { parts.push(text.slice(at, s.start), s); at = s.end; }
+  parts.push(text.slice(at));
+  return (
+    <div class="shield-panel" role="region" aria-labelledby="sh-h" id="shield-preview">
+      <p class="guard-h" id="sh-h"><Icon name="incognito" size={14} />What {modelName} will see</p>
+      <p class="small muted">{SHIELDED_LINE} Tap an item to show it or hide it again. Hidden items go as placeholders and come back into the answer on this device.</p>
+      {p.sensitive && (
+        <div class="sh-sensitive" role="alert">
+          <p>This looks sensitive. The provider of a Shielded model reads the text. A Verified model runs in sealed hardware, where neither r0 nor the provider can read it.</p>
+          {canVerified && <button class="btn" onClick={onVerified}>Use a Verified model</button>}
+        </div>
+      )}
+      <div class="sh-text" aria-label="Your message as the provider will see it">
+        {parts.map((x, i) => typeof x === 'string' ? <span key={i}>{x}</span> : (() => {
+          const hidden = !shownSet.has(norm(x.text));
+          return <button key={i} type="button" class={`sh-item ${hidden ? 'hid' : 'shown'}`} aria-pressed={hidden}
+            aria-label={hidden ? `${KIND_WORD[x.kind]} "${x.text}" is hidden as ${p.token(x)}. Show it to the provider` : `${KIND_WORD[x.kind]} "${x.text}" will be shown. Hide it`}
+            title={hidden ? `${x.text}: hidden. Tap to show` : 'Shown to the provider. Tap to hide'} onClick={() => toggle(x)}>{hidden ? p.token(x) : x.text}</button>;
+        })())}
+      </div>
+      <p class="small" role="status">{p.on.length ? `Hidden: ${summary(p.on)}.` : 'Nothing found to hide.'}{inDocs ? ` In the attached documents: ${inDocs} more item${inDocs === 1 ? '' : 's'} hidden.` : ''}</p>
+      <form class="sh-add" onSubmit={addWord}>
+        <label class="sr-only" for="sh-word">Hide another word</label>
+        <input id="sh-word" type="text" value={word} maxLength={100} placeholder="Hide another word or name" autocomplete="off" spellcheck={false} onInput={(e) => setWord((e.target as HTMLInputElement).value)} />
+        <label class="small"><input type="checkbox" checked={keep} onChange={(e) => setKeep((e.target as HTMLInputElement).checked)} /> Always</label>
+        <button class="btn ghost" type="submit" disabled={word.trim().length < 2}>Hide</button>
+      </form>
+      <p class="small muted">{MISSES_LINE} The list of placeholders stays {incognito ? 'in this tab only' : 'with this chat in your encrypted vault'}.</p>
+      <div class="guard-actions">
+        <button class="btn" onClick={onSend}>Send as shown</button>
+        <button class="btn ghost" onClick={onEdit}>Edit</button>
+      </div>
+    </div>
+  );
+}
+
+/** Settings: the words every Shielded message hides (own name, company, project). Kept in the encrypted vault. */
+export function ShieldHide() {
+  const [list, setList] = useState<string[]>();
+  const [word, setWord] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => { void hideList().then(setList).catch(() => setList([])); }, []);
+  const save = (l: string[]) => setHideList(l).then((x) => { setList(x); setErr(''); }).catch(() => setErr('Not saved on this device.'));
+  const add = (e: Event) => { e.preventDefault(); const w = cleanTerm(word); if (w.length < 2) return; void save([...(list ?? []), w]); setWord(''); };
+  return (
+    <section class="sh-hide" aria-labelledby="sh-hide-h">
+      <h3 id="sh-hide-h">Always hide from Shielded models</h3>
+      <p class="small muted">Names, a company or a project that should never reach a provider that reads the text. They are swapped for placeholders before every Shielded message, on this device. Verified models do not need this list.</p>
+      {list && list.length > 0 && <ul class="sh-hide-list">{list.map((t) => <li key={t}><span>{t}</span><button type="button" class="act" aria-label={`Stop hiding ${t}`} onClick={() => void save(list.filter((x) => x !== t))}><Icon name="close" size={12} /></button></li>)}</ul>}
+      {list && !list.length && <p class="small muted">Nothing yet.</p>}
+      <form class="sh-add" onSubmit={add}>
+        <label class="sr-only" for="sh-hide-word">Word or name to always hide</label>
+        <input id="sh-hide-word" type="text" value={word} maxLength={100} placeholder="Name, company or project" autocomplete="off" spellcheck={false} onInput={(e) => setWord((e.target as HTMLInputElement).value)} />
+        <button class="btn ghost" type="submit" disabled={cleanTerm(word).length < 2 || (list?.length ?? 0) >= MAX_HIDE}>Add</button>
+      </form>
+      {err && <p class="small err" role="alert">{err}</p>}
+    </section>
+  );
+}

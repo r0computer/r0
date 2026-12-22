@@ -1,0 +1,89 @@
+import { describe, it, expect } from 'vitest';
+import { findPersonal, shield, unshield, unshieldStream, emptyMap, looksSensitive, summary } from '../src/lib/shield';
+
+const kinds = (t: string, o = {}) => findPersonal(t, o).map((s) => `${s.kind}:${s.text}`);
+
+describe('shield: finding personal data', () => {
+  it('finds names after a cue, not ordinary capitalised words', () => {
+    expect(kinds('Hi, my name is Maria Lopez and I need help.')).toEqual(['name:Maria Lopez']);
+    expect(kinds('Dear John,\nplease see below.')).toEqual(['name:John']);
+    expect(kinds('I asked Dr. Anna van Berg about it.')).toEqual(['name:Anna van Berg']);
+    expect(kinds('my boss Peter Smith wants it today')).toEqual(['name:Peter Smith']);
+    expect(kinds('Best regards,\nTom Becker\n')).toEqual(['name:Tom Becker']);
+    expect(kinds("I'm sorry, I'm Happy. The Paris trip was fine.")).toEqual([]);
+    expect(kinds('I am trying to fix this. This is The plan.')).toEqual([]);
+  });
+
+  it('finds companies and addresses', () => {
+    expect(kinds('We signed with Northwind Traders GmbH last week.')).toEqual(['company:Northwind Traders GmbH']);
+    expect(kinds('I work at Contoso and hate meetings.')).toEqual(['company:Contoso']);
+    expect(kinds('Send it to 221B Baker Street, London NW1 6XE.')).toEqual(['address:221B Baker Street', 'address:NW1 6XE']);
+    expect(kinds('Ich wohne in der Hauptstrasse 12, 10115 Berlin.')).toEqual(['address:Hauptstrasse 12', 'address:10115 Berlin']);
+    expect(kinds('Office: 1600 Pennsylvania Avenue NW, Washington DC 20500')).toEqual(['address:1600 Pennsylvania Avenue NW', 'address:DC 20500']);
+    expect(kinds('In 2024 Paris hosted the games.')).toEqual([]);
+  });
+
+  it('keeps everything the prompt guard finds', () => {
+    expect(kinds('mail me at maria.lopez@example.com or +44 20 7946 0958')).toEqual(['email:maria.lopez@example.com', 'phone:+44 20 7946 0958']);
+    expect(kinds('IBAN DE89 3704 0044 0532 0130 00 please')).toEqual(['iban:DE89 3704 0044 0532 0130 00']);
+  });
+
+  it('hides terms the user asked for, and shows words the user tapped', () => {
+    expect(kinds('Project Falcon ships with falcon-core.', { hide: ['Falcon'] })).toEqual(['custom:Falcon', 'custom:falcon']);
+    expect(kinds('my name is Maria Lopez', { show: ['maria lopez'] })).toEqual([]);
+    expect(kinds('Maria said hi', { known: [{ kind: 'name', value: 'Maria' }] })).toEqual(['name:Maria']);
+  });
+
+  it('never hides a placeholder again', () => {
+    expect(kinds('Write to [EMAIL_1] today', { hide: ['EMAIL'] })).toEqual([]);
+  });
+});
+
+describe('shield: swap and swap back', () => {
+  it('gives the same value the same placeholder and restores the answer', () => {
+    const text = 'My name is Maria Lopez. Email maria@example.com. Maria Lopez again: maria@example.com';
+    const { text: out, map } = shield(text, findPersonal(text), emptyMap());
+    expect(out).toBe('My name is [PERSON_1]. Email [EMAIL_1]. [PERSON_1] again: [EMAIL_1]');
+    expect(map.entries).toHaveLength(2);
+    expect(unshield('Hello [PERSON_1], I wrote to [EMAIL_1]. [PERSON_7] is unknown.', map))
+      .toBe('Hello Maria Lopez, I wrote to maria@example.com. [PERSON_7] is unknown.');
+  });
+
+  it('keeps numbering across messages of one chat', () => {
+    const a = shield('Dear Anna, hi', findPersonal('Dear Anna, hi'), emptyMap());
+    const t = 'Dear Bob, and Anna too';
+    const b = shield(t, findPersonal(t, { known: a.map.entries }), a.map);
+    expect(b.text).toBe('Dear [PERSON_2], and [PERSON_1] too');
+    expect(unshield('[PERSON_1] and [PERSON_2]', b.map)).toBe('Anna and Bob');
+  });
+
+  it('does not hand out a placeholder the user typed themselves', () => {
+    const t = 'Template uses [EMAIL_1]; mine is a@example.com';
+    const { text, map } = shield(t, findPersonal(t), emptyMap());
+    expect(text).toBe('Template uses [EMAIL_1]; mine is [EMAIL_2]');
+    expect(unshield(text, map)).toBe('Template uses [EMAIL_1]; mine is a@example.com');
+  });
+
+  it('restores a streamed answer whose placeholder is split across pieces', () => {
+    const { map } = shield('my name is Maria Lopez', findPersonal('my name is Maria Lopez'), emptyMap());
+    const s = unshieldStream(map);
+    const shown = ['Hi [PER', 'SON', '_1], nice', ' [x] and [', 'PERSON_1'].map((p) => s.push(p)).join('') + s.end();
+    expect(shown).toBe('Hi Maria Lopez, nice [x] and [PERSON_1');
+    const s2 = unshieldStream(map);
+    expect(s2.push('a [b')).toBe('a [b');
+    expect(s2.push('[PERSON_1]!')).toBe('Maria Lopez!');
+  });
+});
+
+describe('shield: hints', () => {
+  it('suggests a Verified model for secrets and sensitive topics', () => {
+    expect(looksSensitive('my therapist said', [])).toBe(true);
+    expect(looksSensitive('write a poem', [])).toBe(false);
+    expect(looksSensitive('x', [{ kind: 'apiKey', start: 0, end: 1, text: 'x' }])).toBe(true);
+  });
+  it('summarises what was hidden', () => {
+    const t = 'Dear Anna, Dear Bob, write to a@example.com at 221B Baker Street';
+    expect(summary(findPersonal(t))).toBe('2 names, an email and an address');
+    expect(summary([])).toBe('nothing');
+  });
+});

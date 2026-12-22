@@ -827,3 +827,26 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .wallet-ask::backdrop { background: var(--scrim); }
 .wallet-ask h3 { margin-top: 0; }
 .wallet-ask .account-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+
+/* S1c Shielded mode: grey only (never the accent green), dashed edge to tell it from "checking" at a glance */
+.hw.shielded { color: var(--fg); border-style: dashed; border-color: var(--mut); }
+.hwdot.shielded { background: transparent; border: var(--bw) dashed var(--mut); }
+.sh-group { border-top: var(--bw) solid var(--line); margin-top: 4px; padding-top: 8px; }
+.sh-badge { margin-left: auto; display: inline-flex; align-items: center; }
+.sh-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.shield-panel { max-width: 780px; margin: 0 auto var(--sp-2); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); background: var(--surface); }
+.shield-panel p { margin: 4px 0; }
+.shield-panel .guard-h { color: var(--fg-strong); }
+.sh-sensitive { border: var(--bw) solid var(--warn); border-radius: var(--radius); padding: var(--sp-2); margin: var(--sp-2) 0; }
+.sh-sensitive .btn { padding: 6px 12px; margin-top: 4px; }
+.sh-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30dvh; overflow-y: auto; border: var(--bw) solid var(--line); border-radius: var(--radius); padding: var(--sp-2); margin: var(--sp-2) 0; background: var(--bg); color: var(--fg); line-height: 1.8; }
+.sh-item { font: inherit; font-family: var(--font-mono); font-size: var(--fs-xs); border-radius: 4px; padding: 1px 5px; margin: 0 1px; cursor: pointer; border: var(--bw) solid var(--line-strong); background: var(--surface-2); color: var(--fg-strong); }
+.sh-item.shown { font-family: var(--font-sans); font-size: inherit; background: none; border-style: dashed; border-color: var(--warn); color: var(--fg); }
+.sh-item:focus-visible { outline: 2px solid var(--fg-strong); outline-offset: 1px; }
+.sh-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0; }
+.sh-add input[type=text] { flex: 1 1 160px; min-width: 0; min-height: 40px; background: var(--bg); color: var(--fg); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 8px 10px; font: inherit; }
+.sh-add input[type=text]::placeholder { color: var(--mut); }
+.sh-add input[type=text]:focus { outline: var(--bw) solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.sh-add label { display: inline-flex; align-items: center; gap: 4px; }
+.sh-hide-list { list-style: none; padding: 0; margin: var(--sp-2) 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.sh-hide-list li { display: inline-flex; align-items: center; gap: 4px; border: var(--bw) solid var(--line-strong); border-radius: 999px; padding: 1px 4px 1px 10px; font-size: var(--fs-sm); }

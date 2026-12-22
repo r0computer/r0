@@ -59,12 +59,15 @@ export interface Msg {
   page?: { changes: number; first?: string; watched: boolean };
   /** U-memory: the memory notes that went with the request for this answer (shown in its check panel). */
   memory?: string[];
+  /** S1c: a Shielded model answered (a provider that reads the text; personal data was swapped on this device). */
+  shielded?: boolean;
 }
 export interface Chat { /** U-folderprompt: the folder a chat that has no message yet will be put in; never stored */ startIn?: { id: string; name: string }; id: string; title: string; model: string; createdAt: string; updatedAt: string; ttl: Ttl; expiresAt?: string; messages: Msg[]; /** never written to the vault */ incognito?: boolean;
   /** System prompt this chat started with (a copy, so later edits to the persona do not change it). */ persona?: ChatPersona;
   /** U-memory: notes picked for this chat from its first question (a copy); memoryOff: the user left them out here. */ memory?: ChatMemory[]; memoryOff?: boolean;
   /** Random per-chat secret sent inside sealed bodies so a provider's prompt cache is scoped to this chat only. */ cacheSecret?: string;
-  /** Item 147 (review 149): independent random secret for the prompt-cache tag (never sent anywhere; only its hash, as the tag). */ saltSecret?: string }
+  /** Item 147 (review 149): independent random secret for the prompt-cache tag (never sent anywhere; only its hash, as the tag). */ saltSecret?: string;
+  /** S1c: placeholder <-> value for Shielded models, and the words shown on purpose. Never sent. */ shield?: import('./shieldTurn.ts').ChatShield }
 export interface ChatIndexItem { id: string; title: string; updatedAt: string; expiresAt?: string; ttl: Ttl; pinned?: boolean; folder?: string; /** last pin/folder/rename change (for sync) */ metaAt?: string }
 
 const DEFAULT_TTL_KEY = 'r0-default-ttl';
@@ -115,15 +118,24 @@ export async function save(c: Chat): Promise<void> {
 /** U-midanswer: writes a finished answer into the stored chat. Only the messages (and the model asked) change: a title, timer or anything else
  *  set while the model was answering stays. A chat deleted meanwhile (here, in another tab or by its timer) is not
  *  written back; then this returns undefined. */
-export async function saveAnswer(id: string, messages: Msg[], model: string, saltSecret?: string): Promise<Chat | undefined> {
+export async function saveAnswer(id: string, messages: Msg[], model: string, saltSecret?: string, shield?: Chat['shield']): Promise<Chat | undefined> {
   let out: Chat | undefined;
-  await vault.update<Chat>('chat:' + id, (old) => (old ? (out = { ...old, ...(old.saltSecret || !saltSecret ? {} : { saltSecret }), messages, model, updatedAt: new Date().toISOString() }) : undefined));
+  await vault.update<Chat>('chat:' + id, (old) => (old ? (out = { ...old, ...(old.saltSecret || !saltSecret ? {} : { saltSecret }), ...(shield ? { shield: mergeShield(old.shield, shield) } : {}), messages, model, updatedAt: new Date().toISOString() }) : undefined));
   const c = out;
   if (!c) return undefined;
   // only an entry still on the list: a delete that comes right after must not leave a title behind
   await updateIndex((l) => (l.some((x) => x.id === id) ? upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }) : l));
   dropSearchCache();
   return c;
+}
+
+/** S1c: a stored map only grows (another tab may have added placeholders meanwhile); a placeholder keeps its value. */
+export function mergeShield(a: Chat['shield'], b: NonNullable<Chat['shield']>): NonNullable<Chat['shield']> {
+  if (!a) return b;
+  const entries = [...a.entries];
+  for (const e of b.entries) if (!entries.some((x) => x.token === e.token)) entries.push(e);
+  const show = b.show ?? a.show, hide = b.hide ?? a.hide;
+  return { entries, ...(show?.length ? { show } : {}), ...(hide?.length ? { hide } : {}) };
 }
 
 // ---- U-twotabs, U-syncfork: the same chat in two places ----

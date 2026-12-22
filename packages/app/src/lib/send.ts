@@ -30,6 +30,7 @@ import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import type { Chat, Msg, VerifySnap } from './chats.ts';
 import { block as memoryBlock, usable } from './memory.ts';
+import { runShielded, shieldedModels } from './shieldTurn.ts';
 
 const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'string' ? [{ type: 'text', text: c }] : c);
 /** The request messages. `salt` (item 147, review 149): a per-chat tag at the very start of the first system message
@@ -101,6 +102,8 @@ export interface TurnHooks {
   onSearch?(s: NonNullable<Msg['search']>): void;
   /** U-thinking: the model's reasoning so far (it can take long before the first word of the answer). */
   onReasoning?(text: string): void;
+  /** S1c: a Shielded turn's placeholder map, before anything is sent (stored with the chat). */
+  onShield?(m: import('./shieldTurn.ts').ChatShield): void;
 }
 
 /** Why an automatic switch to this (other provider's) verification is refused, or undefined when it may be used. */
@@ -130,6 +133,9 @@ const SEARCH_SETTLE_MS = 330_000;
 
 export const NO_SEARCH = 'Web search is not available for this model right now, so nothing was sent. Send the message without it, or pick another model.';
 export async function runTurn(c: Config, chat: Chat, hooks: TurnHooks, signal?: AbortSignal, search = false): Promise<Msg> {
+  // S1c: a Shielded model has no enclave to check; its own path swaps personal data on this device first.
+  const sm = shieldedModels(c).find((m) => m.id === chat.model);
+  if (sm) return search ? { role: 'assistant', content: '', at: new Date().toISOString(), model: sm.id, error: NO_SEARCH } : runShielded(c, chat, sm, hooks, signal);
   const model = c.models.find((m) => m.id === chat.model) ?? c.models[0];
   if (!model || refusedReason(model.id)) return { role: 'assistant', content: '', at: new Date().toISOString(), error: 'This model is not offered: r0 only sends to open models in attested enclaves.' };
   if (search && !model.webSearch) return { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, error: NO_SEARCH };

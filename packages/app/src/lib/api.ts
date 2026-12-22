@@ -15,6 +15,9 @@ export interface Config {
   chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];
   paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean;
   providers?: ProviderInfo[];
+  /** S1c: models at providers that read the text (no enclave). Absent until a provider key exists and the owner has
+   *  confirmed Shielded mode; never mixed into `models`, which holds only models in attested hardware. */
+  shielded?: { models: Model[]; invite?: boolean };
 }
 
 // Web: same-origin '/api'. Capacitor build sets VITE_R0_API=https://app.r0.computer/api (bundled assets, remote gateway).

@@ -31,6 +31,8 @@ export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partl
   if (v.state === 'demo') return { cls: 'demo', text: 'Demo: not in hardware' };
   return { cls: 'bad', text: 'Not verified' };
 }
+/** S1c: the one label a Shielded model gets. Grey, never green, never "verified" or "private". */
+export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: 'Shielded: the provider reads the text, not who you are. Not in sealed hardware' };
 /** The chip text with what is known while checking, for screen readers and tooltips. */
 export const badgeSpoken = (b: { text: string; why?: string }) => b.why ? `${b.text.replace('…', '')}: ${b.why}` : b.text;
 
@@ -41,7 +43,7 @@ export function canPick(v: Verified | undefined, last?: LastCheck, serverAt?: st
   return pickable(v) || ((!v || !!v.unreached) && (!!last || !!serverAt));
 }
 
-export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
+export function ModelPicker({ models, shielded = [], vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; /** S1c: models at providers that read the text; listed in their own section, never as verified */ shielded?: Model[]; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -66,11 +68,15 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
   const all = rows.map((r) => r.row);
   const long = all.length >= SEARCH_FROM;
   const groups = groupByFamily(long ? narrow(all, q, on, vmap) : all);
-  const shown = groups.flatMap((g) => g.models);
+  // S1c: Shielded models come last, in their own section, only while no filter is on (filters are about hardware checks)
+  const shRows = on.length ? [] : shielded.filter((m) => !q.trim() || m.name.toLowerCase().includes(q.trim().toLowerCase()) || m.id.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = [...groups.flatMap((g) => g.models), ...shRows];
   const hidden = new Set(models.map(sameModelKey)).size - rows.length;
-  const isCur = (m: Model) => sameModelKey(m) === curKey;
-  const cur = models.find((m) => m.id === current) ?? models[0];
-  const cb = hwBadge(vmap[cur?.id], cur && last[cur.id], cur?.checkedAt, cur?.checkedPartly);
+  const curSh = shielded.find((m) => m.id === current);
+  const isSh = (m: Model) => shielded.includes(m);
+  const isCur = (m: Model) => (isSh(m) || curSh ? m.id === current : sameModelKey(m) === curKey);
+  const cur = curSh ?? models.find((m) => m.id === current) ?? models[0];
+  const cb = curSh ? SH_BADGE : hwBadge(vmap[cur?.id], cur && last[cur.id], cur?.checkedAt, cur?.checkedPartly);
   const checking = models.some((m) => !vmap[m.id]);
 
   // Layout effect, not effect + rAF: a deferred focus() could land after the user has already moved on
@@ -79,7 +85,7 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
     if (!open) return;
     onOpen?.();
     setQ(''); setOn([]); setInfo(undefined); setWait(undefined);
-    setHi(Math.max(0, groupByFamily(all).flatMap((g) => g.models).findIndex(isCur)));
+    setHi(Math.max(0, [...groupByFamily(all).flatMap((g) => g.models), ...shielded].findIndex(isCur)));
     setPhone(isPhone());
     list.current?.focus();
   }, [open]);
@@ -95,7 +101,7 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
     const a = document.activeElement;
     if (!a || a === document.body || root.current?.contains(a)) btn.current?.focus();
   };
-  const usable = (m: Model) => canPick(vmap[m.id], last[m.id], m.checkedAt) || isCur(m);
+  const usable = (m: Model) => isSh(m) || canPick(vmap[m.id], last[m.id], m.checkedAt) || isCur(m);
   // U-pickwait: a tap on a model whose check still runs is kept, and the model is picked when the check passes; a tap on
   // one that failed shows why. Before, both did nothing.
   const [wait, setWait] = useState<string>();
@@ -192,6 +198,25 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
                 </li>
               );
             })])}
+            {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded <span class="muted">· the provider reads the text, not who you are</span></span></li>}
+            {shRows.map((m) => {
+              const i = shown.indexOf(m);
+              return (
+                <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''}`}
+                  aria-label={`${m.name}, Shielded: the provider reads the text, not who you are. Not in sealed hardware. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message`}
+                  onMouseMove={() => { if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
+                  <div class="opt-main" role="presentation">
+                    <span class="opt-name" role="gridcell">{m.name}</span>
+                    <span role="gridcell"><span class="hw shielded" title={SH_BADGE.why}>Shielded</span></span>
+                  </div>
+                  <div class="opt-tags" role="gridcell">
+                    <span class="tag">{contextLabel(m.context)} context</span>
+                    <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
+                    <span class="tag">Personal data swapped on this device</span>
+                  </div>
+                </li>
+              );
+            })}
             {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}
           </ul>
           <details class="picker-foot small muted">
@@ -205,7 +230,8 @@ export function ModelPicker({ models, vmap, last = {}, speeds = {}, current, dis
             {shown.some((m) => vmap[m.id]?.unreached && !notCheckedWhy(vmap[m.id])) && ' Some checks could not run just now (busy or offline); they are tried again.'}
             {shown.some((m) => notCheckedWhy(vmap[m.id])) && " NVIDIA's check service refused r0, so models on NVIDIA GPUs are not checked yet and nothing is sent to them; they are tried again."}
             {hidden > 0 && ` ${hidden} model${hidden > 1 ? 's are' : ' is'} hidden because ${hidden > 1 ? 'their' : 'its'} attestation did not verify.`}
-            {' '}When several providers run the same model, r0 uses the one with the best check result, then the fastest; the verification sheet names it. Closed models served through proxies are never offered.
+            {' '}When several providers run the same model, r0 uses the one with the best check result, then the fastest; the verification sheet names it.
+            {shielded.length ? ' Shielded models are listed apart: they run at providers that read the text and keep none of it, not in sealed hardware. Before each message your device swaps names, addresses and numbers for placeholders and shows you what the provider will see.' : ' Closed models served through proxies are never offered.'}
             </p>
           </details>
         </div>

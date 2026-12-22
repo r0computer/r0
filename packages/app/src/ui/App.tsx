@@ -96,6 +96,8 @@ import { LOCK_CHOICES, lockAfter, lockLabel, setLockAfter, watchIdle } from '../
 import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
+import { ShieldPanel, ShieldHide } from './ShieldPanel.tsx';
+import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 
 function useHash() {
@@ -328,6 +330,7 @@ function rememberChat(c: chats.Chat) {
 function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLock: (reason?: string) => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
+  const shModels = shieldedModels(cfg); // S1c: empty until r0's server switches Shielded mode on
   const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(models[0]?.id ?? ''));
   const curModel = models.find((m) => m.id === chat.model);
   const [vmap, setVmap] = useState<Record<string, Verified | undefined>>({});
@@ -368,6 +371,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [reading, setReading] = useState<string[]>([]); // files being read on this device; Send waits for them
   const readRound = useRef(0); // goes up when the user stops the reading: what was still being read is then dropped
   const [guard, setGuard] = useState<{ msg: Finding[]; doc: Finding[]; /** the documents with findings */ from?: AttachedDoc[] }>();
+  // S1c: the "what the provider will see" preview of a message to a Shielded model, and the "always hide" list
+  const [shPrev, setShPrev] = useState(false);
+  const [always, setAlways] = useState<string[]>([]);
+  useEffect(() => { if (shModels.length) void hideList().then(setAlways).catch(() => {}); }, [shModels.length > 0]);
+  useEffect(() => setShPrev(false), [chat.id, chat.model]);
   const [compare, setCompare] = useState(false);
   // U-websearch: on for the next message only, because each one costs extra and sends words out of the enclave.
   const [web, setWeb] = useState(false), [webElse, setWebElse] = useState(false);
@@ -422,7 +430,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     void verifyModel(cfg, webCand.id).then((x) => note1(webCand.id, x)).catch(() => {}).finally(() => setWebBusy(false));
   };
   useEffect(() => { setWeb(false); setWebElse(false); }, [chat.id]);
-  const modelName = (id?: string) => models.find((m) => m.id === id)?.name ?? id ?? '';
+  const modelName = (id?: string) => (models.find((m) => m.id === id) ?? shModels.find((m) => m.id === id))?.name ?? id ?? '';
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState('');
   const [howKnow, setHowKnow] = useState(false);
@@ -442,7 +450,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const searchBox = useRef<HTMLInputElement>(null);
   const startup = useRef<Promise<void>>(Promise.resolve()); // sweep + today's free-credit claim; a first message waits for it
   const [editing, setEditing] = useState<number | undefined>(undefined);
-  const model = models.find((m) => m.id === chat.model) ?? models[0];
+  const shOn = shModels.some((m) => m.id === chat.model); // S1c: a Shielded model is picked (no enclave to check)
+  const model = models.find((m) => m.id === chat.model) ?? shModels.find((m) => m.id === chat.model) ?? models[0];
 
   const refresh = async () => { setList(await chats.index()); setBal(await credits.balance(cfg)); };
   useEffect(() => {
@@ -605,11 +614,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   // U-gonemodel: a chat whose model is not offered any more continues with another one, and says so.
   const [moved, setMoved] = useState<{ chat: string; from: string; to: string }>();
   useEffect(() => {
-    if (streaming || !models.length || models.some((m) => m.id === chat.model)) return;
+    if (streaming || !models.length || models.some((m) => m.id === chat.model) || shModels.some((m) => m.id === chat.model)) return;
     const to = replacementFor(models, chat.model)!;
     if (chat.messages.length) setMoved({ chat: chat.id, from: chat.model, to: to.id });
     setChat((c) => (c.id === chat.id ? { ...c, model: to.id } : c));
-  }, [chat.id, chat.model, streaming, models.map((m) => m.id).join('\n')]); // also when a fresh list drops the model
+  }, [chat.id, chat.model, streaming, [...models, ...shModels].map((m) => m.id).join('\n')]); // also when a fresh list drops the model
   // U-fulldisk: chats whose last messages could not be written to the vault; kept in this tab until they can be.
   const [unsaved, setUnsaved] = useState<{ chat: chats.Chat; stored: boolean; why: string }[]>([]);
   const expired = (u: { chat: chats.Chat }) => !!u.chat.ttl && Date.parse(chats.expiryOf(u.chat.createdAt, u.chat.ttl)) <= Date.now();
@@ -645,13 +654,14 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   // U-picker: the same model at another provider passed a better check than the one this chat uses (for example this
   // one failed its check here): use that one. Never while answering; the receipt and the sheet name the provider.
   useEffect(() => {
-    if (streaming || web) return; // web search needs the provider the user just picked
+    if (streaming || web || shOn) return; // web search needs the provider the user just picked
     const b = betterSibling(models, chat.model, vmap, last);
     if (b) setChat((c) => (c.model === chat.model ? { ...c, model: b.id } : c));
   }, [vmap, chat.model, streaming, web]);
 
   async function doVerify(force: boolean) {
     const id = chat.model;
+    if (isShielded(cfg, id)) return; // S1c: nothing to check in hardware
     setBusyOf((b) => [...b, id]);
     try { const x = await verifyModel(cfg, id, force); setV(id, x); note1(id, x); } finally { setBusyOf((b) => { const i = b.indexOf(id); return i < 0 ? b : b.filter((_, k) => k !== i); }); }
   }
@@ -692,13 +702,20 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if ((!text && !docs.length && !imgs.length) || streaming) return;
     if (reading.length) { setNote(`Still reading ${nameList(reading)}. Send the message when it is attached.`); return; }
     if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
+    if (isShielded(cfg, chat.model)) {
+      if (imgs.length) { setNote('Shielded models do not take pictures, so nothing was sent. Remove the pictures or pick a Verified model.'); return; }
+      // S1c: every message to a Shielded model is shown first as the provider will get it (checked on this device)
+      if (!force) { setGuard(undefined); setShPrev(true); void hideList().then(setAlways).catch(() => {}); setAnnounce('Check what the provider will see, then send.'); return; }
+      setShPrev(false);
+    }
     if (!force && guardEnabled()) {
       // Local check only: nothing leaves the device until the user picks an option.
       const msg = scan(draft), hits = docs.filter((d) => !d.wallet).map((d) => ({ d, f: scan(d.text) })).filter((x) => x.f.length), inDoc = hits.flatMap((x) => x.f);
       if (msg.length || inDoc.length) { setGuard({ msg, doc: inDoc, from: hits.map((x) => x.d) }); setAnnounce('Warning: this message looks like it contains ' + describeFindings([...msg, ...inDoc])); return; }
     }
     setGuard(undefined);
-    if (holdForCompare({ go: 'send', force: true })) return;
+    const shielded = isShielded(cfg, chat.model);
+    if (!shielded && holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
     let c = withUserMessage(chat, text, docs, editing, imgs);
     // U-memory: a chat's notes are picked on this device from its first question (again when that one is edited)
@@ -714,7 +731,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
     const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs, imgs } };
     setDraft(''); setDocs([]); setImgs([]); setEditing(undefined);
-    await turn(c, cmpModel, isNew, back);
+    await turn(c, shielded ? undefined : cmpModel, isNew, back); // no Compare with a Shielded model
   }
 
   /** Streams an answer for a chat that ends with a user message, then saves it. */
@@ -751,7 +768,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     }
     await startup.current; // a fast first message must not race the free-credit claim
     setChecked({});
+    let shieldMap: ChatShield | undefined; // S1c: placeholders handed out for this turn, stored with the chat
     const run = (model: string, main: boolean, onText: (t: string) => void) => runTurn(cfg, { ...c, model }, {
+      onShield: (m) => { if (!main) return; shieldMap = m; setChat((x) => (x.id === c.id ? { ...x, shield: m } : x)); },
       onReasoning: (t) => { if (main) a = { ...a, reasoning: t }; else b = { ...b!, reasoning: t }; later.changed(); },
       onVerified: (x) => { setChecked((s) => ({ ...s, [main ? 'main' : 'alt']: true })); if (main) setV(x.model, x); note1(x.model, x); },
       onDelta: onText,
@@ -778,8 +797,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (!c.incognito) {
       try {
         // A chat deleted while it was being answered stays deleted (saveAnswer writes only into a stored chat).
-        const full = { ...c, messages };
-        const s = stored ? await chats.saveAnswer(c.id, messages, c.model) : await chats.save(full).then(() => full);
+        const full = { ...c, messages, ...(shieldMap ? { shield: shieldMap } : {}) };
+        const s = stored ? await chats.saveAnswer(c.id, messages, c.model, undefined, shieldMap) : await chats.save(full).then(() => full);
         if (s) {
           if (unsavedRef.current.some((u) => u.chat.id === c.id)) setUnsaved((l) => l.filter((u) => u.chat.id !== c.id)); // this copy has the earlier messages too
           void keepQuietly();
@@ -872,6 +891,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
       {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
       {!m.verify && !live && (m.restored?.kind === 'chatgpt' || m.restored?.kind === 'claude') && <div class="small muted imported">From {SOURCE_NAME[m.restored.kind]}, imported on {m.restored.at.slice(0, 10)}. Not checked by r0. <button class="act" aria-label="Copy answer" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }}><Icon name="copy" size={13} />Copy</button></div>}
+      {m.shielded && !live && <div class="small muted sh-note"><span class="hw shielded">Shielded</span> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. No hardware check and no receipt for this answer.</div>}
       {m.verify && !live && (
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
@@ -1078,9 +1098,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         <h1 class="sr-only">r0 chat</h1>
         <header class="top">
           <button class="icon mobile" onClick={() => setDrawer(true)} aria-label="Menu"><Icon name="menu" size={18} /></button>
-          <ModelPicker models={models} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
+          <ModelPicker models={models} shielded={shModels} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
             details={({ m, close, use }) => <Sheet title={`Verification: ${m.name}`} onClose={close}><VerifySheet key={m.id} v={vmap[m.id] ?? (m.id === chat.model ? v : undefined)} cfg={cfg} busy={rowBusy === m.id || !vmap[m.id]} onReverify={() => recheckRow(m.id)} same={sameCount(m)} pick={{ use }} /></Sheet>} />
-          <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />
+          {shOn ? <span class="sh-badge small" role="status" title={SHIELDED_LINE}><span class="hw shielded">Shielded</span><span class="sr-only">{SHIELDED_LINE}</span></span>
+            : <Badge model={modelName(chat.model)} v={v} busy={vBusy} before={last[chat.model]} onClick={() => setSheet('verify')} />}
         </header>
         {cfg.mode === 'demo' && <div class="banner">DEMO MODE: simulated enclave with canned answers. Not private. No real provider is connected yet.</div>}
         {offline ? <div class="banner offline" role="status">{OFFLINE}</div> : offlineMsg && offlineMsg !== OFFLINE && <div class="banner">{offlineMsg}</div>}
@@ -1178,6 +1199,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
+          {shPrev && shOn && <ShieldPanel text={draft} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
+            canVerified={models.length > 0} incognito={!!chat.incognito}
+            onChange={(m) => setChat((x) => ({ ...x, shield: m }))} onAlways={(t) => { void setHideList([...always, t]).then(setAlways).catch(() => setNote('Not saved on this device.')); }}
+            onSend={() => send(true)} onEdit={() => { setShPrev(false); box.current?.focus(); }}
+            onVerified={() => { const to = replacementFor(models, chat.model); setShPrev(false); if (to) { setChat((x) => ({ ...x, model: to.id })); setNote(`Switched to ${to.name}, a Verified model. Press Send again.`); } box.current?.focus(); }} />}
           <ImageChips imgs={imgs} model={curModel} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
           {imgTool && imageModel(cfg) && <ImagePanel key={chat.id} chat={chat.id} cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
           {audio && (() => { const am = audioModel(cfg); return (
@@ -1312,6 +1338,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
         : m && <><button class="btn ghost" onClick={onLock}>Lock now</button><AutoLock /></>}
       <h3>Text size</h3>
       <TextSize />
+      {shieldedModels(cfg).length > 0 && <ShieldHide />}
       <h3>Personas</h3>
       <p class="small muted">Saved instructions for the model, stored on this device (and synced, encrypted, if sync is on).</p>
       <button class="btn ghost" onClick={onPersonas}>Manage personas</button>
