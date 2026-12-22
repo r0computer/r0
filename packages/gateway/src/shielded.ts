@@ -24,22 +24,23 @@ export const ZDR_LIST = 'https://openrouter.ai/api/v1/endpoints/zdr';
 export const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 /** The starting list (research/s1-shielded.md). Only models r0 cannot serve Verified; never abliterated ones. */
-export const SHIELDED_START: { id: string; name: string; family: string; only?: string }[] = [
-  { id: 'anthropic/claude-opus-5.5', name: 'Claude Opus 5.5', family: 'Anthropic' },
-  { id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', family: 'Anthropic' },
-  { id: 'anthropic/claude-haiku-5.5', name: 'Claude Haiku 5.5', family: 'Anthropic' },
+/** `rec`: one of the 8 shown before "Show all" in the app's picker; `code`: made for coding. */
+export const SHIELDED_START: { id: string; name: string; family: string; only?: string; rec?: true; code?: true }[] = [
+  { id: 'anthropic/claude-opus-5.5', name: 'Claude Opus 5.5', family: 'Anthropic', rec: true },
+  { id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', family: 'Anthropic', rec: true },
+  { id: 'anthropic/claude-haiku-5.5', name: 'Claude Haiku 5.5', family: 'Anthropic', rec: true },
   { id: 'openai/gpt-6-astra', name: 'GPT-6 Astra', family: 'OpenAI', only: 'Azure' },
-  { id: 'openai/gpt-6.1-sol', name: 'GPT-6.1 Sol', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-6.1-sol', name: 'GPT-6.1 Sol', family: 'OpenAI', only: 'Azure', rec: true },
   { id: 'openai/gpt-6.1-terra', name: 'GPT-6.1 Terra', family: 'OpenAI', only: 'Azure' },
-  { id: 'openai/gpt-6-luna', name: 'GPT-6 Luna', family: 'OpenAI', only: 'Azure' },
-  { id: 'x-ai/grok-4.7', name: 'Grok 4.7', family: 'xAI' },
+  { id: 'openai/gpt-6-luna', name: 'GPT-6 Luna', family: 'OpenAI', only: 'Azure', rec: true },
+  { id: 'x-ai/grok-4.7', name: 'Grok 4.7', family: 'xAI', rec: true },
   { id: 'x-ai/grok-4.6', name: 'Grok 4.6', family: 'xAI' },
-  { id: 'mistralai/mistral-large-4-0', name: 'Mistral Large 4', family: 'Mistral' },
+  { id: 'mistralai/mistral-large-4-0', name: 'Mistral Large 4', family: 'Mistral', rec: true },
   { id: 'mistralai/mistral-5-flash', name: 'Mistral 5 Flash', family: 'Mistral' },
   { id: 'meta/muse-spark-open', name: 'Muse Spark Open', family: 'Meta' },
   { id: 'meta-llama/llama-4-maverick', name: 'Llama 4 Maverick', family: 'Meta' },
   { id: 'qwen/qwen3.8-2.4t-a95b', name: 'Qwen3.8 2.4T', family: 'Qwen' },
-  { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', family: 'DeepSeek' },
+  { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek V4 Pro', family: 'DeepSeek', rec: true },
   { id: 'z-ai/glm-5.4', name: 'GLM 5.4', family: 'Z.ai' },
   { id: 'minimax/minimax-m4', name: 'MiniMax M4', family: 'MiniMax' },
   { id: 'xiaomi/mimo-v2.6-pro', name: 'MiMo V2.6 Pro', family: 'Xiaomi' },
@@ -49,13 +50,65 @@ export const SHIELDED_START: { id: string; name: string; family: string; only?: 
   { id: 'reflection/beam-1.0-501b-a23b', name: 'Beam 1.0', family: 'Reflection' },
   { id: 'prime-intellect/intellect-4', name: 'INTELLECT-4', family: 'Prime Intellect' },
   { id: 'amazon/ergo-1.0', name: 'Ergo 1.0', family: 'Amazon' },
+  // S1-more (2026-12-22): every maintained text model with a strict-ZDR endpoint, current and previous generation
+  // (research/s1-shielded.md has what was checked and left out). One live request each passed.
+  { id: 'anthropic/claude-opus-4.8', name: 'Claude Opus 4.8', family: 'Anthropic' },
+  { id: 'anthropic/claude-sonnet-4.6', name: 'Claude Sonnet 4.6', family: 'Anthropic' },
+  { id: 'anthropic/claude-haiku-4.5', name: 'Claude Haiku 4.5', family: 'Anthropic' },
+  { id: 'openai/gpt-6-astra-pro', name: 'GPT-6 Astra Pro', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-6.1-sol-pro', name: 'GPT-6.1 Sol Pro', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-6.1-terra-pro', name: 'GPT-6.1 Terra Pro', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-6-luna-pro', name: 'GPT-6 Luna Pro', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-5.6-sol', name: 'GPT-5.6 Sol', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-5.6-terra', name: 'GPT-5.6 Terra', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-5.6-luna', name: 'GPT-5.6 Luna', family: 'OpenAI', only: 'Azure' },
+  { id: 'openai/gpt-5.3-codex', name: 'GPT-5.3 Codex', family: 'OpenAI', only: 'Azure', code: true },
+  { id: 'openai/gpt-oss-20b', name: 'gpt-oss 20B', family: 'OpenAI' },
+  { id: 'mistralai/mistral-medium-3-5', name: 'Mistral Medium 3.5', family: 'Mistral' },
+  { id: 'mistralai/mistral-small-2603', name: 'Mistral Small (2603)', family: 'Mistral' },
+  { id: 'mistralai/codestral-2508', name: 'Codestral (2508)', family: 'Mistral', code: true },
+  { id: 'mistralai/ministral-14b-2512', name: 'Ministral 14B', family: 'Mistral' },
+  { id: 'mistralai/mistral-5-nano', name: 'Mistral 5 Nano', family: 'Mistral' },
+  { id: 'mistralai/mistral-large-2512', name: 'Mistral Large 3 (2512)', family: 'Mistral' },
+  { id: 'meta/muse-glimmer-1.5', name: 'Muse Glimmer 1.5', family: 'Meta' },
+  { id: 'meta-llama/llama-4-scout', name: 'Llama 4 Scout', family: 'Meta' },
+  { id: 'qwen/qwen3.5-397b-a17b', name: 'Qwen3.5 397B', family: 'Qwen' },
+  { id: 'qwen/qwen3-coder-next', name: 'Qwen3 Coder Next', family: 'Qwen', code: true },
+  { id: 'qwen/qwen3.5-9b', name: 'Qwen3.5 9B', family: 'Qwen' },
+  { id: 'deepseek/deepseek-v4-pro-0813', name: 'DeepSeek V4 Pro (0813)', family: 'DeepSeek' },
+  { id: 'deepseek/deepseek-v3.2', name: 'DeepSeek V3.2', family: 'DeepSeek' },
+  { id: 'z-ai/glm-4.7', name: 'GLM 4.7', family: 'Z.ai' },
+  { id: 'minimax/minimax-m3.1-flash', name: 'MiniMax M3.1 Flash', family: 'MiniMax' },
+  { id: 'xiaomi/mimo-v2.6-flash', name: 'MiMo V2.6 Flash', family: 'Xiaomi' },
+  { id: 'tencent/hy4-flash', name: 'Hy4 Flash', family: 'Tencent' },
+  { id: 'cohere/command-a', name: 'Command A', family: 'Cohere' },
+  { id: 'nvidia/nemotron-3.5-super-vl', name: 'Nemotron 3.5 Super VL', family: 'NVIDIA' },
+  { id: 'nvidia/nemotron-3.5-lightning', name: 'Nemotron 3.5 Lightning', family: 'NVIDIA' },
+  { id: 'amazon/nova-2-lite-v1', name: 'Nova 2 Lite', family: 'Amazon' },
+  { id: 'moonshotai/kimi-k2.7-code', name: 'Kimi K2.7 Code', family: 'Moonshot AI', code: true },
+  { id: 'moonshotai/kimi-k2.6', name: 'Kimi K2.6', family: 'Moonshot AI' },
+  { id: 'thinkingmachines/inkling-2-mini', name: 'Inkling 2 Mini', family: 'Thinking Machines' },
+  { id: 'inclusionai/ling-3.2-flash', name: 'Ling 3.2 Flash', family: 'inclusionAI' },
+  { id: 'inclusionai/ling-3.2-air', name: 'Ling 3.2 Air', family: 'inclusionAI' },
+  { id: 'kt/midm-k-3.0-pro', name: 'Mi:dm K 3.0 Pro', family: 'KT' },
+  { id: 'motif-technologies/motif-3', name: 'Motif 3', family: 'Motif Technologies' },
+  { id: 'upstage/solar-pro4', name: 'Solar Pro 4', family: 'Upstage' },
+  { id: 'upstage/solar-mini-4-5', name: 'Solar Mini 4.5', family: 'Upstage' },
+  { id: 'writer/palmyra-x5', name: 'Palmyra X5', family: 'Writer' },
+  { id: 'rekaai/reka-edge', name: 'Reka Edge', family: 'Reka' },
+  { id: 'fireworks/ember-1', name: 'Ember 1', family: 'Fireworks' },
+  { id: 'particle-ai/particle-1', name: 'Particle 1', family: 'Particle AI' },
+  { id: 'microsoft/phi-4', name: 'Phi-4', family: 'Microsoft' },
+  { id: 'ibm-granite/granite-4.2-8b', name: 'Granite 4.2 8B', family: 'IBM' },
+  { id: 'liquid/lfm-2.5-24b-a2b', name: 'LFM 2.5 24B', family: 'Liquid AI' },
+  { id: 'google/gemma-4-26b-a4b-it', name: 'Gemma 4 26B', family: 'Google' },
 ];
 export const SHIELDED_PREFIX = 'shielded/';
 const MAX_OUT = 4096;
 /** Prompt tokens the price of one message is set for (longer requests pay per 64 KiB on top, as everywhere). */
 const TYPICAL_IN = 4000, TYPICAL_OUT = 1000;
 
-export interface ShieldedModel extends ModelInfo { upstream: string; tags: string[]; inPerTok: number; outPerTok: number }
+export interface ShieldedModel extends ModelInfo { upstream: string; tags: string[]; inPerTok: number; outPerTok: number; /** S1-more: every strict-ZDR endpoint takes a reasoning setting */ reasoning?: boolean; code?: boolean; recommended?: boolean }
 
 /** The strict-ZDR endpoints of each starting model, from the public list. A model without one is not offered. */
 export function fromZdrList(list: unknown, creditUsd: number, start = SHIELDED_START): ShieldedModel[] {
@@ -74,7 +127,8 @@ export function fromZdrList(list: unknown, creditUsd: number, start = SHIELDED_S
     // per further 64 KiB (about 16k tokens) of request
     const per64k = Math.max(1, Math.ceil((16_000 * inPerTok) / creditUsd));
     out.push({ id: SHIELDED_PREFIX + s.id, name: s.name, provider: 'shielded', family: s.family, credits, creditsPer64k: per64k, context: Number.isFinite(ctx) ? ctx : 32_768, maxOutput: maxOut,
-      upstream: s.id, tags: [...new Set(eps.map((e) => e.tag as string))], inPerTok, outPerTok });
+      upstream: s.id, tags: [...new Set(eps.map((e) => e.tag as string))], inPerTok, outPerTok,
+      ...(eps.every((e) => Array.isArray(e.supported_parameters) && e.supported_parameters.includes('reasoning')) ? { reasoning: true } : {}), ...(s.code ? { code: true } : {}), ...(s.rec ? { recommended: true } : {}) });
   }
   return out;
 }
@@ -298,9 +352,13 @@ export function shieldedFromEnv(secretsDir: string, readEnv: (f: string) => Reco
 /** Demo stacks (R0_DEMO_SHIELDED=1): a simulated aggregator inside the gateway. It answers with what it received:
  *  the placeholders it saw and whether any e-mail address or long number reached it, so a test can check the swap. */
 export const DEMO_SHIELDED_START = [{ id: 'r0-demo/shielded-sim', name: 'Shielded demo (simulated)', family: 'Demo' }];
+/** S1-more: demo stacks with R0_DEMO_MANY=1 list 12 simulated Shielded models (8 recommended, 2 makers, coding and
+ *  thinking ones), so the picker's "Show all" and filters can be tested. */
+export const DEMO_SHIELDED_MANY: typeof SHIELDED_START = [{ ...DEMO_SHIELDED_START[0], rec: true },
+  ...Array.from({ length: 11 }, (_, i) => ({ id: `r0-demo/shielded-sim-${i + 2}`, name: `Shielded sim ${i + 2}${i === 9 ? ' Coder' : ''}`, family: i % 2 ? 'Demo B' : 'Demo', ...(i < 7 ? { rec: true as const } : {}), ...(i === 9 ? { code: true as const } : {}) }))];
 export function demoShieldedFetch(): typeof fetch {
   return (async (url: any, init?: any) => {
-    if (String(url) === ZDR_LIST) return new Response(JSON.stringify({ data: [{ model_id: DEMO_SHIELDED_START[0].id, provider_name: 'Demo', tag: 'demo', safety_retention: false, status: 0, context_length: 32768, max_completion_tokens: 1024, pricing: { prompt: '0.0000001', completion: '0.0000004' } }] }));
+    if (String(url) === ZDR_LIST) return new Response(JSON.stringify({ data: DEMO_SHIELDED_MANY.map((m, i) => ({ model_id: m.id, provider_name: 'Demo', tag: 'demo', safety_retention: false, status: 0, context_length: 32768, max_completion_tokens: 1024, pricing: { prompt: '0.0000001', completion: '0.0000004' }, ...(i % 3 === 1 ? { supported_parameters: ['reasoning', 'max_tokens'] } : {}) })) }));
     const b = JSON.parse(init.body);
     const last = String(b.messages[b.messages.length - 1].content);
     const seen = [...new Set(last.match(/\[[A-Z_]+_\d+\]/g) ?? [])];

@@ -1,0 +1,61 @@
+// LIVE (S1-open): the free Shielded trial on app.r0.computer, as a new visitor. The owner's sample text goes through the
+// preview with no name, email or phone in the clear; the answer comes back with the values restored on the device; 5
+// trial messages are answered and the sixth is refused with the plain message, without spending Verified credits.
+// Spends 5 short Shielded messages (trial models only, answers capped by the gateway). Run once per UTC day per address.
+// Usage: node tests/browser/prod-shieldtrial.mjs [appUrl] [outDir]
+import { chromium } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { acctCredits } from './_acct.mjs';
+const url = process.argv[2] ?? 'https://app.r0.computer/';
+const out = process.argv[3] ?? '/tmp/r0-prod-shieldtrial';
+fs.mkdirSync(out, { recursive: true });
+const cfg = await (await fetch(new URL('api/config', url))).json();
+assert.ok(cfg.shielded?.trial, 'the trial is not open in /api/config');
+const pick = cfg.shielded.models.filter((m) => cfg.shielded.trial.models.includes(m.id)).sort((a, b) => a.credits - b.credits)[0];
+const SAMPLE = 'My name is Mehmet Y\u0131lmaz, my email is mehmet@example.com and my phone is 0532 000 00 00. Write a short message to my landlord Ay\u015fe Demir about a broken heater.';
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 1280, height: 900 } });
+const p = await ctx.newPage(); p.setDefaultTimeout(30000);
+const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
+await p.goto(url);
+await p.getByText('Skip intro').click();
+await p.getByText('Device key only').click();
+await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 60000 });
+await p.waitForTimeout(3000); // the start-up claims (free credits, trial messages)
+const before = await acctCredits(p);
+await p.locator('.model-btn').click();
+await p.getByRole('searchbox', { name: 'Find a model' }).fill(pick.name).catch(() => {});
+const row = p.locator('.sh-opt').filter({ hasText: pick.name }).first();
+await row.locator('.sh-trial', { hasText: 'Free trial' }).waitFor();
+await row.click();
+await p.locator('.sh-badge').first().waitFor();
+const pv = p.locator('#shield-preview');
+const texts = [SAMPLE, 'Shorter, please.', 'Now one sentence.', 'Thanks. Say goodbye.', 'One word only.'];
+for (let i = 0; i < 6; i++) {
+  await p.locator('textarea').fill(texts[i] ?? 'And one more.');
+  await p.locator('.send').click();
+  if (i === 0) {
+    await pv.waitFor();
+    const t = await pv.locator('.sh-text').innerText();
+    for (const v of ['Mehmet', 'Y\u0131lmaz', 'Ay\u015fe', 'Demir', 'mehmet@example.com', '0532']) assert.ok(!t.includes(v), `preview shows ${v}: ${t}`);
+    console.log('preview: ' + t);
+    await p.screenshot({ path: `${out}/preview.png` });
+  } else await pv.waitFor();
+  await pv.getByRole('button', { name: 'Send as shown' }).click();
+  if (i < 5) {
+    const ans = p.locator('.msg.assistant').nth(i);
+    await ans.locator('.meta').waitFor({ timeout: 90000 }).catch(async (e) => { await p.screenshot({ path: `${out}/fail-${i}.png` }); throw e; });
+    const a = await ans.innerText();
+    if (i === 0) { console.log('answer 1: ' + a.slice(0, 300).replace(/\n/g, ' ')); assert.ok(!/\[PERSON_\d\]/.test(a), 'a placeholder was left in the answer'); }
+    console.log(`message ${i + 1}: answered`);
+  } else {
+    await p.getByText(/Today's free Shielded messages are used up/).first().waitFor();
+    console.log('message 6: refused, "Today\'s free Shielded messages are used up"');
+  }
+}
+await p.screenshot({ path: `${out}/after.png` });
+assert.equal(await acctCredits(p), before, 'trial messages spent Verified credits');
+assert.deepEqual(errors, []);
+console.log(`prod-shieldtrial: ok (${pick.name})`);
+await b.close();

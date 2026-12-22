@@ -46,6 +46,23 @@ describe('S1d: which models, at what price', () => {
     expect(fromZdrList('nonsense', 0.001)).toEqual([]);
   });
 
+  it('S1-more: the hourly recheck hides a model whose last strict endpoint went, follows a price change, and lists nothing after 3 hours without the list', async () => {
+    let list: unknown = { data: [ep('anthropic/claude-haiku-5.5', 'a', { supported_parameters: ['reasoning'] }), ep('openai/gpt-6-luna', 'azure', { provider_name: 'Azure' })] }, ok = true, t = Date.parse('2026-12-22T12:00:00Z');
+    const svc = new ShieldedService({ key: () => 'k', creditUsd: 0.001, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'r0-shr-')), now: () => t,
+      fetchImpl: (async () => (ok ? new Response(JSON.stringify(list)) : new Response('', { status: 503 }))) as typeof fetch });
+    await svc.refresh();
+    expect(svc.models().map((m) => m.id)).toEqual(['shielded/anthropic/claude-haiku-5.5', 'shielded/openai/gpt-6-luna']);
+    expect(svc.models()[0]).toMatchObject({ reasoning: true, recommended: true }); expect(svc.models()[1].reasoning).toBeUndefined();
+    list = { data: [ep('anthropic/claude-haiku-5.5', 'a', { pricing: { prompt: '0.00001', completion: '0.00004' } }), ep('openai/gpt-6-luna', 'azure', { provider_name: 'Azure', safety_retention: true })] };
+    t += 3600_000; await svc.refresh();
+    expect(svc.models().map((m) => m.id)).toEqual(['shielded/anthropic/claude-haiku-5.5']); // its only endpoint now keeps a safety copy
+    expect(svc.models()[0].credits).toBe(80); // ten times the price
+    ok = false; t += 2 * 3600_000; await svc.refresh();
+    expect(svc.models().length).toBe(1); // a short outage keeps the last good list
+    t += 2 * 3600_000; await svc.refresh();
+    expect(svc.models()).toEqual([]); // more than 3 hours without the list: nothing is offered
+  });
+
   it('messages: text only, one leading system message, ending with the user', () => {
     expect(cleanMessages([{ role: 'system', content: 'a' }, { role: 'user', content: 'b' }])).toHaveLength(2);
     expect(cleanMessages([{ role: 'user', content: [{ type: 'image_url' }] }])).toBeUndefined();
@@ -141,7 +158,8 @@ describe('S1d: a Shielded message through the relay', () => {
     expect(cfg.shielded.ticketKey).toBe(tIssuer.publicKeyB64);
     expect(cfg.shielded.creditKey).toBe(sIssuer.publicKeyB64);
     expect(new Set([cfg.issuerKey, cfg.shielded.ticketKey, cfg.shielded.creditKey]).size).toBe(3);
-    expect(Object.keys(cfg.shielded.models[0]).sort()).toEqual(['context', 'credits', 'creditsPer64k', 'family', 'id', 'maxOutput', 'name', 'provider']);
+    expect(Object.keys(cfg.shielded.models[0]).sort()).toEqual(['context', 'credits', 'creditsPer64k', 'family', 'id', 'maxOutput', 'name', 'provider', 'recommended']);
+    for (const m of cfg.shielded.models) for (const k of Object.keys(m)) expect(['context', 'credits', 'creditsPer64k', 'family', 'id', 'maxOutput', 'name', 'provider', 'recommended', 'reasoning', 'code']).toContain(k); // S1-more: no upstream, tags or prices per token
   });
 
   it('sends zdr + pinned strict endpoints and no identifier; passes on only text and the end', async () => {

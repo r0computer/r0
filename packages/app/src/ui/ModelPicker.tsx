@@ -5,7 +5,7 @@ import { onlyNotes, notes } from '../lib/plainChecks.ts';
 import type { Model } from '../lib/api.ts';
 import { bestOf, oneRowPerModel, sameModelKey } from '../lib/sameModel.ts';
 import { pickable, pickerModels, groupByFamily, contextLabel, notCheckedWhy, type Verified } from '../lib/verify.ts';
-import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId } from '../lib/modelFilter.ts';
+import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId, HW_ONLY } from '../lib/modelFilter.ts';
 import { Icon } from './icons.tsx';
 import { SHIELDED_LINE, SHIELDED_TEXT } from '../lib/shieldTurn.ts';
 import { useTextField } from './useTyping.ts';
@@ -69,12 +69,18 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
   const search = useRef<HTMLInputElement>(null);
   const tf = useTextField();
   const all = rows.map((r) => r.row);
-  const long = all.length >= SEARCH_FROM;
+  const long = all.length + shielded.length >= SEARCH_FROM; // S1-more: a long Shielded list alone also gets search and filters
   // S1-look: the Shielded chip shows only the Shielded section (with the other chips applied to it)
   const shOn = on.includes('shielded'), hwOn = on.filter((x) => x !== 'shielded');
   const groups = groupByFamily(long ? (shOn ? [] : narrow(all, q, hwOn, vmap)) : all);
-  // S1c: Shielded models come last, in their own section; other filters (about hardware checks) hide them
-  const shRows = hwOn.length && !shOn ? [] : narrow(shielded, q, shOn ? hwOn : [], {});
+  // S1c: Shielded models come last, in their own section, grouped by maker; filters about the hardware check hide them.
+  // S1-more: with a long list, only the recommended ones (and the current one) until "Show all", a search or a filter.
+  const [shAll, setShAll] = useState(false);
+  const shSorted = byMaker(shielded);
+  const shMatch = on.some((f) => HW_ONLY.includes(f)) && !shOn ? [] : narrow(shSorted, q, hwOn, {});
+  const shFew = !shAll && !q && !hwOn.length && !shOn && shielded.some((m) => m.recommended) && shielded.length > SH_FIRST;
+  const shRows = shFew ? shMatch.filter((m) => m.recommended || m.id === current) : shMatch;
+  const shMore = shFew ? shMatch.length - shRows.length : 0;
   const shown = [...groups.flatMap((g) => g.models), ...shRows];
   const hidden = new Set(models.map(sameModelKey)).size - rows.length;
   const curSh = shielded.find((m) => m.id === current);
@@ -89,8 +95,8 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
   useLayoutEffect(() => {
     if (!open) return;
     onOpen?.();
-    setQ(''); setOn([]); setInfo(undefined); setWait(undefined);
-    setHi(Math.max(0, [...groupByFamily(all).flatMap((g) => g.models), ...shielded].findIndex(isCur)));
+    setQ(''); setOn([]); setInfo(undefined); setWait(undefined); setShAll(false);
+    setHi(Math.max(0, [...groupByFamily(all).flatMap((g) => g.models), ...byMaker(shielded).filter((m) => !(shielded.some((x) => x.recommended) && shielded.length > SH_FIRST) || m.recommended || m.id === current)].findIndex(isCur)));
     setPhone(isPhone());
     list.current?.focus();
   }, [open]);
@@ -152,7 +158,7 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
       </button>
       {open && phone && <div class="picker-scrim" aria-hidden="true" onClick={close} />}
       {open && (
-        <div class={`picker-pop ${phone ? 'as-sheet' : ''}`} ref={pop}>
+        <div class={`picker-pop ${phone ? 'as-sheet' : ''}`} ref={pop} onKeyDown={(e) => { /* Escape on a filter chip or the close button closes too (the list and search handle their own) */ if (e.key === 'Escape' && e.target !== list.current && e.target !== search.current) { e.preventDefault(); close(); } }}>
           <div class="picker-head">
             {phone && <span class="grab" aria-hidden="true" />}
             <span class="picker-title small muted" id="mp-title">Choose a model</span>
@@ -203,7 +209,7 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
                 </li>
               );
             })])}
-            {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded <span class="muted">· {SHIELDED_TEXT}</span></span></li>}
+            {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded{shFew ? ', recommended' : ''} <span class="muted">· {SHIELDED_TEXT}</span></span></li>}
             {shRows.map((m, k) => {
               const i = shown.indexOf(m);
               const maker = m.family && m.family !== shRows[k - 1]?.family ? <li key={'shm-' + m.family} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
@@ -224,13 +230,16 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
                 </li>
               )];
             })}
+            {shMore > 0 && <li key="sh-more" role="row" class="picker-group sh-more"><span role="gridcell"><button type="button" class="link" onClick={() => { setShAll(true); list.current?.focus(); }}>Show all {shielded.length} Shielded models</button> <span class="muted">({shMore} more, by maker; search and filters work on all)</span></span></li>}
             {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}
           </ul>
           <details class="picker-foot small muted">
-            <summary>{shown.some((m) => vmap[m.id]?.state === 'demo') ? 'Demo mode: simulated, not in sealed hardware' : 'Only open models in sealed hardware'}</summary>
+            <summary>{shown.some((m) => vmap[m.id]?.state === 'demo') ? 'Demo mode: simulated, not in sealed hardware' : shielded.length ? `${rows.length} open model${rows.length === 1 ? '' : 's'} in hardware enclaves · ${shielded.length} closed and other models, Shielded` : 'Only open models in sealed hardware'}</summary>
             <p>
             {shown.some((m) => vmap[m.id]?.state === 'demo')
               ? "Demo mode: these models are simulated on r0's server, not in sealed hardware."
+              : shielded.length
+                ? `${rows.length} open models run in sealed hardware, and your device checks each one before it sends. The ${shielded.length} Shielded models below them do not: closed and other models whose provider reads the text, after your device swaps the personal details it finds. They are never counted as checked.${checking ? ' Your browser is still checking some of the open models.' : ''}`
               : checking
                 ? "Only open models in sealed hardware are listed. Your browser is still checking some of them. A message is sent only after its model passes this browser's check."
                 : "Only open models in sealed hardware are listed. Your device checked each one's attestation."}
@@ -246,4 +255,13 @@ export function ModelPicker({ models, shielded = [], trial = [], vmap, last = {}
       {open && infoM && details({ m: infoM, close: () => setInfo(undefined), use: usable(infoM) ? () => choose(infoM) : undefined })}
     </div>
   );
+}
+
+/** S1-more: how many Shielded models the picker shows before "Show all" (the ones the gateway marks as recommended). */
+export const SH_FIRST = 8;
+/** Shielded models grouped by maker (makers in the order they first appear, models in list order within a maker). */
+export function byMaker<T extends { family?: string }>(ms: T[]): T[] {
+  const order: string[] = [];
+  for (const m of ms) if (!order.includes(m.family ?? '')) order.push(m.family ?? '');
+  return order.flatMap((f) => ms.filter((m) => (m.family ?? '') === f));
 }
