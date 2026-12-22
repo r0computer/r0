@@ -87,12 +87,13 @@ for (const m of models) {
   const g = takeRequest(path.join(DATA, 'operator-grant.json'));
   const before = svc.cap.state().spent, t0 = Date.now();
   const n0 = outgoing.length;
-  let out = '', fin = '', err = '';
+  let out = '', fin = '', err = '', thought = 0;
   try {
     const un = unshieldStream(map);
     const [ticket] = await mint(tIssuer, TICKET_ORIGIN, 1);
     for await (const ev of shieldedChat(o, { model: m.id, messages: [{ role: 'user', content: sent }], maxTokens, ticket, credits: (bytes) => mint(sIssuer, SHIELDED_CREDIT_ORIGIN, m.credits + Math.max(0, Math.ceil(bytes / 65536) - 1) * m.creditsPer64k) })) {
       if (ev.delta) out += un.push(ev.delta);
+      if (ev.reasoning) thought += ev.reasoning.length;
       if (ev.finish) fin = ev.finish.reason;
     }
     out += un.end();
@@ -100,7 +101,7 @@ for (const m of models) {
   const body = outgoing.slice(n0).map((x) => x.body).join('\n');
   const leaked = VALUES.filter((v) => body.includes(v));
   const usd = svc.cap.state().spent - before;
-  const r = { model: m.id, ok: !err && !!out.trim(), fin, ms: Date.now() - t0, usd: Math.round(usd * 1e6) / 1e6, sentPlaceholders: /\[PERSON_1\]/.test(body) && /\[EMAIL_1\]/.test(body), leaked, restored: out.includes('Anna Keller'), placeholderLeft: /\[[A-Z_]+_\d+\]/.test(out), answer: out.trim().slice(0, 160), err };
+  const r = { model: m.id, ok: !err && !!out.trim(), fin, ms: Date.now() - t0, usd: Math.round(usd * 1e6) / 1e6, sentPlaceholders: /\[PERSON_1\]/.test(body) && /\[EMAIL_1\]/.test(body), leaked, restored: out.includes('Anna Keller'), reasoningChars: thought, placeholderLeft: /\[[A-Z_]+_\d+\]/.test(out), answer: out.trim().slice(0, 160), err };
   results.push(r);
   console.log(JSON.stringify(r));
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');

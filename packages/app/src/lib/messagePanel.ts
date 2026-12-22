@@ -31,6 +31,14 @@ function worst(checks: { id: string; status: CheckStatus }[], ids: string[]): { 
 const INTEL = ['report', 'quote', 'intel', 'debug', 'fresh', 'eventlog', 'mrtd', 'compose'];
 const NVIDIA = ['gpu', 'gpu-nonce'];
 
+/** U-identity: the Model row when no measured or signed configuration names the weights. */
+export const NAMED_NOT_PROVEN = 'Named by the provider, not proven: the report proves the enclave, not which weights run.';
+/** "<repo> at <rev7>, named in ... configuration." from the weights check (the caveats stay in the check's details). */
+function weightsLine(detail = ''): string {
+  const m = detail.match(/^(\S+) at revision (\w+), served as \S+ by \S+ in (the compose file measured at boot|\S+)/);
+  return m ? `${m[1]} at ${m[2]}, named in ${m[3] === 'the compose file measured at boot' ? 'measured' : 'signed'} configuration.` : detail;
+}
+
 export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string, later?: { state: 'ok' | 'revoked' | 'unchecked'; at: string; reason?: string }, anchor?: AnchorResult): Row[] {
   const v = m.verify;
   const rows: Row[] = [];
@@ -42,7 +50,15 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
   if (!v || !m.model) rows.push({ id: 'model', title: 'Model', status: 'skip', sentence: 'No model was recorded for this answer.' });
   else if (demo) rows.push({ id: 'model', title: 'Model', status: 'warn', sentence: `Answered by ${m.model}, a demo simulator on r0's server. It is not a real model in sealed hardware.` });
   else if ((m.error || m.stopped) && !m.content) rows.push({ id: 'model', title: 'Model', status: v.state === 'failed' ? 'fail' : 'skip', sentence: m.stopped ? `No answer from ${m.model}: you stopped it before any text arrived.` : `No answer from ${m.model}: the request did not complete.` });
-  else rows.push({ id: 'model', title: 'Model', status: v.state === 'failed' ? 'fail' : 'pass', sentence: `Answered by ${m.model}, served by ${v.provider}.` });
+  else {
+    // U-identity: the name is the provider's; only measured or signed configuration can say which weights answer
+    const w = checks.find((c) => c.id === 'weights');
+    const base = `Answered by ${m.model}, served by ${v.provider}.`;
+    if (v.state === 'failed') rows.push({ id: 'model', title: 'Model', status: 'fail', sentence: base });
+    else if (w?.status === 'pass') rows.push({ id: 'model', title: 'Model', status: 'pass', sentence: `${base} Weights: ${weightsLine(w.detail)}` });
+    else if (w?.status === 'warn') rows.push({ id: 'model', title: 'Model', status: 'warn', sentence: `${base} ${w.detail ?? ''}`.trim() });
+    else rows.push({ id: 'model', title: 'Model', status: 'skip', sentence: `${base} ${NAMED_NOT_PROVEN}` });
+  }
 
   // 2. Enclave measurement
   if (v?.measurement) rows.push({ id: 'measurement', title: 'Enclave measurement', status: demo ? 'warn' : 'pass', sentence: demo ? 'Measurement of the simulated enclave. It identifies r0 demo code, not sealed hardware.' : 'This hash identifies the exact software the enclave started. Your browser checked it before sending.', detail: v.measurement });

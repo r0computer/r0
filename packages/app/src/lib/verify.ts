@@ -3,7 +3,7 @@ import { ohttpJson, relayedNras, fetchReport } from '../../../attest/src/client.
 import { verifyMockReport, verifyMockEhbpReport } from '../../../attest/src/mock.ts';
 import type { VerificationResult } from '../../../attest/src/types.ts';
 import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../../attest/src/enginePolicy.ts';
-import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
+import { bytesToHex, randomBytes, b64urlDecode } from '../../../attest/src/bytes.ts';
 import { recorder, type Evidence } from '../../../attest/src/evidence.ts';
 import { type Config, ohttp, API } from './api.ts';
 import { keyLogCheck, lastKeyLog } from './keyLog.ts';
@@ -11,6 +11,13 @@ import * as vault from './vault.ts';
 import { CHECK_MAX_AGE_MS } from './freshness.ts';
 import { rememberCheck } from './lastChecks.ts';
 import { traced } from '../../../attest/src/trace.ts';
+
+/** U-identity-a: a deployed compose file through r0's relay; the verifier accepts it only when its SHA-256 is the signed one. */
+const composeFetcher = (o: ReturnType<typeof ohttp>) => async (repo: string, commit: string, file: string): Promise<Uint8Array> => {
+  const r = await ohttpJson<{ data?: string }>(o, 'POST', '/attest/compose-file', { repo, commit, file });
+  if (r.status !== 200 || typeof r.data?.data !== 'string') throw new Error(`compose file: ${r.status}`);
+  return b64urlDecode(r.data.data);
+};
 
 export interface RegistryEntry { model: string; measurement: string; network?: string; txHash?: string; recordId?: number; explorer?: string; state: string; verifiedAt: string }
 export interface Verified extends VerificationResult { registry?: RegistryEntry; chainNote?: string; keyLogHead?: { size: number; root: string }; evidence?: Evidence;
@@ -112,6 +119,7 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
     }, relayedAmdFetcher((path) => fetching('amd', () => ohttpJson(o, 'GET', path))));
     v = await traced(model + ' verify near', verifyNearReport(rep.data, {
       nonce, model, engineBlocks, fetchCollateral: rec.fetchCollateral, verifyGpu: rec.verifyGpu, fetchAmd: rec.fetchAmd,
+      fetchComposeFile: composeFetcher(o), // U-identity-a
       // U-regchain: records count only on the public chain r0 records on now (Base since MAIN1, Base Sepolia before).
       knownMeasurements: knownOn(entries, model, c.chain.network), registryChain: c.chain.network === 'base' ? 'Base' : 'Base Sepolia',
     }));

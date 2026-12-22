@@ -14,7 +14,8 @@ const PASS = ['report', 'quote', 'intel', 'debug', 'binding', 'fresh', 'ohttp-ke
 function snap(over: Partial<VerifySnap> = {}, status: Record<string, 'pass' | 'fail' | 'warn' | 'skip'> = {}): VerifySnap {
   return {
     state: 'verified', summary: 'ok', measurement: '0x' + 'ab'.repeat(32), verifiedAt: '2026-12-19T10:00:00Z', provider: 'near-ai', gpuCount: 8,
-    checks: PASS.map((id) => ({ id, status: status[id] ?? 'pass', label: `check ${id}`, detail: status[id] === 'warn' ? 'TCB status OutOfDate' : undefined })),
+    checks: [...PASS.map((id) => ({ id, status: status[id] ?? 'pass', label: `check ${id}`, detail: status[id] === 'warn' ? 'TCB status OutOfDate' : undefined })),
+      { id: 'weights', status: status.weights ?? 'pass', label: 'check weights', detail: status.weights === 'skip' ? 'Named by the operator, not proven: x' : status.weights === 'warn' ? 'Qwen/Qwen3.8-27B is served as an adapter (LoRA) someone/lora on top of another model, in f' : 'Qwen/Qwen3.8-27B-FP8 at revision 017b9c7, served as Qwen/Qwen3.8-27B by engine in nearai/cvm-compose-files@e943baae:prod/p.yaml, whose SHA-256 the enclave signed in its deploy log. Downloaded inside the enclave' }],
     ...over,
   };
 }
@@ -55,6 +56,17 @@ describe('per-answer verification panel', () => {
     expect(row(rows, 'anchor').status).toBe('skip');
     expect(overall(rows)).toBe('pass');
     for (const x of rows) expect(x.sentence.length, x.id).toBeLessThan(160);
+  });
+
+  it('U-identity: the Model row names the weights only when measured or signed configuration does', async () => {
+    const r = await realReceipt();
+    const rc = await verifyReceiptLocal(r, R0_KEY.address);
+    expect(row(messageRows(msg(snap(), r), rc), 'model').sentence).toBe('Answered by Qwen/Qwen3.8-27B, served by near-ai. Weights: Qwen/Qwen3.8-27B-FP8 at 017b9c7, named in signed configuration.');
+    const named = row(messageRows(msg(snap({}, { weights: 'skip' }), r), rc), 'model');
+    expect(named.status).toBe('skip');
+    expect(named.sentence).toMatch(/Named by the provider, not proven/);
+    expect(row(messageRows(msg(snap({ provider: 'chutes', checks: snap().checks!.filter((c) => c.id !== 'weights') }), r), rc), 'model').status).toBe('skip'); // no weights check at all
+    expect(row(messageRows(msg(snap({}, { weights: 'warn' }), r), rc), 'model').status).toBe('warn');
   });
 
   it('U-chutesorder: Chutes answers say plainly that pieces are not numbered; NEAR AI answers do not get the line', async () => {

@@ -111,10 +111,15 @@ export function failoverRefusal(v: { state: string; checks: { id: string; status
   return v.state === 'verified' || v.state === 'demo' ? undefined : `${FAILOVER_PARTLY} (${strictReason(v) ?? v.state}).`;
 }
 
+/** U-identity-b: providers whose enclave configuration names the weights (attest/weightsPin.ts). */
+export const WEIGHTS_PROVEN = new Set(['near-ai']);
+
 /** The same open weights at another provider, if r0 offers one. */
 export function failoverTarget(c: Config, model: Model): Model | undefined {
   if (!model.weights) return undefined;
   const same = c.models.filter((m) => m.id !== model.id && m.provider !== model.provider && sameModelKey(m) === sameModelKey(model) && !refusedReason(m.id));
+  // U-identity-b: a provider whose enclave proves which weights it serves (NEAR) comes first, then the rest.
+  same.sort((a, b) => Number(WEIGHTS_PROVEN.has(b.provider)) - Number(WEIGHTS_PROVEN.has(a.provider)));
   // U-failprice: one that costs no more is tried first; the exact price is checked before any credit is taken.
   return same.find((m) => m.credits <= model.credits && (m.creditsPer64k ?? 1) <= (model.creditsPer64k ?? 1)) ?? same[0];
 }

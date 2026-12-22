@@ -40,6 +40,22 @@ and listed since 2026-12-20, after end-to-end encrypted test messages to DeepSee
 decrypted on the sending machine. Their warnings (no signed deploy log on AMD; containers next to the model) show in
 the app.
 
+### Which weights the NEAR enclaves name (checked 2026-12-22)
+
+The answer's Model row reads these from the compose file measured at boot or from a deploy-log entry whose file hash the enclave signed (`packages/attest/src/weightsPin.ts`). The weight files themselves are downloaded inside the enclave from Hugging Face and are not hashed by r0.
+
+| r0 id | Weights named (Hugging Face repo at revision) | Source | Note |
+|---|---|---|---|
+| `deepseek-ai/DeepSeek-V4.1-Flash-1017` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` at `1bae0e1` | signed deploy log | |
+| `deepseek-ai/DeepSeek-V4.1-Flash-1214` | `deepseek-ai/DeepSeek-V4.1-Flash-1214` at `1589eba` | measured at boot (AMD) | |
+| `moonshotai/kimi-k3.1-pro` | `NEAR-AI/Kimi-K3.1-Pro-Mixed3b2b-NVFP4` at `b1ec0d1` | measured at boot (AMD) | quantized by NEAR (NVFP4) |
+| `Qwen/Qwen3.6-35B-A3B-FP8` | `Qwen/Qwen3.6-35B-A3B-FP8` at `95a723d` | signed deploy log | FP8 |
+| `Qwen/Qwen3.8-27B` | `Qwen/Qwen3.8-27B-FP8` at `017b9c7` | signed deploy log | FP8 build of the named model |
+| `Qwen/Qwen3-VL-30B-A3B-Instruct` | `Qwen/Qwen3-VL-30B-A3B-Instruct-FP8` at `d9748a5` | signed deploy log | FP8 build of the named model |
+| `z-ai/glm-5.3-flash` | `graphistry/GLM-5.3-Flash-W4AFP8` at `99f1fa7` | signed deploy log | third-party 4-bit quantization |
+
+The same enclaves also serve adapters (LoRA) under other names, including "abliterated" ones with safety training removed; r0 lists none of them, and a model name that maps to an adapter gets a warning. Tinfoil and Chutes: "Named by the provider, not proven".
+
 ## Tinfoil (8 chat models)
 
 Tinfoil's list is read from its attested router (`/v1/models` on the host the router attestation names) every hour.

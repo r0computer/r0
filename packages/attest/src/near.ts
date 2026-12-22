@@ -1,5 +1,6 @@
 // Verifier for NEAR AI Cloud attestation reports (dstack CVMs on Intel TDX + NVIDIA confidential GPUs).
 // Report: GET https://cloud-api.near.ai/v1/attestation/report?model=<id>&signing_algo=ed25519&nonce=<64 hex>
+import { checkWeights, composeRepoOf, type FetchComposeFile } from './weightsPin.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { engineAdvisoryCheck } from './engineAdvisories.ts';
 import { auditAppConfig, composeAuditCheck } from './composeAudit.ts';
@@ -43,6 +44,9 @@ export interface NearVerifyOptions {
   /** AMD Key Distribution Service files by path (see kdsPaths), for models on AMD SEV-SNP. The app fetches them
    *  through r0's relay; without it an AMD report cannot be checked. */
   fetchAmd?: (path: string) => Promise<Uint8Array>;
+  /** U-identity-a: a deployed compose file by repository, commit and path (through r0's gateway). The file is accepted
+   *  only when its SHA-256 equals the one the enclave signed in its deploy log. Omitted: only the boot compose is read. */
+  fetchComposeFile?: FetchComposeFile;
 }
 
 /** Why a report has no model attestation r0 can check, in one plain sentence. */
@@ -195,6 +199,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
   let composeHash = '';
   const engines: Engine[] = [];
   let containers: ReturnType<typeof auditAppConfig>;
+  let bootCompose: string | undefined, logActions: unknown[] | undefined; // U-identity-a
   let instanceKey = '';
   try {
     const r = replayRtmrs(events);
@@ -214,6 +219,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
         if (typeof c.docker_compose_file === 'string') {
           engines.push(...enginesInCompose(c.docker_compose_file));
           containers = auditAppConfig(c);
+          bootCompose = c.docker_compose_file;
         }
       } catch { /* not JSON: no engines named */ }
     }
@@ -244,7 +250,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
       if (!d2.ok && !o.allowOutdatedTcb) { ok = false; detail += `; quote: ${d2.error}`; }
     } catch (e: any) { ok = false; detail += `; ${e.message}`; }
     add('code', 'Log of deployed model containers is attested (same enclave, our nonce)', ok ? 'pass' : 'fail', detail);
-    if (ok) { engines.push(...enginesInDeployLog(cm.actions)); if (instanceKey) deployLog = deployLogOf(instanceKey, cm.actions); }
+    if (ok) { engines.push(...enginesInDeployLog(cm.actions)); if (instanceKey) deployLog = deployLogOf(instanceKey, cm.actions); logActions = cm.actions; }
     codeRefs = cm.actions.slice(-5).map((a: any) => ({ commit: a.commit, file: a.file, fileSha256: a.file_sha256, services: a.services }));
   } else {
     add('code', 'Log of deployed model containers is attested (same enclave, our nonce)', 'warn', 'not provided');
@@ -252,6 +258,8 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
 
   // 6. Inference software policy (only from attested data: the measured compose file, the attested deploy log)
   policySteps(engines, containers);
+  // U-identity-a: which weights are served under this name (boot-measured compose, or files of the signed deploy log)
+  checks.push(await checkWeights(o.model, { boot: bootCompose, repo: bootCompose ? composeRepoOf(bootCompose) : undefined, actions: logActions, fetchFile: o.fetchComposeFile }));
 
   // 7. GPU
   const { gpuCount, gpuFirmware } = await gpuStep(ma);
@@ -357,6 +365,7 @@ async function verifySnpModel(ma: any, o: NearVerifyOptions, s: SharedSteps): Pr
   let appId: string | undefined;
   const engines: Engine[] = [];
   let containers: ReturnType<typeof auditAppConfig>;
+  let bootCompose: string | undefined, logActions: unknown[] | undefined; // U-identity-a
   try {
     if (bytesToHex(mrConfigHostData(blob.mrConfig)) !== bytesToHex(f.hostData)) throw new Error('app identity does not hash to the HOST_DATA AMD signed');
     if (vmConfig?.mr_config !== undefined && vmConfig.mr_config !== blob.mrConfig) throw new Error('two different app identities in the report');
@@ -368,7 +377,7 @@ async function verifySnpModel(ma: any, o: NearVerifyOptions, s: SharedSteps): Pr
     if (ok) {
       try {
         const c = JSON.parse(appCompose);
-        if (typeof c.docker_compose_file === 'string') { engines.push(...enginesInCompose(c.docker_compose_file)); containers = auditAppConfig(c); }
+        if (typeof c.docker_compose_file === 'string') { engines.push(...enginesInCompose(c.docker_compose_file)); containers = auditAppConfig(c); bootCompose = c.docker_compose_file; }
       } catch { /* not JSON: no engines named */ }
     }
   } catch (e: any) {
@@ -377,6 +386,7 @@ async function verifySnpModel(ma: any, o: NearVerifyOptions, s: SharedSteps): Pr
   add('code', 'Log of deployed model containers is attested (same enclave, our nonce)', 'warn', ma.compose_manager_attestation ? 'not checkable on AMD yet' : 'not provided');
 
   s.policySteps(engines, containers);
+  { const w = await checkWeights(o.model, { boot: bootCompose }); add(w.id, w.label, w.status, w.detail, w.by); } // U-identity-a (the deploy log is not checkable on AMD yet)
   const { gpuCount, gpuFirmware } = await s.gpuStep(ma);
 
   const measurement = bytesToHex(sha256(enc.encode(['snp', bytesToHex(f.measurement), bytesToHex(f.hostData)].join(':'))));

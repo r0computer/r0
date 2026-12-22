@@ -25,6 +25,7 @@ const TITLE: Record<string, string> = {
   measurement: 'Enclave software is a published version',
   containers: 'Helper software next to the model',
   workload: 'The report names the model that runs',
+  weights: 'Which weights answer',
   tls: "The enclave's certificate key is genuine",
   nvswitch: 'NVSwitch evidence',
   engine: 'Inference software',
@@ -57,7 +58,7 @@ const TCB = /\bTCB\b|out ?of ?date|security update|advisor/i;
 function providerSide(c: C): boolean {
   if (c.status !== 'warn') return false;
   if (c.id === 'intel' || c.id === 'amd') return TCB.test(c.detail ?? '');
-  return c.id === 'compose' || c.id === 'code' || c.id === 'containers' || c.id === 'workload';
+  return c.id === 'compose' || c.id === 'code' || c.id === 'containers' || c.id === 'workload' || c.id === 'weights';
 }
 
 /** One plain clause for a check that is not a clean pass (lower case, no full stop), or undefined for a pass. */
@@ -72,6 +73,7 @@ export function plainNote(c: C): string | undefined {
     case 'amd': return TCB.test(c.detail ?? '') ? "the provider's AMD platform is missing security updates" : 'the AMD signature came with a warning';
     case 'compose': return 'the configuration was reported but not measured at boot';
     case 'workload': return 'which model runs is stated by the provider, not measured';
+    case 'weights': return c.status === 'warn' ? 'the model answers through an add-on (LoRA) on top of other weights' : 'which weights answer is named by the provider, not proven';
     case 'nvswitch': return 'the GPU interconnect evidence is not checked with NVIDIA yet';
     case 'binding': return c.status === 'skip' ? 'the encryption key is checked once r0 can reach this provider' : undefined;
     case 'code': return 'the model code and weights are not measured';

@@ -108,6 +108,9 @@ export class AnsweredClaims {
   }
 }
 
+/** U-identity-a: the deploy repositories whose files the gateway fetches (the one NEAR's measured compose-manager names). */
+export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);
+
 export function createApp(d: AppDeps) {
   const free = new RateLimiter(d.freeCreditsPerDay, 24 * 3600 * 1000);
   const answered = new AnsweredClaims();
@@ -119,6 +122,7 @@ export function createApp(d: AppDeps) {
   const busy = () => json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
   const fetchImpl = d.fetchImpl ?? fetch;
   const amdKds = d.amdKds ?? kdsFetcher(fetchImpl);
+  const composeCache = new Map<string, string>(); // U-identity-a: deployed compose files by repo@commit:path
   let jwksCache: { at: number; body: Uint8Array; kids: Set<string> } | undefined;
   const getCollateral = d.getCollateral ?? pccsFetcher();
   const collateralCache = new Map<string, { at: number; collateral: unknown }>();
@@ -215,6 +219,33 @@ export function createApp(d: AppDeps) {
     },
     // Intel collateral for a TDX quote, so browsers never contact the PCCS themselves (it would see their IP).
     // Cached per platform: the PCK certificate chain inside the quote identifies the platform.
+    // U-identity-a: a deployed compose file named in a NEAR enclave's signed deploy log, from the one repository NEAR's
+    // measured compose deploys from. The device accepts it only when its SHA-256 equals the signed one, so this route
+    // cannot make a file pass; it only saves the device a request to GitHub. Files at a commit never change: cached.
+    'POST /attest/compose-file': async (r) => {
+      if (r.body.length > 4000) return json(413, { error: 'too large' });
+      let b: any;
+      try { b = JSON.parse(new TextDecoder().decode(r.body)); } catch { return json(400, { error: 'bad json' }); }
+      const repo = String(b?.repo ?? ''), commit = String(b?.commit ?? ''), file = String(b?.file ?? '');
+      if (!COMPOSE_REPOS.has(repo)) return json(403, { error: 'not a deploy repository r0 reads' });
+      if (!/^[0-9a-f]{40}$/.test(commit) || !/^[A-Za-z0-9_./-]{1,200}$/.test(file) || file.includes('..') || file.startsWith('/')) return json(400, { error: 'bad commit or path' });
+      const key = `${repo}@${commit}:${file}`, hit = composeCache.get(key);
+      if (hit) return json(200, { data: hit }, { 'cache-control': 'no-store' });
+      return attest.run(async () => {
+        let bytes: Uint8Array;
+        try {
+          const res = await fetchImpl(`https://raw.githubusercontent.com/${repo}/${commit}/${file}`, { signal: AbortSignal.timeout(20_000), redirect: 'error' });
+          if (!res.ok) return json(res.status === 404 ? 404 : 502, { error: `GitHub answered ${res.status}` });
+          bytes = new Uint8Array(await res.arrayBuffer());
+        } catch { return json(502, { error: 'GitHub unreachable' }); }
+        if (bytes.length > 2_000_000) return json(502, { error: 'file too large' });
+        const data = b64url(bytes);
+        if (composeCache.size >= 64) composeCache.delete(composeCache.keys().next().value!);
+        composeCache.set(key, data);
+        return json(200, { data }, { 'cache-control': 'no-store' });
+      }, busy);
+    },
+
     'POST /attest/collateral': async (r) => {
       if (r.body.length > 64_000) return json(413, { error: 'too large' });
       let hex: unknown;

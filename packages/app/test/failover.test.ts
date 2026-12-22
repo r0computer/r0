@@ -15,6 +15,12 @@ describe('failover between providers', () => {
     expect(failoverTarget(c, near)?.id).toBe(tf.id);
     expect(failoverTarget(c, tf)?.id).toBe(near.id);
   });
+  it('U-identity-b: prefers the provider that proves its weights, price rules first', () => {
+    const ch = m('chutes/deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE', 'chutes', near.weights);
+    expect(failoverTarget(cfg([ch, near, tf]), tf)?.id).toBe(near.id);
+    expect(failoverTarget(cfg([near, ch, tf]), tf)?.id).toBe(near.id);
+    expect(failoverTarget(cfg([{ ...near, credits: 5 }, ch, tf]), tf)?.id).toBe(ch.id); // NEAR costs more: the cheaper one is tried
+  });
   it('never fails over to different weights, the same provider, or without weights', () => {
     expect(failoverTarget(cfg([near, other]), near)).toBeUndefined();
     expect(failoverTarget(cfg([near, m('x', 'near-ai', near.weights)]), near)).toBeUndefined();

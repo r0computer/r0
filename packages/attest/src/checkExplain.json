@@ -119,6 +119,12 @@
      "anchor": "check-code"
     },
     {
+     "id": "weights",
+     "title": "Which weights answer",
+     "why": "Names the published weights and their exact revision from configuration the enclave measured or signed, since models often guess their own name wrong. The badge is the proof, not the model's answer.",
+     "anchor": "check-weights"
+    },
+    {
      "id": "containers",
      "title": "Helper software next to the model",
      "why": "Shows whether the helper programs running beside the model were pinned at boot or can be changed later by the provider. Pinned is safer: changes after boot are not covered by the report.",
