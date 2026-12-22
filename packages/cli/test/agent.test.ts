@@ -111,6 +111,15 @@ describe('W6 agent API', () => {
     expect(last.r0.receipt.core.kind).toBe('r0-answer-receipt');
   });
 
+  it('OC1: hands each receipt to onReceipt (r0 endpoint keeps them on the computer), streamed or not', async () => {
+    const kept: { r: any; m: string }[] = [];
+    const h = agentHandler({ api: API, fetchImpl: f, onReceipt: (r, m) => kept.push({ r, m }) });
+    expect((await post(h, { messages: [{ role: 'user', content: 'one' }] })).status).toBe(200);
+    await (await post(h, { stream: true, messages: [{ role: 'user', content: 'two' }] })).text();
+    expect(kept.length).toBe(2);
+    expect(kept.every((k) => k.r.core.kind === 'r0-answer-receipt' && typeof k.m === 'string' && k.m)).toBe(true);
+  });
+
   it('refuses bad input before anything is sent, and needs the bearer token when one is set', async () => {
     const h = agentHandler({ api: API, fetchImpl: f, token: 's3cret' });
     expect((await post(h, { messages: [{ role: 'user', content: 'x' }] })).status).toBe(401);

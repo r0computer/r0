@@ -366,12 +366,15 @@ function cleanMessages(x: unknown): ChatMessage[] | string {
   return out;
 }
 
-export interface ServeOptions extends Options { /** paid credits; without, the public free tier is used (for trying it out) */ tokens?: TokenSource; /** if set, callers must send Authorization: Bearer <token> */ token?: string; strict?: boolean; log?: (line: string) => void }
+export interface ServeOptions extends Options { /** paid credits; without, the public free tier is used (for trying it out) */ tokens?: TokenSource; /** if set, callers must send Authorization: Bearer <token> */ token?: string; strict?: boolean; log?: (line: string) => void;
+  /** OC1: each receipt as it arrives, to keep on this computer (r0 endpoint writes them to ~/.r0/receipts.jsonl) */
+  onReceipt?: (receipt: unknown, model: string) => void }
 
 /** The request handler (fetch-style), so it runs under node:http and in tests. */
 export function agentHandler(o: ServeOptions) {
   const log = o.log ?? (() => {});
-  const { tokens: pool, token: _bearer, log: _log, strict: _strict, ...base } = o;
+  const { tokens: pool, token: _bearer, log: _log, strict: _strict, onReceipt: _onReceipt, ...base } = o;
+  const keep = (res: { sent: boolean; receipt?: unknown; model: string }) => { if (res.sent && res.receipt) try { o.onReceipt?.(res.receipt, res.model); } catch { /* a full disk must not lose the answer */ } };
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (o.token && req.headers.get('authorization') !== `Bearer ${o.token}`) return err(401, 'missing or wrong bearer token', 'authentication_error');
@@ -416,6 +419,7 @@ export function agentHandler(o: ServeOptions) {
       try {
         const res = await run();
         if (!res.sent) { log(`refused model=${res.model}`); return refused(res); }
+        keep(res);
         log(`answered model=${res.model} ms=${Date.now() - t0} credits_left=${o.tokens?.left() ?? 'free'}`);
         return Response.json({ id, object: 'chat.completion', created, model: res.model,
           choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: ended(res) }],
@@ -435,6 +439,7 @@ export function agentHandler(o: ServeOptions) {
           model = res.model;
           if (!res.sent) { const r = refused(res); send(await r.json()); log(`refused model=${res.model}`); }
           else {
+            keep(res);
             send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: ended(res) }], r0: r0Of(res) });
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);

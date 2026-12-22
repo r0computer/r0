@@ -37,13 +37,13 @@ fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
 if (raw) {
   fs.writeFileSync(path.join(dir, 'tokens'), tokens.join('\n'), { mode: 0o600 });
-  fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/20 today, ${reqs} counted): ${n} operator credits as plain tokens for a package test: ${why.slice(0, 120)}\n`);
-  console.log(`wrote ${dir}/tokens (${n} credits; ${reqs} request(s) counted, ${g.requests}/20 today)`);
+  fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today, ${reqs} counted): ${n} operator credits as plain tokens for a package test: ${why.slice(0, 120)}\n`);
+  console.log(`wrote ${dir}/tokens (${n} credits; ${reqs} request(s) counted, ${g.requests}/${OPERATOR_DAILY_LIMIT} today)`);
   process.exit(0);
 }
 const pass = generatePassphrase();
 const file = await seal({ exportedAt: new Date().toISOString(), index: [], chats: [], folders: [], personas: [], credits: { issuerKey: cfg.issuerKey, tokens } }, pass);
 fs.writeFileSync(path.join(dir, 'credits.r0backup.json'), JSON.stringify(file), { mode: 0o600 });
 fs.writeFileSync(path.join(dir, 'pass'), pass, { mode: 0o600 });
-fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/20 today): ${n} operator credits in an encrypted backup for one browser smoke: ${why.slice(0, 120)}\n`);
+fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live smoke (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today): ${n} operator credits in an encrypted backup for one browser smoke: ${why.slice(0, 120)}\n`);
 console.log(`wrote ${dir}/credits.r0backup.json (${n} credits) and ${dir}/pass`);

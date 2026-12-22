@@ -61,7 +61,8 @@ const USAGE = `usage:
   r0 verify-enclave ... --save-evidence FILE
   r0 status
   r0 models
-  r0 serve [--port 8790] (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1)
+  r0 serve [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1)
+  r0 endpoint [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--strict]   (r0 serve for coding tools: a local key, receipts kept on this computer)
   r0 mcp (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
   r0 advisories
   r0 verify-download [--state FILE] <file>   (is this r0.mjs or r0-relay.mjs one r0 published in its key log?)
@@ -72,7 +73,7 @@ export function parseArgs(argv: string[]): { cmd?: string; pos: string[]; flags:
   const pos: string[] = [], flags: Record<string, string | true> = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a.startsWith('--')) { const k = a.slice(2); const v = argv[i + 1]; if (['direct', 'json', 'help', 'fresh', 'ear', 'no-pace', 'no-cache-salt', 'reasoning', 'strict', 'plain-ohttp'].includes(k) || v === undefined || v.startsWith('--')) flags[k] = true; else { flags[k] = v; i++; } }
+    if (a.startsWith('--')) { const k = a.slice(2); const v = argv[i + 1]; if (['direct', 'json', 'help', 'fresh', 'ear', 'no-pace', 'no-cache-salt', 'reasoning', 'strict', 'free', 'plain-ohttp'].includes(k) || v === undefined || v.startsWith('--')) flags[k] = true; else { flags[k] = v; i++; } }
     else pos.push(a);
   }
   return { cmd: pos.shift(), pos, flags };
@@ -184,14 +185,18 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       else { out(`root ${res.root}\ncommit ${res.commit}`); printChecks(res.checks, out); }
       return fail(res.checks);
     }
-    if (cmd === 'serve') {
+    if (cmd === 'serve' || cmd === 'endpoint') {
+      // OC1: `r0 endpoint` is `r0 serve` for coding tools: a random local key (kept in ~/.r0/local-key), strict checks,
+      // and every receipt kept in ~/.r0/receipts.jsonl.
+      const ep = cmd === 'endpoint';
       // W6. Secrets come from files, never from arguments (they would show in the process list and shell history).
       const { serve, x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
       const codePool = poolOf(TokenPool);
       const port = typeof flags.port === 'string' ? Number(flags.port) : 8790;
       if (!Number.isInteger(port) || port < 0 || port > 65535) { out('--port must be a port number'); return 2; }
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
-      if (!keyFile && !process.env.R0_CODE && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, or --free (the public free tier, for trying it out).'); return 2; }
+      const havePool = typeof flags.pool === 'string' && fs.existsSync(flags.pool);
+      if (!keyFile && !process.env.R0_CODE && !havePool && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, --pool FILE (credits you already have), or --free (the public free tier, for trying it out).'); return 2; }
       let tokens;
       if (keyFile) {
         const st = fs.statSync(keyFile);
@@ -209,11 +214,35 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool });
         out(`credits from your code are kept in ${pool.file} (bearer tokens: keep this file private); the code is claimed once, at the first request`);
       }
-      const token = typeof flags['token-file'] === 'string' ? fs.readFileSync(flags['token-file'], 'utf8').trim() : undefined;
-      const s = await serve({ ...net, port, tokens, token, strict: flags.strict === true, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
+      else if (havePool) { // OC1: spend credits already in a pool file; nothing is bought
+        const { savedCredits } = await import('./agent.ts');
+        const pool = codePool(flags);
+        tokens = savedCredits({ ...net, pool });
+        out(`credits: ${pool.left()} in ${pool.file} (bearer tokens: keep this file private); nothing is bought when they run out`);
+      }
+      const r0dir = path.join(os.homedir(), '.r0');
+      let token = typeof flags['token-file'] === 'string' ? fs.readFileSync(flags['token-file'], 'utf8').trim() : undefined;
+      let onReceipt: ((r: unknown, model: string) => void) | undefined;
+      if (ep) {
+        fs.mkdirSync(r0dir, { recursive: true, mode: 0o700 });
+        const kf = path.join(r0dir, 'local-key');
+        if (!token) {
+          if (!fs.existsSync(kf)) fs.writeFileSync(kf, 'r0-local-' + (await import('node:crypto')).randomBytes(24).toString('hex') + '\n', { mode: 0o600 });
+          token = fs.readFileSync(kf, 'utf8').trim();
+        }
+        const rf = path.join(r0dir, 'receipts.jsonl');
+        onReceipt = (r, model) => fs.appendFileSync(rf, JSON.stringify({ at: new Date().toISOString(), model, receipt: r }) + '\n', { mode: 0o600 });
+      }
+      const strict = flags.strict === true; // a failed check always refuses; --strict refuses on a warning too
+      const s = await serve({ ...net, port, tokens, token, strict, onReceipt, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
       const a = s.address() as { port: number };
       out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models)${token ? '; send Authorization: Bearer <token>' : ''}`);
-      out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : tokens ? 'paying with the blind credits from your code' : 'using the public free tier (limited per day)');
+      out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : havePool && !process.env.R0_CODE ? 'paying with the blind credits in the pool file' : tokens ? 'paying with the blind credits from your code' : 'using the public free tier (limited per day)');
+      if (ep) {
+        out(`local key: in ${path.join(r0dir, 'local-key')} (send it as the API key; only programs on this computer can use it)`);
+        out(`receipts: ${path.join(r0dir, 'receipts.jsonl')}; a message is never sent when a check fails${strict ? ', nor when one warns (--strict)' : ' (add --strict to refuse on warnings too)'}`);
+        out(`OpenCode: put this in opencode.json (docs.r0.computer/opencode):\n${JSON.stringify({ $schema: 'https://opencode.ai/config.json', provider: { r0: { npm: '@ai-sdk/openai-compatible', name: 'r0 (verified)', options: { baseURL: `http://127.0.0.1:${a.port}/v1`, apiKey: '{file:~/.r0/local-key}' }, models: { 'Qwen/Qwen3.6-35B-A3B-FP8': { name: 'Qwen3.6 35B A3B (r0)' } } } }, model: 'r0/Qwen/Qwen3.6-35B-A3B-FP8' }, null, 2)}`);
+      }
       await new Promise<void>((done) => { process.once('SIGINT', done); process.once('SIGTERM', done); });
       s.close();
       return 0;
