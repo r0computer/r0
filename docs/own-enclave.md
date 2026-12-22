@@ -77,31 +77,16 @@ enough to prove the full chain and to serve a "fully r0-run" model as an option.
 We found no published figure for a 4-bit 7B model on 8-16 Xeon vCPU with TDX on. This must be
 benchmarked on the first rented hour before committing to a size.
 
-### Option B: confidential GPU (later, if demand justifies it)
+### Option B: Google Confidential Space (looked at 2026-12-20; not chosen)
 
-| Instance | TEE | GPU | $/h | $/month |
-|---|---|---|---|---|
-| Phala GPU TEE (US) | TDX + GPU CC | 1x H200 | 5.50 on-demand (24 h minimum); 4.40 with a 180-day commit | 4,015; 3,212 |
-| Azure NCC40ads_H100_v5 (eastus2) | SEV-SNP + GPU CC | 1x H100 | 6.98 on-demand; 3.839 with a 3-year reservation | 5,095; 2,803 |
-| GCP a3-highgpu-1g confidential (est) | TDX + GPU CC | 1x H100 | about 7.03, spot only (no on-demand) | about 5,130 (not 24/7) |
-
-We found no confidential GPU instance on AWS.
-
-The Azure option uses AMD SEV-SNP, not TDX, so it would need a second verifier path (an SNP
-report and NVIDIA GPU attestation). The code today verifies TDX only.
-
-### Option C: Google Confidential Space (looked at 2026-12-20; not chosen)
-
-Confidential Space runs one container in a confidential VM (Intel TDX or AMD SEV, with NVIDIA H100 in
-confidential mode generally available; Confidential G4 VMs with RTX PRO 6000 Blackwell GPUs are in
-preview on AMD SEV). Google's own OS image starts the container and measures it.
+Confidential Space runs one container in a confidential VM (Intel TDX or AMD SEV). Google's own OS image starts the container and measures it.
 
 What a verifier gets, from Google's documentation:
 
 - **A signed token, not a raw quote.** The workload gets an OpenID-style token signed by Google Cloud
   Attestation (or by Intel Trust Authority, for TDX only). It names the container image digest,
-  production or debug image (`dbgstat`), the OS image version and support state, the hardware model,
-  the TDX TCB status and, for GPUs, whether confidential mode is on. The documentation does not say
+  production or debug image (`dbgstat`), the OS image version and support state, the hardware model and
+  the TDX TCB status. The documentation does not say
   that a remote verifier can get the raw TDX quote or SEV-SNP report, and the token carries no MRTD or
   RTMR values.
 - **Trust moves to the attestation service.** r0's browser today checks raw hardware quotes against
@@ -119,41 +104,27 @@ What a verifier gets, from Google's documentation:
   the token's nonce claim, sealed bodies as today).
 
 Cost: the CPU option equals Option A's GCP row (C3 with TDX); Google gives no separate price for
-Confidential Space. Confidential GPU prices: see Option B (H100; the GCP row there is spot only, not 24/7); G4 Blackwell: no price published for
-the preview.
+Confidential Space.
 
 What r0's verifier would need: a token check (issuer, signature chain to the published root, expiry,
 audience, nonce), the claims above with fixed expected values, and a "verified by the cloud's
 attestation service, not by your browser" label. If Google documents raw-quote access for Confidential
 Space, checks 3-5 above (Intel chain, debug, binding) could apply to it; checks 6-7 measure r0's own OS and would not.
 
-Why not chosen: Option A (and the TDX rows of Option B) let the browser check the hardware quote and an
-OS r0 builds; Option C does not. It stays the fallback if renting a TDX VM with r0's own OS proves impractical.
-
-### Speed cost of confidential mode on GPUs (published measurements)
-
-| Source | Setup | Throughput loss |
-|---|---|---|
-| arXiv 2409.03992 (2024) | H100 with SEV-SNP, 8B model | 3-7% |
-| same | H200 with TDX, 8B model | 7.5-9% |
-| arXiv 2607.19353 (2026) | H100 with TDX, 7B and 30B-A3B models | 17-21%; time to first token +22-28% |
-| Vendor blog (Nov 2026) | H100 confidential vs non-confidential, after an inference-server fix | -1% to +2.4% (different server versions on each side) |
-
-Before that fix, confidential mode ran at about 1/10 of the speed. Pin a fixed server version and
-benchmark it.
+Why not chosen: Option A lets the browser check the hardware quote and an
+OS r0 builds; Option B does not. It stays the fallback if renting a TDX VM with r0's own OS proves impractical.
 
 ### Bottom line
 
 - **A CPU TDX VM costs about $280-370 a month.** It needs no long commitment and is enough to ship "r0's own enclave" for one small model.
-- **One confidential GPU running 24/7 costs about $3,200-5,100 a month.** The low end needs a 180-day or multi-year commitment.
-- **Google Confidential Space (Option C)** needs no OS of r0's own, but the browser would trust Google's attestation service instead of checking the hardware quote itself; kept as a fallback.
+- **Google Confidential Space (Option B)** needs no OS of r0's own, but the browser would trust Google's attestation service instead of checking the hardware quote itself; kept as a fallback.
 
 The decision to rent is a human decision. It is listed in `~/work/REPORT.md`.
 
 ## Licences of the stack
 
-Every part we would use is MIT or Apache-2.0: the model server, the TDX guest OS, the GPU
-attestation tools and the Qwen3 weights. Two stacks we looked at are excluded because of their
+Every part we would use is MIT or Apache-2.0: the model server, the TDX guest OS and the Qwen3
+weights. Two stacks we looked at are excluded because of their
 licences:
 
 - one TDX host setup is GPL-3.0;
