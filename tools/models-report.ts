@@ -11,6 +11,10 @@ import { NearUpstream, NEAR_BASE, type ModelCheck } from '../packages/gateway/sr
 import { fetchCatalog, screen, toModelInfo } from '../packages/gateway/src/upstream/nearCatalog.ts';
 
 const out = process.argv[2] ?? 'docs/models.md';
+/** The Tinfoil and Chutes sections are written by hand (from the gateway's lists); a new run keeps them as they are. */
+const before = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
+const keptAt = before.indexOf('\n## Tinfoil'), keptEnd = before.indexOf('\n## Checked but not listed yet');
+const kept = keptAt >= 0 && keptEnd > keptAt ? before.slice(keptAt + 1, keptEnd + 1).split('\n').slice(0, -1) : [];
 const kdsDir = path.join(process.env.R0_DATA ?? path.join(os.homedir(), 'work/chat/.data'), 'amd-kds'); // the gateway's AMD key service cache
 const up = new NearUpstream('', fetch, NEAR_BASE, { listAmd: process.env.R0_LIST_AMD !== '0', amdKds: kdsFetcher(fetch, Date.now, kdsDir) }); // the gateway lists AMD SEV-SNP models (R0_LIST_AMD=1 since P1d)
 const at = new Date().toISOString();
@@ -39,12 +43,14 @@ const lines = [
   'deploy and a model that stops verifying disappears. The browser checks the enclave again before every chat. This',
   'file is a snapshot; regenerate it with the command at the top of the tool.',
   '',
+  'Tinfoil and Chutes are listed in their own sections, kept as they are when this file is made again.',
+  '',
   'Rules, applied before any attestation is fetched: no closed models (anthropic/, openai/, google/, x-ai/ and other',
   'closed names, see `packages/attest/src/modelPolicy.ts`), nothing the catalog marks as proxied to a third-party API',
   '(`providerType: external`, for example `deepseek/deepseek-v4.1-flash`), no "abliterated" variants (safety training',
   'removed), and chat models only. The catalog\'s own `verifiable` flag is not trusted: only r0\'s check counts.',
   '',
-  `## Offered now (${offered.length})`,
+  `## NEAR AI Cloud: offered now (${offered.length})`,
   '',
   '| Model | Kind | Context | Credits per message | Credits per extra 64 KiB |',
   '|---|---|---|---|---|',
@@ -59,12 +65,13 @@ const lines = [
   'decrypted on the sending machine. Their warnings (no signed deploy log on AMD; containers next to the model) show in',
   'the app.',
   '',
+  ...kept,
   '## Checked but not listed yet',
   '',
   'Some open chat models run in enclaves r0 checks but does not list yet. r0 does not list a model on the',
   'provider\'s word:',
   '',
-  '- Models the provider runs at a second TEE provider (backend `chutes`: `moonshotai/kimi-k3`, `moonshotai/kimi-k2.6`,',
+  '- Models NEAR AI Cloud runs at a second TEE provider (backend `chutes`: `moonshotai/kimi-k3`, `moonshotai/kimi-k2.6`,',
   '  `deepseek/deepseek-v3.2`): r0 now checks their evidence fully (Intel TDX quote, our nonce, the enclave\'s',
   '  post-quantum ML-KEM-768 key, the VM image against published values pinned in r0, 8 NVIDIA GPU reports). They',
   '  are still not listed: the provider\'s gateway encrypts the message to that key itself, so the message is readable',

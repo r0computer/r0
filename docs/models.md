@@ -12,12 +12,14 @@ tab is shown). A model whose check cannot run stays two rounds; one in a catalog
 hours after its last passed check. The browser checks the enclave again before every chat. This
 file is a snapshot; regenerate it with the command at the top of the tool.
 
+Tinfoil and Chutes are listed in their own sections, kept as they are when this file is made again.
+
 Rules, applied before any attestation is fetched: no closed models (anthropic/, openai/, google/, x-ai/ and other
 closed names, see `packages/attest/src/modelPolicy.ts`), nothing the catalog marks as proxied to a third-party API
 (`providerType: external`, for example `deepseek/deepseek-v4.1-flash`), no "abliterated" variants (safety training
 removed), and chat models only. The catalog's own `verifiable` flag is not trusted: only r0's check counts.
 
-## Offered now (7)
+## NEAR AI Cloud: offered now (7)
 
 | Model | Kind | Context | Credits per message | Credits per extra 64 KiB |
 |---|---|---|---|---|
@@ -60,12 +62,38 @@ Inkling 2 Small is listed since 2026-12-22 after two live checks (a text and an 
 experimental; the picker shows that word next to it. Not listed: `gpt-oss-safeguard-120b` (a classifier, not a chat
 model). Gemma 4 31B reads images since 2026-12-22, after one live image check (a small picture, the right answer).
 
+## Chutes (10 chat models)
+
+Chutes' public catalog is read every hour. r0 considers a model only if the catalog marks it as running in a TEE
+(`confidential_compute`), its weights are published, it is not a closed model under r0's model policy, and it is
+not an uncensored, "heretic" or abliterated variant (`chutesCandidate` in packages/gateway/src/upstream/chutes.ts).
+It is then listed only while r0's own check of a live instance passes: Intel TDX quote to Intel's root, debug off,
+measurements against the provider's published image list, our nonce and the instance's ML-KEM-768 key in the
+report, and NVIDIA's GPU check (`chutesListable`). Your device encrypts to that instance key, so encryption ends
+inside the model's enclave. Notes the check panel shows for this provider: on older VM images which model runs is
+stated by the provider, not measured; the chute code is loaded after boot and not measured; and answer chunks
+carry no sequence number (see providers.md). Snapshot of the list on 2026-12-22 (the price follows the provider's
+catalog, so it can change without a deploy):
+
+| r0 id | Weights | Kind | Context | Credits per message |
+|---|---|---|---|---|
+| `chutes/moonshotai/Kimi-K3-TEE` | moonshotai/Kimi-K3 | chat, reads images | 1M | 14 |
+| `chutes/Qwen/Qwen3.8-27B-TEE` | Qwen/Qwen3.8-27B | chat, reads images | 256K | 2 |
+| `chutes/Qwen/Qwen4-35B-A3B-TEE` | Qwen/Qwen4-35B-A3B | chat, reads images | 1M | 1 |
+| `chutes/zai-org/GLM-5.1-TEE` | zai-org/GLM-5.1 | chat | 198K | 7 |
+| `chutes/deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE` | deepseek-ai/DeepSeek-V4.1-Flash-1214 | chat, reads images | 1M | 3 |
+| `chutes/Qwen/Qwen3.5-27B-TEE` | Qwen/Qwen3.5-27B | chat, reads images | 256K | 3 |
+| `chutes/Qwen/Qwen3.6-27B-TEE` | Qwen/Qwen3.6-27B | chat, reads images | 256K | 4 |
+| `chutes/zai-org/GLM-5.2-TEE` | zai-org/GLM-5.2 | chat | 1M | 7 |
+| `chutes/thinkingmachines/Inkling-2-Mini-TEE` | thinkingmachines/Inkling-2-Mini | chat, reads images | 256K | 1 |
+| `chutes/sn120/SN120-I-9B-TEE` | affine-sn120/Affine-I-9B | chat, reads images | 256K | 1 |
+
 ## Checked but not listed yet
 
 Some open chat models run in enclaves r0 checks but does not list yet. r0 does not list a model on the
 provider's word:
 
-- Models the provider runs at a second TEE provider (backend `chutes`: `moonshotai/kimi-k3`, `moonshotai/kimi-k2.6`,
+- Models NEAR AI Cloud runs at a second TEE provider (backend `chutes`: `moonshotai/kimi-k3`, `moonshotai/kimi-k2.6`,
   `deepseek/deepseek-v3.2`): r0 now checks their evidence fully (Intel TDX quote, our nonce, the enclave's
   post-quantum ML-KEM-768 key, the VM image against published values pinned in r0, 8 NVIDIA GPU reports). They
   are still not listed: the provider's gateway encrypts the message to that key itself, so the message is readable

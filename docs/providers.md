@@ -33,7 +33,7 @@ The research behind this page: `~/work/research/p6-chutes-phala.md`, `~/work/res
 - **What stays trusted.** The provider's chute code and a closed runtime library inside the enclave, and which weights are loaded (not measured). The machines are run by independent operators.
 - **Client code.** The protocol is reimplemented in r0 from the provider's public, MIT-licensed clients and checked against their known-answer test vectors. No upstream code is copied.
 - **Sign-up.** An account with an API key; payment by TAO deposit confirmed; card and USDC not confirmed. Optional: ask the provider for the role that lifts the 5-instance discovery limit.
-- **Models r0 would list (TEE, chat, open weights; public catalog 2026-12-20), each only after r0's own check passes.** DeepSeek V4.1 Flash 1214, Kimi K3, GLM 5.2, GLM 5.1, Qwen4 35B A3B, Qwen3.8 27B, Qwen3.6 27B, Qwen3.5 27B, Inkling 2 Mini, SN120 I 9B. Most read images. Never listed: uncensored, "heretic" or abliterated variants; models without a TEE; models whose weights are not public; ids under google/ and other closed-model prefixes (r0's model policy, applied to the provider's own id).
+- **Models r0 lists (TEE, chat, open weights), each only while r0's own check passes; listed since 2026-12-20, current list in models.md.** DeepSeek V4.1 Flash 1214, Kimi K3, GLM 5.2, GLM 5.1, Qwen4 35B A3B, Qwen3.8 27B, Qwen3.6 27B, Qwen3.5 27B, Inkling 2 Mini, SN120 I 9B. Most read images. Never listed: uncensored, "heretic" or abliterated variants; models without a TEE; models whose weights are not public; ids under google/ and other closed-model prefixes (r0's model policy, applied to the provider's own id).
 
 ## Tinfoil
 
