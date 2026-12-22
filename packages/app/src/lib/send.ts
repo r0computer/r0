@@ -8,7 +8,7 @@ import { sampleOf, recordSpeed } from './speed.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import { bytesToHex } from '../../../attest/src/bytes.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { type Config, type Model, ohttp } from './api.ts';
+import { type Config, type Model, ohttp, nCredits } from './api.ts';
 import { sealedChat } from '../../../attest/src/sealedChat.ts';
 import { chutesChat } from '../../../attest/src/chutesChat.ts';
 import { makeReceipt as makeReceiptWith } from '../../../attest/src/makeReceipt.ts';
@@ -114,7 +114,15 @@ export function failoverRefusal(v: { state: string; checks: { id: string; status
 /** The same open weights at another provider, if r0 offers one. */
 export function failoverTarget(c: Config, model: Model): Model | undefined {
   if (!model.weights) return undefined;
-  return c.models.find((m) => m.id !== model.id && m.provider !== model.provider && sameModelKey(m) === sameModelKey(model) && !refusedReason(m.id));
+  const same = c.models.filter((m) => m.id !== model.id && m.provider !== model.provider && sameModelKey(m) === sameModelKey(model) && !refusedReason(m.id));
+  // U-failprice: one that costs no more is tried first; the exact price is checked before any credit is taken.
+  return same.find((m) => m.credits <= model.credits && (m.creditsPer64k ?? 1) <= (model.creditsPer64k ?? 1)) ?? same[0];
+}
+
+/** U-failprice: an automatic switch must not cost more than the model the user picked, for this message. */
+export function failoverPricier(from: Pick<Model, 'credits' | 'creditsPer64k'>, to: Pick<Model, 'credits' | 'creditsPer64k'>, bodyBytes: number): string | undefined {
+  const was = creditsFor(from.credits, bodyBytes, from.creditsPer64k), now = creditsFor(to.credits, bodyBytes, to.creditsPer64k);
+  return now > was ? `The same model at the other provider costs ${nCredits(now)} for this message instead of ${was}, so r0 did not switch to it on its own and nothing was sent. Pick that model yourself if you accept the price.` : undefined;
 }
 
 /** Prompt-cache scope for sealed providers: the chat's own random secret (older chats: derived from their local-only id). */
@@ -144,7 +152,7 @@ export async function runTurn(c: Config, chat: Chat, hooks: TurnHooks, signal?: 
   const alt = first.retry && !search ? failoverTarget(c, model) : undefined;
   if (!alt || signal?.aborted) return first.msg;
   hooks.onFailover?.(alt, first.retry!);
-  const second = await attempt(c, chat, alt, hooks, signal, true);
+  const second = await attempt(c, chat, alt, hooks, signal, true, true, false, model);
   return { ...second.msg, failover: { from: model.id, fromProvider: model.provider, reason: first.retry! } };
 }
 
@@ -156,7 +164,7 @@ export function unlessStopped<T>(p: Promise<T>, signal?: AbortSignal): Promise<T
 }
 
 /** One try at one provider. `retry` says why another provider may be tried: only failures before any answer text. */
-async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, signal?: AbortSignal, failover = false, instanceRetry = true, search = false): Promise<{ msg: Msg; retry?: string }> {
+async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, signal?: AbortSignal, failover = false, instanceRetry = true, search = false, from?: Model): Promise<{ msg: Msg; retry?: string }> {
   const strict = strictMode();
   const page = pageSnapshot();
   // Item 112: something outside r0 changed this page, so it may be read there; strict mode sends nothing.
@@ -207,6 +215,8 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const credit = async (n: number) => {
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { notSent: true });
     if (n > MAX_BODY) throw Object.assign(new Error(TOO_BIG), { status: 413 }); // before any credit is taken
+    const pricier = from ? failoverPricier(from, model, n) : undefined;
+    if (pricier) throw Object.assign(new Error(pricier), { notSent: true, code: 'failover-pricier' });
     return (taken = await credits.take(c, creditsFor(model.credits, n, model.creditsPer64k) + (search ? model.webSearch! : 0), model.id, !!chat.incognito));
   };
   try {
@@ -233,10 +243,10 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     await settled;
     // P6c: the provider moved the checked instance away before anything was sent; check the model again (a new
     // instance and key) and try once more.
-    if (e.code === 'chutes-instance-gone' && instanceRetry && !text) { await verifyModel(c, model.id, true); return attempt(c, chat, model, hooks, signal, failover, false); }
+    if (e.code === 'chutes-instance-gone' && instanceRetry && !text) { await verifyModel(c, model.id, true); return attempt(c, chat, model, hooks, signal, failover, false, search, from); }
     const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
     // Provider trouble (5xx, network) before any text: another provider with the same model may answer.
-    const providerDown = !text && e.code !== 'no-credits' && (e.status === undefined || e.status >= 500);
+    const providerDown = !text && e.code !== 'no-credits' && e.code !== 'failover-pricier' && (e.status === undefined || e.status >= 500);
     return { msg: { ...base, ...(text ? mem : {}), content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
   }
   // The model chose not to search, or the search failed: r0 made those credits good again, and they are taken back.

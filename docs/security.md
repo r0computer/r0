@@ -333,7 +333,7 @@ Not listed anyway, for two reasons, shown as the "why" in `docs/models.md`:
 - The browser verifies the router's attestation document for its own nonce with a forked verifier (r0-tinfoil-verifier): envelope and nonce, Sigstore provenance of the code release (pinned to the router repository), the AMD SEV-SNP or Intel TDX quote, and the policy that ties the measurement to the release and endorses the HPKE keys. Only the endorsed key is used.
 - The gateway also verifies the router before offering its models, forwards only to `inference.tinfoil.sh` or `router-N.tinfoil.sh` (the page names the host; the API key must not go anywhere else), and accepts only well-formed sealed frames, so plaintext cannot pass through by mistake.
 - The router decrypts inside its attested VM and forwards to a verified model enclave. The browser does not see that second hop's evidence; it trusts the attested router code to check it.
-- Failover happens in the browser, because only the browser can check the other enclave and encrypt to it. It only triggers before any answer text, and only to a model with identical open weights.
+- Failover happens in the browser, because only the browser can check the other enclave and encrypt to it. It only triggers before any answer text, only to a model with identical open weights, and only when that model costs no more credits for the message than the one the user picked (otherwise nothing is sent and both prices are named).
 - Prompt cache: every sealed request carries a random per-chat `user_cache_secret` inside the sealed body, so the provider's prompt cache is never shared between chats or users (the provider asks multi-user services to scope it).
 
 ## Encrypted backups (Settings > Back up)

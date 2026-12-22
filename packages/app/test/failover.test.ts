@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { failoverTarget, providerModelId, failoverRefusal } from '../src/lib/send.ts';
+import { failoverTarget, providerModelId, failoverRefusal, failoverPricier } from '../src/lib/send.ts';
 import { providerName, type Config, type Model } from '../src/lib/api.ts';
 
 const m = (id: string, provider: string, weights?: string, extra: Partial<Model> = {}): Model => ({ id, name: id, provider, credits: 1, context: 1, maxOutput: 1, weights, ...extra });
@@ -61,5 +61,28 @@ describe('failover with the third provider (P6c)', () => {
   it('never switches on its own to an instance whose report does not name the model (older VM image)', () => {
     const r = failoverRefusal({ state: 'degraded', checks: [{ id: 'workload', status: 'warn', label: 'The report names the model that runs in this enclave' }] });
     expect(r).toMatch(/only partly verified/);
+  });
+});
+
+describe('failover never costs more than the model picked (U-failprice)', () => {
+  const w = 'moonshotai/kimi-k3.1-pro';
+  const near = m('moonshotai/kimi-k3.1-pro', 'near-ai', w, { credits: 19, creditsPer64k: 33 });
+  const tf = m('tinfoil/kimi-k3-1-pro', 'tinfoil', w, { credits: 38, creditsPer64k: 66, e2ee: 'ehbp' });
+  it('refuses a switch that would cost more for this message, with both prices', () => {
+    expect(failoverPricier(near, tf, 2000)).toBe('The same model at the other provider costs 38 credits for this message instead of 19, so r0 did not switch to it on its own and nothing was sent. Pick that model yourself if you accept the price.');
+    expect(failoverPricier(tf, near, 2000)).toBeUndefined();
+  });
+  it('counts the size of the message (documents cost per 64 KiB)', () => {
+    const a = m('a', 'near-ai', 'x/y', { credits: 3, creditsPer64k: 5 }), b = m('b', 'tinfoil', 'x/y', { credits: 3, creditsPer64k: 10 });
+    expect(failoverPricier(a, b, 60_000)).toBeUndefined(); // short message: same price
+    expect(failoverPricier(a, b, 200_000)).toContain('costs 33 credits for this message instead of 18');
+  });
+  it('tries a provider that costs no more first', () => {
+    const w2 = 'deepseek-ai/DeepSeek-V4.1-Flash-1214';
+    const n = m('deepseek-ai/DeepSeek-V4.1-Flash-1214', 'near-ai', w2, { credits: 3, creditsPer64k: 5 });
+    const t = m('tinfoil/deepseek-v4-1-flash-1214', 'tinfoil', w2, { credits: 3, creditsPer64k: 10, e2ee: 'ehbp' });
+    const ch = m('chutes/deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE', 'chutes', w2, { credits: 3, e2ee: 'chutes-v1' });
+    expect(failoverTarget(cfg([n, t, ch]), n)?.id).toBe(ch.id);
+    expect(failoverTarget(cfg([n, t]), n)?.id).toBe(t.id); // only a pricier one: still the target, refused at send time if it costs more
   });
 });
