@@ -82,8 +82,15 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
   const [shNote, setShNote] = useState<string>();
   const shMatch = on.some((f) => HW_ONLY.includes(f)) && !shOn ? [] : narrow(shSorted, q, hwOn, {});
   const shFew = !shAll && !q && !hwOn.length && !shOn && shielded.some((m) => m.recommended) && shielded.length > SH_FIRST;
-  const shRows = shFew ? shMatch.filter((m) => m.recommended || m.id === current) : shMatch;
+  // S1-all: older generations and dated versions sit under "Older models", closed until opened; a search or a filter
+  // looks through them too, and the current model always shows.
+  const [shOld, setShOld] = useState(false);
+  const olderRow = (m: Model) => !!m.older && m.id !== current && !q && !hwOn.length;
+  const shOlder = shFew ? [] : shMatch.filter(olderRow);
+  const shMain = shFew ? shMatch.filter((m) => m.recommended || m.id === current) : shMatch.filter((m) => !olderRow(m));
+  const shRows = shOld ? [...shMain, ...shOlder] : shMain;
   const shMore = shFew ? shMatch.length - shRows.length : 0;
+  const olderToggle = shOlder.length > 0 && <li key="sh-older" role="row" class="picker-group sh-older"><span role="gridcell"><button type="button" class="link" aria-expanded={shOld} onClick={() => { setShOld(!shOld); list.current?.focus(); }}>{shOld ? 'Hide older models' : `Older models (${shOlder.length})`}</button> <span class="muted">· earlier generations and dated versions</span></span></li>;
   const shown = [...groups.flatMap((g) => g.models), ...shRows];
   const hidden = new Set(models.map(sameModelKey)).size - rows.length;
   const curSh = shielded.find((m) => m.id === current);
@@ -98,7 +105,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
   useLayoutEffect(() => {
     if (!open) return;
     onOpen?.();
-    setQ(''); setOn([]); setInfo(undefined); setWait(undefined); setShAll(false); setShNote(undefined);
+    setQ(''); setOn([]); setInfo(undefined); setWait(undefined); setShAll(false); setShOld(false); setShNote(undefined);
     setHi(Math.max(0, [...groupByFamily(all).flatMap((g) => g.models), ...shSorted.filter((m) => !(shielded.some((x) => x.recommended) && shielded.length > SH_FIRST) || m.recommended || m.id === current)].findIndex(isCur)));
     setPhone(isPhone());
     list.current?.focus();
@@ -216,10 +223,11 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
             {shRows.length > 0 && <li key="g-shielded" role="row" class="picker-group sh-group"><span role="gridcell">Shielded{shFew ? ', recommended' : ''} <span class="muted">· {SHIELDED_TEXT}</span></span></li>}
             {shRows.map((m, k) => {
               const i = shown.indexOf(m);
-              const firstLocked = locked(m) && !(k > 0 && locked(shRows[k - 1]));
+              const oldStart = shOld && k === shMain.length; // the first older row: its section starts here
+              const firstLocked = locked(m) && !(k > 0 && !oldStart && locked(shRows[k - 1]));
               const inv = firstLocked ? <li key="sh-inv" role="row" class="picker-group sh-group sh-inv"><span role="gridcell">Invite only <span class="muted">· add an invite code in Settings to use these</span></span></li> : null;
-              const maker = m.family && (m.family !== shRows[k - 1]?.family || firstLocked) ? <li key={'shm-' + m.family + (locked(m) ? '-inv' : '')} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
-              return [inv, maker, (
+              const maker = m.family && (m.family !== shRows[k - 1]?.family || firstLocked || oldStart) ? <li key={'shm-' + m.family + (locked(m) ? '-inv' : '')} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
+              return [oldStart ? olderToggle : null, inv, maker, (
                 <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${locked(m) ? 'off' : ''}`}
                   aria-label={`${m.name}, ${SHIELDED_LINE} Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${locked(m) ? ', invite only' : trial.includes(m.id) && !invited ? ', free trial' : ''}`}
                   onMouseMove={() => { if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
@@ -237,6 +245,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
                 </li>
               )];
             })}
+            {!shOld && olderToggle}
             {shNote && <li key="sh-note" role="row" class="picker-none small"><span role="gridcell" aria-live="polite">{shNote}</span></li>}
             {shMore > 0 && <li key="sh-more" role="row" class="picker-group sh-more"><span role="gridcell"><button type="button" class="link" onClick={() => { setShAll(true); list.current?.focus(); }}>Show all {shielded.length} Shielded models</button> <span class="muted">({shMore} more, by maker; search and filters work on all)</span></span></li>}
             {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}

@@ -28,17 +28,31 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await p.screenshot({ path: `${out}/recommended-${w}.png` });
   const t0 = Date.now();
   await p.getByRole('button', { name: 'Show all 12 Shielded models' }).click();
-  await p.waitForFunction((n) => document.querySelectorAll('.sh-opt').length === n, 12).catch(async (e) => { throw new Error(`expected 12 Shielded rows, saw ${await sh.count()} (${(await sh.allInnerTexts()).map((t) => t.split('\n')[0]).join(' / ')})`); });
+  await p.waitForFunction((n) => document.querySelectorAll('.sh-opt').length === n, 11).catch(async (e) => { throw new Error(`expected 11 Shielded rows, saw ${await sh.count()} (${(await sh.allInnerTexts()).map((t) => t.split('\n')[0]).join(' / ')})`); });
   const showMs = Date.now() - t0;
+  // S1-all: older generations wait under "Older models", closed by default
+  assert.equal(await sh.filter({ hasText: 'Shielded sim 10' }).count(), 0, 'older model hidden until opened');
+  const olderBtn = p.getByRole('button', { name: 'Older models (1)' });
+  assert.equal(await olderBtn.getAttribute('aria-expanded'), 'false');
+  await olderBtn.click();
+  await p.waitForFunction((n) => document.querySelectorAll('.sh-opt').length === n, 12).catch(async (e) => { throw new Error(`expected 12 Shielded rows, saw ${await sh.count()} (${(await sh.allInnerTexts()).map((t) => t.split('\n')[0]).join(' / ')})`); });
+  assert.equal(await p.getByRole('button', { name: 'Hide older models' }).getAttribute('aria-expanded'), 'true');
+  const lastTwo = await p.locator('#mp-list > li').evaluateAll((ls) => ls.slice(-4).map((l) => l.textContent.trim().slice(0, 30)));
+  assert.ok(lastTwo.some((t) => t.startsWith('Hide older models')) && lastTwo.some((t) => t.startsWith('Shielded sim 10')), `older section last: ${lastTwo}`);
   // grouped by maker, each maker once per section (S1-ux: without an invite, invite-only models come last under their own heading)
-  const heads = await p.locator('.sh-maker, .sh-inv').evaluateAll((ls) => ls.map((l) => l.classList.contains('sh-inv') ? '|' : l.textContent.toLowerCase()));
+  const heads = await p.locator('.sh-maker, .sh-inv, .sh-older').evaluateAll((ls) => ls.map((l) => l.classList.contains('sh-inv') || l.classList.contains('sh-older') ? '|' : l.textContent.toLowerCase()));
   for (const part of heads.join(',').split('|')) { const hs = part.split(',').filter(Boolean); assert.equal(new Set(hs).size, hs.length, `a maker twice in one section: ${heads}`); }
   assert.deepEqual([...new Set(heads.filter((h) => h !== '|'))], ['demo', 'demo b'], `makers: ${heads}`);
   await p.screenshot({ path: `${out}/all-${w}.png`, fullPage: false });
+  await p.getByRole('button', { name: 'Hide older models' }).click();
+  await p.getByRole('button', { name: 'Older models (1)' }).waitFor();
   // search covers every Shielded model
   await p.getByRole('searchbox', { name: 'Find a model' }).fill('coder');
   await p.waitForFunction((n) => document.querySelectorAll('.sh-opt').length === n, 1).catch(async (e) => { throw new Error(`expected 1 Shielded rows, saw ${await sh.count()} (${(await sh.allInnerTexts()).map((t) => t.split('\n')[0]).join(' / ')})`); });
   assert.match(await sh.first().innerText(), /Shielded sim 11 Coder/);
+  // a search looks through the older ones too, without opening them
+  await p.getByRole('searchbox', { name: 'Find a model' }).fill('sim 10');
+  await p.waitForFunction(() => [...document.querySelectorAll('.sh-opt')].some((l) => l.textContent.includes('Shielded sim 10')));
   await p.getByRole('searchbox', { name: 'Find a model' }).fill('');
   // chips
   const chip = (name) => p.locator('.picker-filters').getByRole('button', { name, exact: true });
@@ -58,7 +72,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await p.waitForFunction((n) => document.querySelectorAll('.sh-opt').length === n, 8).catch(async (e) => { throw new Error(`expected 8 Shielded rows, saw ${await sh.count()} (${(await sh.allInnerTexts()).map((t) => t.split('\n')[0]).join(' / ')})`); });
   const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(over <= 0, `wider than the screen by ${over}px`);
-  console.log(`ok ${w}: 8 recommended, all 12 by maker in ${showMs} ms, search and chips`);
+  console.log(`ok ${w}: 8 recommended, all 12 by maker in ${showMs} ms (1 under Older models), search and chips`);
   await ctx.close();
 }
 await b.close();

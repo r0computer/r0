@@ -4,10 +4,12 @@
 // removed values is in it, and that the answer comes back with the values restored.
 //
 // Runs on the server only. Ticket and credit issuers are throwaway keys in memory (production keys are not touched).
-// The spend is booked in the production cap file (.data/shielded-spend.json), so it counts against the 5 USD day.
-// Each request counts against the operator grant (300 per UTC day) and logs one line to ~/work/PROGRESS.md.
+// Test spend is booked in its own cap file (.data/shielded-test/, at most --cap USD a day, default 1), never in the
+// visitors' 5 USD day (owner decision l2). Each request counts against the operator grant (OPERATOR_DAILY_LIMIT per UTC
+// day, 5 USD) and logs one line to ~/work/PROGRESS.md.
 //   node scripts/bundle-node.mjs tools/shielded-smoke.ts dist/tools/shielded-smoke.mjs
-//   node dist/tools/shielded-smoke.mjs [--only id,id] [--max-tokens 300] [--dry]     --dry: list and removal check, nothing sent
+//   node dist/tools/shielded-smoke.mjs [--only id,id] [--start file.json] [--max-tokens 300] [--cap 1] [--dry]
+//   --dry: list and removal check, nothing sent. --start: candidates [[id, name, family], ...] instead of the listed models (S1-all).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +20,7 @@ import { loadOrCreateGatewayKey, bodyBytes } from '../packages/gateway/src/ohttp
 import { setLogSink } from '../packages/gateway/src/log.ts';
 import { ShieldedService, CHAT_URL } from '../packages/gateway/src/shielded.ts';
 import { InviteBook } from '../packages/gateway/src/shieldedTickets.ts';
-import { takeRequest } from '../packages/gateway/src/operatorGrant.ts';
+import { takeRequest, OPERATOR_DAILY_LIMIT } from '../packages/gateway/src/operatorGrant.ts';
 import { shieldedChat } from '../packages/attest/src/shieldedChat.ts';
 import { prepareToken, TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN } from '../packages/attest/src/credits.ts';
 import { findPersonal, shield, emptyMap, unshieldStream } from '../packages/app/src/lib/shield.ts';
@@ -33,6 +35,8 @@ const flag = (k: string) => { const i = argv.indexOf('--' + k); return i < 0 ? u
 const dry = argv.includes('--dry');
 const only = flag('only')?.split(',').filter(Boolean);
 const maxTokens = Number(flag('max-tokens') ?? 300);
+const start = flag('start') ? (JSON.parse(fs.readFileSync(flag('start')!, 'utf8')) as string[][]).map(([id, name, family]) => ({ id, name, family })) : undefined;
+const capUsd = Math.min(5, Number(flag('cap') ?? 1));
 
 const env = Object.fromEntries(fs.readFileSync(path.join(SECRETS, 'shielded.env'), 'utf8').split('\n').map((l) => l.match(/^([A-Z_]+)=(.*)$/)).filter(Boolean).map((m) => [m![1], m![2].trim()]));
 if (!env.OPENROUTER_API_KEY) throw new Error('no OPENROUTER_API_KEY in shielded.env');
@@ -51,7 +55,7 @@ const watched = (async (url: any, init?: any) => {
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-shsmoke-'));
 const tIssuer = await CreditIssuer.create({ origin: TICKET_ORIGIN });
 const sIssuer = await CreditIssuer.create({ origin: SHIELDED_CREDIT_ORIGIN });
-const svc = new ShieldedService({ key: () => env.OPENROUTER_API_KEY, creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, fetchImpl: watched, credits: sIssuer, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv.json')) } });
+const svc = new ShieldedService({ key: () => env.OPENROUTER_API_KEY, creditUsd: 0.001, capUsd, dataDir: path.join(DATA, 'shielded-test'), ...(start ? { start } : {}), fetchImpl: watched, credits: sIssuer, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv.json')) } });
 await svc.refresh();
 const app = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 0, relayLimitPerMin: 1000, maxBody: 1_500_000, shielded: svc } as any);
 const handle = app.handle as (r: Req) => Promise<Res>;
@@ -105,8 +109,8 @@ for (const m of models) {
   results.push(r);
   console.log(JSON.stringify(r));
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live request (operator grant ${g.requests}/300 today), Shielded S1-GO smoke ${m.id}: ${r.ok ? 'ok' : 'FAILED ' + err.slice(0, 80)}, ${r.usd.toFixed(5)} USD, removed values sent: ${leaked.length ? 'YES ' + leaked.join('/') : 'none'}, name restored: ${r.restored ? 'yes' : 'no'}\n`);
+  fs.appendFileSync(PROGRESS, `- ${stamp} UTC: live request (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today), Shielded ${start ? 'S1-all' : 'S1-GO'} smoke ${m.id}: ${r.ok ? 'ok' : 'FAILED ' + err.slice(0, 80)}, ${r.usd.toFixed(5)} USD, removed values sent: ${leaked.length ? 'YES ' + leaked.join('/') : 'none'}, name restored: ${r.restored ? 'yes' : 'no'}\n`);
 }
-fs.writeFileSync(path.join(HOME, 'work/artifacts/s1go-smoke.json'), JSON.stringify({ at: new Date().toISOString(), prompt: PROMPT, sent, results }, null, 2));
-console.log(`spent today (cap file): ${svc.cap.state().spent.toFixed(5)} USD`);
+fs.writeFileSync(path.join(HOME, start ? 'work/artifacts/s1all-smoke.json' : 'work/artifacts/s1go-smoke.json'), JSON.stringify({ at: new Date().toISOString(), prompt: PROMPT, sent, results }, null, 2));
+console.log(`test spend today (own cap file, ${capUsd} USD): ${svc.cap.state().spent.toFixed(5)} USD`);
 fs.rmSync(dir, { recursive: true, force: true });
