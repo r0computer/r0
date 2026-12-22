@@ -40,6 +40,10 @@ describe('CORS allowlist', () => {
     expect(await free({ origin: 'https://localhost', 'sec-fetch-site': 'cross-site' })).toEqual([200, 1]); // the phone app
     expect(await free({ origin: at, 'sec-fetch-site': 'same-origin' })).toEqual([200, 1]);
     expect(await free({ origin: at })).toEqual([200, 1]);
+    // S1-open: the free Shielded trial only for r0's own app (not other websites, not programs)
+    const trial = async (h: Record<string, string>) => { const n = reached; const s = (await fetch(at + '/credits/shielded-trial', { method: 'POST', body: '{}', headers: h })).status; return [s, reached - n]; };
+    for (const h of <Record<string, string>[]>[{}, { origin: site }, { origin: site, 'sec-fetch-site': 'cross-site' }, { origin: 'null' }, { 'sec-fetch-site': 'none' }]) expect(await trial(h), JSON.stringify(h)).toEqual([403, 0]);
+    for (const h of <Record<string, string>[]>[{ origin: at, 'sec-fetch-site': 'same-origin' }, { origin: at }, { 'sec-fetch-site': 'same-origin' }, { origin: 'https://localhost', 'sec-fetch-site': 'cross-site' }]) expect(await trial(h), JSON.stringify(h)).toEqual([200, 1]);
     srv.close();
   });
 });

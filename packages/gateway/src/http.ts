@@ -21,6 +21,18 @@ export function foreignPage(h: Record<string, string | string[] | undefined>, al
   try { return new URL(origin).hostname !== new URL('http://' + h.host).hostname; } catch { return true; } // "null" and the like
 }
 
+/** S1-open: the free Shielded trial is in r0's own app only (owner: not through the API, SDK or r0 code yet). A browser
+ *  sends Origin or Sec-Fetch-Site; the request must come from r0's page or an allowed app origin. A program can forge
+ *  both: this keeps other websites and casual API use out, while the per-address limit and the daily Shielded spend
+ *  cap are what bound the cost. */
+export function ownAppOnly(h: Record<string, string | string[] | undefined>, allowed: Set<string>): boolean {
+  const origin = typeof h.origin === 'string' ? h.origin : undefined;
+  if (origin && allowed.has(origin)) return true;
+  if (h['sec-fetch-site'] === 'same-origin') return true;
+  if (!origin) return false;
+  try { return new URL(origin).hostname === new URL('http://' + h.host).hostname; } catch { return false; }
+}
+
 export function startHttp(handle: (r: Req) => Promise<Res>, opts: { port: number; host: string; maxBody: number; trustProxy: boolean; corsOrigins?: string[] }) {
   const cors = new Set(opts.corsOrigins ?? DEFAULT_CORS);
   const server = http.createServer(async (req, res) => {
@@ -55,7 +67,9 @@ export function startHttp(handle: (r: Req) => Promise<Res>, opts: { port: number
       try {
         out = r.path === '/credits/free' && foreignPage(req.headers, cors)
           ? { status: 403, body: { error: "free credits are for r0's own app and for programs, not for other websites" }, headers: { 'content-type': 'application/json' } }
-          : await handle(r);
+          : r.path === '/credits/shielded-trial' && !ownAppOnly(req.headers, cors)
+            ? { status: 403, body: { error: "the free Shielded trial is in r0's app only, for now" }, headers: { 'content-type': 'application/json' } }
+            : await handle(r);
       } catch { out = { status: 500, body: { error: 'internal error' }, headers: { 'content-type': 'application/json' } }; }
       res.statusCode = out.status;
       res.setHeader('x-content-type-options', 'nosniff');

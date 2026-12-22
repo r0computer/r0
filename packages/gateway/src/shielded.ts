@@ -123,7 +123,7 @@ export function appendDayLine(file: string, t: DayTotals) {
   fs.appendFileSync(file, add);
 }
 
-export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** S1-trial: public free trial (off unless R0_SHIELDED_TRIAL=1) */ trial?: ShieldedTrial; /** the owner's daily line goes here (OWNER_TODO.md) */ dailyFile?: string; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
+export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** S1-trial: public free trial (off unless R0_SHIELDED_TRIAL=1) */ trial?: ShieldedTrial; /** S1-open: true while the owner's stop file exists (tools/trial-off.sh): the trial is closed at once */ trialOff?: () => boolean; /** the owner's daily line goes here (OWNER_TODO.md) */ dailyFile?: string; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
 
 export class ShieldedService {
   private list: ShieldedModel[] = [];
@@ -138,6 +138,8 @@ export class ShieldedService {
   tickets(): Tickets | undefined { return this.o.tickets; }
   credits(): CreditIssuer | undefined { return this.o.credits; }
   trial(): ShieldedTrial | undefined { return this.o.trial; }
+  /** The trial when it is open now: built, switched on, and not stopped by the owner's stop file. */
+  trialOpen(): ShieldedTrial | undefined { return this.o.trial && !this.o.trialOff?.() ? this.o.trial : undefined; }
   /** Re-reads the strict-ZDR list. A failed read keeps the last list for up to 3 hours, then offers nothing. */
   async refresh(): Promise<void> {
     const now = (this.o.now ?? Date.now)();
@@ -189,7 +191,7 @@ export class ShieldedService {
 
   /** S1-trial: one trial token pays for the whole message; trial models only, short answers, first 64 KiB only. */
   private async trialMessage(r: Req, m: ShieldedModel, msgs: { role: string; content: string }[], askedMax: unknown): Promise<Res> {
-    const trial = this.o.trial;
+    const trial = this.trialOpen();
     if (!trial) return json(404, { error: 'The free Shielded trial is not open. Shielded models are invite-only for now.' });
     if (!trial.allows(m)) return json(403, { error: `${m.name} is not in the free trial. Pick a cheaper Shielded model, or use an invite.`, trial: 'model' });
     if (r.body.length > TRIAL_MAX_BODY) return json(413, { error: 'This message is too long for the free trial (64 KB).' });

@@ -38,6 +38,93 @@ const NAME_CUES: RegExp[] = [
   new RegExp(String.raw`\b(?:[Mm]y|[Oo]ur|[Hh]is|[Hh]er|[Tt]heir)\s+(?:wife|husband|partner|son|daughter|mother|mom|mum|father|dad|brother|sister|friend|boss|manager|colleague|client|patient|doctor|lawyer|landlord|tenant|neighbou?r)(?:,)?\s+(${NAME})`, 'gu'),
   new RegExp(String.raw`(?:^|\n)\s*(?:Best|Kind|Warm)?\s*(?:[Rr]egards|[Ss]incerely|[Tt]hanks|[Cc]heers|[Bb]est),?\s*\n\s*(${NAME})\s*(?:$|\n)`, 'gu'),
 ];
+// S1-open: names in other languages, in lower case, and without a cue.
+// Turkish letters are folded to ASCII first (one code unit each, so positions do not move): the cues and name lists
+// below are written in ASCII and match "Ay\u015fe" as "Ayse". Folding is only for finding: the original text is hidden.
+const FOLD: Record<string, string> = { '\u0131': 'i', '\u0130': 'I', '\u015f': 's', '\u015e': 'S', '\u011f': 'g', '\u011e': 'G', '\u00e7': 'c', '\u00c7': 'C', '\u00f6': 'o', '\u00d6': 'O', '\u00fc': 'u', '\u00dc': 'U', '\u00e2': 'a', '\u00ee': 'i', '\u00fb': 'u' };
+export function foldText(t: string): string { return t.replace(/[\u0131\u0130\u015f\u015e\u011f\u011e\u00e7\u00c7\u00f6\u00d6\u00fc\u00dc\u00e2\u00ee\u00fb]/g, (c) => FOLD[c]); }
+const ANY = String.raw`\p{L}[\p{L}'’-]{1,30}`;
+const ANY_NAME = String.raw`${ANY}(?:[ ]${ANY}){0,3}`;
+// cues after which a name may be written in lower case (the words after the name are cut at the first common word)
+const ANYCASE_CUES: RegExp[] = [
+  new RegExp(String.raw`\b(?:my name is|my name's|call me|name\s*:|je m'appelle|me llamo|mi nombre es|ich heisse|ich hei\u00dfe|mein name ist|mi chiamo|mijn naam is|ik heet|me chamo|meu nome e|(?:benim )?adim(?: soyadim)?|ismim|(?:benim )?ismim)\s+(?=(${ANY_NAME}))`, 'giu'),
+  new RegExp(String.raw`\b(?:my|our|his|her|their)\s+(?:wife|husband|partner|son|daughter|mother|mom|mum|father|dad|brother|sister|friend|boss|manager|colleague|client|patient|doctor|lawyer|landlord|landlady|tenant|neighbou?r|teacher|girlfriend|boyfriend|fianc\u00e9e?|fiancee?|cousin|uncle|aunt|grandmother|grandfather)(?:,)?\s+(?=(${ANY_NAME}))`, 'giu'),
+  new RegExp(String.raw`\b(?:ev sahibim|ev sahibimiz|patronum|mudurum|annem|babam|esim|kocam|karim|oglum|kizim|kardesim|abim|ablam|arkadasim|komsum|doktorum|avukatim|musterim|hocam|ogretmenim|sevgilim|nisanlim|kiracim|sayin|sevgili)\s+(?=(${ANY_NAME}))`, 'giu'),
+];
+const ANY_NAME_CAP = String.raw`\p{Lu}[\p{Ll}'’-]{1,30}`;
+// "Ahmet Bey", "Ayse Hanim": the name before a Turkish title
+const TITLE_AFTER = new RegExp(String.raw`(${ANY_NAME_CAP}(?:[ ]${ANY_NAME_CAP}){0,2})\s+(?:Bey|Hanim|Hoca)\b`, 'gu');
+// words that end a name read after a cue (English and Turkish, folded, lower case)
+const STOP = new Set(('about and or but nor to for with from is was are were be the a an my your his her our their who whom which that this at in on of by because ' +
+  'said says told asked wants wanted will would can could has have had does did not no here there today tomorrow yesterday now later back please also too ' +
+  'again if when so then i me you he she they we it him them us write send tell call message email text letter really just always never still already ' +
+  'sent wrote called lives works is about regarding re asking saying bey hanim hoca ' +
+  'et je tu il elle nous vous ou und oder ich du er sie wir ihr y yo el ella e ed io ik jij en of eu ele ela mais pero aber ma maar mas ' +
+  've ile icin bir bu su o da de ki mi mu mi ama cunku hakkinda ben sen biz siz onlar bana sana ona lutfen simdi yarin bugun dun mesaj yaz gonder hem ya veya').split(' '));
+// common first names and surnames, folded and in lower case. A name here is hidden without a cue; in lower case only
+// when it is not also a common word (LOWER_NO), and alone only when it is not a sentence word (ALONE_NO).
+const FIRST = new Set(('mehmet ahmet mustafa ali huseyin hasan ibrahim ismail yusuf osman murat omer ramazan halil suleyman abdullah mahmut recep ' +
+  'emre burak serkan volkan cem kerem berk efe arda kaan tolga mert oguz eren enes furkan batuhan alper sinan levent tuncay bulent orhan erkan hakan ' +
+  'gokhan selim kemal fatih caglar onur baris ozgur umut deniz can emir ugur yigit erdem ' +
+  'fatma ayse emine hatice zeynep elif merve esra busra ozlem gulsen sule selin ceren gizem ebru seda derya pinar irem ilayda yasemin dilek sevgi hulya ' +
+  'aylin gamze emel nazli melike tugba kubra sibel aysegul songul filiz leyla meryem sevda tuba hande duygu ece buse damla gul nur ' +
+  'james john robert michael william david richard joseph thomas charles christopher daniel matthew anthony donald steven paul andrew joshua kenneth ' +
+  'kevin brian george edward ronald timothy jason jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott brandon benjamin samuel ' +
+  'gregory alexander patrick raymond dennis tyler aaron jose henry adam douglas nathan peter zachary kyle noah ethan jeremy liam oliver elijah lucas ' +
+  'mary patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy lisa betty margaret sandra ashley kimberly emily donna michelle ' +
+  'dorothy amanda melissa deborah stephanie rebecca sharon laura cynthia kathleen amy shirley angela helen anna brenda pamela nicole emma samantha ' +
+  'katherine christine rachel catherine carolyn janet ruth maria heather diane julie joyce olivia kelly christina lauren joan evelyn judith megan ' +
+  'cheryl andrea hannah martha jacqueline gloria ann teresa kathryn sara janice alice abigail julia judy sophia isabella charlotte mia amelia ava ' +
+  'carlos juan luis miguel pedro pablo sofia lucia ana mohammed muhammad ahmed fatima omar hans klaus pierre marie giulia marco luca').split(' '));
+const LOWER_NO = new Set('can deniz umut gul nur emir ugur yigit erdem onur baris ozgur gizem ebru seda derya pinar yasemin dilek sevgi hulya gamze emel nazli filiz ramazan sevda duygu damla adam ana ava sara gary'.split(' '));
+const ALONE_NO = new Set(['can', 'adam', 'ana', 'nur', 'gul', 'deniz', 'umut']);
+const SURNAMES = new Set(('yilmaz kaya demir sahin celik yildiz yildirim ozturk aydin ozdemir arslan dogan kilic aslan cetin kara koc kurt ozkan simsek ' +
+  'polat korkmaz ozcan erdogan cakir yavuz acar aktas guler yalcin gunes bozkurt bulut keskin unal turan ozer isik kaplan avci sari tekin tas kose yuksel ' +
+  'ates aksoy inci ince ' +
+  'smith johnson williams brown jones garcia miller davis rodriguez martinez hernandez lopez gonzalez wilson anderson taylor moore jackson martin lee ' +
+  'thompson white harris clark lewis robinson walker young allen king wright scott hill green adams baker nelson carter mitchell roberts turner phillips ' +
+  'campbell parker evans edwards collins stewart morris murphy cook rogers morgan cooper peterson reed bailey kelly howard ward cox richardson wood ' +
+  'watson brooks bennett gray james hughes price sanders myers long ross foster mueller muller schmidt schneider fischer weber meyer wagner becker').split(' '));
+const WORD = /\p{L}[\p{L}'’-]*/gu;
+/** "Demir'e" -> "Demir" (a Turkish case ending after an apostrophe); "O'Brien" stays. */
+function baseWord(w: string): string { return w.replace(/(?<=\p{L}{2})['’]\p{Ll}{1,5}$/u, ''); }
+function cutAtStop(words: string[]): string[] {
+  const out: string[] = [];
+  const capital = /^\p{Lu}/u.test(words[0] ?? ''); // "Sam Ortiz agreed": a name written with capitals ends at the first lower-case word
+  for (const w of words) { const b = baseWord(w).toLowerCase(); if (STOP.has(b) || NOT_NAMES.has(baseWord(w)) || (capital && !/^\p{Lu}/u.test(w))) break; out.push(w); if (baseWord(w) !== w) break; }
+  return out;
+}
+/** Names after a cue that allows lower case, and names from the first-name list without a cue. `folded` = foldText(text). */
+function moreNames(text: string, folded: string): Span[] {
+  const out: Span[] = [];
+  const push = (at: number, words: string[]) => {
+    if (!words.length) return;
+    const last = words.length - 1; words[last] = baseWord(words[last]);
+    const v = words.join(' ');
+    if (v.length >= 2) out.push({ kind: 'name', start: at, end: at + v.length, text: text.slice(at, at + v.length) });
+  };
+  for (const re of ANYCASE_CUES) for (const m of folded.matchAll(re)) {
+    push(m.index + m[0].length, cutAtStop(m[1].split(' '))); // the name is in a lookahead: the next cue may sit inside it
+  }
+  for (const m of folded.matchAll(TITLE_AFTER)) push(m.index, m[1].split(' ').filter((w) => !NOT_NAMES.has(w)));
+  const words = [...folded.matchAll(WORD)];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i][0], b = baseWord(w), low = b.toLowerCase(), cap = /^\p{Lu}/u.test(b);
+    if (!FIRST.has(low) || (!cap && LOWER_NO.has(low))) continue;
+    const take = [w];
+    for (let j = i + 1; j < words.length && take.length < 3 && baseWord(take[take.length - 1]) === take[take.length - 1]; j++) {
+      const n = words[j][0], nb = baseWord(n), gap = folded.slice(words[j - 1].index + words[j - 1][0].length, words[j].index);
+      if (gap !== ' ') break;
+      const nCap = /^\p{Lu}/u.test(nb);
+      if (SURNAMES.has(nb.toLowerCase()) && (nCap || !cap) || (cap && nCap && !NOT_NAMES.has(nb) && !STOP.has(nb.toLowerCase()))) take.push(n); else break;
+    }
+    if (take.length === 1 && ALONE_NO.has(low)) continue;
+    push(words[i].index, take);
+    i += take.length - 1;
+  }
+  return out;
+}
+
 const SUFFIX = String.raw`(?:Inc|Ltd|LLC|LLP|PLC|GmbH|AG|SA|SAS|SARL|BV|NV|Oy|AB|AS|ApS|Srl|SpA|SL|KK|Pty|Corp|Corporation|Co|Company|Holdings|Group|Labs|Technologies)\b\.?`;
 const COMPANY = [
   new RegExp(String.raw`\b((?:${CAP}|[A-Z0-9]{2,12})(?:[ &](?:${CAP}|[A-Z0-9]{2,12})){0,3},?\s${SUFFIX})`, 'gu'),
@@ -54,22 +141,25 @@ const ADDRESS = [
   /\b[A-Z]{1,2}\d[A-Z\d]?\s\d[A-Z]{2}\b/g,
   /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\s\d{5}(?:-\d{4})?\b/g,
   new RegExp(String.raw`(?<![\d.,-])(?!(?:19|20)\d\d\b)\d{4,5}\s${CAP}(?![\d])`, 'gu'), // not a year: "in 2024 Paris"
+  // S1-open: Turkish addresses (matched on folded text): Ataturk Mahallesi, Gul Sokak No: 5/3, Istiklal Caddesi 12
+  new RegExp(String.raw`(?:(?!(?:Adresim|Adresimiz|Adres|Address|My|Our)\b)${CAP}\s){1,3}(?:Mahallesi|Mah\.|Sokak|Sokagi|Sk\.|Sok\.|Caddesi|Cad\.|Cd\.|Bulvari|Blv\.)(?:,?\s(?:No\s?:?\s?)?\d{1,5}(?:\/\d{1,4})?)?`, 'gu'),
 ];
 
 function escapeRe(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
-function cueSpans(text: string, res: RegExp[], kind: ShieldKind): Span[] {
+function cueSpans(text: string, folded: string, res: RegExp[], kind: ShieldKind): Span[] {
   const out: Span[] = [];
-  for (const re of res) for (const m of text.matchAll(re)) {
+  for (const re of res) for (const m of folded.matchAll(re)) {
     const value = (m[1] ?? m[0]).trim();
     const at = m.index + m[0].indexOf(value);
     if (kind === 'name') {
       const words = value.split(' ');
       while (words.length && NOT_NAMES.has(words[words.length - 1])) words.pop();
       if (!words.length || NOT_NAMES.has(words[0])) continue;
+      words[words.length - 1] = baseWord(words[words.length - 1]);
       const v = words.join(' ');
-      out.push({ kind, start: at, end: at + v.length, text: v });
-    } else out.push({ kind, start: at, end: at + value.length, text: value });
+      out.push({ kind, start: at, end: at + v.length, text: text.slice(at, at + v.length) });
+    } else out.push({ kind, start: at, end: at + value.length, text: text.slice(at, at + value.length) });
   }
   return out;
 }
@@ -86,7 +176,8 @@ export interface FindOptions {
 /** Personal data in `text`, sorted, without overlaps (on overlap the longer span wins). */
 export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   const found: Span[] = scan(text).map((f) => ({ kind: f.kind, start: f.start, end: f.end, text: text.slice(f.start, f.end) }));
-  found.push(...cueSpans(text, NAME_CUES, 'name'), ...cueSpans(text, COMPANY, 'company'), ...cueSpans(text, ADDRESS, 'address'));
+  const folded = foldText(text);
+  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...moreNames(text, folded));
   const literal = (list: { kind: ShieldKind; value: string }[]) => {
     for (const { kind, value: term } of list) {
       const t = term.trim();

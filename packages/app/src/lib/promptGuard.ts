@@ -186,6 +186,8 @@ const SSN = /(?<![\d-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d-])
 // Phones: international (+ and 8-15 digits) or North American formats. Dates and plain numbers are not matched.
 const PHONE_INTL = /(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?![\w])/g;
 const PHONE_NA = /(?<![\w(])(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[-.])[2-9]\d{2}[-.]\d{4}(?![\w-])/g;
+// S1-open: a national number with a trunk 0 and groups, as written in Turkey and much of Europe: 0532 000 00 00, 030-1234 5678
+const PHONE_NAT = /(?<![\w+.,-])(?:\(0\d{2,4}\)|0\d{2,4})(?:[ .-]?\d{2,4}){2,4}(?![\w.,-]?\d)/g;
 const ETH = /\b0x[0-9a-fA-F]{40}\b/g;
 const BTC = /\b(?:bc1[02-9ac-hj-np-z]{11,71}|[13][1-9A-HJ-NP-Za-km-z]{25,34})\b/g;
 const IPV4 = /(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.]*\d)/g;
@@ -230,9 +232,10 @@ export function scan(input: string): Finding[] {
     found.push({ kind: 'card', start: m.index, end: m.index + m[0].length, hint: `ending ${digits.slice(-4)}` });
   }
   for (const m of text.matchAll(SSN)) found.push({ kind: 'ssn', start: m.index, end: m.index + m[0].length, hint: `ending ${m[0].slice(-4)}` });
-  for (const re of [PHONE_INTL, PHONE_NA]) for (const m of text.matchAll(re)) {
+  for (const re of [PHONE_INTL, PHONE_NA, PHONE_NAT]) for (const m of text.matchAll(re)) {
     const digits = m[0].replace(/\D/g, '');
-    if (digits.length < (re === PHONE_INTL ? 8 : 10) || digits.length > 15) continue;
+    if (digits.length < (re === PHONE_INTL ? 8 : 10) || digits.length > (re === PHONE_NAT ? 11 : 15)) continue;
+    if (re === PHONE_NAT && (!/[ .()-]/.test(m[0]) && digits.length !== 11 || /^(\d)\1+$/.test(digits.slice(1)))) continue; // a bare run of digits only in the 11-digit mobile form; not 0000000000
     found.push({ kind: 'phone', start: m.index, end: m.index + m[0].length, hint: `ending ${digits.slice(-2)}` });
   }
   for (const m of text.matchAll(ETH)) if (ethAddressValid(m[0])) found.push({ kind: 'wallet', start: m.index, end: m.index + m[0].length, hint: `${m[0].slice(0, 6)}…${m[0].slice(-4)}` });

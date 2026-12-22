@@ -17,6 +17,23 @@ describe('shield: finding personal data', () => {
     expect(kinds('I am trying to fix this. This is The plan.')).toEqual([]);
   });
 
+  it('S1-open: Turkish text, lower-case names, names without a cue, a Turkish case ending stays outside', () => {
+    const en = 'My name is Mehmet Y\u0131lmaz, my email is mehmet@example.com and my phone is 0532 000 00 00. Write a short message to my landlord Ay\u015fe Demir about a broken heater.';
+    expect(kinds(en)).toEqual(['name:Mehmet Y\u0131lmaz', 'email:mehmet@example.com', 'phone:0532 000 00 00', 'name:Ay\u015fe Demir']);
+    const tr = "Benim ad\u0131m Mehmet Y\u0131lmaz, e-postam mehmet@example.com ve telefonum 0532 000 00 00. Ev sahibim Ay\u015fe Demir'e bozuk kalorifer hakk\u0131nda k\u0131sa bir mesaj yaz.";
+    expect(kinds(tr)).toEqual(['name:Mehmet Y\u0131lmaz', 'email:mehmet@example.com', 'phone:0532 000 00 00', 'name:Ay\u015fe Demir']);
+    expect(kinds(en.toLowerCase().replace('\u0130', 'i'))).toContain('name:ay\u015fe demir');
+    expect(kinds(en.toLowerCase())).toContain('name:mehmet y\u0131lmaz');
+    expect(kinds("benim ad\u0131m mehmet y\u0131lmaz. ev sahibim ay\u015fe demir'e mesaj yaz.")).toEqual(['name:mehmet y\u0131lmaz', 'name:ay\u015fe demir']);
+    expect(kinds('\u00c7a\u011flar \u00d6zt\u00fcrk and \u015eule \u0130nce asked me to write to G\u00fcl\u015fen.')).toEqual(['name:\u00c7a\u011flar \u00d6zt\u00fcrk', 'name:\u015eule \u0130nce', 'name:G\u00fcl\u015fen']);
+    expect(kinds('Ahmet Bey and Fatma Han\u0131m will come. Kadir Bey too.')).toEqual(['name:Ahmet', 'name:Fatma', 'name:Kadir']);
+    expect(kinds('je m\'appelle claire dubois et ich hei\u00dfe Jonas Weber')).toEqual(['name:claire dubois', 'name:Jonas Weber']);
+    expect(kinds('Adresim Atat\u00fcrk Mahallesi, G\u00fcl Sokak No: 5/3, Kad\u0131k\u00f6y.')).toEqual(['address:Atat\u00fcrk Mahallesi', 'address:G\u00fcl Sokak No: 5/3']);
+    // ordinary text stays as it is
+    for (const t of ['Can you help me write a cover letter?', 'Call me tomorrow if the code fails.', 'my name is not important here', 'My boss wants the report today.',
+      'Will this work on Linux?', 'Bug\u00fcn hava \u00e7ok g\u00fczel, deniz kenar\u0131na gidelim.', 'Order 0532 units by 2024.', 'Meeting on 01.02.2024']) expect(kinds(t), t).toEqual([]);
+  });
+
   it('finds companies and addresses', () => {
     expect(kinds('We signed with Northwind Traders GmbH last week.')).toEqual(['company:Northwind Traders GmbH']);
     expect(kinds('I work at Contoso and hate meetings.')).toEqual(['company:Contoso']);

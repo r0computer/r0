@@ -112,6 +112,22 @@ describe('S1-trial', () => {
     expect(refused.e.message).toMatch(/trial message was not used/);
   });
 
+  it('S1-open: the owner\'s stop file closes the trial at once and removing it opens it again', async () => {
+    let closed = false;
+    const sw = new ShieldedService({ key: () => 'k', creditUsd: 0.001, dataDir: dir, fetchImpl: fake, credits: sIssuer, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv3.json')) }, trial, trialOff: () => closed });
+    await sw.refresh();
+    const a3 = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 5, relayLimitPerMin: 1000, maxBody: 1_500_000, shielded: sw });
+    const f3 = inProcessFetch(a3.handle);
+    expect((await (await f3('/api/config')).json()).shielded.trial.perDay).toBe(5);
+    closed = true;
+    expect((await (await f3('/api/config')).json()).shielded.trial).toBeUndefined();
+    expect((await f3('/api/credits/shielded-trial', { method: 'POST', body: '{"requests":["x"]}' })).status).toBe(404);
+    const c3 = await (await f3('/api/config')).json(), o3 = { relayUrl: '/api/relay', gatewayKeyConfig: c3.gatewayKeyConfig, gatewayKeyConfigs: c3.gatewayKeyConfigs, fetchImpl: f3 };
+    await expect((async () => { for await (const _ of shieldedChat(o3, { model: HAIKU, messages: [{ role: 'user', content: 'x' }], trial: 'abc', credits: async () => [] })) { /* */ } })()).rejects.toMatchObject({ status: 404 });
+    closed = false;
+    expect((await (await f3('/api/config')).json()).shielded.trial.perDay).toBe(5);
+  });
+
   it('off: no trial in /config, the route answers 404, a trial header gets 404', async () => {
     const off = new ShieldedService({ key: () => 'k', creditUsd: 0.001, dataDir: dir, fetchImpl: fake, credits: sIssuer, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv2.json')) } });
     await off.refresh();

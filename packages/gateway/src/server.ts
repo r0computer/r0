@@ -233,8 +233,8 @@ async function main() {
   const trial = shieldedOn && process.env.R0_SHIELDED_TRIAL === '1' ? new ShieldedTrial(await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-trial-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-trial-spent.txt')), origin: SHIELDED_TRIAL_ORIGIN })) : undefined;
   const dailyFile = process.env.R0_SHIELDED_DAILY_FILE || undefined;
   const shielded = demoShielded
-    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, dailyFile }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, dailyFile }); // off unless key file + R0_SHIELDED=1
+    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
   // S1f: both Shielded blind keys are in the public key log, so a device can see it got the same keys as everyone else
   // (a key made for one user would link that user's messages).

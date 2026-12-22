@@ -33,6 +33,17 @@ describe('shieldTurn: the request a Shielded provider gets', () => {
     expect(again.map.entries).toEqual(r.map.entries);
   });
 
+  it('S1-open: the owner\'s sample texts (English, Turkish, lower case) reach the provider with no name, email or phone', () => {
+    const en = 'My name is Mehmet Y\u0131lmaz, my email is mehmet@example.com and my phone is 0532 000 00 00. Write a short message to my landlord Ay\u015fe Demir about a broken heater.';
+    const tr = "Benim ad\u0131m Mehmet Y\u0131lmaz, e-postam mehmet@example.com ve telefonum 0532 000 00 00. Ev sahibim Ay\u015fe Demir'e bozuk kalorifer hakk\u0131nda k\u0131sa bir mesaj yaz.";
+    for (const t of [en, tr, en.toLowerCase(), tr.toLowerCase()]) {
+      const c = chatOf([['user', t], ['assistant', 'Dear Ay\u015fe Demir, the heater at Mehmet Y\u0131lmaz\'s flat is broken.'], ['user', 'shorter please']]);
+      const all = shieldedRequest(c, [], new Date(at)).wire.map((w) => text(w.content)).join('\n').toLowerCase();
+      for (const v of ['mehmet', 'y\u0131lmaz', 'ay\u015fe', 'demir', 'example.com', '0532', '000 00 00']) expect(all, `${v} in: ${t}`).not.toContain(v);
+      expect(all).toContain('[person_1]'); expect(all).toContain('[person_2]'); expect(all).toContain('[email_1]'); expect(all).toContain('[phone_1]');
+    }
+  });
+
   it('follows shown words, words hidden in the chat and the always-hide list', () => {
     const c = chatOf([['user', 'My name is Maria Lopez and I work on Project Falcon at Northwind']]);
     const r = shieldWire([{ role: 'user', content: c.messages[0].content }], { entries: [], show: ['Maria Lopez'], hide: ['Northwind'] }, ['Project Falcon']);
