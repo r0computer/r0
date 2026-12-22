@@ -106,7 +106,14 @@ export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   const out: Span[] = [];
   for (const f of found) {
     const prev = out[out.length - 1];
-    if (prev && f.start < prev.end) { if (f.end - f.start > prev.end - prev.start) out[out.length - 1] = f; continue; }
+    if (prev && f.start < prev.end) {
+      const longer = f.end - f.start > prev.end - prev.start ? f : prev;
+      // a placeholder already in the text: the longer one wins, as before. Two finds: merge them, so no part of
+      // either stays in the clear ("Ann Lee" + "Lee Park" hides "Ann Lee Park", not "Ann " + a placeholder)
+      if (f.text === '\u0000' || prev.text === '\u0000') out[out.length - 1] = longer;
+      else if (f.end > prev.end) out[out.length - 1] = { kind: longer.kind, start: prev.start, end: f.end, text: text.slice(prev.start, f.end) };
+      continue;
+    }
     out.push(f);
   }
   return out.filter((s) => s.text !== '\u0000' && !show.has(s.text.toLowerCase()));
@@ -123,6 +130,7 @@ function norm(v: string): string { return v.replace(/\s+/g, ' ').trim().toLowerC
 export function shield(text: string, spans: Span[], map: ShieldMap): { text: string; map: ShieldMap } {
   const entries = [...map.entries];
   const inText = new Set([...text.matchAll(TOKEN)].map((m) => m[0]));
+  const taken = (t: string) => inText.has(t) || entries.some((x) => x.token === t);
   let out = '', at = 0;
   for (const s of [...spans].sort((a, b) => a.start - b.start)) {
     if (s.start < at) continue;
@@ -130,7 +138,9 @@ export function shield(text: string, spans: Span[], map: ShieldMap): { text: str
     if (!e) {
       const tag = TAG[s.kind];
       let n = entries.filter((x) => x.token.startsWith(`[${tag}_`)).length + 1;
-      while (inText.has(`[${tag}_${n}]`)) n++; // the user's own text already says "[EMAIL_1]": do not reuse it
+      // the user's own text already says "[EMAIL_1]", or an earlier message skipped a number for that reason:
+      // never hand out a placeholder twice
+      while (taken(`[${tag}_${n}]`)) n++;
       e = { token: `[${tag}_${n}]`, kind: s.kind, value: s.text };
       entries.push(e);
     }

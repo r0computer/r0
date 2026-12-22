@@ -333,10 +333,13 @@ describe('review 96b: pace details', () => {
     expect(Math.max(...gaps)).toBeLessThan(60); // no empty ticks while the event is incomplete
   });
   it('the end tick is full: class padding starts in the same tick', async () => {
-    const t0 = Date.now(); const at: number[] = [];
-    for await (const _ of paced(source([ev(3), 'data: [DONE]\n\n']), { tickMs: 25, perTick: 4 })) at.push(Math.floor((Date.now() - t0) / 25));
-    const counts = new Map<number, number>(); for (const x of at) counts.set(x, (counts.get(x) ?? 0) + 1);
-    expect([...counts.values()].every((n) => n === 4)).toBe(true); // 8 pieces = 4096 bytes, two full ticks
+    // pieces of one tick come out together; a new tick starts after a gap. Grouping by gaps, not by fixed 25 ms
+    // buckets of the wall clock: under a loaded build a tick could straddle a bucket edge and look split.
+    const at: number[] = [];
+    for await (const _ of paced(source([ev(3), 'data: [DONE]\n\n']), { tickMs: 25, perTick: 4 })) at.push(performance.now());
+    const ticks: number[] = [];
+    at.forEach((t, i) => { if (i === 0 || t - at[i - 1] > 12) ticks.push(1); else ticks[ticks.length - 1]++; });
+    expect(ticks).toEqual([4, 4]); // 8 pieces = 4096 bytes, two full ticks
   });
   it('the pad stripper holds at most a few KiB of padding-like bytes (review 96c)', () => {
     const st = new PadStripper();
