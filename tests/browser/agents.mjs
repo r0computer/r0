@@ -48,7 +48,7 @@ const shot = (p, name) => out && p.screenshot({ path: `${out}/${name}.png`, full
 
 for (const width of [320, 390, 1280]) {
   const p = await open({ viewport: { width, height: 844 } });
-  await p.getByRole('heading', { level: 1, name: /think in sealed hardware/ }).waitFor();
+  await p.getByRole('heading', { level: 1, name: /Your agent has secrets\. Give it a model that can't leak them to its host\./ }).waitFor();
   assert.equal(await p.locator('#to-human').getAttribute('aria-current'), 'page');
   assert.ok(!(await p.locator('#agent').isVisible()), 'agent view hidden by default');
   if (!live) {
@@ -77,7 +77,11 @@ for (const width of [320, 390, 1280]) {
   assert.equal(await p.evaluate(() => document.activeElement?.id), 'agent', 'focus moves to the chosen view');
   assert.ok(!(await p.locator('#human').isVisible()));
   const text = await p.locator('#agent-text').innerText(), md = await (await fetch(new URL('/agent.md', url))).text();
-  assert.equal(text.trim(), md.trim(), 'the agent view shows agent.md');
+  assert.equal(text.replace(/\s+/g, ' ').trim(), md.replace(/\s+/g, ' ').trim(), 'the agent view shows agent.md, word for word');
+  assert.ok(text.split('\n').length < md.split('\n').length - 20, 'hard line breaks inside paragraphs are joined on screen (X7-polish)');
+  assert.ok(text.includes('Ask your human before you create a wallet, and again before you fund one. Say what it is for and how much it may hold.'), 'a list item reads as one line');
+  assert.ok(text.includes('    npm install @r0computer/sdk\n'), 'code lines stay as they are');
+  assert.ok(md.includes('Say what it is for and how much it may\n'), 'agent.md itself keeps its line breaks');
   assert.equal(await (await fetch(new URL('/llms.txt', url))).text(), md, 'llms.txt is the same text');
   assert.match(await p.locator('#agent-text').evaluate((e) => getComputedStyle(e).fontFamily), /Plex Mono/);
   await noOverflow(p, 390);
@@ -92,6 +96,8 @@ for (const width of [320, 390, 1280]) {
   const p = await open({ viewport: { width: 1280, height: 900 } }, '#agent');
   await p.locator('#agent-text').waitFor();
   assert.ok(!(await p.locator('#human').isVisible()));
+  await noOverflow(p, 1280);
+  await shot(p, 'agents-agent-1280');
   await p.context().close();
   const q = await open({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false }, '#agent');
   assert.ok(await q.locator('#agent').isVisible() && !(await q.locator('#human').isVisible()), '#agent works without JavaScript');
@@ -128,12 +134,15 @@ if (!live) {
     await p.getByText(/live runs are used up/).waitFor();
     await p.context().close();
     const failed = { ...goodRun(1), ok: false, answer: undefined, steps: [{ id: 'wallet', state: 'fail', text: 'Its wallet 0x05A3…8E80 holds 0.00 test USDC, less than one credit pack (0.10), so it stopped.' }, ...['enclave', 'pay', 'ask', 'answer'].map((id) => ({ id, state: 'wait', text: '' }))] };
-    api.state = { network: 'Base Sepolia (testnet)', limit: 5, used: 1, canRun: false, why: 'not_set_up', latest: failed };
+    api.state = { network: 'Base Sepolia (testnet)', limit: 20, used: 1, canRun: true, latest: failed };
     const q = await open({ viewport: { width: 390, height: 844 } });
-    await q.getByText(/No complete run yet\. This is the latest try/).waitFor();
-    assert.equal(await q.locator('#steps li[data-state="fail"]').count(), 1);
+    // X7-polish: a failed try is never the first thing a visitor sees; a neutral preview, and no live button yet
+    await q.getByText(/The steps the example agent takes\. A recorded run shows here soon\./).waitFor();
+    assert.equal(await q.locator('#steps li[data-state="fail"]').count(), 0);
+    assert.equal(await q.locator('#steps li[data-state="wait"]').count(), 5);
+    assert.ok(!(await q.getByText(/0\.00 test USDC/).count()));
     assert.ok(!(await q.locator('#answer').isVisible()));
-    assert.ok(await q.locator('#go-live').isDisabled());
+    assert.ok(!(await q.locator('#go-live').isVisible()), 'no live button before a run went through');
     assert.ok(!(await q.locator('#replay').isVisible()));
     await shot(q, 'agents-notfunded-390');
     await q.context().close();

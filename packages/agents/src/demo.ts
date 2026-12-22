@@ -28,7 +28,7 @@ export function showing(s: DemoState | undefined, mode: 'replay' | 'live' | 'lat
   if (mode === 'live') return `Live run ${s.current?.id ?? ''}, happening now. Each step appears as the agent takes it.`.replace('  ', ' ');
   if (mode === 'replay' && s.last) return `Replay of the last real run, ${when(s.last.endedAt ?? s.last.startedAt)}.`;
   if (mode === 'latest' && s.latest) return `No complete run yet. This is the latest try, ${when(s.latest.endedAt ?? s.latest.startedAt)}.`;
-  return 'No run yet.';
+  return 'The steps the example agent takes. A recorded run shows here soon.';
 }
 
 /** Next to the live button: how many runs are left, or why none can start. */
@@ -41,12 +41,32 @@ export function quota(s: DemoState | undefined): string {
   return `${left} of ${s.limit} live runs left today${s.perVisitor ? `, at most ${s.perVisitor} per visitor` : ''}. Each one pays 0.10 test USDC on Base Sepolia.`;
 }
 
-/** What to show first: a run going on, else the last good run, else the latest try. */
-export function pick(s: DemoState): { run?: Run; mode: 'live' | 'replay' | 'latest' | 'none' } {
+/** What to show first: a run going on, else the last complete run, else a neutral preview of the steps. A failed try
+ *  is never what a visitor sees first (X7-polish). */
+export function pick(s: DemoState): { run?: Run; mode: 'live' | 'replay' | 'none' } {
   if (s.current) return { run: s.current, mode: 'live' };
   if (s.last) return { run: s.last, mode: 'replay' };
-  if (s.latest) return { run: s.latest, mode: 'latest' };
   return { mode: 'none' };
+}
+
+/** "Run it live" shows only once a run has gone through (so the wallet is funded and the agent works), or while one
+ *  is going on; before that the page shows the neutral preview without it. */
+export const liveOffered = (s: DemoState | undefined) => !!s && !!(s.last || s.current) && s.why !== 'not_set_up';
+
+/** agent.md for the screen: joins the hard line breaks inside paragraphs and list items so the text wraps at the
+ *  window's width. Headings, list starts, blank lines and indented code (after a blank line) stay as they are. */
+export function reflow(md: string): string {
+  const out: string[] = [];
+  let kind: 'blank' | 'code' | 'head' | 'text' = 'blank';
+  for (const line of md.replace(/\r\n/g, '\n').split('\n')) {
+    if (!line.trim()) { out.push(''); if (kind !== 'code') kind = 'blank'; continue; } // a blank inside code keeps it going
+    const indent = /^ */.exec(line)![0].length;
+    if (indent >= 4 && (kind === 'blank' || kind === 'code')) { out.push(line); kind = 'code'; continue; }
+    if (/^#{1,6} /.test(line)) { out.push(line); kind = 'head'; continue; }
+    if (/^(?:[-*] |\d+\. )/.test(line) || kind !== 'text') { out.push(line); kind = 'text'; continue; }
+    out[out.length - 1] += ' ' + line.trim();
+  }
+  return out.join('\n');
 }
 
 /** A start that was refused, in plain words. */

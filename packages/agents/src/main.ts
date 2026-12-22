@@ -1,14 +1,14 @@
 // X7: agents.r0.computer. No framework, no third-party code. It talks only to api.r0.computer (the demo's state and its
 // start button); the agent text is built into the page.
 import agentText from '../public/agent.md?raw';
-import { API, NAMES, pick, quota, refused, safeLink, showing, stepText, type DemoState, type Run, type Step } from './demo.ts';
+import { API, NAMES, liveOffered, pick, reflow, quota, refused, safeLink, showing, stepText, type DemoState, type Run, type Step } from './demo.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // The switch. Display follows :target in CSS (so it works without JavaScript); this keeps aria-current right and moves
 // focus to the view a keyboard or screen-reader user just chose.
-$('agent-text').textContent = agentText;
+$('agent-text').textContent = reflow(agentText); // agent.md itself keeps its line breaks
 function syncView(focus: boolean) {
   const agent = location.hash === '#agent';
   $(agent ? 'to-agent' : 'to-human').setAttribute('aria-current', 'page'); $(agent ? 'to-human' : 'to-agent').removeAttribute('aria-current');
@@ -81,7 +81,7 @@ async function load(): Promise<DemoState | undefined> {
 }
 function controls() {
   quotaEl.textContent = quota(state);
-  liveBtn.hidden = !state; liveBtn.disabled = !state?.canRun;
+  liveBtn.hidden = !liveOffered(state); liveBtn.disabled = !state?.canRun;
   replayBtn.hidden = !state?.last || !!state.current;
 }
 /** Shows a finished run step by step, as the agent took it (all at once with reduced motion). */
@@ -125,7 +125,7 @@ async function start() {
   controls();
   const p = pick(state);
   if (p.mode === 'live') return follow();
-  if (p.run) return replay(p.run, p.mode as 'replay' | 'latest');
+  if (p.run) return replay(p.run, 'replay');
   stateLine.textContent = showing(state, 'none');
   drawSteps((['wallet', 'enclave', 'pay', 'ask', 'answer'] as const).map((id) => ({ id, state: 'wait', text: '' })));
 }

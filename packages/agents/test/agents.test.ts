@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { pick, quota, refused, safeLink, showing, when, type DemoState } from '../src/demo.ts';
+import { pick, liveOffered, reflow, quota, refused, safeLink, showing, when, type DemoState } from '../src/demo.ts';
 
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const md = fs.readFileSync(new URL('../public/agent.md', import.meta.url), 'utf8');
@@ -21,11 +21,19 @@ describe('agents.r0.computer (X7)', () => {
     expect(refused(429, { error: 'Today is done.' })).toBe('Today is done.');
     expect(refused(500, {})).toBe('The live run could not start.');
   });
-  it('shows a run going on first, then the last good run, then the latest try', () => {
+  it('shows a run going on first, then the last good run, never a failed try first (X7-polish)', () => {
     expect(pick({ ...base, current: run(5) as any, last: run(3) }).mode).toBe('live');
     expect(pick({ ...base, last: run(3), latest: run(4, false) })).toMatchObject({ mode: 'replay', run: { id: 3 } });
-    expect(pick({ ...base, latest: run(4, false) }).mode).toBe('latest');
+    expect(pick({ ...base, latest: run(4, false) })).toEqual({ mode: 'none' });
     expect(pick(base).mode).toBe('none');
+    expect(showing(base, 'none')).toMatch(/^The steps the example agent takes\. A recorded run shows here soon\.$/);
+    // "Run it live" only once a run went through (wallet funded), or while one is going on
+    expect(liveOffered(base)).toBe(false);
+    expect(liveOffered({ ...base, latest: run(4, false) })).toBe(false);
+    expect(liveOffered({ ...base, last: run(3) })).toBe(true);
+    expect(liveOffered({ ...base, current: run(5) as any })).toBe(true);
+    expect(liveOffered({ ...base, last: run(3), why: 'not_set_up' })).toBe(false);
+    expect(liveOffered(undefined)).toBe(false);
   });
   it('opens only Basescan (testnet) and the receipt checker', () => {
     expect(safeLink('https://sepolia.basescan.org/tx/0xabc')).toBe(true);
@@ -48,5 +56,15 @@ describe('agents.r0.computer (X7)', () => {
     expect(md).not.toMatch(/[^\x00-\x7f]/); // plain ASCII, no Turkish or other special characters
     // no key-shaped values in the examples
     expect(md).not.toMatch(/0x[0-9a-fA-F]{40,}/);
+  });
+  it('reflows agent.md for the screen: paragraphs and list items join, code and headings stay (X7-polish)', async () => {
+    const fs = await import('node:fs');
+    const md = fs.readFileSync(new URL('../public/agent.md', import.meta.url), 'utf8'), r = reflow(md);
+    expect(reflow('# T\n\nOne line\nand its rest.\n\n1. Item\n   goes on.\n2. Next\n\n    code  line\n\n    more code\nAfter.')).toBe('# T\n\nOne line and its rest.\n\n1. Item goes on.\n2. Next\n\n    code  line\n\n    more code\nAfter.');
+    // every code line and heading of the real file is kept exactly; no word is lost
+    for (const l of md.split('\n')) if (/^ {4}|^#/.test(l)) expect(r.split('\n')).toContain(l);
+    expect(r.replace(/\s+/g, ' ')).toBe(md.replace(/\s+/g, ' '));
+    expect(r).toContain('Ask your human before you create a wallet, and again before you fund one. Say what it is for and how much it may hold.');
+    expect(r.split('\n').length).toBeLessThan(md.split('\n').length);
   });
 });

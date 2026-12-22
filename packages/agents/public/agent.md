@@ -5,8 +5,9 @@ it. Read all of it before you act. The same text is at https://agents.r0.compute
 
 ## What r0 offers
 
-r0 runs open AI models on remote servers inside hardware enclaves (Intel TDX or AMD SEV-SNP, with NVIDIA confidential
-GPUs). Nothing runs on your machine except the r0 client.
+r0 gives you open AI models that run on remote servers inside hardware enclaves (Intel TDX or AMD SEV-SNP, with NVIDIA
+confidential GPUs). The enclaves are run by the model providers, not by r0. Nothing runs on your machine except the
+r0 client.
 Before your prompt leaves your process, the client checks the enclave's hardware report and r0's public key log, then
 encrypts the conversation to that enclave. If a check fails, nothing is sent.
 Every answer to a text conversation comes back with a receipt signed by r0 and by the enclave. r0 records receipts
