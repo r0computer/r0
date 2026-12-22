@@ -24,7 +24,7 @@ export class FileSpentStore implements SpentStore {
 
 export class CreditIssuer {
   private native?: { key: KeyObject; n: bigint; e: bigint; len: number; keyId: number };
-  private constructor(private issuer: InstanceType<typeof Issuer>, public publicKeyBytes: Uint8Array, private spent: SpentStore) {}
+  private constructor(private issuer: InstanceType<typeof Issuer>, public publicKeyBytes: Uint8Array, private spent: SpentStore, private origin: string[] = ORIGIN_INFO) {}
 
   /** Native RSA (OpenSSL, CRT) for the blind signature s = m^d mod n; ~100x faster than BigInt. */
   private async nativeKey() {
@@ -38,7 +38,8 @@ export class CreditIssuer {
     return (this.native = { key, n, e, len: Buffer.from(jwk.n, 'base64url').length, keyId });
   }
 
-  static async create(opts: { keyFile?: string; spent?: SpentStore } = {}): Promise<CreditIssuer> {
+  /** `origin`: the origin info tokens are bound to (credits by default; Shielded tickets use TICKET_ORIGIN with their own key). */
+  static async create(opts: { keyFile?: string; spent?: SpentStore; origin?: string[] } = {}): Promise<CreditIssuer> {
     let kp: CryptoKeyPair | undefined;
     const subtle = webcrypto.subtle as unknown as SubtleCrypto;
     const alg = { name: 'RSA-PSS', hash: 'SHA-384' };
@@ -53,7 +54,7 @@ export class CreditIssuer {
       if (opts.keyFile) fs.writeFileSync(opts.keyFile, JSON.stringify({ priv: await subtle.exportKey('jwk', kp.privateKey), pub: await subtle.exportKey('jwk', kp.publicKey) }), { mode: 0o600 });
     }
     const issuer = new Issuer(BlindRSAMode.PSS, ISSUER_NAME, kp.privateKey, kp.publicKey);
-    return new CreditIssuer(issuer, await getPublicKeyBytes(kp.publicKey), opts.spent ?? new FileSpentStore());
+    return new CreditIssuer(issuer, await getPublicKeyBytes(kp.publicKey), opts.spent ?? new FileSpentStore(), opts.origin);
   }
 
   async publicJwk(): Promise<JsonWebKey> { return (webcrypto.subtle as any).exportKey('jwk', this.issuer.publicKey); }
@@ -86,8 +87,8 @@ export class CreditIssuer {
   /** Verifies and burns tokens. Returns false (and burns nothing) if any token is invalid or already spent. */
   async redeem(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[] }> {
     const ids: string[] = [];
-    const origin = new Origin(BlindRSAMode.PSS, ORIGIN_INFO);
-    const chal = createHash('sha256').update(challenge().serialize()).digest();
+    const origin = new Origin(BlindRSAMode.PSS, this.origin);
+    const chal = createHash('sha256').update(challenge(this.origin).serialize()).digest();
     for (const t of tokens) {
       let tok: InstanceType<typeof Token>;
       try { tok = Token.deserialize(TOKEN_TYPES.BLIND_RSA, b64urlDecode(t)); } catch { return { ok: false, reason: 'malformed token' }; }

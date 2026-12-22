@@ -20,6 +20,7 @@ import * as credits from './credits.ts';
 import { creditsFor } from '../../../attest/src/client.ts';
 import { shieldedChat } from '../../../attest/src/shieldedChat.ts';
 import { MAX_BODY, TOO_BIG, plainLimitError } from './limits.ts';
+import { takeTicket, giveBackTicket } from './shieldTickets.ts';
 
 /** The chat's placeholder map plus the words the user chose to show in this chat. Never sent. */
 export interface ChatShield extends ShieldMap { show?: string[]; /** words hidden by hand in this chat */ hide?: string[] }
@@ -73,8 +74,8 @@ export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): {
 
 /** The transport: the gateway's Shielded route through the same OHTTP relay, paid with blind credits (S1d).
  *  Replaceable in tests. `credits` is called once the body size is known. */
-export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
-const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.model.maxOutput, credits: a.credits, signal: a.signal });
+export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; finish?: unknown }>;
+const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.model.maxOutput, ticket: a.ticket, credits: a.credits, signal: a.signal });
 let transport: ShieldedTransport = relayTransport;
 export function setShieldedTransport(t: ShieldedTransport | undefined) { transport = t ?? relayTransport; }
 
@@ -85,14 +86,19 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   hooks.onShield?.(map);
   const back = unshieldStream(map);
   const quiet = !!chat.incognito;
-  let text = '', taken: string[] = [], fin = false;
+  let text = '', taken: string[] = [], fin = false, ticket: string | undefined;
+  // S1d part 2: one invite ticket per message, taken before any credit (no invite: nothing is sent or spent)
+  if (c.shielded?.ticketKey) {
+    try { ticket = await takeTicket(c); }
+    catch (e: any) { return { ...base, error: String(e?.message ?? e) }; }
+  }
   const pay = async (n: number) => {
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { notSent: true });
     if (n > MAX_BODY) throw Object.assign(new Error(TOO_BIG), { status: 413 });
     return (taken = await credits.take(c, creditsFor(model.credits, n, model.creditsPer64k), model.id, quiet));
   };
   try {
-    for await (const ev of transport(c, { model, messages: wire, signal, credits: pay })) {
+    for await (const ev of transport(c, { model, messages: wire, signal, ticket, credits: pay })) {
       if (ev.delta) { text += back.push(ev.delta); hooks.onDelta(text); }
       if (ev.finish) fin = true;
     }
@@ -103,6 +109,9 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     text += back.end();
     // credits of a request that never started come back (same rules as for Verified models)
     await credits.afterFailure(c, taken, text ? { started: true } : e, model.id, quiet).catch(() => {});
+    // The gateway answered without spending the ticket (it refuses before using it, and gives it back when the provider
+    // fails). A refused ticket (401) or a lost answer: the ticket is dropped (more come with the invite).
+    if (ticket && !text && typeof e?.status === 'number' && e.status !== 401 && !e?.started) await giveBackTicket(c, ticket).catch(() => {});
     if (signal?.aborted) return { ...base, content: text, stopped: true };
     const msg = e?.code === 'no-credits' ? 'You are out of credits. Get free daily credits or buy more in Credits.'
       : e?.status === 404 ? NOT_YET

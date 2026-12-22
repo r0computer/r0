@@ -6,6 +6,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { findPersonal, shield, looksSensitive, summary, KIND_WORD, type Span } from '../lib/shield.ts';
 import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, type ChatShield } from '../lib/shieldTurn.ts';
 import { Icon } from './icons.tsx';
+import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../lib/shieldTickets.ts';
+import type { Config } from '../lib/api.ts';
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -102,6 +104,39 @@ export function ShieldHide() {
         <button class="btn ghost" type="submit" disabled={cleanTerm(word).length < 2 || (list?.length ?? 0) >= MAX_HIDE}>Add</button>
       </form>
       {err && <p class="small err" role="alert">{err}</p>}
+    </section>
+  );
+}
+
+/** Settings (S1d part 2): the invite code for Shielded models. Kept in the encrypted vault, never synced. The tickets it
+ *  brings are blind-signed, so r0 cannot tell which code a message came from. */
+export function ShieldInvite({ cfg }: { cfg: Config }) {
+  const [state, setState] = useState<{ has: boolean; n: number }>();
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string }>();
+  const load = () => Promise.all([invite(), ticketCount(cfg)]).then(([s, n]) => setState({ has: !!s, n })).catch(() => setState({ has: false, n: 0 }));
+  useEffect(() => { void load(); }, [cfg.shielded?.ticketKey]);
+  const save = async (e: Event) => {
+    e.preventDefault(); if (busy) return;
+    setBusy(true); setMsg(undefined);
+    try { const n = await setInvite(cfg, code); setCode(''); setMsg({ ok: true, text: n ? `Invite code saved. ${n} tickets on this device.` : 'Invite code saved. It has no tickets left today; more from midnight UTC.' }); }
+    catch (er: any) { setMsg({ ok: false, text: String(er?.message ?? er) }); }
+    finally { setBusy(false); void load(); }
+  };
+  const remove = async () => { await removeInvite().catch(() => {}); setMsg({ ok: true, text: 'Invite code removed from this device.' }); void load(); };
+  return (
+    <section class="sh-invite" aria-labelledby="sh-inv-h">
+      <h3 id="sh-inv-h">Shielded invite</h3>
+      <p class="small muted">Shielded models are invite-only. Each message spends one ticket besides its credits. Tickets are signed blind, so r0 cannot tell which invite a message came from. The code stays on this device, encrypted.</p>
+      {state?.has
+        ? <p class="small"><span class="sh-inv-n">{state.n} {state.n === 1 ? 'ticket' : 'tickets'}</span> on this device. <button type="button" class="btn ghost" onClick={() => void remove()}>Remove invite code</button></p>
+        : <form class="sh-add" onSubmit={save}>
+            <label class="sr-only" for="sh-inv-code">Invite code</label>
+            <input id="sh-inv-code" type="text" value={code} maxLength={80} placeholder="r0i-XXXX-XXXX-..." autocomplete="off" spellcheck={false} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
+            <button class="btn ghost" type="submit" disabled={busy || !looksLikeCode(code)}>{busy ? 'Checking...' : 'Save'}</button>
+          </form>}
+      {msg && <p class={`small ${msg.ok ? 'muted' : 'err'}`} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
     </section>
   );
 }

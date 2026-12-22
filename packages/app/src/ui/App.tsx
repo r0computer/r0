@@ -96,7 +96,7 @@ import { LOCK_CHOICES, lockAfter, lockLabel, setLockAfter, watchIdle } from '../
 import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.ts';
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
-import { ShieldPanel, ShieldHide } from './ShieldPanel.tsx';
+import { ShieldPanel, ShieldHide, ShieldInvite } from './ShieldPanel.tsx';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 
@@ -1338,7 +1338,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
         : m && <><button class="btn ghost" onClick={onLock}>Lock now</button><AutoLock /></>}
       <h3>Text size</h3>
       <TextSize />
-      {shieldedModels(cfg).length > 0 && <ShieldHide />}
+      {shieldedModels(cfg).length > 0 && cfg && <><ShieldInvite cfg={cfg} /><ShieldHide /></>}
       <h3>Personas</h3>
       <p class="small muted">Saved instructions for the model, stored on this device (and synced, encrypted, if sync is on).</p>
       <button class="btn ghost" onClick={onPersonas}>Manage personas</button>

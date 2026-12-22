@@ -16,6 +16,7 @@ import { creditsFor } from '../../attest/src/client.ts';
 import type { CreditIssuer } from './credits.ts';
 import type { ModelInfo } from './upstream/types.ts';
 import { log } from './log.ts';
+import type { Tickets } from './shieldedTickets.ts';
 
 export const ZDR_LIST = 'https://openrouter.ai/api/v1/endpoints/zdr';
 export const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -82,7 +83,7 @@ export class SpendCap {
   state() { this.roll(); return { day: this.s.day, spent: this.s.spent, reserved: this.s.reserved, cap: this.capUsd }; }
 }
 
-export interface ShieldedOpts { key: () => string | undefined; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
+export interface ShieldedOpts { key: () => string | undefined; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number }
 
 export class ShieldedService {
   private list: ShieldedModel[] = [];
@@ -94,6 +95,7 @@ export class ShieldedService {
     this.f = o.fetchImpl ?? fetch;
   }
   models(): ShieldedModel[] { return this.list; }
+  tickets(): Tickets | undefined { return this.o.tickets; }
   /** Re-reads the strict-ZDR list. A failed read keeps the last list for up to 3 hours, then offers nothing. */
   async refresh(): Promise<void> {
     const now = (this.o.now ?? Date.now)();
@@ -124,12 +126,20 @@ export class ShieldedService {
     const tokens = (r.headers['x-r0-credits'] ?? '').split(',').filter(Boolean);
     const need = creditsFor(m.credits, r.body.length, m.creditsPer64k);
     if (tokens.length !== need) return json(402, { error: `this message needs ${need} credit(s)`, credits: need });
+    // S1d part 2: one invite ticket per request besides the credits (shieldedTickets.ts). Unlinkable to the code.
+    const tk = this.o.tickets;
+    if (!tk) return json(503, { error: 'Shielded models are not available right now, your credits were not used' });
+    const ticket = r.headers['x-r0-ticket'] ?? '';
+    if (!ticket || ticket.includes(',')) return json(401, { error: 'Shielded models are invite-only: this message needs one invite ticket.', ticket: 'missing' });
     const key = this.o.key();
     if (!key) return json(503, { error: 'Shielded models are not available right now, your credits were not used' });
     const est = estimateUsd(m, r.body.length, maxTokens);
     if (!this.cap.reserve(est)) { log({ event: 'shielded_cap' }); return json(503, { error: 'Shielded models have reached their limit for today, your credits were not used. Verified models are not affected.' }); }
+    const tred = await tk.issuer.redeem([ticket]);
+    if (!tred.ok) { this.cap.settle(est, 0); return json(401, { error: `The invite ticket was refused (${tred.reason}).`, ticket: 'refused' }); }
     const red = await issuer.redeem(tokens);
-    if (!red.ok) { this.cap.settle(est, 0); return json(402, { error: red.reason }); }
+    if (!red.ok) { tk.issuer.release(tred.ids!); this.cap.settle(est, 0); return json(402, { error: red.reason }); }
+    const back = () => { issuer.release(red.ids!); tk.issuer.release(tred.ids!); };
     const t0 = Date.now();
     let up: Response;
     try {
@@ -142,14 +152,14 @@ export class ShieldedService {
         signal: AbortSignal.timeout(300_000),
       });
     } catch (e: any) {
-      issuer.release(red.ids!); this.cap.settle(est, 0);
+      back(); this.cap.settle(est, 0);
       log({ event: 'shielded_error', reason: String(e?.name ?? 'error').slice(0, 40) });
-      return json(502, { error: 'provider unavailable, your credits were not used' });
+      return json(502, { error: 'provider unavailable, your credits and ticket were not used' });
     }
     if (!up.ok || !up.body) {
-      issuer.release(red.ids!); this.cap.settle(est, 0);
+      back(); this.cap.settle(est, 0);
       log({ event: 'shielded_status', status: up.status });
-      return json(up.status === 429 ? 503 : 502, { error: 'provider unavailable, your credits were not used' });
+      return json(up.status === 429 ? 503 : 502, { error: 'provider unavailable, your credits and ticket were not used' });
     }
     const cap = this.cap;
     const body = up.body;
@@ -207,9 +217,10 @@ export function cleanMessages(x: unknown): { role: 'system' | 'user' | 'assistan
 }
 
 /** Created only when switched on (key file + R0_SHIELDED=1). */
+export function shieldedSwitchedOn(secretsDir: string): boolean { return process.env.R0_SHIELDED === '1' && fs.existsSync(path.join(secretsDir, 'shielded.env')); }
 export function shieldedFromEnv(secretsDir: string, readEnv: (f: string) => Record<string, string | undefined>, o: Omit<ShieldedOpts, 'key'>): ShieldedService | undefined {
   const file = path.join(secretsDir, 'shielded.env');
-  if (process.env.R0_SHIELDED !== '1' || !fs.existsSync(file)) return undefined;
+  if (!shieldedSwitchedOn(secretsDir)) return undefined;
   return new ShieldedService({ ...o, key: () => readEnv(file).OPENROUTER_API_KEY });
 }
 

@@ -1,5 +1,7 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
-import { shieldedFromEnv, ShieldedService, DEMO_SHIELDED_START, demoShieldedFetch } from './shielded.ts';
+import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, demoShieldedFetch } from './shielded.ts';
+import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
+import { TICKET_ORIGIN } from '../../attest/src/credits.ts';
 import { chainReadRoutes } from './chainRead.ts';
 import { startTlsWatch } from './tlsWatch.ts';
 import fs from 'node:fs';
@@ -188,9 +190,18 @@ async function main() {
   sync.sweep();
   setInterval(() => { try { sync.sweep(); } catch { /* next time */ } }, 24 * 3600_000).unref();
   // S1d: off unless .secrets/shielded.env exists and R0_SHIELDED=1 (owner confirmation)
-  const shielded = upstream.mode === 'demo' && process.env.R0_DEMO_SHIELDED === '1'
-    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch() }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA }); // off unless key file + R0_SHIELDED=1
+  // S1d part 2: a separate blind issuer for invite tickets (own key, own origin, own spent list); codes in .data
+  const shieldTickets = async () => ({
+    issuer: await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-ticket-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-tickets-spent.txt')), origin: TICKET_ORIGIN }),
+    invites: new InviteBook(path.join(DATA, 'shielded-invites.json')),
+  });
+  const demoShielded = upstream.mode === 'demo' && process.env.R0_DEMO_SHIELDED === '1';
+  const shieldedOn = demoShielded || shieldedSwitchedOn(SECRETS);
+  const tickets = shieldedOn ? await shieldTickets() : undefined;
+  if (demoShielded && tickets) tickets.invites.addKnown(process.env.R0_DEMO_INVITE ?? DEMO_INVITE); // demo stacks only: a code the browser test knows
+  const shielded = demoShielded
+    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded,

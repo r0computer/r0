@@ -17,7 +17,7 @@ export interface Config {
   providers?: ProviderInfo[];
   /** S1c: models at providers that read the text (no enclave). Absent until a provider key exists and the owner has
    *  confirmed Shielded mode; never mixed into `models`, which holds only models in attested hardware. */
-  shielded?: { models: Model[]; invite?: boolean };
+  shielded?: { models: Model[]; invite?: boolean; /** S1d part 2: the invite-ticket issuer key (base64url SPKI) */ ticketKey?: string };
 }
 
 // Web: same-origin '/api'. Capacitor build sets VITE_R0_API=https://app.r0.computer/api (bundled assets, remote gateway).

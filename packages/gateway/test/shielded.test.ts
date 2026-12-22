@@ -11,7 +11,8 @@ import { loadOrCreateGatewayKey } from '../src/ohttpLayer.ts';
 import { setLogSink } from '../src/log.ts';
 import { ShieldedService, SpendCap, fromZdrList, cleanMessages, estimateUsd, shieldedFromEnv, ZDR_LIST, CHAT_URL, SHIELDED_START, demoShieldedFetch, DEMO_SHIELDED_START } from '../src/shielded.ts';
 import { inProcessFetch } from './helpers.ts';
-import { prepareToken } from '../../attest/src/credits.ts';
+import { prepareToken, TICKET_ORIGIN } from '../../attest/src/credits.ts';
+import { InviteBook } from '../src/shieldedTickets.ts';
 import { shieldedChat } from '../../attest/src/shieldedChat.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 
@@ -87,7 +88,7 @@ describe('S1d: switched off', () => {
 });
 
 describe('S1d: a Shielded message through the relay', () => {
-  let f: typeof fetch, cfg: any, o: any, sent: any[] = [], answer: string[] = [], status = 200, svc: ShieldedService;
+  let f: typeof fetch, cfg: any, o: any, sent: any[] = [], answer: string[] = [], status = 200, svc: ShieldedService, tIssuer: CreditIssuer;
   const fake = (async (url: any, init?: any) => {
     if (String(url) === ZDR_LIST) return new Response(JSON.stringify(LIST));
     expect(String(url)).toBe(CHAT_URL);
@@ -102,14 +103,22 @@ describe('S1d: a Shielded message through the relay', () => {
     const j = await (await f('/api/credits/free', { method: 'POST', body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }) })).json();
     return Promise.all(pend.map((p, i) => p.finalize(b64urlDecode(j.responses[i]))));
   };
+  /** S1d part 2: tickets straight from the ticket issuer (the invite route has its own tests). */
+  const tickets = async (n: number) => {
+    const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(tIssuer.publicKeyBytes, TICKET_ORIGIN)));
+    const s = await tIssuer.issue(pend.map((p) => p.request));
+    return Promise.all(pend.map((p, i) => p.finalize(s[i])));
+  };
+  const ticket = async () => (await tickets(1))[0];
   const ask = async (text: string, model = 'shielded/anthropic/claude-haiku-5.5') => {
     let out = '', fin: any;
-    for await (const ev of shieldedChat(o, { model, messages: [{ role: 'user', content: text }], maxTokens: 50, credits: (n) => getCredits(cfg.shielded.models.find((m: any) => m.id === model).credits + 0 * n) })) { if (ev.delta) out += ev.delta; if (ev.finish) fin = ev.finish; }
+    for await (const ev of shieldedChat(o, { model, messages: [{ role: 'user', content: text }], maxTokens: 50, ticket: await ticket(), credits: (n) => getCredits(cfg.shielded.models.find((m: any) => m.id === model).credits + 0 * n) })) { if (ev.delta) out += ev.delta; if (ev.finish) fin = ev.finish; }
     return { out, fin };
   };
   beforeAll(async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-sh-'));
-    svc = new ShieldedService({ key: () => 'test-key-not-real', creditUsd: 0.001, capUsd: 0.05, dataDir: dir, fetchImpl: fake });
+    tIssuer = await CreditIssuer.create({ origin: TICKET_ORIGIN });
+    svc = new ShieldedService({ key: () => 'test-key-not-real', creditUsd: 0.001, capUsd: 0.05, dataDir: dir, fetchImpl: fake, tickets: { issuer: tIssuer, invites: new InviteBook(path.join(dir, 'inv.json')) } });
     await svc.refresh();
     const app = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 200, relayLimitPerMin: 1000, maxBody: 1_500_000, shielded: svc });
     f = inProcessFetch(app.handle);
@@ -120,6 +129,7 @@ describe('S1d: a Shielded message through the relay', () => {
   it('/config lists them apart from the verified models, without upstream details', () => {
     expect(cfg.shielded.models.map((m: any) => m.id)).toEqual(['shielded/anthropic/claude-haiku-5.5', 'shielded/openai/gpt-6-luna']);
     expect(cfg.models.some((m: any) => m.id.startsWith('shielded/'))).toBe(false);
+    expect(cfg.shielded.ticketKey).toBe(tIssuer.publicKeyB64);
     expect(Object.keys(cfg.shielded.models[0]).sort()).toEqual(['context', 'credits', 'creditsPer64k', 'family', 'id', 'maxOutput', 'name', 'provider']);
   });
 
@@ -140,16 +150,29 @@ describe('S1d: a Shielded message through the relay', () => {
 
   it('refuses direct requests, wrong credit counts and unknown models; a provider failure gives the credits back', async () => {
     expect((await f('/api/v1/shielded', { method: 'POST', body: '{}' })).status).toBe(403);
-    await expect(shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], credits: () => getCredits(1) }).next()).rejects.toMatchObject({ status: 402 });
+    await expect(shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], ticket: await ticket(), credits: () => getCredits(1) }).next()).rejects.toMatchObject({ status: 402 });
     await expect(shieldedChat(o, { model: 'anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], credits: () => getCredits(1) }).next()).rejects.toMatchObject({ status: 404 });
     status = 500;
-    const toks: string[] = [];
-    await expect(shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], credits: async () => { const t = await getCredits(8); toks.push(...t); return t; } }).next()).rejects.toMatchObject({ status: 502 });
+    const toks: string[] = [], tk = await ticket();
+    await expect(shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], ticket: tk, credits: async () => { const t = await getCredits(8); toks.push(...t); return t; } }).next()).rejects.toMatchObject({ status: 502 });
     status = 200; answer = ['ok'];
-    // the same credits work again: they were released
-    const again = shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], credits: async () => toks });
+    // the same credits and the same ticket work again: they were released
+    const again = shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], ticket: tk, credits: async () => toks });
     let out = ''; for await (const ev of again) if (ev.delta) out += ev.delta;
     expect(out).toBe('ok');
+  });
+
+  it('S1d part 2: no ticket, a credit as ticket, a ticket twice, a ticket as credit: refused, and nothing is used', async () => {
+    const run = async (ticketArg: string | undefined, credits: () => Promise<string[]>) => { let out = ''; for await (const ev of shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'x' }], ticket: ticketArg, credits })) if (ev.delta) out += ev.delta; return out; };
+    const c8 = await getCredits(8);
+    await expect(run(undefined, async () => c8)).rejects.toMatchObject({ status: 401, ticket: 'missing' });
+    const [aCredit] = await getCredits(1);
+    await expect(run(aCredit, async () => c8)).rejects.toMatchObject({ status: 401, ticket: 'refused' }); // a credit is not a ticket
+    const tk = await ticket();
+    await expect(run(tk, async () => [...(await tickets(7)), aCredit])).rejects.toMatchObject({ status: 402 }); // tickets are not credits
+    answer = ['ok'];
+    expect(await run(tk, async () => c8)).toBe('ok'); // both came back after the 402: the ticket and the eight credits work
+    await expect(run(tk, async () => getCredits(8))).rejects.toMatchObject({ status: 401, ticket: 'refused' }); // spent
   });
 
   it('stops at the daily cap; the credits are not used', async () => {
@@ -157,13 +180,14 @@ describe('S1d: a Shielded message through the relay', () => {
     let refused: any;
     for (let i = 0; i < 40 && !refused; i++) {
       const toks = await getCredits(8);
-      try { for await (const _ of shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'y' }], maxTokens: 4096, credits: async () => toks })) { /* drain */ } }
+      try { for await (const _ of shieldedChat(o, { model: 'shielded/anthropic/claude-haiku-5.5', messages: [{ role: 'user', content: 'y' }], maxTokens: 4096, ticket: await ticket(), credits: async () => toks })) { /* drain */ } }
       catch (e) { refused = { e, toks }; }
     }
     expect(refused.e.status).toBe(503);
     expect(refused.e.message).toMatch(/limit for today/);
     expect(svc.cap.state().spent).toBeLessThanOrEqual(0.05);
   });
+
 });
 
 describe('S1d: demo stacks', () => {

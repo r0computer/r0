@@ -8,19 +8,22 @@ import { sha256 } from '@noble/hashes/sha2.js';
 const { Client, BlindRSAMode, TokenResponse } = publicVerif;
 export const ISSUER_NAME = 'app.r0.computer';
 export const ORIGIN_INFO = ['app.r0.computer'];
+/** S1d part 2: Shielded invite tickets. A separate issuer key and its own origin, so a ticket is never a credit and a
+ *  credit never a ticket. */
+export const TICKET_ORIGIN = ['shielded-ticket.r0.computer'];
 
-export function challenge(): InstanceType<typeof TokenChallenge> {
+export function challenge(origin: string[] = ORIGIN_INFO): InstanceType<typeof TokenChallenge> {
   // Empty redemption context => tokens can be fetched ahead of time and are not tied to a session.
-  return new TokenChallenge(TOKEN_TYPES.BLIND_RSA.value, ISSUER_NAME, new Uint8Array(), ORIGIN_INFO);
+  return new TokenChallenge(TOKEN_TYPES.BLIND_RSA.value, ISSUER_NAME, new Uint8Array(), origin);
 }
 
 export interface PendingToken { request: Uint8Array; finalize(resp: Uint8Array): Promise<string>; /** what is needed to finalize later, after a reload (secret: it links the request to the token) */ save(): SavedPending }
 export interface SavedPending { t: string; i: string }
 
 /** Prepares one blinded token request against the issuer public key (SPKI, RSASSA-PSS encoded). */
-export async function prepareToken(issuerPublicKey: Uint8Array): Promise<PendingToken> {
+export async function prepareToken(issuerPublicKey: Uint8Array, origin: string[] = ORIGIN_INFO): Promise<PendingToken> {
   const client = new Client(BlindRSAMode.PSS);
-  const req = await client.createTokenRequest(challenge(), issuerPublicKey);
+  const req = await client.createTokenRequest(challenge(origin), issuerPublicKey);
   return {
     request: req.serialize(),
     save() { const f = (client as any).finData; return { t: b64url(f.tokenInput), i: b64url(f.inv) }; },
@@ -32,10 +35,10 @@ export async function prepareToken(issuerPublicKey: Uint8Array): Promise<Pending
 }
 
 /** U-payresume: turns responses into tokens for requests prepared before a reload. */
-export async function finalizeSaved(issuerPublicKey: Uint8Array, saved: SavedPending[], responses: Uint8Array[]): Promise<string[]> {
+export async function finalizeSaved(issuerPublicKey: Uint8Array, saved: SavedPending[], responses: Uint8Array[], origin: string[] = ORIGIN_INFO): Promise<string[]> {
   if (saved.length !== responses.length) throw new Error('wrong number of credits in the answer');
   const keyed = new Client(BlindRSAMode.PSS);
-  await keyed.createTokenRequest(challenge(), issuerPublicKey); // only to import the issuer key the way the library does
+  await keyed.createTokenRequest(challenge(origin), issuerPublicKey); // only to import the issuer key the way the library does
   const pkIssuer = (keyed as any).finData.pkIssuer;
   return Promise.all(saved.map(async (s, i) => {
     const client = new Client(BlindRSAMode.PSS), tokenInput = b64urlDecode(s.t);

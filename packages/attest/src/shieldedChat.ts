@@ -1,18 +1,19 @@
 // S1d: a Shielded chat through the relay. The body is the placeholder text the device prepared (personal data already
 // swapped); the provider reads it, so it is not sealed to an enclave. The relay still hides the device's address, the
 // credits are blind, and the answer comes back padded into fixed-size pieces.
-import { ohttpFetch, collect, type OhttpClientOpts, type ChatMessage } from './client.ts';
+import { ohttpFetch, collect, collectBody, type OhttpClientOpts, type ChatMessage } from './client.ts';
 import { PadStripper, PAD_HEADER } from './ssePad.ts';
 import { enc, dec } from './bytes.ts';
 
-export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; messages: ChatMessage[]; maxTokens?: number; credits: (bodyBytes: number) => Promise<string[]>; signal?: AbortSignal }): AsyncGenerator<{ delta?: string; finish?: { reason: string } }> {
+export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; messages: ChatMessage[]; maxTokens?: number; /** S1d part 2: one invite ticket */ ticket?: string; credits: (bodyBytes: number) => Promise<string[]>; signal?: AbortSignal }): AsyncGenerator<{ delta?: string; finish?: { reason: string } }> {
   const body = enc.encode(JSON.stringify({ model: p.model, messages: p.messages, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}) }));
   const credits = await p.credits(body.length);
-  const outer = await ohttpFetch(o, 'POST', '/v1/shielded', [['x-r0-credits', credits.join(',')], ...(o.plain ? [] : [[PAD_HEADER, '1'] as [string, string]])], body, false, p.signal);
+  const outer = await ohttpFetch(o, 'POST', '/v1/shielded', [['x-r0-credits', credits.join(',')], ...(p.ticket ? [['x-r0-ticket', p.ticket] as [string, string]] : []), ...(o.plain ? [] : [[PAD_HEADER, '1'] as [string, string]])], body, false, p.signal);
   if (outer.status !== 200) {
     const t = dec.decode(await collect(outer.body));
     let m = t; try { m = JSON.parse(t).error ?? t; } catch { /* plain text */ }
-    throw Object.assign(new Error(typeof m === 'string' && m ? m : `gateway error ${outer.status}`), { status: outer.status });
+    let ticket: unknown; try { ticket = JSON.parse(t).ticket; } catch { /* plain text */ }
+    throw Object.assign(new Error(typeof m === 'string' && m ? m : `gateway error ${outer.status}`), { status: outer.status, ...(typeof ticket === 'string' ? { ticket } : {}) });
   }
   const strip = new PadStripper();
   const td = new TextDecoder();
@@ -38,4 +39,13 @@ export async function* shieldedChat(o: OhttpClientOpts, p: { model: string; mess
   yield* lines(strip.end());
   if (!done) throw Object.assign(new Error('answer stream was cut off'), { started: true });
   yield { finish: { reason } };
+}
+
+/** S1d part 2: asks for a batch of invite tickets (blinded requests) with the invite code, through the relay. Throws
+ *  when no answer came (the caller keeps the requests and asks again with the same ones: they are not counted twice). */
+export async function shieldedTickets(o: OhttpClientOpts, code: string, requests: string[]): Promise<{ status: number; json: any }> {
+  const r = await ohttpFetch(o, 'POST', '/v1/shielded/tickets', [['content-type', 'application/json']], enc.encode(JSON.stringify({ code, requests })));
+  const raw = dec.decode(await collectBody(r));
+  let j: any; try { j = JSON.parse(raw); } catch { j = { error: raw.slice(0, 200) }; }
+  return { status: r.status, json: j };
 }

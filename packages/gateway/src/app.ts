@@ -1,5 +1,6 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
 import type { ShieldedService } from './shielded.ts';
+import { handleTickets } from './shieldedTickets.ts';
 import { NRAS_KEY_REQUIRED, NRAS_KEY_REJECTED, NRAS_KID } from '../../attest/src/nvidia.ts';
 import type { Handler, Req, Res } from './types.ts';
 import { json } from './types.ts';
@@ -143,7 +144,7 @@ export function createApp(d: AppDeps) {
       gatewayKeyConfigs: bytesToHex(serializeKeyConfigList(offered().map((k) => k.config))), // RFC 9458 list, X-Wing first
       ...(d.keyRing ? { gatewayKeys: d.keyRing.info(), gatewayKeysExt: bytesToHex(extKeys()) } : {}), // ids and validity (not before / offered until / accepted until); item 85: the same in the standard binary form
       freeCreditsPerDay: d.freeCreditsPerDay,
-      ...(d.shielded?.models().length ? { shielded: { models: d.shielded.models().map(({ id, name, provider, family, credits, creditsPer64k, context, maxOutput }) => ({ id, name, provider, family, credits, creditsPer64k, context, maxOutput })), invite: true } } : {}),
+      ...(d.shielded?.models().length ? { shielded: { models: d.shielded.models().map(({ id, name, provider, family, credits, creditsPer64k, context, maxOutput }) => ({ id, name, provider, family, credits, creditsPer64k, context, maxOutput })), invite: true, ...(d.shielded.tickets() ? { ticketKey: d.shielded.tickets()!.issuer.publicKeyB64 } : {}) } } : {}),
       ...(d.publicConfig?.() ?? {}),
     }, { 'cache-control': 'no-store' }),
 
@@ -338,6 +339,8 @@ export function createApp(d: AppDeps) {
     },
     // S1d: Shielded models (shielded.ts); 404 while switched off.
     'POST /v1/shielded': async (r) => (d.shielded ? d.shielded.handle(r, d.issuer, d.maxBody) : json(404, { error: 'Shielded models are not switched on' })),
+    // S1d part 2: invite tickets (shieldedTickets.ts), relay only.
+    'POST /v1/shielded/tickets': async (r) => (d.shielded?.tickets() ? handleTickets(r, d.shielded.tickets()!) : json(404, { error: 'Shielded models are not switched on' })),
     // P6f: speech to text. The body is a multipart form sealed (EHBP) to the router key the browser just checked; r0
     // sees only its size and the random multipart boundary. Flat credits per request.
     'POST /v1/audio': async (r) => {

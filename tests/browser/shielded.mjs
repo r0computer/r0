@@ -2,6 +2,7 @@
 // section with a grey "Shielded" chip; a message to it first shows "what the provider will see" (placeholders), items
 // can be shown and hidden again with a tap, words hidden by hand (also "always", kept in the vault), a sensitive message
 // offers a Verified model, and the answer of the simulated provider comes back with the values restored on the device.
+// S1d part 2: invite-only; the invite code goes in Settings, each message spends one ticket.
 // Usage: node tests/browser/shielded.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -86,6 +87,28 @@ await pv.waitFor({ state: 'detached' });
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
 assert.equal(await p.locator('.sh-badge').count(), 0);
 
+// 5b. S1d part 2: invite-only. Without a code nothing is sent and no credit is used; Settings refuses a wrong code and
+// takes the demo stack's code (a batch of 10 blind-signed tickets).
+await pickShielded(p);
+await p.locator('textarea').fill('hello there');
+await p.locator('.send').click();
+await pv.waitFor();
+await pv.getByRole('button', { name: 'Send as shown' }).click();
+await p.locator('.msg.assistant').getByText(/Shielded models are invite-only/).waitFor();
+await acctItem(p, 'Settings');
+const inv = p.locator('.sh-invite');
+await inv.waitFor();
+await inv.locator('#sh-inv-code').fill('r0i-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GG');
+await inv.getByRole('button', { name: 'Save' }).click();
+await inv.locator('[role=alert]').filter({ hasText: /not known/ }).waitFor();
+await inv.locator('#sh-inv-code').fill('r0i-demo-demo-demo-demo-demo-demo-de');
+await inv.getByRole('button', { name: 'Save' }).click();
+await inv.locator('.sh-inv-n', { hasText: '10 tickets' }).waitFor({ timeout: 20000 });
+await inv.scrollIntoViewIfNeeded();
+await shot(p, 'shielded-invite-1280');
+assert.ok(!(await plainStorage(p)).toUpperCase().includes('DEMO-DEMO'), 'invite code in plain storage');
+await p.keyboard.press('Escape');
+
 // 6. back to Shielded, send as shown. The demo stack's simulated provider answers with what reached it: only
 // placeholders, no e-mail address; the device puts the values back into the answer.
 await pickShielded(p);
@@ -126,6 +149,7 @@ await sec.scrollIntoViewIfNeeded();
 await shot(p, 'shielded-settings-1280');
 await sec.getByRole('button', { name: 'Stop hiding Falcon' }).click();
 await sec.getByText('Nothing yet.').waitFor();
+await p.locator('.sh-invite .sh-inv-n', { hasText: '9 tickets' }).waitFor(); // one message, one ticket
 await p.keyboard.press('Escape');
 
 // 8. phone: the preview fits, every item is a 24 px+ target
