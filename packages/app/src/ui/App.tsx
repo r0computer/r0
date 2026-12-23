@@ -81,6 +81,7 @@ import { pendingIdOf } from '../lib/connect.ts';
 import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
 import { WalletSheet } from './WalletInsight.tsx';
+import { StockChips } from './StockChip.tsx';
 import { SwapChip, SwapSheet } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
@@ -1251,6 +1252,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {!streaming && tooLong && <div class="chip notice long-chip" role="status"><span>This is about {Math.round(tokens / 1000)}k tokens. {curModel!.name} reads {contextLabel(curModel!.context)} at once, so it will probably refuse. Pick a model with a larger context, or start a new chat.</span></div>}
           {editing !== undefined && <div class="chip editing-chip"><span><Icon name="edit" size={14} />Editing your last message. Sending replaces it and its answer.</span><button class="x" onClick={cancelEdit} aria-label="Cancel editing"><Icon name="close" size={14} /></button></div>}
           <VoicePanel v={voice} />
+          {!streaming && <StockChips cfg={cfg} draft={draft} attached={docs.filter((d) => d.wallet && d.name.startsWith('stock ')).map((d) => d.name.slice(6))} disabled={isShielded(cfg, chat.model)}
+            onAttach={(r) => { const ok = attachReport(r); if (ok) setAnnounce(`keldrin's record for ${r.name.slice(6)} is attached to your message.`); return ok; }} onNote={setNote} />}
           {!streaming && <SwapChip draft={draft} untyped={untyped} mainnet={!!cfg?.tradeMainnet} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
           <PageWarning />
           {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}

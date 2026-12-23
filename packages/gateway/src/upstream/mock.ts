@@ -10,6 +10,8 @@ import { makeMockReport } from '../../../attest/src/mock.ts';
 import { SALT_RE } from '../../../attest/src/cacheTag.ts';
 import { DATE_RE } from '../../../attest/src/dateLine.ts';
 import { IDENTITY_RE } from '../../../attest/src/identityLine.ts';
+/** K1-chat (tests): the app's rule for a question that names a tokenized stock without keldrin's record. */
+const STOCK_RE = /The user's message names a tokenized stock \(([^)]*)\)[^\n]*\n*/;
 import { enc, dec, randomBytes, bytesToHex } from '../../../attest/src/bytes.ts';
 import type { Upstream, ModelInfo, ImageModelInfo, UpstreamReply } from './types.ts';
 
@@ -99,8 +101,10 @@ export function demoAnswer(body: any): string {
   const inbound = /[\u{E0000}-\u{E007F}\u200B\u2060-\u2064]/u.test(text) ? '\n\nYour message carried invisible characters.' : '';
   // Item 147: the first system message may start with the chat's cache tag; it is not persona text.
   const first = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? SALT_RE.exec(msgs[0].content) : null;
-  const persona = msgs.map((m: any) => (m === msgs[0] && first ? { ...m, content: m.content.slice(first[0].length) } : m)).map((m: any, i: number) => (i === 0 && m.role === 'system' && typeof m.content === 'string' ? { ...m, content: m.content.replace(DATE_RE, '').replace(IDENTITY_RE, '') } : m)).find((m: any) => m.role === 'system' && typeof m.content === 'string' && m.content && !m.content.includes('<document'));
+  const persona = msgs.map((m: any) => (m === msgs[0] && first ? { ...m, content: m.content.slice(first[0].length) } : m)).map((m: any, i: number) => (i === 0 && m.role === 'system' && typeof m.content === 'string' ? { ...m, content: m.content.replace(DATE_RE, '').replace(IDENTITY_RE, '').replace(STOCK_RE, '') } : m)).find((m: any) => m.role === 'system' && typeof m.content === 'string' && m.content && !m.content.includes('<document'));
   const day = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? DATE_RE.exec(msgs[0].content.replace(SALT_RE, '')) : null;
+  const stockRuleHit = STOCK_RE.exec(msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? msgs[0].content : '');
+  const stockDemo = stockRuleHit ? `\n\nThe request carries r0's stock rule for: ${stockRuleHit[1]}.` : '';
   const dateDemo = /date test/i.test(text) ? (day ? `\n\nThe request says: ${day[0].trim()}` : '\n\nThe request does not say what day it is.') : '';
   // U-memory (tests): which memory notes reached the simulated model (the block the app puts in the system message).
   const sysText = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? msgs[0].content : '';
@@ -118,7 +122,7 @@ export function demoAnswer(body: any): string {
     `Your message had ${words} word${words === 1 ? '' : 's'}${docCount > 1 ? ` and ${docCount} attached documents` : hasDoc ? ' and an attached document' : ''}${personaText ? ` and persona instructions (${personaText.length} characters)` : ''}. It reached this simulated enclave end-to-end encrypted and through the r0 relay, the same way it will reach a real attested enclave once r0 connects a confidential-inference provider. In demo mode the simulated enclave runs on the r0 server, so this chat is NOT private.`,
     ``,
     `What you can try: open the badge to see the verification details, download a receipt for this answer, or set a disappearing-chat timer.`,
-  ].join('\n') + sample + essay + mathDemo + linkDemo + probeDemo + imageDemo + invisibleDemo + inbound + lookalikeDemo + cacheDemo + dateDemo + nameDemo + memoryDemo;
+  ].join('\n') + sample + essay + mathDemo + linkDemo + probeDemo + imageDemo + invisibleDemo + inbound + lookalikeDemo + cacheDemo + dateDemo + nameDemo + memoryDemo + stockDemo;
 }
 
 /** U-markdown (tests): layout as models write it: code in steps, deep lists, task lists, links with brackets, <br> in a table. */

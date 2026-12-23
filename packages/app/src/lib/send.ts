@@ -30,6 +30,7 @@ import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import { identityLine } from '../../../attest/src/identityLine.ts';
 import { identityHintOn } from './identityHint.ts';
+import { matchStocks, keptStockList, stockRule } from './stockMatch.ts';
 import type { Chat, Msg, VerifySnap } from './chats.ts';
 import { block as memoryBlock, usable } from './memory.ts';
 import { runShielded, shieldedModels } from './shieldTurn.ts';
@@ -205,8 +206,10 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   // Review 149: every provider gets the tag; sealed providers also get user_cache_secret (an independent secret).
   const leftOut = model.images ? imagesLeftOut(chat.messages, plainBudget(model.e2ee)) : undefined;
   if (leftOut?.size) base.imagesLeft = [...leftOut].reduce((n, m) => n + imagesOf(m).length, 0);
-  const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date(),
-    identityHintOn() ? identityLine({ name: model.name, weights: model.weights, provider: providerName(c, model.provider) }) : undefined);
+  // K1-chat: the question names a tokenized stock and no keldrin record for it is attached: the model must not guess.
+  const asked = lastUser ? matchStocks(lastUser.content ?? '', keptStockList()).filter((h) => !docsOf(lastUser).some((d) => d.name === `stock ${h.symbol}`)) : [];
+  const lead = [identityHintOn() ? identityLine({ name: model.name, weights: model.weights, provider: providerName(c, model.provider) }) : '', stockRule(asked) ?? ''].filter(Boolean).join('\n\n');
+  const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date(), lead || undefined);
   // U-memory: the notes in this request, kept with the answer for its check panel
   const mem = usable(chat) && chat.memory?.length ? { memory: chat.memory.map((x) => x.text) } : {};
   let taken: string[] = [];

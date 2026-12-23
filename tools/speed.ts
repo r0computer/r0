@@ -1,7 +1,7 @@
 // U-speed: where the time of one short message goes. Operator grant only (never the public free tier).
 //   node scripts/bundle-node.mjs tools/speed.ts dist/tools/speed.mjs
 //   node dist/tools/speed.mjs [--runs 5] [--modes r0,r0-nopace,direct] [--effort low] [--prompt hi] MODEL...
-// Modes: r0 = what a device does (key log, enclave check, sealed request through the relay to app.r0.computer, pace
+// Modes: r0-std = the app's default since U-speed2 (Standard pace); r0 = Strict pace; before U-speed2: r0 = what a device does (key log, enclave check, sealed request through the relay to app.r0.computer, pace
 // on as in the app); r0-nopace = the same without the steady pace; direct = the enclave report is checked, then the
 // sealed request goes straight to NEAR with r0's provider key (no relay, no gateway): the provider's own time.
 // Prints a JSON line per run and a table; appends one line per model (counts and medians, no text) to PROGRESS.md.
@@ -42,8 +42,8 @@ function providerKey(): string {
 }
 const words = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 
-async function viaR0(model: string, pace: boolean): Promise<Run> {
-  const r: Run = { model, mode: pace ? 'r0' : 'r0-nopace', ok: false };
+async function viaR0(model: string, pace: boolean | 'standard'): Promise<Run> {
+  const r: Run = { model, mode: pace === 'standard' ? 'r0-std' : pace ? 'r0' : 'r0-nopace', ok: false };
   const t0 = now();
   const log: { start: number; headers?: number; url: string }[] = [];
   let tSend = 0;
@@ -112,7 +112,7 @@ for (const model of models) {
     for (const mode of modes) {
       if (mode === 'direct' && model.includes('/') && /^(tinfoil|chutes)\//.test(model)) continue; // NEAR only
       takeRequest(GRANT); // counts against OPERATOR_DAILY_LIMIT and the USD stop before sending
-      const r = mode === 'direct' ? await direct(model) : await viaR0(model, mode === 'r0');
+      const r = mode === 'direct' ? await direct(model) : await viaR0(model, mode === 'r0-std' ? 'standard' : mode === 'r0');
       console.log(JSON.stringify(r)); mine.push(r); all.push(r);
     }
   }

@@ -11,6 +11,8 @@ import { log } from './log.ts';
 export const KELDRIN = (process.env.R0_KELDRIN ?? 'https://usekeldrin.co').replace(/\/$/, '');
 const TICKER = /^[A-Za-z][A-Za-z0-9]{0,11}$/, ADDR = /^0x[0-9a-fA-F]{40}$/;
 const CACHE_MS = 5 * 60_000, CACHE_MAX = 300;
+/** K1-chat: keldrin's token list is read at most every 6 hours (about 1 MB, 569 tokens on 2026-12-23). */
+const LIST_MS = 6 * 3600_000, LIST_MAX = 2000;
 
 export interface StocksDeps { fetchImpl?: typeof fetch; base?: string; perMin?: number; timeoutMs?: number; now?: () => number }
 
@@ -31,6 +33,21 @@ export function trimCheck(j: any) {
       id: str(c?.id, 40), result: str(c?.result, 16), code: str(c?.code, 60), detail: str(c?.detail, 300), observedAt: str(c?.observed_at, 40), evidence: evidence(c?.evidence),
     })),
   };
+}
+
+/** K1-chat: the identity-verified tokens only, as { s: symbol, c: contract, n: company name }, every field checked
+ *  and length-limited. The app matches a message against it on the device, so nothing about the message is sent. */
+export function trimList(j: any): { s: string; c: string; n: string }[] {
+  const rows = Array.isArray(j?.data) ? j.data : [];
+  const out: { s: string; c: string; n: string }[] = [];
+  for (const a of rows) {
+    if (out.length >= LIST_MAX) break;
+    if (a?.identity_state !== 'verified' || Number(a?.chain_id) !== 8453) continue;
+    const sym = str(a.symbol, 16), c = String(a.contract_address ?? '');
+    if (!sym || !/^[A-Za-z][A-Za-z0-9.]{0,15}$/.test(sym) || !ADDR.test(c)) continue;
+    out.push({ s: sym, c, n: (str(a.name, 80) ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').trim() });
+  }
+  return out;
 }
 
 export function stocksRoutes(d: StocksDeps = {}) {
@@ -63,5 +80,24 @@ export function stocksRoutes(d: StocksDeps = {}) {
       } catch { log({ event: 'stocks_check', status: 502 }); return json(502, { error: 'keldrin did not answer' }); }
     }, () => json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' }));
   };
-  return { 'POST /stocks/check': check };
+  let list: { at: number; body: object } | undefined, listing: Promise<Res> | undefined;
+  const listRoute = async (r: Req): Promise<Res> => {
+    if (r.via !== 'ohttp') return json(403, { error: 'stock data only through the relay' });
+    if (list && now() - list.at < LIST_MS) return json(200, list.body, { 'cache-control': 'no-store' });
+    return (listing ??= (async () => {
+      try {
+        const x = await fetchImpl(`${base}/v1/assets`, { headers: { accept: 'application/json', 'x-keldrin-client': 'r0' }, signal: AbortSignal.timeout(d.timeoutMs ?? 20_000), redirect: 'error' });
+        const text = (await x.text()).slice(0, 8_000_000);
+        const rows = x.ok ? trimList(JSON.parse(text)) : [];
+        if (!rows.length) throw new Error(`keldrin answered ${x.status}`);
+        list = { at: now(), body: { source: 'keldrin', fetchedAt: new Date(now()).toISOString(), tokens: rows } };
+        log({ event: 'stocks_list', status: 200, count: rows.length });
+        return json(200, list.body, { 'cache-control': 'no-store' });
+      } catch {
+        log({ event: 'stocks_list', status: 502 });
+        return list ? json(200, list.body, { 'cache-control': 'no-store' }) : json(502, { error: 'keldrin did not answer' }); // an older list beats none
+      } finally { listing = undefined; }
+    })());
+  };
+  return { 'POST /stocks/check': check, 'GET /stocks/list': listRoute };
 }

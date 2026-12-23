@@ -57,3 +57,42 @@ describe('stock data (K1)', () => {
     expect((await ohttpJson(opts(), 'POST', '/stocks/check', { q: 'DOWN' })).status).toBe(502);
   });
 });
+
+describe('K1-chat: the token list for matching on the device', () => {
+  it('relay only; verified Base tokens only, fields checked and cut; read at most every 6 hours; an older list beats none', async () => {
+    let calls = 0, down = false, t = 5_000_000;
+    const rows = [
+      { chain_id: 8453, contract_address: NVDA, symbol: 'NVDAc', name: 'NVIDIA Corporation\u202e', identity_state: 'verified', extra: 'x'.repeat(5000) },
+      { chain_id: 8453, contract_address: '0xb2000000000000000000006E49FF8cD63cE4A987', symbol: 'AAc', name: 'Alcoa Corporation', identity_state: 'verified' },
+      { chain_id: 8453, contract_address: '0xb200000000000000000000000000000000000001', symbol: 'FAKEc', name: 'Fake', identity_state: 'mismatch' },
+      { chain_id: 1, contract_address: '0xb200000000000000000000000000000000000002', symbol: 'ETHc', name: 'Other chain', identity_state: 'verified' },
+      { chain_id: 8453, contract_address: 'not an address', symbol: 'BADc', name: 'Bad', identity_state: 'verified' },
+      { chain_id: 8453, contract_address: '0xb200000000000000000000000000000000000003', symbol: '<script>', name: 'Bad', identity_state: 'verified' },
+    ];
+    const fake = (async (url: string, init: any) => {
+      calls++;
+      expect(url).toBe('https://k.test/v1/assets'); expect(init.headers['x-keldrin-client']).toBe('r0');
+      return down ? new Response('no', { status: 503 }) : new Response(JSON.stringify({ data: rows, meta: {} }));
+    }) as typeof fetch;
+    const app = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 20, relayLimitPerMin: 100, maxBody: 1_500_000,
+      extraRoutes: stocksRoutes({ fetchImpl: fake, base: 'https://k.test', now: () => t }) });
+    const g = inProcessFetch(app.handle);
+    const c2 = await (await g('/api/config')).json();
+    const o = { relayUrl: 'http://gw/api/relay', gatewayKeyConfig: c2.gatewayKeyConfig, gatewayKeyConfigs: c2.gatewayKeyConfigs, fetchImpl: g };
+    expect((await g('/api/stocks/list')).status).toBe(403);
+    const r = await ohttpJson<any>(o, 'GET', '/stocks/list');
+    expect(r.status).toBe(200);
+    expect(r.data.tokens).toEqual([{ s: 'NVDAc', c: NVDA, n: 'NVIDIA Corporation' }, { s: 'AAc', c: '0xb2000000000000000000006E49FF8cD63cE4A987', n: 'Alcoa Corporation' }]);
+    await ohttpJson(o, 'GET', '/stocks/list'); expect(calls).toBe(1);
+    t += 7 * 3600_000; down = true;
+    const stale = await ohttpJson<any>(o, 'GET', '/stocks/list');
+    expect(calls).toBe(2); expect(stale.status).toBe(200); expect(stale.data.tokens).toHaveLength(2);
+  });
+  it('no list yet and keldrin down: 502', async () => {
+    const app = createApp({ upstream: await MockUpstream.create(0), issuer: await CreditIssuer.create(), gatewayKey: await loadOrCreateGatewayKey(), freeCreditsPerDay: 20, relayLimitPerMin: 100, maxBody: 1_500_000,
+      extraRoutes: stocksRoutes({ fetchImpl: (async () => new Response('x', { status: 500 })) as any, base: 'https://k.test' }) });
+    const g = inProcessFetch(app.handle);
+    const c2 = await (await g('/api/config')).json();
+    expect((await ohttpJson({ relayUrl: 'http://gw/api/relay', gatewayKeyConfig: c2.gatewayKeyConfig, gatewayKeyConfigs: c2.gatewayKeyConfigs, fetchImpl: g }, 'GET', '/stocks/list')).status).toBe(502);
+  });
+});
