@@ -7,6 +7,7 @@ import * as vault from '../lib/vault.ts';
 import * as wallet from '../lib/wallet.ts';
 import type { PayWallet } from '../lib/wallet.ts';
 import { copyText } from './md.tsx';
+import { CREATE_LINES } from '../lib/baseAccount.ts';
 import { Icon } from './icons.tsx';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -117,19 +118,28 @@ export function Account({ onCredits }: { onCredits: () => void }) {
         : <p class="small muted">This browser offers no passkey with the needed extension (PRF), so the lock cannot be moved to one here.</p>)}
       {pkMsg && <p class="small" role="status">{pkMsg}</p>}
 
-      <h3>Payment wallet</h3>
-      <p class="small muted">Pays for credits with test USDC on Base Sepolia (test network only, no real money). Credits are blind-signed, so r0 cannot link what you paid to what you ask.</p>
-      {!loaded ? <p class="small muted">Loading…</p> : !w ? (
+      <h3>Wallet</h3>
+      <p class="small muted">Optional: chat never needs it. It pays for credits with test USDC and signs trades, on Base Sepolia (test network only, no real money). Credits are blind-signed: r0 sees which wallet paid for a pack, but cannot link this wallet to your chats, to the credits you spend or to your receipts.</p>
+      {!loaded ? <p class="small muted">Loading…</p> : !w ? (<>
+        {/* W-wallet-create: the default is a Base Account made with a passkey in Coinbase Wallet's window (opened by this
+            tap); it pays for credits and signs trades. Connecting a wallet comes second; device-only wallets last. */}
         <div class="account-actions">
-          <button class="btn" disabled={busy} onClick={() => act(async () => { const r = await wallet.createWallet(); setPhrase(r.phrase); return r.wallet; }, 'Wallet created. Its key is kept only in this device\'s encrypted vault.')}>Create a wallet</button>
-          <button class="btn ghost" disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>{inCb ? 'Connect Coinbase Wallet' : 'Connect browser wallet'}</button>
-          {!inCb && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.connectBase, 'Coinbase Wallet connected.')}>Connect Coinbase Wallet</button>}
-          {pkAny && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.createPasskeyAccount, 'Passkey account created. Add test USDC to it to pay for credits; your passkey confirms each payment.')}>Create with a passkey</button>}
-          {!browserWallet && <p class="small muted">No browser wallet found on this device. Creating one here needs no app or extension.</p>}
-          {pkAny && <p class="small muted">With a passkey: a smart account on Base Sepolia owned by a passkey on this device, with no key or phrase to write down. Finding its address asks the public Base Sepolia network once.</p>}
-          {!inCb && <p class="small muted">Coinbase Wallet (Base Account) opens in its own window, keys.coinbase.com. Coinbase then learns that you use r0 and sees each payment you approve, never your chats.</p>}
+          {!inCb && <button class="btn" disabled={busy} onClick={() => act(wallet.connectBase, 'Wallet ready. It pays for credits and signs trades; you confirm each one in Coinbase Wallet with your passkey.')}>Create wallet</button>}
+          {!inCb && <p class="small muted">{CREATE_LINES}</p>}
         </div>
-      ) : (
+        <p class="small acct-sub"><b>I already have a wallet</b></p>
+        <div class="account-actions">
+          <button class={inCb ? 'btn' : 'btn ghost'} disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>{inCb ? 'Connect Coinbase Wallet' : 'Connect browser wallet'}</button>
+          {!inCb && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.connectBase, 'Coinbase Wallet connected.')}>Connect Coinbase Wallet</button>}
+          {!browserWallet && <p class="small muted">No browser wallet found on this device. Creating one above needs no app or extension.</p>}
+        </div>
+        <p class="small acct-sub"><b>For credits only</b> <span class="muted">(these do not sign trades)</span></p>
+        <div class="account-actions">
+          <button class="btn ghost" disabled={busy} onClick={() => act(async () => { const r = await wallet.createWallet(); setPhrase(r.phrase); return r.wallet; }, 'Wallet created. Its key is kept only in this device\'s encrypted vault.')}>Create a wallet on this device</button>
+          {pkAny && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.createPasskeyAccount, 'Passkey account created. Add test USDC to it to pay for credits; your passkey confirms each payment.')}>Create with a passkey</button>}
+          <p class="small muted">On this device: a key kept in the encrypted vault, with a 12-word recovery phrase to write down.{pkAny ? ' With a passkey: a smart account on Base Sepolia owned by a passkey for r0 on this device, with nothing to write down; finding its address asks the public Base Sepolia network once.' : ''}</p>
+        </div>
+      </>      ) : (
         <div class="wallet-card">
           <div class="row"><span class="mono">{w.address}</span><button class="link" onClick={async () => { if (await copyText(w.address)) setMsg('Address copied.'); }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button></div>
           {name && <p class="small wallet-name"><b>{name.name}</b> <span class="muted">· {name.label}, checked both ways (the name points back to this address)</span></p>}
@@ -145,6 +155,10 @@ export function Account({ onCredits }: { onCredits: () => void }) {
           {w.kind === 'local' && !w.exportedAt && !phrase && <p class="small warn-text">Not backed up: if this device's vault is erased, this wallet and any test USDC in it are gone. Save the key under Advanced.</p>}
           {w.kind === 'local' && w.backup === 'phrase' && <p class="small muted">Backed up with its recovery phrase.</p>}
           {w.kind === 'smart' && <p class="small muted">Your passkey confirms each payment. The account needs test USDC only, no ETH: r0 sets it up on Base Sepolia with your first payment.</p>}
+          {w.kind === 'browser' && w.via === 'base' && <div class="add-funds">
+            <p class="small"><b>Add funds</b> (test network): send test USDC to this address from <a href="https://faucet.circle.com/" target="_blank" rel="noopener noreferrer">Circle's test faucet</a> (pick Base Sepolia), and a little test ETH for the network fee from a <a href="https://docs.base.org/base-chain/tools/network-faucets" target="_blank" rel="noopener noreferrer">Base Sepolia faucet</a>. Test money has no value. Adding real funds stays off until trading on Base mainnet is switched on.</p>
+            <p class="small muted">{CREATE_LINES}</p>
+          </div>}
           <div class="account-actions">
             <button class="btn ghost" disabled={busy} onClick={() => act(async () => setBal(await wallet.usdcBalance(w.address)))}>Check test USDC balance</button>
             <button class="btn ghost" onClick={onCredits}>Buy credits</button>

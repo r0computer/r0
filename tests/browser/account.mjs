@@ -45,7 +45,7 @@ await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000
 await p.getByText('Device key only').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const r = {};
-const openAccount = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Payment wallet' }).waitFor(); };
+const openAccount = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
 await openAccount();
 await p.getByText('Locked with a key kept on this device').waitFor({ timeout: 10000 });
 if (!(await p.getByRole('button', { name: 'Connect browser wallet' }).isDisabled())) await fail('connect enabled without a browser wallet');

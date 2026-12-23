@@ -1,0 +1,44 @@
+// S1-terms production smoke, sends nothing: open the app at 390 px, pick a Shielded free-trial model (its row has a
+// "Usage policy" link), press Send: the preview shows the maker's usage policy line and "Accept and send"; then Edit,
+// so no message leaves and no trial message is used. Usage: node tests/browser/prod-shieldpolicy.mjs [url] [outDir]
+import { chromium } from './_browser.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const url = process.argv[2] ?? 'https://app.r0.computer/';
+const out = process.argv[3] ?? '/tmp/r0-prod-shieldpolicy';
+fs.mkdirSync(out, { recursive: true });
+const cfg = await (await fetch(new URL('api/config', url))).json();
+const pick = cfg.shielded.models.filter((m) => cfg.shielded.trial?.models.includes(m.id)).sort((a, b) => a.credits - b.credits)[0];
+assert.ok(pick, 'no Shielded trial model');
+const b = await chromium.launch();
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+const p = await ctx.newPage(); p.setDefaultTimeout(30000);
+const posts = []; p.on('request', (r) => { if (r.method() === 'POST' && /relay|shielded/.test(r.url())) posts.push(r.url()); });
+await p.goto(url);
+await p.getByText('Skip intro').click();
+await p.getByText('Device key only').click();
+await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 60000 });
+await p.locator('.model-btn').click();
+await p.getByRole('searchbox', { name: 'Find a model' }).fill(pick.name).catch(() => {});
+const row = p.locator('.sh-opt').filter({ hasText: pick.name }).first();
+const href = await row.locator('a.sh-pol').getAttribute('href');
+assert.match(href, /^https:\/\//);
+await row.locator('.opt-name').click();
+await p.locator('.sh-badge').first().waitFor();
+await p.locator('textarea').fill('Write a haiku about rain.');
+const before = posts.length;
+await p.locator('.send').click();
+const pv = p.locator('#shield-preview');
+await pv.waitFor();
+const line = await pv.locator('.sh-policy').innerText();
+assert.match(line, /By sending, you agree to follow them: .+\. Asked once on this device\./);
+assert.equal(await pv.locator('.sh-policy a').getAttribute('href'), href);
+await pv.getByRole('button', { name: 'Accept and send' }).waitFor();
+await pv.scrollIntoViewIfNeeded();
+await p.screenshot({ path: `${out}/shielded-policy-390.png`, caret: 'initial' });
+await pv.getByRole('button', { name: 'Edit' }).click();
+await pv.waitFor({ state: 'detached' });
+assert.equal(await p.evaluate(() => localStorage.getItem('r0-shield-policy-ok')), null, 'accepted without a tap');
+assert.equal(posts.slice(before).filter((u) => /shielded/.test(u)).length, 0, 'a Shielded request left');
+console.log(JSON.stringify({ ok: true, model: pick.name, policy: href, line }));
+await b.close();

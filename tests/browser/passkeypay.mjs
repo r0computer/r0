@@ -37,7 +37,7 @@ await p.goto(url);
 await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.getByText(/Device key only|Start with a device key/).first().click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
-const openAccount = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); if (await m.isVisible()) await m.click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Payment wallet' }).waitFor(); };
+const openAccount = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); if (await m.isVisible()) await m.click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
 await openAccount();
 await p.getByRole('button', { name: 'Create with a passkey' }).click();
 await p.getByText(/Passkey account created/).waitFor({ timeout: 30000 });

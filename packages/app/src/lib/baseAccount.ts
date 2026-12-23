@@ -8,11 +8,34 @@
 import { drop, keep } from './unfinished.ts';
 
 export const WALLET_ORIGIN = 'https://keys.coinbase.com';
+/** W-wallet-create (5): said plainly where the wallet is made (trade card, Account), never only in Details. */
+export const CREATE_LINES = 'Coinbase Wallet opens and makes a Base Account with a passkey (Face ID, Touch ID or Windows Hello). On a new phone you get back in with the same passkey, synced by your iCloud or Google account; if you lose that, r0 cannot help. Base Account is run by Coinbase: Coinbase sees this wallet, and its window sees your IP address. r0 never has the key.';
 const CONNECT_URL = `${WALLET_ORIGIN}/connect`;
 const SDK = { name: '@base-org/account', version: '2.6.0' }; // the protocol version the wallet expects to hear
 const CHAIN_ID = 84532; // Base Sepolia, the only network r0 pays on
-/** The only requests r0 ever sends to this wallet. No transaction request is among them. */
-const ALLOWED = ['wallet_connect', 'eth_signTypedData_v4'];
+/** The only requests r0 ever sends to this wallet. W-wallet-create: wallet_sendCalls only for a trade the user tapped,
+ *  on Base Sepolia, with the exact calls of the checked plan (sendCallsWithBaseAccount); never eth_sendTransaction,
+ *  never a permission or a session key. */
+const ALLOWED = ['wallet_connect', 'eth_signTypedData_v4', 'wallet_sendCalls'];
+export type Req = { method: string; params: unknown[] };
+const CHAIN_HEX = '0x' + CHAIN_ID.toString(16);
+/** A wallet_sendCalls r0 is willing to send: EIP-5792 2.0.0, this chain, all or nothing, 1 to 3 plain calls to the
+ *  addresses allowed for this trade, no capabilities (no paymaster, no permissions, no session keys). */
+export function checkSendCalls(p: unknown, allowTo: string[]): void {
+  const x = p as any, ok = new Set(allowTo.map((a) => a.toLowerCase()));
+  const bad = (why: string) => { throw new Error(`r0 will not send this to Coinbase Wallet: ${why}. Nothing was signed.`); };
+  if (!x || typeof x !== 'object' || x.version !== '2.0.0' || x.chainId !== CHAIN_HEX || x.atomicRequired !== true) bad('not a Base Sepolia all-or-nothing request');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(x.from ?? '')) bad('no sender');
+  if ('capabilities' in x) bad('it asks for wallet capabilities');
+  const extra = Object.keys(x).filter((k) => !['version', 'chainId', 'from', 'atomicRequired', 'calls'].includes(k));
+  if (extra.length) bad(`unknown fields (${extra.join(', ')})`);
+  if (!Array.isArray(x.calls) || x.calls.length < 1 || x.calls.length > 3) bad('1 to 3 calls only');
+  for (const c of x.calls) {
+    if (!c || Object.keys(c).some((k) => !['to', 'data', 'value'].includes(k))) bad('a call has unknown fields');
+    if (!/^0x[0-9a-fA-F]{40}$/.test(c.to ?? '') || !ok.has(c.to.toLowerCase())) bad(`a call goes to ${String(c.to).slice(0, 42)}, which is not part of this trade`);
+    if (!/^0x([0-9a-fA-F]{2})*$/.test(c.data ?? '') || !/^0x[0-9a-fA-F]+$/.test(c.value ?? '')) bad('a call is not plain data and value');
+  }
+}
 export const CLOSED = 'The Coinbase Wallet window was closed. Nothing was signed.';
 export const LOCKED = 'r0 was locked, so the Coinbase Wallet request was cancelled. Nothing was paid.';
 export const BLOCKED = 'Your browser blocked the Coinbase Wallet window. Allow pop-ups for this site and try again. Nothing was signed.';
@@ -42,8 +65,15 @@ function refusal(e: any): Error {
 
 /** Opens the wallet window and sends it `requests` in order; resolves to their results. Must be called directly from a
  *  click, or the browser blocks the window. The window is closed at the end, whatever happened. */
-export async function walletSession(requests: { method: string; params: unknown[] }[], env: Env = browserEnv()): Promise<unknown[]> {
-  for (const r of requests) if (!ALLOWED.includes(r.method)) throw new Error(`r0 does not send ${r.method} to this wallet.`);
+export async function walletSession(given: Req[] | (() => Promise<Req[]>), env: Env = browserEnv(), allowTo: string[] = []): Promise<unknown[]> {
+  const okReq = (requests: Req[]) => {
+    for (const r of requests) {
+      if (!ALLOWED.includes(r.method)) throw new Error(`r0 does not send ${r.method} to this wallet.`);
+      if (r.method === 'wallet_sendCalls') checkSendCalls(r.params?.[0], allowTo);
+    }
+    return requests;
+  };
+  if (Array.isArray(given)) okReq(given); // checked before any window opens
   const q = new URLSearchParams({ sdkName: SDK.name, sdkVersion: SDK.version, origin: env.origin, coop: 'null' });
   const win = env.open(`${CONNECT_URL}?${q}`); // before any await: the click still counts
   if (!win) throw new Error(BLOCKED);
@@ -88,6 +118,9 @@ export async function walletSession(requests: { method: string; params: unknown[
     const hello = await call({ handshake: { method: 'handshake', params: [] } });
     const peer = await crypto.subtle.importKey('spki', unhex(hello.sender), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
     const key = await crypto.subtle.deriveKey({ name: 'ECDH', public: peer }, own.privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    // W-wallet-create: a trade builds its calls only now, while the window loads (it opened inside the tap); a check
+    // that fails here closes the window with nothing sent.
+    const requests = okReq(Array.isArray(given) ? given : await Promise.race([ended, given()]));
     const out: unknown[] = [];
     for (const action of requests) {
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -142,3 +175,21 @@ function askThenOpen<T>(run: () => Promise<T>): Promise<T> {
     document.body.append(d); d.showModal(); go.focus();
   });
 }
+
+/** W-wallet-create: a trade signed in Coinbase Wallet's window (Base Account). Call it directly from the tap: the window
+ *  opens at once, `build` makes the calls while it loads (a fresh quote and the same checks as any wallet) and may
+ *  throw to stop. Returns the wallet's id of the call bundle. The user confirms in the window: r0 never signs. */
+export async function sendCallsWithBaseAccount(from: `0x${string}`, build: () => Promise<{ calls: { to: string; data: string; value: string }[]; allowTo: string[] }>, env?: Env): Promise<string> {
+  let allow: string[] = [];
+  const [r] = await walletSession(async () => {
+    const b = await build(); allow.push(...b.allowTo);
+    return [{ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: CHAIN_HEX, from, atomicRequired: true, calls: b.calls }] }];
+  }, env, allow) as any[];
+  const id = typeof r === 'string' ? r : r?.id;
+  if (typeof id !== 'string' || !id || id.length > 300) throw new Error('Coinbase Wallet did not say the trade was sent. Check the wallet before trying again.');
+  return id;
+}
+
+/** W-wallet-create: a new wallet. The same window lets the user make a Base Account with a passkey (Face ID, Touch ID,
+ *  Windows Hello) or sign in to one; r0 receives only the address. Call it directly from the tap. */
+export const createBaseAccount = connectBaseAccount;

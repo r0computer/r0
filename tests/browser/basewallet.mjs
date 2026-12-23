@@ -52,7 +52,7 @@ async function start(ctx) {
   await p.goto(url); await p.getByText('Skip intro').click(); return p;
 }
 const ready = (p) => p.getByText(/Demo mode: not private/).first().waitFor({ timeout: 40000 });
-const openAccount = async (p) => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Payment wallet' }).waitFor(); };
+const openAccount = async (p) => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
 const wide = (p) => p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
 const shot = (p, n) => p.screenshot({ path: `${out}/${n}.png`, caret: 'initial' });
 const result = async (p) => {

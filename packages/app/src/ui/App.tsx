@@ -1444,7 +1444,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : r.kind === 'token' ? 'Token check attached.' : r.kind === 'approvals' ? 'Approvals attached.' : r.kind === 'stock' ? 'Stock data attached.' : 'Wallet report attached.');
         requestAnimationFrame(() => box.current?.focus()); // after the sheet gave focus back to the Wallet button
       }} /></Sheet>}
-      {sheet === 'swap' && swapIntent && <Sheet title={swapIntent.net === 'base' ? 'Swap on Base' : 'Swap (test network)'} onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} note={swapNote} onExplain={(r) => {
+      {sheet === 'swap' && swapIntent && <Sheet title={swapIntent.net === 'base' ? 'Swap on Base' : 'Swap (test network)'} onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} note={swapNote} onAccount={() => setSheet('account')} onExplain={(r) => {
         if (!attachReport(r)) { setSheet(''); return; }
         setDraft(TX_QUESTION); setSheet(''); setAnnounce('Swap check attached.');
         requestAnimationFrame(() => box.current?.focus());

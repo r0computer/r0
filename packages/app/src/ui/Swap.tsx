@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import type { Intent, Quote, Plan } from '../lib/swap.ts';
+import { CREATE_LINES } from '../lib/baseAccount.ts';
 import { Icon } from './icons.tsx';
 import { Select } from './Select.tsx';
 
@@ -96,7 +97,7 @@ async function waitCalls(eth: any, id: string): Promise<{ ok: boolean; hashes: s
 
 type Step = { what: string; state: 'wait' | 'sign' | 'mining' | 'done' | 'failed'; hash?: string; note?: string };
 
-export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; intent: Intent; /** W-trade-chat: e.g. 'Dollars are paid in USDC.' */ note?: string; onExplain: (r: { name: string; text: string; summary: string }) => void }) {
+export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Config; intent: Intent; /** W-trade-chat: e.g. 'Dollars are paid in USDC.' */ note?: string; onExplain: (r: { name: string; text: string; summary: string }) => void; /** W-wallet-create: "I already have a wallet" opens Account */ onAccount?: () => void }) {
   const [S, setS] = useState<typeof import('../lib/swap.ts')>();
   const [owner, setOwner] = useState<string>();
   const [walletKind, setWalletKind] = useState<string>();
@@ -112,6 +113,10 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
   const [steps, setSteps] = useState<Step[]>();
   const [flags, setFlags] = useState<import('../lib/txExplain.ts').Flag[]>([]);
   const [signing, setSigning] = useState(false);
+  const [created, setCreated] = useState<string>();
+  // W-wallet-create: loaded before any tap, so the wallet window can open inside the tap itself (Safari's rule)
+  const [baseLib, setBaseLib] = useState<typeof import('../lib/baseAccount.ts')>();
+  const [walletLib, setWalletLib] = useState<typeof import('../lib/wallet.ts')>();
   // W-trade (mainnet): the simulation of the current plan, the user's confirmation of their own delegation, and the
   // builder code (on by default, said on the card, can be turned off).
   const [sim, setSim] = useState<{ ok: boolean; why?: string; key: string }>();
@@ -151,7 +156,8 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
       const v = await import('../lib/vault.ts');
       const c = await v.get<number>(CAP_KEY).catch(() => undefined);
       if (typeof c === 'number' && c > 0) { setCap(c); setCapDraft(String(c)); }
-      const w = await (await import('../lib/wallet.ts')).getWallet().catch(() => undefined);
+      const wl = await import('../lib/wallet.ts'); setWalletLib(wl); setBaseLib(await import('../lib/baseAccount.ts'));
+      const w = await wl.getWallet().catch(() => undefined);
       setWalletKind(w?.kind === 'browser' && w.via === 'base' ? 'base' : w?.kind); setOwner(w?.address);
       if (w?.kind === 'browser' && eth) { try { setChainId(parseInt(await eth.request({ method: 'eth_chainId' }), 16)); } catch { /* unknown */ } }
       await quote(w?.address);
@@ -195,6 +201,7 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
   async function signSteps() {
     if (!S || !q || !owner) return;
     setErr('');
+    if (walletKind === 'base') return signBase(); // no await before it: the wallet window must open inside the tap
     if (!eth) { setErr('No browser wallet found in this browser.'); return; }
     try {
       const [acct] = await eth.request({ method: 'eth_requestAccounts' });
@@ -253,6 +260,65 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
     }
   }
 
+  /** W-wallet-create: the trade in Coinbase Wallet's window (Base Account). The window opens at once; while it loads,
+   *  the same fresh quote and checks as for any wallet run here, and the exact calls go to the window only if they
+   *  pass. The user confirms there with their passkey; r0 never signs. */
+  async function signBase() {
+    if (!S || !q || !owner) return;
+    const st: Step[] = [{ what: 'Trade', state: 'sign', note: 'Confirm it in the Coinbase Wallet window.' }];
+    setSteps([...st]);
+    let watch: { token: import('../lib/swap.ts').Tok; up: boolean; before: bigint } | undefined;
+    try {
+      const { sendCallsWithBaseAccount } = baseLib!;
+      await sendCallsWithBaseAccount(owner as `0x${string}`, async () => {
+        if (!N.test) throw new Error('Coinbase Wallet trades are on the test network only for now. Nothing was sent.');
+        const fresh = await S.getQuote(await reader(), cur.current ?? intent, owner);
+        const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
+        const moved = S.movedText(fresh, plan, q, S.buildPlan(q, owner, slip, undefined, builder));
+        if (moved) { setQ(fresh); setQAt(Date.now()); throw new Error(`The price moved since this card was shown: ${moved}. Nothing was sent. Check the new card, then sign again if you agree.`); }
+        const stop = S.blockers(fresh, { capUsdc: cap, slippageBps: slip, walletChainId: N.chainId, ageMs: 0, delegateOk });
+        if (stop.length) { setQ(fresh); setQAt(Date.now()); throw new Error(stop.join(' ')); }
+        setQ(fresh); setQAt(Date.now());
+        // How the device sees that it landed (Coinbase's own status service is not asked): the bought token arrives, or
+        // for ETH bought, the paid token leaves (the network fee also comes out of ETH).
+        const rt = N.tokens[fresh.intent.receive] as import('../lib/swap.ts').Tok, pt = N.tokens[fresh.intent.pay] as import('../lib/swap.ts').Tok;
+        const token = rt.native ? pt : rt;
+        watch = { token, up: !rt.native, before: await tokenBalance(token, owner) };
+        return { calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })), allowTo: [S.NETS[NET].router, ...Object.values(S.NETS[NET].tokens).map((t) => t.address)] };
+      });
+      st[0] = { ...st[0], state: 'mining', note: 'Sent from Coinbase Wallet. Waiting for the network.' }; setSteps([...st]);
+      const ok = await landed(watch!);
+      st[0] = { ...st[0], state: ok ? 'done' : 'failed', note: ok ? 'Confirmed on the network.' : 'Not seen on the network after 3 minutes. Check Coinbase Wallet before trying again.' }; setSteps([...st]);
+    } catch (e: any) {
+      setErr(e?.message ?? String(e));
+      setSteps((x) => x?.map((y) => (y.state === 'sign' ? { ...y, state: 'failed', note: 'Not sent.' } : y)));
+    }
+  }
+  async function tokenBalance(t: import('../lib/swap.ts').Tok, who: string): Promise<bigint> {
+    const call = t.native ? { method: 'eth_getBalance', params: [who, 'latest'] } : { method: 'eth_call', params: [{ to: t.address, data: '0x70a08231' + who.slice(2).toLowerCase().padStart(64, '0') }, 'latest'] };
+    const [r] = await (await reader())(NET, [call]);
+    if (typeof r?.result !== 'string') throw new Error('Could not read your balance through r0\'s relay. Nothing was sent.');
+    return BigInt(r.result === '0x' ? 0 : r.result);
+  }
+  async function landed(w: { token: import('../lib/swap.ts').Tok; up: boolean; before: bigint }): Promise<boolean> {
+    for (let i = 0; i < 90; i++) {
+      await new Promise((ok) => setTimeout(ok, 2000));
+      const now = await tokenBalance(w.token, owner!).catch(() => undefined);
+      if (now !== undefined && (w.up ? now > w.before : now < w.before)) return true;
+    }
+    return false;
+  }
+  /** W-wallet-create: "Create wallet" on the card. Coinbase Wallet's window opens from this tap; the user makes a Base
+   *  Account with a passkey there (or signs in). Then the same card goes on with the same order. */
+  async function createWallet() {
+    setErr('');
+    try {
+      const w = await walletLib!.connectBase(); // opens the window inside this tap
+      setWalletKind('base'); setOwner(w.address); setCreated(w.address);
+      await quote(w.address);
+    } catch (e: any) { setErr(e?.message ?? String(e)); }
+  }
+
   async function explain() {
     if (!S || !q || !owner) return;
     const tx = await import('../lib/txExplain.ts');
@@ -274,13 +340,20 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
   const stop = q ? S.blockers(q, { capUsdc: cap, slippageBps: slip, ageMs: age, delegateOk, sim: curSim }).filter((x) => owner || !/^Simulating/.test(x)) : [];
   // A finished swap cannot be signed again from this card: another trade needs a new request.
   const finished = !!steps?.length && steps.every((x) => x.state === 'done');
-  const canSign = !!q && !!plan && walletKind === 'browser' && stop.length === 0 && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
+  const canSign = !!q && !!plan && (walletKind === 'browser' || (walletKind === 'base' && N.test && !!baseLib)) && stop.length === 0 && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
   return (
     <div class="swap-sheet">
       {note && <p class="small">{note}</p>}
       {N.test ? <p class="small">Test network only: {N.name}. Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
         : <p class="small warn-text"><b>Base mainnet: real funds.</b> Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice. Only ETH, USDC, cbBTC, cbETH and AERO, by fixed address.</p>}
-      {walletKind !== 'browser' && <p class="small warn-text">{walletKind ? 'Swaps are signed in a browser wallet; signing with the wallet connected or created in r0: soon.' : 'No wallet connected.'} Connect a browser wallet in Account to sign. You can still see the quote.</p>}
+      {!walletKind && walletLib && <div class="swap-nowallet">
+        <p class="small">To trade, you need a wallet. The quote below works without one.</p>
+        <div class="row"><button class="btn" onClick={createWallet}><Icon name="wallet" size={14} />Create wallet</button>{onAccount && <button class="btn ghost" onClick={onAccount}>I already have a wallet</button>}</div>
+        <p class="small muted">{CREATE_LINES}</p>
+      </div>}
+      {created && <p class="small" role="status">Wallet ready: <span class="mono">{created.slice(0, 6)}…{created.slice(-4)}</span>. Your order is unchanged. Add test USDC in Account if the balance is too low.</p>}
+      {(walletKind === 'local' || walletKind === 'smart') && <p class="small warn-text">The wallet on this device pays for credits only; it does not sign trades. To trade, use Coinbase Wallet or a browser wallet: change it in Account (a wallet kept on this device is only removed when you choose). You can still see the quote.</p>}
+      {walletKind === 'base' && !N.test && <p class="small warn-text">Coinbase Wallet trades are on the test network only for now.</p>}
       {q && plan && <dl class="swap-card">{S.cardLines(q, plan, slip).map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>}
       {q && !plan && <p class="small">Quote: {q.intent.amount} {q.intent.pay} for about {Number((Number(q.amountOut) / 10 ** N.tokens[q.intent.receive].decimals).toPrecision(6))} {q.intent.receive} (pool fee {q.fee / 10_000}%).</p>}
       {flags.length > 0 && <ul class="tx-flags">{flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : 'Caution'}</span> {f.text}</li>)}</ul>}
@@ -300,11 +373,11 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
       {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER[NET] + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
       {finished && <p class="small" role="status">Done. To swap again, write a new request in the message box.</p>}
       <div class="row">
-        <button class="btn" disabled={!canSign} onClick={sign}><Icon name="wallet" size={14} />Sign in my wallet{plan ? ` (${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'})` : ''}</button>
+        <button class="btn" disabled={!canSign} onClick={sign}><Icon name="wallet" size={14} />{walletKind === 'base' ? 'Sign in Coinbase Wallet' : `Sign in my wallet${plan ? ` (${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'})` : ''}`}</button>
         <button class="btn ghost" disabled={busy} onClick={() => quote()}>{busy ? 'Getting a quote…' : 'New quote'}</button>
         {plan && <button class="btn ghost" onClick={explain}>Ask the model to explain</button>}
       </div>
-      <p class="small muted">Who sees what: the quote is read through r0's relay, so r0's server and its node provider see this quote request{owner ? ' and your wallet address (for the balance)' : ''}, but not your IP address; your message stays on this device and the model does not see the order. Once you sign, the trade is public on {N.test ? 'the test network' : 'Base'}: anyone can see your address, the tokens and the amounts.</p>
+      <p class="small muted">Who sees what: the quote is read through r0's relay, so r0's server and its node provider see this quote request{owner ? ' and your wallet address (for the balance)' : ''}, but not your IP address; your message stays on this device and the model does not see the order. Once you sign, the trade is public on {N.test ? 'the test network' : 'Base'}: anyone can see your address, the tokens and the amounts.{walletKind === 'base' ? ' Coinbase Wallet runs your wallet: Coinbase sees the trade, and its window sees your IP address.' : ''}</p>
       <p class="small muted">Quotes come from Uniswap v3 on {N.name}, read through r0's relay.{N.test ? ' Test tokens have no value; the pool price is not a market price.' : ' The price is this pool\u2019s, now; it can move before your transaction lands, down to the minimum shown.'}</p>
     </div>
   );
