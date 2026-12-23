@@ -52,6 +52,7 @@ import { RegistryWatch } from './registryWatch.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
+import { openApiDoc } from './openapi.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
 import { main2Gate, Main2Guard, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
 import { HTTPFacilitatorClient } from '@x402/core/server';
@@ -215,7 +216,7 @@ async function main() {
     mainIssuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'main2-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'main2-credits-spent.txt')), origin: MAIN2_ORIGIN });
     const guard = new Main2Guard(path.join(DATA, 'main2-ledger.jsonl'), path.join(DATA, 'main2-off'));
     const rpc = process.env.R0_MAIN2_RPC ?? 'https://base-rpc.publicnode.com';
-    const mp = createPayments(mainIssuer!, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
+    const mp = createPayments(mainIssuer!, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, prefix: '/credits/base', guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
       facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }) });
     mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
     startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m),
@@ -275,6 +276,9 @@ async function main() {
     progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
   });
+  // X-openapi: describes the network the gateway sells on (mainnet route only while MAIN2 is on)
+  const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS }));
+  const openapiRoute = { 'GET /openapi.json': async () => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }, body: openapi }) };
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
@@ -282,7 +286,7 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

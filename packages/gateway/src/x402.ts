@@ -28,6 +28,7 @@ export interface X402Opts { payTo: string; network: string; facilitatorUrl?: str
   /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup;
   /** MAIN2 (switched off): launch limits, stop switch and ledger for Base mainnet purchases */ guard?: Main2Guard;
   /** S1f: the issuer of bought Shielded credits (POST /credits/buy?pack=..&kind=shielded); absent while Shielded is off */ shielded?: () => CreditIssuer | undefined;
+  /** X-openapi: public path prefix of these routes in the 402 resource URL ('/credits/base' for mainnet); default '/credits' */ prefix?: string;
   /** MAIN-all: how often and how long to wait for a settlement to show on the chain (mainnet) */ confirmTries?: number; confirmWaitMs?: number }
 
 export function createPayments(issuer: CreditIssuer, o: X402Opts) {
@@ -56,8 +57,13 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   const routes: Record<string, Handler> = {
     'GET /credits/packs': async () => json(200, { packs: PACKS, network: o.network, payTo: o.payTo, asset: 'USDC', smartAccounts: !!smart && o.network === 'eip155:84532' }),
     // POST /credits/buy?pack=p100  body {requests:[b64url TokenRequest...]}  header PAYMENT-SIGNATURE (x402 v2)
-    'POST /credits/buy': async (r) => {
-      const pack = PACKS.find((p) => p.id === r.query.get('pack'));
+    'POST /credits/buy': (r) => buy(r, r.query.get('pack')),
+    // X-openapi: one path per pack, so a directory probe without a query string gets the pack's 402 (fixed price each)
+    ...Object.fromEntries(PACKS.map((p) => [`POST /credits/buy/${p.id}`, (r: Req) => buy(r, p.id, true)])),
+  };
+
+  async function buy(r: Req, packId: string | null, inPath = false): Promise<Res> {
+      const pack = PACKS.find((p) => p.id === packId);
       if (!pack) return json(400, { error: 'unknown pack' });
       // S1f: kind=shielded signs with the Shielded credit key. Only a payment ever reaches that key (never the free tier).
       const kind = r.query.get('kind') ?? 'verified';
@@ -68,7 +74,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       const requirements = await server.buildPaymentRequirements({ scheme: 'exact', payTo: o.payTo, price: pack.price, network: o.network as any, maxTimeoutSeconds: 300 });
       const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
       if (!sigHeader) {
-        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api/credits/buy?pack=${pack.id}${kind === 'shielded' ? '&kind=shielded' : ''}`, description: `${pack.credits} r0 ${kind === 'shielded' ? 'Shielded ' : ''}credits`, mimeType: 'application/json' });
+        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api${o.prefix ?? '/credits'}/buy${inPath ? `/${pack.id}${kind === 'shielded' ? '?kind=shielded' : ''}` : `?pack=${pack.id}${kind === 'shielded' ? '&kind=shielded' : ''}`}`, description: `${pack.credits} r0 ${kind === 'shielded' ? 'Shielded ' : ''}credits`, mimeType: 'application/json' });
         return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required' }, body: pr };
       }
       // X-402first: without a payment the 402 comes first, whatever the body (directories probe with an empty POST);
@@ -83,8 +89,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       const job = settle(r, pack, reqs, sigHeader, requirements, id, signer, kind).finally(() => running.delete(id));
       running.set(id, job);
       return job;
-    },
-  };
+  }
   async function settle(r: Req, pack: Pack, reqs: string[], sigHeader: string, requirements: Awaited<ReturnType<typeof server.buildPaymentRequirements>>, id: string, issuer: CreditIssuer, kind: string): Promise<Res> {
       const done = settled.get(id);
       if (done !== undefined) {

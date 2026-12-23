@@ -35,7 +35,7 @@ Research inputs: `docs/research/{competitors,providers,licenses,near-attestation
  6. ◄── chunked OHTTP stream ◄──── RELAY ◄──── GATEWAY ◄──── encrypted SSE ◄────────────────────────────────────────────┘
  7. decrypt, check sequence + end marker; receipt: OHTTP[ GET /v1/signature, POST /receipts{salted hash} ] ──► GATEWAY signs + Merkle batch
                                                                                                                  └──► Base: R0ReceiptAnchor.anchor(root)
- Credits:  POST /api/credits/free (direct, IP-limited) or /api/credits/buy (x402 USDC, Base Sepolia) ──► blind signatures
+ Credits:  POST /api/credits/free (direct, IP-limited) or /api/credits/buy (x402 USDC, Base Sepolia; also /api/credits/buy/<pack>, described in /api/openapi.json) ──► blind signatures
  History:  IndexedDB, AES-256-GCM, key from passkey PRF / wallet signature / device key (never leaves the device)
 ```
 
