@@ -43,6 +43,14 @@ describe('chain reads (W1/W3)', () => {
     expect(checkCall({ method: 'eth_getTransactionReceipt', params: ['0x' + 'ab'.repeat(32)] })).toBeUndefined();
     expect(checkCall({ method: 'eth_getTransactionReceipt', params: ['0x12'] })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_getBlockByNumber', params: ['0x10', false] })).toBeUndefined();
+    // W-suite: a transaction by hash, and a simulation (validation off, at most 4 calls, no state overrides)
+    expect(checkCall({ method: 'eth_getTransactionByHash', params: ['0x' + 'ab'.repeat(32)] })).toBeUndefined();
+    const sim = (o: any) => ({ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: [{ from: A, to: A, data: '0x095ea7b3', value: '0x0' }] }], traceTransfers: true, validation: false, ...o }, 'latest'] });
+    expect(checkCall(sim({}))).toBeUndefined();
+    expect(checkCall(sim({ validation: true }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A }], stateOverrides: { [A]: { balance: '0x1' } } }] }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ calls: Array(5).fill({ from: A, to: A }) }] }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A, gas: '0x1' }] }] }))).toBeTypeOf('string');
     for (const params of [['0x10', true], ['latest', false], ['0x10'], [A, false]]) expect(checkCall({ method: 'eth_getBlockByNumber', params })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_gasPrice', params: [1] })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_getLogs', params: [{ fromBlock: '0x1', toBlock: '0xc350', address: [A, A], topics: [['0x' + 'ab'.repeat(32), '0x' + 'cd'.repeat(32)], T] }] })).toBeUndefined();

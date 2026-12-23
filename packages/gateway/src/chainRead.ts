@@ -42,6 +42,24 @@ export function checkCall(c: unknown): string | undefined {
       return params.length === 2 && QTY.test(String(params[0])) && params[1] === false ? undefined : 'expected [block number, false]';
     case 'eth_getTransactionReceipt': // W7: follow a transaction the user sent from their own wallet
       return params.length === 1 && TOPIC.test(String(params[0])) ? undefined : 'expected [transaction hash]';
+    case 'eth_getTransactionByHash': // W-suite A1: explain a transaction the user names by its hash
+      return params.length === 1 && TOPIC.test(String(params[0])) ? undefined : 'expected [transaction hash]';
+    case 'eth_simulateV1': {
+      // W-suite A1/A2: run up to 4 calls on a copy of the latest state and report token and ETH moves. Nothing is
+      // sent or signed; validation stays off (no signatures exist) and state overrides are not allowed.
+      const [o, tag] = params as [any, unknown];
+      if (params.length !== 2 || !isTag(tag) || !keys(o, ['blockStateCalls', 'traceTransfers', 'validation']) || o.traceTransfers !== true || o.validation !== false) return 'expected [{blockStateCalls, traceTransfers: true, validation: false}, block]';
+      const b = o.blockStateCalls;
+      if (!Array.isArray(b) || b.length !== 1 || !keys(b[0], ['calls'])) return 'one block with calls only';
+      const calls = b[0].calls;
+      if (!Array.isArray(calls) || !calls.length || calls.length > 4) return '1 to 4 calls';
+      for (const c of calls) {
+        if (!keys(c, ['from', 'to', 'data', 'value']) || !ADDR.test(String(c.from)) || !ADDR.test(String(c.to))) return 'each call needs from and to';
+        if (c.data !== undefined && !DATA.test(String(c.data))) return 'bad call data';
+        if (c.value !== undefined && !QTY.test(String(c.value))) return 'bad value';
+      }
+      return undefined;
+    }
     case 'eth_getBalance': case 'eth_getTransactionCount': case 'eth_getCode':
       return params.length === 2 && ADDR.test(String(params[0])) && isTag(params[1]) ? undefined : 'expected [address, block]';
     case 'eth_call': {
@@ -97,6 +115,9 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
       if (!x) return { error: 'no answer' };
       if (x.error) return { error: String(x.error.message ?? 'rpc error').slice(0, 200) };
       if (calls[i].method === 'eth_getBlockByNumber') return x.result ? { result: { number: x.result.number, timestamp: x.result.timestamp } } : { error: 'no such block' };
+      // W-suite: only what the explainer needs, so a large answer cannot fill the page
+      if (calls[i].method === 'eth_getTransactionByHash') { const t = x.result; return t ? { result: { hash: t.hash, from: t.from, to: t.to, value: t.value, input: t.input, nonce: t.nonce, blockNumber: t.blockNumber, chainId: t.chainId } } : { error: 'no such transaction' }; }
+      if (calls[i].method === 'eth_simulateV1') { const blk = Array.isArray(x.result) ? x.result[0] : undefined; return blk ? { result: (blk.calls ?? []).map((c: any) => ({ status: c.status, returnData: String(c.returnData ?? '0x').slice(0, 2050), error: c.error ? String(c.error.message ?? c.error).slice(0, 200) : undefined, logs: (c.logs ?? []).slice(0, 64).map((l: any) => ({ address: l.address, topics: l.topics, data: String(l.data ?? '0x').slice(0, 1026) })) })) } : { error: 'no simulation result' }; }
       return { result: x.result };
     });
   }

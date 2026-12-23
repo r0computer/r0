@@ -33,11 +33,12 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
   const [chain, setChain] = useState<import('../lib/txExplain.ts').Chain>('base');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [res, setRes] = useState<{ report: WalletReport; flags: import('../lib/txExplain.ts').Flag[]; chainName?: string; note?: string; addrs: { a: string; role: string; what: string; name?: string; label?: string }[] }>();
+  const [res, setRes] = useState<{ report: WalletReport; flags: import('../lib/txExplain.ts').Flag[]; chainName?: string; note?: string; moves?: { title: string; lines: string[] }; addrs: { a: string; role: string; what: string; name?: string; label?: string }[] }>();
 
   // A result belongs to the text it was made from: when the text or the network changes meanwhile, it is dropped.
   const run = useRef(0);
   useEffect(() => () => { run.current = -1; }, []);
+  const [isHash, setIsHash] = useState(false);
   const changed = () => { run.current++; setBusy(false); setErr(''); setRes(undefined); };
 
   async function check(e?: Event) {
@@ -45,10 +46,14 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
     const id = ++run.current;
     setErr(''); setRes(undefined);
     const tx = await import('../lib/txExplain.ts');
-    let x;
-    try { x = tx.parseInput(text, chain); } catch (y: any) { setErr(y.message); return; }
+    let x: import('../lib/txExplain.ts').Explained;
+    try { x = tx.parseInput(text, chain, { txHash: isHash }); } catch (y: any) { setErr(y.message); return; }
     setBusy(true);
     try {
+      // W-suite A1: a transaction hash becomes that transaction; then what would move (or what moved)
+      const rd = tx.asReader(reader ?? relayReader(cfg));
+      x = await tx.resolveTxHash(x, text, rd);
+      await tx.simulate(x, rd);
       const f = await tx.lookUp(x, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
       const book = await import('../lib/addressBook.ts');
       f.labels = await book.labels().catch(() => ({}));
@@ -56,7 +61,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
       if (id !== run.current) return;
       const flags = tx.sortedFlags(x);
       setRes({ report: { name: `check ${x.kind === 'typed-data' || x.kind === 'message' || x.kind === 'blind-hash' ? 'signature' : 'transaction'}`, text: tx.explainText(x, f), summary: tx.explainSummary(x), kind: 'tx' },
-        flags, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: [f.readError && `Address checks missing: ${f.readError}.`, x.chainNote && `${x.chainNote[0].toUpperCase()}${x.chainNote.slice(1)}.`].filter(Boolean).join(' ') || undefined,
+        flags, moves: x.moves && { title: x.mined ? 'What it did (from its receipt)' : 'Simulation (latest state, nothing sent)', lines: x.moves }, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: [f.readError && `Address checks missing: ${f.readError}.`, x.chainNote && `${x.chainNote[0].toUpperCase()}${x.chainNote.slice(1)}.`].filter(Boolean).join(' ') || undefined,
         addrs: [...new Map(x.addresses.map(([a, role]) => [a.toLowerCase(), role])).entries()].slice(0, 8).map(([a, role]) => ({ a, role,
           what: f.code[a] === 'contract' ? (f.source[a] === 'none' ? 'contract, source not published' : f.source[a] === 'exact' || f.source[a] === 'match' ? 'contract, source published' : 'contract, source not checked') : f.code[a] === 'plain' ? 'plain address' : f.code[a] === 'delegated' ? 'delegated account' : 'not checked',
           name: f.names?.[a]?.name, label: f.labels?.[a] })) });
@@ -66,10 +71,11 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
 
   return (
     <form class="tx-form" onSubmit={check}>
-      <p class="small">Paste what a site or wallet asks you to sign: a transaction, calldata, typed data (EIP-712), a message, or a signed raw transaction. Your device decodes it; the model then explains it. r0 never signs or sends anything.</p>
+      <p class="small">Paste what a site or wallet asks you to sign: a transaction, calldata, typed data (EIP-712), a message, a signed raw transaction, or the hash of a transaction already sent. Your device decodes it; the model then explains it. r0 never signs or sends anything.</p>
       <label for="tx-in">Transaction or signature request</label>
       <textarea id="tx-in" class="mono" rows={6} autocomplete="off" autocapitalize="off" spellcheck={false} placeholder='0x… or {"method":"eth_signTypedData_v4", …}' value={text}
         onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'tx-err' : undefined} />
+      <label class="small check"><input type="checkbox" checked={isHash} onChange={(e) => { setIsHash((e.target as HTMLInputElement).checked); changed(); }} /> This is a transaction hash (looked up on Base and Ethereum through r0's relay). A private key looks the same: never paste one.</label>
       <label for="tx-chain">Network (used when the request does not name one)</label>
       <Select id="tx-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); changed(); }}
         options={[{ value: 'base', label: 'Base' }, { value: 'ethereum', label: 'Ethereum' }, { value: 'base-sepolia', label: 'Base Sepolia (test network)' }]} />
@@ -80,6 +86,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
           <p><b>{res.report.summary}</b>{res.chainName && <span class="muted"> · {res.chainName}</span>}</p>
           {res.flags.length ? <ul class="tx-flags">{res.flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : f.level === 'warn' ? 'Caution' : 'Note'}</span> {f.text}</li>)}</ul>
             : <p class="small muted">Nothing flagged by the device checks. They cover known patterns only; read the explanation too.</p>}
+          {res.moves && <><p class="small"><b>{res.moves.title}</b></p><ul class="tx-moves small">{res.moves.lines.map((l) => <li>{l}</li>)}</ul></>}
           {res.addrs.length > 0 && <ul class="tx-addrs small">{res.addrs.map((x) => <li><span class="muted">{x.role}</span> <span class="mono">{x.a}</span>{x.label && <> · <b>{x.label}</b> <span class="muted">(your label)</span></>}{x.name && <> · <b>{x.name}</b></>} <span class="muted">· {x.what}</span></li>)}</ul>}
           {res.addrs.some((x) => x.name) && <p class="small muted">Names are shown only when they point back to the same address. A name says who set it up, not that it is safe.</p>}
           {res.note && <p class="small muted">{res.note}</p>}

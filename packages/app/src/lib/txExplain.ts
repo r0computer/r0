@@ -6,7 +6,7 @@
 // Nothing here signs or sends. Function and token names come from the fixed lists below, never from the chain or an
 // outside signature database (that would also tell a third party what the user is about to sign). Text that comes
 // from the request itself (a site name, a sign-in message) is quoted, cut short and labelled as unchecked.
-import { decodeFunctionData, parseAbi, parseTransaction, type Abi, type Hex } from 'viem';
+import { decodeFunctionData, parseAbi, parseTransaction, toEventSelector, type Abi, type Hex } from 'viem';
 import { scan } from './promptGuard.ts';
 import { TOKENS, formatUnits, short, type Reader as ChainReader } from './walletInsight.ts';
 
@@ -53,6 +53,14 @@ const ABI = parseAbi([
   'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params)',
   'function unwrapWETH9(uint256 amountMinimum, address recipient)',
   'function refundETH()',
+  // W-suite A1: changes of who controls a contract or an account
+  'function transferOwnership(address newOwner)',
+  'function renounceOwnership()',
+  'function upgradeTo(address newImplementation)',
+  'function upgradeToAndCall(address newImplementation, bytes data)',
+  'function addOwnerWithThreshold(address owner, uint256 threshold)', // Safe
+  'function swapOwner(address prevOwner, address oldOwner, address newOwner)', // Safe
+  'function changeThreshold(uint256 threshold)', // Safe
 ]) as Abi;
 
 /** Well-known contracts, by address (lower case), on every chain listed here. */
@@ -79,6 +87,9 @@ export interface Explained {
   /** Quoted text from the request, cut short; never instructions. */ quoted: [string, string][];
   /** approve() on contracts that are not in the token list: an amount for a token, an item number for an NFT
    *  collection. lookUp() asks the contract which of the two it is. */ unsure?: { token: string; spender: string; amount: bigint; arg: [string, string] }[];
+  /** W-suite A1: the call itself, for the simulation. */ call?: { to?: string; data: string; value: bigint };
+  /** W-suite A1: the transaction is already on the chain (named by its hash). */ mined?: { hash: string; block?: bigint };
+  /** W-suite A1: what the simulation (or the receipt) says moved; filled by simulate(). */ moves?: string[];
 }
 
 /** Text that came from the request: one line, no control characters, at most `n` characters, in quotes. */
@@ -127,14 +138,19 @@ function firstOf<T>(e: Explained, list: T[], n: number, what: string): T[] {
 /** Checks what the user pasted before anything else, so a secret never goes further than this function. */
 export function refuseSecrets(text: string): string | undefined {
   const t = text.trim();
-  if (/^(0x)?[0-9a-fA-F]{64}$/.test(t)) return 'This is a single 32-byte value: it could be a transaction hash, but it could also be a private key. r0 does not look it up, so a key is never sent anywhere. Paste the transaction itself, the calldata, or the signature request instead. Never share a private key.';
+  if (/^(0x)?[0-9a-fA-F]{64}$/.test(t)) return 'This is a single 32-byte value: it could be a transaction hash, but it could also be a private key. r0 does not look it up on its own, so a key is never sent anywhere. Paste the transaction itself, the calldata, or the signature request instead. If it is the hash of a transaction already sent, tick "This is a transaction hash". Never share a private key.';
   if (scan(t).some((f) => f.kind === 'seed')) return 'This looks like a recovery phrase. Never paste it anywhere: anyone who has it controls the wallet. r0 never asks for it. Nothing was read or sent.';
   return undefined;
 }
 
 /** Parses the pasted text into a request. Throws a plain sentence when it is not one. */
-export function parseInput(text: string, fallbackChain: Chain = 'base'): Explained {
+export function parseInput(text: string, fallbackChain: Chain = 'base', opts: { txHash?: boolean } = {}): Explained {
   if (text.length > MAX_INPUT) throw new Error(`This is too long to check here (more than ${MAX_INPUT.toLocaleString('en')} characters).`);
+  // W-suite A1: only when the user says it is a transaction hash is a 32-byte value looked up (a private key looks the same)
+  if (opts.txHash) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(text.trim())) throw new Error('A transaction hash is 0x followed by 64 hex characters.');
+    const e = blank('blind-hash', fallbackChain); e.facts.push('A transaction hash, to be looked up.'); return e;
+  }
   const refused = refuseSecrets(text);
   if (refused) throw new Error(refused);
   const t = text.trim();
@@ -196,7 +212,7 @@ function merge(into: Explained, x: Explained) {
   if (x.unsure) (into.unsure ??= []).push(...x.unsure);
 }
 
-function fromTx(tx: any, fb: Chain, signed = false): Explained {
+function fromTx(tx: any, fb: Chain, signed = false, mined = false): Explained {
   if (!tx || typeof tx !== 'object') throw new Error('This is not a transaction.');
   const id = toBig(tx.chainId);
   const chain = chainOfId(id) ?? fb;
@@ -204,7 +220,7 @@ function fromTx(tx: any, fb: Chain, signed = false): Explained {
   if (id !== undefined && !chainOfId(id)) e.chainNote = `chain id ${id} is not one r0 reads; looked up on ${chainName(fb)} instead, so contract checks may be wrong`;
   if (tx.data !== undefined && tx.input !== undefined && lc(tx.data) !== lc(tx.input)) throw new Error('This transaction has two different data fields ("data" and "input"), so what is signed depends on the wallet. Do not sign it.');
   const to = tx.to, data: string = tx.data ?? tx.input ?? '0x', value = tx.value === undefined || tx.value === null || tx.value === '' ? 0n : amountOf(e, tx.value, 'ETH value');
-  e.facts.push(signed ? 'A signed transaction, ready to be broadcast.' : 'A transaction request: the wallet will ask you to sign and send it.');
+  e.facts.push(mined ? 'A transaction that was already sent.' : signed ? 'A signed transaction, ready to be broadcast.' : 'A transaction request: the wallet will ask you to sign and send it.');
   if (isAddr(tx.from)) { e.from = tx.from; e.facts.push(`From: ${tx.from}`); }
   if (to === null || to === undefined || to === '') { e.facts.push('No recipient: this creates a new contract.'); e.flags.push({ level: 'warn', text: 'This deploys a new contract. Most sites never ask you to do that.' }); }
   else if (isAddr(to)) { e.facts.push(`To: ${to}${KNOWN[lc(to)] ? ` (${KNOWN[lc(to)]})` : ''}`); e.addresses.push([to, 'target']); }
@@ -219,6 +235,7 @@ function fromTx(tx: any, fb: Chain, signed = false): Explained {
     }
   }
   if (typeof data !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(data)) throw new Error('The data field is not hex.');
+  e.call = { to: isAddr(to) ? to : undefined, data, value };
   if (data.length > 2) decodeCall(e, data as Hex, isAddr(to) ? to : undefined, 0);
   else if (value > 0n) e.steps.push({ fn: 'plain ETH transfer', args: [['to', String(to)], ['amount', `${formatUnits(value, 18)} ETH`]] });
   if (value > 0n && data.length > 2 && !e.steps.some((s) => s.fn.startsWith('deposit'))) e.flags.push({ level: 'info', text: 'ETH is sent together with a contract call: make sure the amount is what the site told you.' });
@@ -335,6 +352,25 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
     }
     case 'unwrapWETH9': step('unwrapWETH9 (turn WETH into ETH)', [['minimum', amountText(ch, undefined, a[0], 18)], ['to', a[1]]]); e.addresses.push([a[1], 'recipient']); break;
     case 'refundETH': step('refundETH (send back unused ETH)', []); break;
+    case 'transferOwnership':
+      step('transferOwnership (hand over control of the contract)', [['new owner', a[0]]]); e.addresses.push([a[0], 'new owner']);
+      e.flags.push({ level: 'danger', text: `This hands control of ${target ? short(target) : 'the contract'} to ${short(a[0])}. Whoever owns a contract can usually change its rules, pause it or take what it holds. Only sign if you own this contract and mean to give it away.` });
+      break;
+    case 'renounceOwnership':
+      step('renounceOwnership (give up control for good)', []);
+      e.flags.push({ level: 'danger', text: `This gives up control of ${target ? short(target) : 'the contract'} for ever: no one can change its settings afterwards, including you.` });
+      break;
+    case 'upgradeTo': case 'upgradeToAndCall':
+      step(`${d.functionName} (replace the contract's code)`, [['new code at', a[0]]]); e.addresses.push([a[0], 'new code']);
+      e.flags.push({ level: 'danger', text: `This replaces the code behind ${target ? short(target) : 'the contract'} with the code at ${short(a[0])}. New code can do anything with what the contract holds. Only sign if you run this contract and checked the new code.` });
+      break;
+    case 'addOwnerWithThreshold': case 'swapOwner': case 'changeThreshold': {
+      const who = d.functionName === 'swapOwner' ? a[2] : d.functionName === 'addOwnerWithThreshold' ? a[0] : undefined;
+      step(`${d.functionName} (change who controls a multisig wallet)`, [...(who ? [['new owner', who] as [string, string]] : []), ...(d.functionName !== 'swapOwner' ? [['signatures needed', String(d.functionName === 'changeThreshold' ? a[0] : a[1])] as [string, string]] : [])]);
+      if (who) e.addresses.push([who, 'new owner']);
+      e.flags.push({ level: 'danger', text: `This changes who can move the funds of the multisig wallet ${target ? short(target) : ''}. A changed owner or a lower number of signatures is how shared wallets get taken over.` });
+      break;
+    }
     case 'execute':
       step('execute (router with a list of commands)', [['commands', String((a[0].length - 2) / 2)], ...(a.length > 2 ? [['deadline', when(a[2])] as [string, string]] : [])]);
       e.flags.push({ level: 'warn', text: 'The commands packed in this router call are not decoded here: they can move tokens you approved. Check the amounts and the receiver in your wallet\'s preview, and that the contract is the router you expect.' });
@@ -517,6 +553,76 @@ export async function lookUp(e: Explained, read?: Reader, source?: SourceChecker
   return f;
 }
 
+const TRANSFER_TOPIC = toEventSelector('Transfer(address,address,uint256)');
+const APPROVAL_TOPIC = toEventSelector('Approval(address,address,uint256)');
+const APPROVAL_ALL_TOPIC = toEventSelector('ApprovalForAll(address,address,bool)');
+const ETH_PSEUDO = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+const topicAddr = (t: unknown) => (typeof t === 'string' && t.length === 66 ? '0x' + t.slice(26) : '');
+
+/** W-suite A1: a bare 32-byte value that is the hash of a transaction on Base or Ethereum becomes that transaction. */
+export async function resolveTxHash(e: Explained, hash: string, read?: Reader): Promise<Explained> {
+  if (e.kind !== 'blind-hash' || !read || !/^0x[0-9a-fA-F]{64}$/.test(hash.trim())) return e;
+  const order = [e.chain ?? 'base', ...(['base', 'ethereum'] as Chain[]).filter((c) => c !== e.chain)];
+  for (const chain of order) {
+    const [r] = await read(chain, [{ method: 'eth_getTransactionByHash', params: [hash.trim()] }]).catch(() => [] as { result?: unknown }[]);
+    const t: any = r?.result;
+    if (!t || typeof t !== 'object' || typeof t.input !== 'string') continue;
+    const x = fromTx({ from: t.from, to: t.to, value: t.value ?? '0x0', data: t.input, chainId: t.chainId ?? CHAINS.find((c) => c.id === chain)!.chainId }, chain, true, true);
+    const block = t.blockNumber ? BigInt(t.blockNumber) : undefined;
+    x.mined = { hash: hash.trim(), block };
+    x.facts.unshift(`This is the hash of a transaction on ${chainName(chain)}${block !== undefined ? `, in block ${block}` : ', not yet in a block'}. It is explained below.`);
+    x.flags.push({ level: 'info', text: 'If a site asked you to sign this value itself (eth_sign), do not: that would be a blind signature, not this transaction.' });
+    return x;
+  }
+  e.flags.push({ level: 'warn', text: 'No transaction with this hash was found on Base or Ethereum. If a site asked you to sign this value, do not: that would be a blind signature.' });
+  return e;
+}
+
+/** W-suite A1: what moves. For a transaction not yet sent, one simulation on a copy of the latest state (nothing is
+ *  signed or sent); for one already sent, its receipt. Token names come from the fixed list only. Says plainly when it
+ *  cannot tell. */
+export async function simulate(e: Explained, read?: Reader): Promise<void> {
+  const cant = (why: string) => { e.moves = [`I can't tell what would move: ${why}.`]; };
+  if (!read || !e.chain) return cant('no chain read');
+  if (e.kind !== 'transaction' || !e.call) return cant(e.kind === 'calldata' ? 'calldata alone has no sender and no target contract' : 'only transactions can be simulated, not signatures or messages');
+  if (!e.call.to) return cant('it creates a contract');
+  let status: string | undefined, logs: any[] = [], why = '';
+  try {
+    if (e.mined) {
+      const [r] = await read(e.chain, [{ method: 'eth_getTransactionReceipt', params: [e.mined.hash] }]);
+      const rc: any = r?.result;
+      if (!rc) return cant('the transaction has no receipt yet');
+      status = rc.status; logs = Array.isArray(rc.logs) ? rc.logs : [];
+    } else {
+      if (!e.from) return cant('the request does not say which account sends it');
+      const call = { from: e.from, to: e.call.to, data: e.call.data, value: '0x' + e.call.value.toString(16) };
+      const [r] = await read(e.chain, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: [call] }], traceTransfers: true, validation: false }, 'latest'] }]);
+      if (r?.error || !Array.isArray(r?.result) || !r.result[0]) return cant(`the simulation did not run (${quote(r?.error ?? 'no answer', 80)})`);
+      const c: any = r.result[0]; status = c.status; logs = Array.isArray(c.logs) ? c.logs : []; why = c.error ? quote(c.error, 100) : '';
+    }
+  } catch (x) { return cant(`the chain read failed (${quote((x as Error).message, 80)})`); }
+  const me = lc(e.from), out: string[] = [];
+  const who = (a: string) => (lc(a) === me ? 'your account' : a);
+  if (status !== '0x1') {
+    e.moves = [e.mined ? 'The transaction failed onchain (reverted): nothing it tried moved, but the fee was paid.' : `The simulation reverted${why ? ` (${why})` : ''}: sent now, this transaction would fail and only cost the fee.`];
+    if (!e.mined) e.flags.push({ level: 'warn', text: 'The simulation of this transaction failed. A wallet would still let you send it and pay the fee.' });
+    return;
+  }
+  for (const l of logs.slice(0, 40)) {
+    const t0 = lc(l.topics?.[0]), addr = lc(l.address);
+    if (t0 === TRANSFER_TOPIC && l.topics.length === 3) {
+      const v = BigInt(l.data && l.data !== '0x' ? l.data : 0);
+      const what = addr === ETH_PSEUDO ? `${formatUnits(v, 18)} ETH` : amountText(e.chain, addr, v) + (tokenInfo(e.chain, addr) ? '' : ` of token ${addr}`);
+      out.push(`${what}: from ${who(topicAddr(l.topics[1]))} to ${who(topicAddr(l.topics[2]))}`);
+    } else if (t0 === TRANSFER_TOPIC && l.topics.length === 4) out.push(`NFT item ${BigInt(l.topics[3])} of ${addr}: from ${who(topicAddr(l.topics[1]))} to ${who(topicAddr(l.topics[2]))}`);
+    else if (t0 === APPROVAL_TOPIC && l.topics.length === 3) out.push(`Approval on ${tokenLabel(e.chain, addr)}: ${who(topicAddr(l.topics[2]))} may now take ${amountText(e.chain, addr, BigInt(l.data && l.data !== '0x' ? l.data : 0))} from ${who(topicAddr(l.topics[1]))}`);
+    else if (t0 === APPROVAL_ALL_TOPIC) out.push(`Approval for ALL items of ${addr}: ${who(topicAddr(l.topics[2]))} ${BigInt(l.data || 0) ? 'may now take every item' : 'may no longer take items'} of ${who(topicAddr(l.topics[1]))}`);
+  }
+  if (logs.length > 40) out.push(`(${logs.length} events; the first 40 are read.)`);
+  e.moves = out.length ? out : [e.mined ? 'It moved no tokens and no ETH that this check can see.' : 'The simulation succeeded and moves no tokens and no ETH that this check can see.'];
+  if (!e.mined && out.some((x) => !x.startsWith('Approval') && x.includes(': from your account'))) e.flags.push({ level: 'info', text: 'The simulation shows tokens or ETH leaving your account: compare the amounts with what the site told you.' });
+}
+
 /** Flags addresses in the request that imitate one of the user's own (or the sender, from the request itself). */
 export async function flagImitations(e: Explained, own: { address: string; label: string }[]): Promise<void> {
   const { imitates, imitationText } = await import('./addressBook.ts');
@@ -563,6 +669,7 @@ export function explainText(e: Explained, f: Facts, at = new Date().toISOString(
     }
     if (f.readError) L.push(`(Chain read failed: ${f.readError}. Address checks are missing.)`);
   }
+  if (e.moves) { L.push('', e.mined ? '## What it did (from its receipt)' : '## Simulation (latest state, nothing sent)'); L.push(...e.moves.map((x) => '- ' + x)); }
   L.push('', '## Checks made on the device');
   const fl = sortedFlags(e);
   L.push(...(fl.length ? fl.map((x) => `- ${LEVEL[x.level]}: ${x.text}`) : ['- nothing flagged by the device checks (they cover known patterns only)']));

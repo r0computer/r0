@@ -43,6 +43,8 @@ const node = http.createServer((req, res) => {
     setTimeout(() => res.end(JSON.stringify(calls.map((c) => {
       methods.add(c.method);
       if (c.method === 'eth_getCode') return { jsonrpc: '2.0', id: c.id, result: c.params[0].toLowerCase() === USDC.toLowerCase() ? '0x6080' : '0x' };
+      // W-suite A1: the simulation of the approval shows the Approval event, as a real node does
+      if (c.method === 'eth_simulateV1') return { jsonrpc: '2.0', id: c.id, result: [{ calls: [{ status: '0x1', returnData: '0x' + '0'.repeat(63) + '1', logs: [{ address: USDC, topics: ['0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', '0x' + pad(ME), '0x' + pad(PHISH)], data: '0x' + 'f'.repeat(64) }] }] }] };
       if (c.method === 'eth_call') return { jsonrpc: '2.0', id: c.id, result: req.url === '/eth' ? '0x' : ens(c.params[0].to, c.params[0].data) };
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected' } };
     }))), slow);
@@ -99,6 +101,8 @@ try {
     assert.match(t, /Unlimited approval/);
     assert.match(t, new RegExp(`spender ${PHISH} · drainer\\.base\\.eth · plain address`, 'i'));
     assert.match(t, /A name says who set it up, not that it is safe/);
+    assert.match(t, /Simulation \(latest state, nothing sent\)[\s\S]*Approval on USDC[\s\S]*may now take unlimited from your account/);
+    assert.doesNotMatch(t, /leaving your account/); // an approval moves nothing yet
     await p.screenshot({ path: `${out}/w2-txcheck-${name}.png` });
 
     await p.getByRole('button', { name: 'Attach and ask the model' }).click();
@@ -116,7 +120,7 @@ try {
     r[name] = 'ok';
     await ctx.close();
   }
-  assert.deepEqual([...methods].sort(), ['eth_call', 'eth_getCode']);
+  assert.deepEqual([...methods].sort(), ['eth_call', 'eth_getCode', 'eth_simulateV1']);
   assert.ok(sourceAsked.length >= 2 && sourceAsked.every((u) => u.startsWith('/src/v2/contract/8453/')), JSON.stringify(sourceAsked));
   assert.deepEqual(direct, [], 'the browser called a node, the registry or the chain routes directly');
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);

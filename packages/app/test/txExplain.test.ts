@@ -1,6 +1,6 @@
 // W2: transaction explainer, decoded on the device.
 import { describe, it, expect } from 'vitest';
-import { encodeFunctionData, parseAbi, serializeTransaction, maxUint256, toHex } from 'viem';
+import { encodeFunctionData, parseAbi, serializeTransaction, maxUint256, toHex, toEventSelector } from 'viem';
 import { parseInput, lookUp, explainText, explainSummary, sortedFlags, quote, type Reader, type SourceChecker } from '../src/lib/txExplain.ts';
 import { findInstructions } from '../src/lib/docInstructions.ts';
 
@@ -218,5 +218,61 @@ describe('W2 transaction explainer', () => {
     await addImitations(x, own);
     expect(x.risks).toHaveLength(2);
     expect(x.risks[0]).toContain('Compare every character');
+  });
+});
+
+describe('W-suite A1: hashes, simulation, ownership changes', () => {
+  const ME = '0x1111111111111111111111111111111111111111', USDC_B = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', DRAIN = '0x9999999999999999999999999999999999999999';
+  const T = toEventSelector('Transfer(address,address,uint256)'), A_T = toEventSelector('Approval(address,address,uint256)');
+  const pad = (a: string) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
+  const approveData = encodeFunctionData({ abi: parseAbi(['function approve(address,uint256)']), args: [DRAIN, maxUint256] });
+  it('a transaction hash on the chain is explained as that transaction, with what it did', async () => {
+    const H = '0x' + 'ab'.repeat(32);
+    const rd: Reader = async (chain, cs) => cs.map((c) => c.method === 'eth_getTransactionByHash' ? (chain === 'base' ? { result: { hash: H, from: ME, to: USDC_B, value: '0x0', input: approveData, chainId: '0x2105', blockNumber: '0x10' } } : {})
+      : c.method === 'eth_getTransactionReceipt' ? { result: { status: '0x1', logs: [{ address: USDC_B, topics: [A_T, pad(ME), pad(DRAIN)], data: toHex(maxUint256) }] } } : { result: '0x' });
+    const { resolveTxHash, simulate } = await import('../src/lib/txExplain.ts');
+    expect(() => parseInput(H)).toThrow(/tick "This is a transaction hash"/); // never looked up unless the user says so
+    let e = parseInput(H, 'ethereum', { txHash: true });
+    expect(e.kind).toBe('blind-hash');
+    e = await resolveTxHash(e, H, rd);
+    expect(e.kind).toBe('transaction');
+    expect(e.mined?.block).toBe(16n);
+    expect(e.facts[0]).toMatch(/hash of a transaction on Base, in block 16/);
+    await simulate(e, rd);
+    expect(e.moves?.[0]).toMatch(/Approval on USDC.*0x9999.*may now take unlimited from your account/);
+    expect(explainText(e, { code: {}, source: {} })).toMatch(/## What it did \(from its receipt\)/);
+    // not found anywhere: stays a blind hash
+    const none: Reader = async (_c, cs) => cs.map(() => ({}));
+    expect((await resolveTxHash(parseInput(H, 'base', { txHash: true }), H, none)).kind).toBe('blind-hash');
+  });
+  it('simulates a request and lists what leaves the account; a revert is a caution; no sender means "I can\'t tell"', async () => {
+    const { simulate } = await import('../src/lib/txExplain.ts');
+    const sent: any[] = [];
+    const ok: Reader = async (_c, cs) => { sent.push(...cs); return [{ result: [{ status: '0x1', logs: [
+      { address: '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE', topics: [T, pad(ME), pad(DRAIN)], data: toHex(10n ** 17n) },
+      { address: USDC_B, topics: [T, pad(ME), pad(DRAIN)], data: toHex(5_000_000n) }] }] }]; };
+    const e = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', value: '0x16345785d8a0000', chainId: 8453 }));
+    await simulate(e, ok);
+    expect(sent[0].method).toBe('eth_simulateV1');
+    expect(sent[0].params[0]).toMatchObject({ traceTransfers: true, validation: false });
+    expect(e.moves).toEqual([`0.1 ETH: from your account to ${DRAIN.toLowerCase()}`, `5 USDC: from your account to ${DRAIN.toLowerCase()}`]);
+    const rev: Reader = async () => [{ result: [{ status: '0x0', error: 'execution reverted', logs: [] }] }];
+    const e2 = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(e2, rev);
+    expect(e2.moves?.[0]).toMatch(/simulation reverted/);
+    expect(sortedFlags(e2).some((f) => /simulation of this transaction failed/.test(f.text))).toBe(true);
+    const e3 = parseInput(JSON.stringify({ to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(e3, ok);
+    expect(e3.moves?.[0]).toBe("I can't tell what would move: the request does not say which account sends it.");
+    const e4 = parseInput('Sign in to example.com');
+    await simulate(e4, ok);
+    expect(e4.moves?.[0]).toMatch(/^I can't tell/);
+  });
+  it('ownership and upgrade calls are loud', () => {
+    const abi = parseAbi(['function transferOwnership(address)', 'function renounceOwnership()', 'function upgradeTo(address)', 'function swapOwner(address,address,address)']);
+    for (const data of [encodeFunctionData({ abi, functionName: 'transferOwnership', args: [DRAIN] }), encodeFunctionData({ abi, functionName: 'renounceOwnership' }), encodeFunctionData({ abi, functionName: 'upgradeTo', args: [DRAIN] }), encodeFunctionData({ abi, functionName: 'swapOwner', args: [ME, ME, DRAIN] })]) {
+      const e = parseInput(JSON.stringify({ from: ME, to: USDC_B, data, chainId: 8453 }));
+      expect(sortedFlags(e)[0].level).toBe('danger');
+    }
   });
 });
