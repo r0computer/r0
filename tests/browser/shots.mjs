@@ -8,14 +8,14 @@ const out = process.argv[3] ?? '/tmp/r0-shots';
 fs.mkdirSync(out, { recursive: true });
 const b = await chromium.launch();
 const errors = [];
-const sizes = { mobile: { width: 390, height: 844 }, desktop: { width: 1280, height: 820 } };
+const sizes = process.env.R0_SHOT_SIZES ? JSON.parse(process.env.R0_SHOT_SIZES) : { mobile: { width: 390, height: 844 }, desktop: { width: 1280, height: 820 } };
 for (const [size, viewport] of Object.entries(sizes)) {
   // Distinct test client IP per context so each gets its own free-credit quota (gateway trusts X-Forwarded-For from the proxy).
   const ctx = await b.newContext({ viewport, acceptDownloads: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   const p = await ctx.newPage();
   p.on('console', (m) => { if (m.type() === 'error') errors.push(`${size}: ${m.text()}`); });
   p.on('pageerror', (e) => errors.push(`${size}: ${e}`));
-  const shot = async (name) => { await p.waitForTimeout(250); await p.screenshot({ path: `${out}/${name}-${size}.png` }); };
+  const shot = async (name) => { await p.waitForTimeout(250); await p.screenshot({ path: `${out}/${name}-${size}.png`, caret: 'initial' }); };
   await p.goto(url);
   await p.getByText('Skip intro').waitFor();
   await p.evaluate(() => document.fonts.ready);
@@ -41,10 +41,10 @@ for (const [size, viewport] of Object.entries(sizes)) {
   await shot('04-verify-sheet'); await p.keyboard.press('Escape');
   const receiptBtn = p.locator('.meta button.link').first();
   if (await receiptBtn.count()) { await receiptBtn.click(); await shot('05-receipt'); await p.keyboard.press('Escape'); }
-  if (size === 'mobile') { await p.getByLabel('Menu', { exact: true }).click(); await shot('06-drawer'); }
+  if (viewport.width < 700) { await p.getByLabel('Menu', { exact: true }).click(); await shot('06-drawer'); }
   await p.locator('.acct-row').click(); await shot('06b-account-menu'); await p.keyboard.press('Escape');
   await acctItem(p, /^Credits/); await shot('07-credits'); await p.keyboard.press('Escape');
-  if (size === 'mobile') await p.getByLabel('Menu', { exact: true }).click();
+  if (viewport.width < 700) await p.getByLabel('Menu', { exact: true }).click();
   await acctItem(p, 'Settings'); await shot('08-settings'); await p.keyboard.press('Escape');
   await p.goto(url + '#/how'); await shot('09-how');
   await p.goto(url + '#/verify'); await shot('10-verify-page');

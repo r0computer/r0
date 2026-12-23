@@ -1,5 +1,6 @@
 // Item 32: an answer's raw attestation evidence is kept in the vault, can be downloaded from the answer's checks,
-// and the verify page redoes the check from the file. Incognito answers keep none.
+// and the verify page redoes the check from the file. Incognito answers keep none. U-evgone: deleting the chat deletes
+// the evidence only it pointed at (after a reload: this tab keeps what it used in the last 10 minutes).
 // usage: node tests/browser/evidence.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
 import fs from 'node:fs';
@@ -42,6 +43,28 @@ const bad = { ...ev, nonce: 'ab'.repeat(32) };
 await p.locator('textarea.paste').fill(JSON.stringify(bad));
 await p.locator('textarea.paste').dispatchEvent('change');
 await p.getByText('Evidence failed a check').waitFor({ timeout: 30000 });
+// U-evgone: delete the chat from a fresh load, then the status page says nothing is kept
+p.on('dialog', (d) => d.accept());
+const keptLine = async () => {
+  await p.evaluate(() => { location.hash = '#/status'; });
+  await p.getByText(/This device keeps the attestation evidence/).first().waitFor({ timeout: 30000 });
+  await p.waitForTimeout(500);
+  const t = await p.locator('.pastchecks').innerText();
+  await p.evaluate(() => { location.hash = ''; });
+  return t.replace(/\s+/g, ' ').slice(0, 200) + (/No evidence kept yet/.test(t) ? ' / none' : ' / some');
+};
+await p.goto(url); await p.reload(); // a fresh tab: evidence this tab used in the last 10 minutes is kept on purpose
+await p.locator('.msg.assistant').first().waitFor({ timeout: 30000 });
+const before = await keptLine();
+if (!/latest check/.test(before) || /none$/.test(before)) fail('evidence not kept before the delete: ' + before);
+await p.getByRole('button', { name: 'Menu', exact: true }).click();
+const row = p.locator('.hrow').filter({ hasText: /Short test for evidence/ }).first();
+await row.waitFor({ timeout: 20000 });
+await row.getByRole('button', { name: /^Options for / }).click();
+await p.getByRole('menuitem', { name: 'Delete' }).click();
+await row.waitFor({ state: 'detached', timeout: 5000 });
+const after = await keptLine();
+if (!/none$/.test(after)) fail('evidence still kept after the chat was deleted: ' + after);
 if (errors.length) fail('page errors');
-console.log(JSON.stringify({ ok: true, format: ev.format, model: ev.model, bytes: JSON.stringify(ev).length }));
+console.log(JSON.stringify({ ok: true, deleteChat: 'evidence gone', format: ev.format, model: ev.model, bytes: JSON.stringify(ev).length }));
 await b.close();

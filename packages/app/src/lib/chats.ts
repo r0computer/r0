@@ -2,6 +2,7 @@
 import type { MsgDoc } from './msgDocs.ts';
 import type { ImageAttachment } from './images.ts';
 import * as vault from './vault.ts';
+import { forgetEvidence } from './evidence.ts';
 import type { RelayView } from '../../../attest/src/client.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
@@ -288,11 +289,23 @@ export async function loadAll(): Promise<Chat[]> {
 }
 export function dropSearchCache() { allCache = undefined; cacheGen++; }
 
+const nonceOf = (c: Chat | undefined): string[] => (c?.messages ?? []).flatMap((m) => (m.verify?.nonce ? [m.verify.nonce] : []));
+
 export async function remove(id: string): Promise<void> {
   dropSearchCache();
+  const nonces = nonceOf(await load(id).catch(() => undefined));
   await vault.del('chat:' + id);
   await updateIndex((l) => l.filter((x) => x.id !== id));
   dropSearchCache();
+  if (nonces.length) await forgetUnused(nonces).catch(() => {});
+}
+
+/** U-evgone: evidence records the deleted chat pointed at, unless another stored chat (a copy, or a chat checked in the
+ *  same round) still points at them. */
+async function forgetUnused(nonces: string[]): Promise<void> {
+  const still = new Set<string>();
+  for (const id of await storedChatIds()) for (const n of nonceOf(await load(id).catch(() => undefined))) still.add(n);
+  await forgetEvidence(nonces.filter((n) => !still.has(n)));
 }
 
 /** Ids of stored chats, from the vault itself (not the list), so a chat missing from the list is still found. */
@@ -302,6 +315,7 @@ export async function removeAll(): Promise<void> {
   dropSearchCache();
   for (const id of new Set([...(await index()).map((c) => c.id), ...(await storedChatIds())])) await vault.del('chat:' + id);
   await updateIndex(() => []);
+  await forgetEvidence('all').catch(() => {});
 }
 
 /** Deletes expired disappearing chats. Returns how many were deleted. Review 97b: also chats that are stored but
