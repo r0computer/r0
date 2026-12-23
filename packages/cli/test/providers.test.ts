@@ -94,6 +94,11 @@ describe('command line and SDK: every provider the app uses', () => {
     expect(opened.at(-1).model).toBe('Qwen/Qwen4-35B-A3B-TEE');
     expect(logs.join('\n')).not.toMatch(/passport|X1234567/);
   });
+  it('U-r0guide-2: no thinking level is sent to Chutes (slower there), as in the app', async () => {
+    const r = await chat({ api: API, fetchImpl: f, model: CH, question: 'hi', effort: 'none' });
+    expect(r.sent && r.answer).toBe('sealed answer');
+    expect(opened.at(-1)).not.toHaveProperty('reasoning_effort');
+  });
   it('Chutes: when the checked instance is gone, checks again and sends once more with the same credits', async () => {
     const real = up.chat.bind(up); let n = 0; const before = check.calls, claims = freeClaims, sent = opened.length;
     up.chat = (async (...a: Parameters<typeof real>) => n++ === 0 ? { status: 410, contentType: 'application/json', stream: (async function* () { yield enc.encode(JSON.stringify({ error: 'gone', code: 'chutes-instance-gone' })); })() } : real(...a)) as any;

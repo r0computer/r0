@@ -2,11 +2,19 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { guidePrompt, mentionsR0Token, autoGuide, GUIDE_ID } from '../src/lib/r0guide.ts';
+import { guidePrompt, launchAnswer, mentionsR0Token, autoGuide, GUIDE_ID } from '../src/lib/r0guide.ts';
 import { builtins, setLiveModels } from '../src/lib/personas.ts';
 
 const FACTS = fs.readFileSync(path.join(__dirname, '../src/r0facts.json'), 'utf8');
-const OWNER = 'Answers questions about r0 with one bold line, then three bullets, each a full sentence under 14 words. $R0 is coming to Base, but no date is set yet. The date will be posted first by @r0computer. No contract address exists yet, so any token using the name today is not from r0. The app is already live: 20 open models in verified hardware, a receipt for every answer.';
+// U-r0guide-2: the owner's four lines for every launch, date, contract or "wen" question, in this order.
+const LINES = ['**$R0 is coming to Base, but no date is set yet.**', '- The date will be posted first by @r0computer.', '- No contract address exists yet, so any token using the name today is not from r0.', '- The app is already live: open-weight models in verified hardware, a receipt for every answer.'];
+const OWNER = [
+  "Always write in the language of the user's message; never answer a question in another language with English.",
+  'For any question about a launch, a date, a contract address or "wen", reply with four lines and nothing else. If the user wrote in English, use exactly these lines, in this order. If the user wrote in any other language (Turkish, Spanish, ...), first decide which language it is, then write these same four lines translated into that language; do not write them in English:',
+  LINES.join('\n'),
+  'Keep the bold and the bullets. "$R0", "Base" (the name of a blockchain) and "@r0computer" are names: never translate them. Never say "soon" or anything like it, never give a date, a time or an address, and never repeat a point. If the user did not write in English, every line must be in their language.',
+  'For other questions about r0: one bold line, then three bullets, each a full sentence under 14 words. For other questions about r0, it helps to know that the app lists 20 open-weight models in verified hardware right now.',
+].join('\n\n');
 
 /** Dates, addresses and the words the owner ruled out (no date, price, supply, sale or partner names). */
 function forbidden(t: string): string[] {
@@ -23,9 +31,11 @@ function forbidden(t: string): string[] {
 describe('U-r0guide', () => {
   it('the guide says exactly what the owner wrote, with the model count from the live list', () => {
     expect(guidePrompt(20)).toBe(OWNER);
-    expect(guidePrompt(7)).toContain('already live: 7 open models in verified hardware');
-    expect(guidePrompt(0)).toContain('The app is already live: open models in verified hardware, a receipt for every answer.');
-    expect(guidePrompt(0)).not.toMatch(/\d+ open models/);
+    expect(guidePrompt(7)).toContain('the app lists 7 open-weight models in verified hardware right now');
+    expect(guidePrompt(0)).toContain(LINES[3].slice(2));
+    expect(guidePrompt(0)).not.toMatch(/\d+ open-weight models/);
+    expect(launchAnswer().split('\n')).toEqual(LINES);
+    expect(guidePrompt(20)).not.toMatch(/\bsoon\b(?!" or)/i);
   });
   it('no date, price, supply, sale, partner names or address in the facts or the guide', () => {
     const facts = JSON.parse(FACTS);
@@ -41,13 +51,13 @@ describe('U-r0guide', () => {
     setLiveModels(12);
     const b = builtins();
     expect(b[0].id).toBe(GUIDE_ID); expect(b[0].name).toBe('r0 guide'); expect(b[0].builtin).toBe(true);
-    expect(b[0].prompt).toContain('12 open models');
+    expect(b[0].prompt).toContain('12 open-weight models');
     setLiveModels(0);
   });
   it('a question about the token is recognised, other r0 questions are not', () => {
-    for (const t of ['when $r0 on base?', 'When $R0?', 'is there an r0 token', 'R0 coin price', "r0's token", 'r0 tokeni ne zaman', 'r0token?', '($r0)'])
+    for (const t of ['when $r0 on base?', 'When $R0?', 'is there an r0 token', 'R0 coin price', "r0's token", 'r0 tokeni ne zaman', 'r0 token ne zaman?', 'r0token?', '($r0)', 'wen token', 'Wen launch?', 'wen tge'])
       expect(mentionsR0Token(t), t).toBe(true);
-    for (const t of ['how does r0 work?', 'r0 relay setup', 'br0 token', '$r00', 'r0x token', 'tokens in r0 receipts', 'the r0 app'])
+    for (const t of ['how does r0 work?', 'r0 relay setup', 'br0 token', '$r00', 'r0x token', 'tokens in r0 receipts', 'the r0 app', 'when launch?', 'wendy token', 'wen lambo', 'token limit per request'])
       expect(mentionsR0Token(t), t).toBe(false);
   });
   it('chosen only for the first message of a chat without a persona, marked as r0\'s choice', () => {

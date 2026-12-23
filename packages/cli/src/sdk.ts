@@ -345,7 +345,10 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   image?: string;
   /** W6: a whole conversation (OpenAI-style messages) instead of one question; system messages are kept and covered
    *  by the receipt. Image parts only for models that read images. */
-  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal; sampling?: Sampling; onReasoning?: (text: string) => void; onToolCalls?: (d: ToolCallDelta[]) => void }) {
+  messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal; sampling?: Sampling;
+  /** U-r0guide-2: the model's least thinking ('none' or 'low', as the app's Short thinking), only inside the encrypted
+   *  body; sent only to models that list a level (not Chutes, slower there), else ignored. */
+  effort?: 'none' | 'low'; onReasoning?: (text: string) => void; onToolCalls?: (d: ToolCallDelta[]) => void }) {
   if (!p.messages?.length && !p.question) throw new Error('nothing to send');
   const c = await config(p);
   const models: any[] = c.models ?? [];
@@ -383,6 +386,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   let text = '', reasoning = '', fin: any, cut = false;
   const called = new ToolCallReader();
   const maxTokens = p.maxTokens ? Math.min(p.maxTokens, m.maxOutput) : m.maxOutput;
+  const effort = p.effort && m.quick && m.e2ee !== 'chutes-v1' ? p.effort : undefined;
   let held: string[] | undefined; // tokens the gateway released again (the retry below spends the same ones)
   const credits = async (bytes: number) => {
     // Blind tokens: r0 signs them without seeing them, so spending one cannot be linked to this request.
@@ -401,7 +405,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   const { chutesChat } = await import('../../attest/src/chutesChat.ts');
   const cacheSecret = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   const stream = () => {
-    const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits, sampling: p.sampling };
+    const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits, sampling: p.sampling, ...(effort ? { effort } : {}) };
     if (m.e2ee === 'chutes-v1') return chutesChat(o, { ...common, instanceId: id.instanceId ?? '', continuousUsage: true });
     if (m.e2ee === 'ehbp') return sealedChat(o, { ...common, providerModel: m.id.slice(m.id.indexOf('/') + 1), cacheSecret, kem: id.e2eeKem ?? 'xwing', host: id.host ?? '' });
     return privateChat(o, { ...common, pace: p.pace });

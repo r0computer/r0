@@ -200,11 +200,16 @@ describe('U-devapi: settings, thinking, web pages', () => {
     await post(h(), { messages: ask, temperature: null, tools: [], response_format: { type: 'text' } });
     for (const k of Object.keys(how)) expect(opened.at(-1)).not.toHaveProperty(k);
   });
+  it('reasoning_effort goes only to models that list a thinking level (U-r0guide-2)', async () => {
+    // The mock model lists none, so the wish is ignored rather than sent to a model that may refuse it.
+    expect((await post(h(), { messages: ask, reasoning_effort: 'none' })).status).toBe(200);
+    expect(opened.at(-1)).not.toHaveProperty('reasoning_effort');
+  });
   it('refuses settings it cannot keep, before anything is sent', async () => {
     const n = opened.length;
     for (const [b, why] of [[{ temperature: 3 }, /temperature/], [{ top_p: '1' }, /top_p/], [{ seed: 1.5 }, /seed/], [{ stop: ['a', 'b', 'c', 'd', 'e'] }, /stop/], [{ stop: '' }, /stop/],
       [{ response_format: { type: 'xml' } }, /response_format/], [{ response_format: { type: 'json_schema' } }, /response_format/], [{ logprobs: true }, /logprobs/],
-      [{ tools: [{}] }, /each tool/], [{ tools: [TOOL, TOOL] }, /two tools/], [{ tools: [TOOL], tool_choice: { type: 'function', function: { name: 'other' } } }, /tool_choice/], [{ tool_choice: 'required' }, /needs tools/], [{ functions: [{}] }, /old form/]] as const) {
+      [{ reasoning_effort: 'high' }, /reasoning_effort/], [{ reasoning_effort: 0 }, /reasoning_effort/], [{ tools: [{}] }, /each tool/], [{ tools: [TOOL, TOOL] }, /two tools/], [{ tools: [TOOL], tool_choice: { type: 'function', function: { name: 'other' } } }, /tool_choice/], [{ tool_choice: 'required' }, /needs tools/], [{ functions: [{}] }, /old form/]] as const) {
       const r = await post(h(), { messages: ask, ...b }), j: any = await r.json();
       expect(r.status).toBe(400); expect(j.error.message).toMatch(why);
     }

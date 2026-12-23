@@ -395,13 +395,15 @@ export function agentHandler(o: ServeOptions) {
     if (b.n !== undefined && b.n !== 1) return err(400, 'n must be 1');
     const how = sampling(b);
     if (typeof how === 'string') return err(400, how);
+    if (b.reasoning_effort !== undefined && b.reasoning_effort !== null && b.reasoning_effort !== 'none' && b.reasoning_effort !== 'low') return err(400, "reasoning_effort must be 'none' or 'low' (leave it out for the model's own)");
+    const effort = b.reasoning_effort === 'none' || b.reasoning_effort === 'low' ? b.reasoning_effort as 'none' | 'low' : undefined;
     const maxTokens = typeof b.max_tokens === 'number' ? b.max_tokens : typeof b.max_completion_tokens === 'number' ? b.max_completion_tokens : undefined;
     const stream = b.stream === true;
     const id = 'chatcmpl-r0-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24);
     const created = Math.floor(Date.now() / 1000);
     const t0 = Date.now();
 
-    const run = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void, onToolCalls?: (d: unknown[]) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, sampling: how, strict: o.strict, onDelta, onReasoning, onToolCalls, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
+    const run = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void, onToolCalls?: (d: unknown[]) => void) => chat({ ...base, model: typeof b.model === 'string' && b.model ? b.model : undefined, messages, maxTokens, sampling: how, ...(effort ? { effort } : {}), strict: o.strict, onDelta, onReasoning, onToolCalls, signal: req.signal, ...(pool ? { tokens: (n: number) => pool.take(n), onUnanswered: (t: string[], e: unknown) => pool.failed?.(t, e) } : {}) });
     const r0Of = (res: Awaited<ReturnType<typeof chat>>) => ({
       verification: { state: res.verification.state, provider: res.verification.provider, measurement: res.verification.identity?.measurement },
       ...(res.sent && res.receipt ? { receipt: res.receipt } : {}),
