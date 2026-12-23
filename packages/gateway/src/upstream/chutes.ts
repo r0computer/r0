@@ -10,7 +10,7 @@ import { newNonce } from '../../../attest/src/near.ts';
 import type { VerificationResult } from '../../../attest/src/types.ts';
 import type { Upstream, ModelInfo, UpstreamStream } from './types.ts';
 import { log } from '../log.ts';
-import { EvidenceDesk, FETCH_MS, askAgain, retryAfterOf } from './evidenceDesk.ts';
+import { EvidenceDesk, askAgain, retryAfterOf } from './evidenceDesk.ts';
 
 export const CHUTES_API = 'https://api.chutes.ai';
 /** Chute used for the provider-level check before r0 has a key: a small, cheap model with many instances. */
@@ -52,7 +52,7 @@ export async function fetchChutesEvidence(fetchImpl: typeof fetch, chuteId: stri
   try {
     const [r, digests] = await Promise.all([
       // P6d: this route answers 401 to a Bearer key; it takes the key as X-API-Key (the instance routes take Bearer).
-      (extra.desk ?? desk).get(`${chuteId} ${extra.apiKey ? 'key' : 'public'}`, nonce, !!extra.batch, (n) => fetchImpl(`${CHUTES_API}/chutes/${chuteId}/evidence?nonce=${n}`, { headers: extra.apiKey ? { 'x-api-key': extra.apiKey } : {}, signal: AbortSignal.timeout(FETCH_MS) })),
+      (extra.desk ?? desk).get(`${chuteId} ${extra.apiKey ? 'key' : 'public'}`, nonce, !!extra.batch, (n, signal) => fetchImpl(`${CHUTES_API}/chutes/${chuteId}/evidence?nonce=${n}`, { headers: extra.apiKey ? { 'x-api-key': extra.apiKey } : {}, signal })),
       imageDigests(fetchImpl, chuteId),
     ]);
     // The provider limits how often its evidence can be fetched; say so, and when to ask again.

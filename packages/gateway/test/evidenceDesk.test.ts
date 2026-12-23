@@ -1,6 +1,6 @@
 // P6j: evidence for many devices within the provider's limit (one fetch per model and minute).
 import { describe, it, expect } from 'vitest';
-import { EvidenceDesk, askAgain, retryAfterOf } from '../src/upstream/evidenceDesk.ts';
+import { EvidenceDesk, askAgain, retryAfterOf, holdFor, fetchFor, HOLD_MS, FETCH_MS, ANSWER_BY_MS, MIN_HOLD_MS } from '../src/upstream/evidenceDesk.ts';
 import { ChutesUpstream, fetchChutesEvidence, CHUTES_BUSY, KEEP_UNCHECKED_MS } from '../src/upstream/chutes.ts';
 import { reportNonce } from '../../attest/src/nonceBatch.ts';
 
@@ -60,6 +60,47 @@ describe('evidence desk (P6j)', () => {
     const slow = async (n: string) => { most = Math.max(most, ++on); await sleep(20); on--; return new Response(n); };
     const rs = await Promise.all(Array.from({ length: 20 }, (_, i) => desk.get('m' + i, N(i), true, slow)));
     expect(rs.every((r) => r.ok)).toBe(true); expect(most).toBe(6);
+  });
+});
+
+describe('slow evidence (U-slowev)', () => {
+  it('a fetch may run until the answer-by time of the longest-waiting device, never less than before', () => {
+    expect(fetchFor(0)).toBe(ANSWER_BY_MS);
+    expect(fetchFor(11_000)).toBe(39_000); // GLM 5.1 took 31 s at the provider: this fits, 25 s did not
+    expect(fetchFor(HOLD_MS)).toBeGreaterThanOrEqual(FETCH_MS);
+    expect(fetchFor(ANSWER_BY_MS)).toBe(FETCH_MS);
+  });
+  it('a model whose last fetch was slow holds devices for a shorter time, so that hold and fetch fit', () => {
+    expect(holdFor(undefined)).toBe(HOLD_MS);
+    expect(holdFor(5_000)).toBe(HOLD_MS);
+    const h = holdFor(31_000);
+    expect(h).toBeLessThan(HOLD_MS); expect(h + 31_000).toBeLessThan(ANSWER_BY_MS);
+    expect(holdFor(60_000)).toBe(MIN_HOLD_MS);
+    for (const took of [0, 10_000, 20_000, 31_000, 45_000]) expect(holdFor(took) + took).toBeLessThanOrEqual(ANSWER_BY_MS);
+  });
+  it('the fetch is cut off at the answer-by time (a 502, not a hang), and the next device is held for less', async () => {
+    const desk = new EvidenceDesk({ windowMs: 0, holdMs: 1000, gatherMs: 1, answerByMs: 30_000 });
+    let signals: AbortSignal[] = [];
+    const slow = (n: string, signal: AbortSignal) => { signals.push(signal); return new Promise<Response>((ok, no) => { const t = setTimeout(() => ok(new Response(n)), 200); signal.addEventListener('abort', () => { clearTimeout(t); no(signal.reason); }); }); };
+    expect(await desk.get('a', N(1), true, slow)).toMatchObject({ ok: true, status: 200 });
+    expect(signals[0].aborted).toBe(false);
+    // the provider got slower than the devices can wait: cut off with a 502
+    const desk2 = new EvidenceDesk({ windowMs: 0, holdMs: 1000, gatherMs: 1, answerByMs: 1 });
+    const never = (_n: string, signal: AbortSignal) => new Promise<Response>((_ok, no) => signal.addEventListener('abort', () => no(signal.reason)));
+    const t0 = Date.now();
+    expect(await desk2.get('b', N(2), true, never)).toMatchObject({ ok: true, status: 502 });
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(FETCH_MS - 50); // never less than the old limit
+  }, FETCH_MS + 10_000);
+  it('the time a fetch took sets the hold of the next devices', async () => {
+    let t = 0;
+    const desk = new EvidenceDesk({ now: () => t, windowMs: 61_000, holdMs: 28_000, gatherMs: 0, answerByMs: 50_000 });
+    const took31 = async (n: string) => { t += 31_000; return new Response(n); };
+    expect((await desk.get('m', N(1), true, took31)).ok).toBe(true);
+    // window opens 61 s after the start of the fetch, now 31 s later: 30 s to wait; old hold 28 s would keep the device,
+    // and 30 + 31 s fetch would pass the web server's limit; the shorter hold sends it away with a time instead
+    const r = await desk.get('m', N(2), true, took31);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.retryAfter).toBeGreaterThan(20);
   });
 });
 

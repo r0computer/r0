@@ -191,7 +191,7 @@ async function applyKeyLog(c: Config, v: Verified): Promise<void> {
  *  attestation service low. U5: the current model is checked alone first; on a slow phone link a second report
  *  downloading at the same time doubled the wait for the one model the user is about to write to. */
 export const VERIFY_CONCURRENCY = 2;
-/** U-lane: a Chutes report takes 5-15 s to be made (the wait is at the provider, almost no work or download here), so
+/** U-lane: a Chutes report takes 5-15 s to be made (up to 31 s for models with many instances, U-slowev) (the wait is at the provider, almost no work or download here), so
  *  eight of them two at a time took a minute and held up nothing but themselves. They get their own lane beside the other
  *  rows. r0's gateway fetches at most 6 at once for everybody, so one device takes 4. */
 export const SLOW_CONCURRENCY = 4;
