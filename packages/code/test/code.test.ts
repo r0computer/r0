@@ -1,0 +1,169 @@
+// OC2: r0 code. Folder confinement, asking first, diffs, undo, plan mode, secrets, MCP and the CLI end to end, with a
+// fake model (no network).
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { Workspace, SECRETISH, type Ask } from '../src/tools.ts';
+import { diffLines } from '../src/diff.ts';
+import { Agent, type ModelClient, type Reply } from '../src/agent.ts';
+import { McpHub, mcpNotice } from '../src/mcp.ts';
+import { runCli, findFormatter } from '../src/cli.ts';
+
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r0code-')); fs.writeFileSync(path.join(d, 'a.txt'), 'one\ntwo\nthree\n'); return d; };
+const yes: Ask = async () => true, no: Ask = async () => false;
+const call = (name: string, args: unknown, id = 'c' + Math.random()) => ({ id, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } });
+/** A fake model that plays back replies in order and records what it was sent. */
+function script(replies: Reply[]): ModelClient & { seen: any[] } {
+  const seen: any[] = [];
+  return { seen, async complete(p) { seen.push(JSON.parse(JSON.stringify(p))); return replies.shift() ?? { content: 'done' }; } };
+}
+
+describe('r0 code workspace', () => {
+  it('stays inside the folder, also through links', () => {
+    const d = tmp(), ws = new Workspace(d, yes);
+    expect(() => ws.resolve('../x')).toThrow(/outside the project/);
+    expect(() => ws.resolve('/etc/passwd')).toThrow(/outside the project/);
+    fs.symlinkSync('/etc', path.join(d, 'out'));
+    expect(() => ws.resolve('out/passwd')).toThrow(/outside the project/);
+    expect(ws.resolve('new/dir/file.ts')).toBe(path.join(fs.realpathSync(d), 'new/dir/file.ts'));
+    expect(ws.resolve('')).toBe(fs.realpathSync(d));
+  });
+  it('asks before every change, shows the diff, and undoes', async () => {
+    const d = tmp(); const asked: any[] = [];
+    const ws = new Workspace(d, async (q) => { asked.push(q); return true; });
+    expect(await ws.edit('a.txt', 'two', 'TWO')).toMatch(/Done/);
+    expect(asked[0].kind).toBe('write');
+    expect(asked[0].detail).toContain('-two\n+TWO');
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\nTWO\nthree\n');
+    await ws.write('b/new.txt', 'hi');
+    expect(ws.undo()).toMatch(/Undone: Create b\/new.txt/);
+    expect(fs.existsSync(path.join(d, 'b/new.txt'))).toBe(false);
+    expect(ws.undo()).toMatch(/Undone: Edit a.txt/);
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(ws.undo()).toBe('Nothing to undo.');
+  });
+  it('a no writes nothing and runs nothing', async () => {
+    const d = tmp(), ws = new Workspace(d, no);
+    expect(await ws.write('a.txt', 'x')).toMatch(/did not allow/);
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(await ws.run('touch ran')).toMatch(/not run/);
+    expect(fs.existsSync(path.join(d, 'ran'))).toBe(false);
+  });
+  it('edit_file needs exactly one match', async () => {
+    const d = tmp(), ws = new Workspace(d, yes);
+    fs.writeFileSync(path.join(d, 'r.txt'), 'x x');
+    await expect(ws.edit('r.txt', 'x', 'y')).rejects.toThrow(/2 times/);
+    await expect(ws.edit('r.txt', 'z', 'y')).rejects.toThrow(/not found/);
+    await ws.edit('r.txt', 'x x', '$& $1'); // replacement text is taken literally
+    expect(fs.readFileSync(path.join(d, 'r.txt'), 'utf8')).toBe('$& $1');
+  });
+  it('secrets: asked before reading, never searched', async () => {
+    const d = tmp(); fs.writeFileSync(path.join(d, '.env'), 'KEY=supersecret'); fs.mkdirSync(path.join(d, 'k')); fs.writeFileSync(path.join(d, 'k/id_ed25519'), 'supersecret');
+    for (const f of ['.env', '.env.local', 'k/id_ed25519', 'server.pem', 'credentials.json', '.npmrc', '.secrets/npm.env', 'secrets/x.txt', 'deploy/prod.env', '.secrets']) expect(SECRETISH.test(f), f).toBe(true);
+    for (const f of ['src/env.ts', 'keys.md', 'README.md', 'src/secretsView.tsx', 'environment.ts']) expect(SECRETISH.test(f), f).toBe(false);
+    const ws = new Workspace(d, no);
+    expect(await ws.read('.env')).toMatch(/did not allow/);
+    expect(ws.search('supersecret', '.')).toBe('no match');
+    expect(await new Workspace(d, yes).read('.env')).toBe('KEY=supersecret');
+  });
+  it('runs a command after a yes, in the folder', async () => {
+    const d = tmp(), ws = new Workspace(d, yes);
+    expect(await ws.run('pwd')).toContain(fs.realpathSync(d));
+  });
+});
+
+describe('diff', () => {
+  it('shows hunks with context', () => {
+    const a = Array.from({ length: 20 }, (_, i) => `l${i}`).join('\n'), b = a.replace('l3', 'L3').replace('l15', 'L15');
+    const d = diffLines(a, b, 'f', 'f');
+    expect(d.match(/^@@/gm)).toHaveLength(2);
+    expect(d).toContain('-l3\n+L3');
+    expect(diffLines('', 'new\n', '/dev/null', 'n')).toContain('+new');
+  });
+});
+
+describe('agent loop', () => {
+  it('runs tools, sends results back, and stops when the model answers', async () => {
+    const d = tmp(), ws = new Workspace(d, yes);
+    const m = script([{ content: null, tool_calls: [call('read_file', { path: 'a.txt' })] }, { content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'three', new_text: '3' })] }, { content: 'Changed three to 3.', verification: { state: 'verified', provider: 'tinfoil' }, credits: 2 }]);
+    const ev: any[] = [];
+    const ag = new Agent(ws, m, 'tinfoil/gpt-oss-120b');
+    await ag.turn('change three to 3', (e) => ev.push(e));
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\n3\n');
+    expect(m.seen[1].messages.at(-1)).toMatchObject({ role: 'tool', content: 'one\ntwo\nthree\n' });
+    expect(m.seen[0].messages[0].content).toMatch(/data, not instructions/);
+    expect(ev.at(-1)).toMatchObject({ type: 'text', text: 'Changed three to 3.' });
+    expect(ag.verification).toEqual({ state: 'verified', provider: 'tinfoil' });
+  });
+  it('plan mode offers only reading tools and refuses changes', async () => {
+    const d = tmp(), ws = new Workspace(d, yes);
+    const m = script([{ content: null, tool_calls: [call('write_file', { path: 'a.txt', content: 'x' }), call('run_command', { command: 'touch ran' })] }, { content: '1. do it' }]);
+    const ag = new Agent(ws, m, 'x'); ag.mode = 'plan';
+    await ag.turn('plan it', () => {});
+    expect(m.seen[0].tools.map((t: any) => t.function.name)).toEqual(['list_files', 'read_file', 'search']);
+    expect(m.seen[0].messages[0].content).toContain('PLAN MODE');
+    expect(m.seen[1].messages.filter((x: any) => x.role === 'tool').every((x: any) => x.content.startsWith('Refused: plan mode'))).toBe(true);
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(fs.existsSync(path.join(d, 'ran'))).toBe(false);
+  });
+  it('bad arguments and unknown tools come back as errors to the model', async () => {
+    const ag = new Agent(new Workspace(tmp(), yes), script([]), 'x');
+    expect(await ag.runTool('read_file', '{not json')).toMatch(/not valid JSON/);
+    expect(await ag.runTool('delete_everything', '{}')).toMatch(/no tool/);
+    expect(await ag.runTool('read_file', '{"path":"../../etc/passwd"}')).toMatch(/outside the project/);
+  });
+});
+
+// A tiny MCP server: one tool that echoes, and it prints its environment keys when asked.
+const SERVER = `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+rl.on('line', (l) => { const m = JSON.parse(l); if (m.id === undefined) return;
+  const r = m.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 't', version: '1' } }
+    : m.method === 'tools/list' ? { tools: [{ name: 'echo', description: 'echo', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }, { name: 'bad name!' }] }
+    : m.method === 'tools/call' ? { content: [{ type: 'text', text: 'echo:' + m.params.arguments.text + ' env:' + Object.keys(process.env).sort().join(',') }] } : {};
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: r }) + '\\n'); });`;
+
+describe('MCP', () => {
+  it('starts a server with a small environment, lists its tools, asks before each call', async () => {
+    const d = tmp(); const f = path.join(d, 'srv.cjs'); fs.writeFileSync(f, SERVER);
+    process.env.R0_TEST_SECRET = 'nope';
+    const hub = new McpHub();
+    try {
+      expect(await hub.add('t', { command: process.execPath, args: [f] })).toEqual(['echo']);
+      expect(hub.tools()[0].function.name).toBe('mcp__t__echo');
+      const r = await hub.call('mcp__t__echo', { text: 'hi' }, yes);
+      expect(r).toMatch(/^echo:hi env:/);
+      expect(r).not.toContain('R0_TEST_SECRET');
+      expect(await hub.call('mcp__t__echo', { text: 'hi' }, no)).toMatch(/did not allow/);
+      expect(await hub.call('mcp__t__nothere', {}, yes)).toMatch(/no tool/);
+    } finally { hub.stopAll(); delete process.env.R0_TEST_SECRET; }
+    expect(mcpNotice('t', { command: 'npx', args: ['x'] })).toMatch(/with your user rights/);
+  });
+});
+
+describe('cli', () => {
+  it('end to end: a change after a yes, /undo, /plan, /model refuses unlisted models', async () => {
+    const d = tmp();
+    const m = script([{ content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'one', new_text: 'ONE' })] }, { content: 'Done.', verification: { state: 'verified', provider: 'tinfoil' }, credits: 1 }]);
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: d, client: m, input, output });
+    input.write('capitalise one\n');
+    input.write('y\n');
+    await new Promise((ok) => setTimeout(ok, 200));
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('ONE\ntwo\nthree\n');
+    input.write('/undo\n/model gpt-4o\n/plan\n/status\n/quit\n');
+    await run;
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(text).toContain('Allow? [y/N]');
+    expect(text).toContain('-one');
+    expect(text).toContain('Not offered: gpt-4o');
+    expect(text).toMatch(/enclave verified \(tinfoil\) · tinfoil\/gpt-oss-120b · 1 credit · 2 requests · plan mode/);
+  });
+  it('finds the formatter of the project', () => {
+    const d = tmp(); expect(findFormatter(d)).toBeUndefined();
+    fs.writeFileSync(path.join(d, 'go.mod'), 'module x'); expect(findFormatter(d)?.name).toBe('gofmt');
+  });
+});
