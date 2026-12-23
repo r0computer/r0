@@ -4,8 +4,12 @@
 // tabindex, img alt, no horizontal overflow. focusStaysIn(p, where, sel, problems): Tab 25 times, focus stays inside.
 // auditOrThrow: the same, failing at once (for tests that use assert).
 export async function audit(p, where, problems) {
-  const r = await p.evaluate(() => {
+  const r = await p.evaluate(async () => {
     const out = [];
+    // Colours are read after running transitions end (a button changing from outline to filled reads black on black
+    // half way). Endless animations (spinners) are not waited for; at most 1 s.
+    const ending = document.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => {}));
+    await Promise.race([Promise.all(ending), new Promise((r) => setTimeout(r, 1000))]);
     const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
     const name = (el) => {
       if (el.getAttribute('aria-label')) return el.getAttribute('aria-label');
@@ -40,6 +44,48 @@ export async function audit(p, where, problems) {
       if (!/IBM Plex/.test(s.fontFamily)) out.push(`field without the r0 font (${s.fontFamily.split(',')[0]}): ${what}`);
     }
     if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`horizontal overflow ${document.documentElement.scrollWidth} > ${innerWidth}`);
+    // U-contrast: every visible text (and placeholder) meets WCAG AA against what is really behind it: 4.5:1, or 3:1
+    // for large text (24px, or 18.66px bold). Element opacity and see-through backgrounds are blended in; disabled
+    // controls are exempt (as in WCAG). Each colour pair is reported once, with the first text that has it.
+    const rgba = (s) => { const m = s.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v[3] ?? 1]; };
+    const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+    const lum = (c) => { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+    const behind = (el) => { // backgrounds from the element up to the page, blended; opacity of every ancestor
+      const layers = []; let op = 1;
+      for (let e = el; e; e = e.parentElement) {
+        const s = getComputedStyle(e); op *= Number(s.opacity);
+        if (s.backgroundImage !== 'none' && !/^url\(.*\.svg/.test(s.backgroundImage)) return null; // cannot judge
+        const c = rgba(s.backgroundColor); if (c && c[3] > 0) layers.push(c);
+        if (c && c[3] >= 1) break;
+      }
+      let bg = [0, 0, 0, 1]; for (const l of layers.reverse()) bg = over(l, bg);
+      return { bg, op };
+    };
+    const seen = new Set();
+    const check = (el, color, size, weight, text) => {
+      const b = behind(el); if (!b || b.op === 0) return; // opacity 0: not shown (closed answers, hover-only anchors)
+      const fg = rgba(color); if (!fg) return;
+      const r = ratio(over([fg[0], fg[1], fg[2], fg[3] * b.op], b.bg), b.bg);
+      const large = size >= 24 || (size >= 18.66 && weight >= 700);
+      const need = large ? 3 : 4.5;
+      if (r + 0.005 >= need) return;
+      const key = `${color}|${b.bg}|${b.op}`; if (seen.has(key)) return; seen.add(key);
+      out.push(`low contrast ${r.toFixed(2)}:1 (needs ${need}) "${text.trim().slice(0, 40)}" ${color} on rgb(${b.bg.slice(0, 3).map(Math.round)})${b.op < 1 ? ` opacity ${+b.op.toFixed(2)}` : ''} <${el.tagName.toLowerCase()} class="${el.className}">`);
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement; if (!el || !n.textContent.trim() || !visible(el)) continue;
+      if (el.closest('[aria-hidden="true"], [hidden], :disabled, [aria-disabled="true"], svg, option')) continue;
+      const rect = el.getBoundingClientRect(); if (rect.width <= 1 || rect.height <= 1) continue; // screen-reader-only text
+      const s = getComputedStyle(el);
+      check(el, s.color, parseFloat(s.fontSize), Number(s.fontWeight), n.textContent);
+    }
+    for (const el of document.querySelectorAll('input[placeholder], textarea[placeholder]')) {
+      if (!visible(el) || el.disabled || el.value || !el.placeholder.trim()) continue;
+      const s = getComputedStyle(el, '::placeholder');
+      check(el, s.color, parseFloat(s.fontSize), Number(s.fontWeight), `placeholder: ${el.placeholder}`);
+    }
     return out;
   });
   for (const x of r) problems.push(`${where}: ${x}`);

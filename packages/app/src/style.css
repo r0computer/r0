@@ -215,7 +215,10 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .picker-opt { padding: 9px 10px; border-radius: var(--radius); cursor: pointer; border: var(--bw) solid transparent; }
 .picker-opt.hi { background: var(--surface-2); }
 .picker-opt.sel { border-color: var(--line-strong); }
-.picker-opt.off { cursor: default; opacity: .6; }
+/* U-contrast: only the name is dimmed (it is the part marked disabled); the status chip stays a working button and
+   it and the tags must stay readable (the whole row at opacity .6 put them at 2.8:1). */
+.picker-opt.off { cursor: default; }
+.picker-opt.off .opt-name { color: var(--mut); }
 .opt-main { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); }
 .opt-name { color: var(--fg-strong); font-weight: 500; }
 .hw { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); border: var(--bw) solid var(--line-strong); border-radius: 999px; padding: 1px 8px; white-space: nowrap; color: var(--mut); }
