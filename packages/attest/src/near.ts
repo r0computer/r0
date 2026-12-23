@@ -1,6 +1,6 @@
 // Verifier for NEAR AI Cloud attestation reports (dstack CVMs on Intel TDX + NVIDIA confidential GPUs).
 // Report: GET https://cloud-api.near.ai/v1/attestation/report?model=<id>&signing_algo=ed25519&nonce=<64 hex>
-import { checkWeights, composeRepoOf, type FetchComposeFile } from './weightsPin.ts';
+import { checkWeights, composeRepoOf, deployedFiles, weightsIn, type FetchComposeFile } from './weightsPin.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { engineAdvisoryCheck } from './engineAdvisories.ts';
 import { auditAppConfig, composeAuditCheck } from './composeAudit.ts';
@@ -67,6 +67,20 @@ const BY = 'your browser';
 
 export function identityMeasurement(mrTd: string, rtmr: string[], composeHash: string): string {
   return bytesToHex(sha256(enc.encode([mrTd, rtmr[0], rtmr[1], rtmr[2], composeHash].join(':'))));
+}
+
+/** U-speed: start fetching the compose files of the report's deploy log (unverified input: only names what to fetch). */
+function prefetchCompose(ma: any, o: NearVerifyOptions): Map<string, Promise<Uint8Array>> {
+  const early = new Map<string, Promise<Uint8Array>>();
+  try {
+    const cm = ma.compose_manager_attestation, app = ma.info?.tcb_info?.app_compose;
+    if (!o.fetchComposeFile || !cm?.quote || !Array.isArray(cm.actions) || typeof app !== 'string') return early;
+    const boot = JSON.parse(app)?.docker_compose_file;
+    const repo = typeof boot === 'string' ? composeRepoOf(boot) : undefined;
+    if (!repo || weightsIn(boot, o.model)) return early; // the boot compose names the weights: nothing to read
+    for (const f of deployedFiles(cm.actions)) { const p = o.fetchComposeFile(repo, f.commit, f.file); p.catch(() => {}); early.set(`${repo}:${f.commit}:${f.file}`, p); }
+  } catch { /* not readable: the check fetches what it needs itself */ }
+  return early;
 }
 
 export async function verifyNearReport(report: any, o: NearVerifyOptions): Promise<VerificationResult> {
@@ -182,6 +196,11 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
   startGpu(ma);
   if (!ma.intel_quote) return verifySnpModel(ma, o, { add, done, ohttpStep, policySteps, gpuStep, bindStep });
 
+  // U-speed: the deployed compose files the weights check may read are fetched now, beside the quote checks, not after
+  // them (about 1.5 s on a phone). What to fetch is read from the report before it is verified; nothing fetched here
+  // counts until the check looks it up under the verified repository and its SHA-256 matches the verified deploy log.
+  const early = prefetchCompose(ma, o);
+
   // 1. Intel signature over the quote
   const quote = hexToBytes(ma.intel_quote);
   const it = await intelStep(quote);
@@ -231,6 +250,9 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
   const cm = ma.compose_manager_attestation;
   let codeRefs: EnclaveIdentity['codeRefs'];
   let deployLog: EnclaveIdentity['deployLog'];
+  const bootRepo = bootCompose ? composeRepoOf(bootCompose) : undefined;
+  // U-speed: looked up under the verified repository only (prefetched at the start; see early)
+  const fetchComposeFile: FetchComposeFile | undefined = o.fetchComposeFile && ((r, c, f) => early.get(`${r}:${c}:${f}`) ?? o.fetchComposeFile!(r, c, f));
   if (cm?.quote && Array.isArray(cm.actions)) {
     const sorted = (v: any): any => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
     const ah = sha256Hex(JSON.stringify(sorted(cm.actions)));
@@ -259,7 +281,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
   // 6. Inference software policy (only from attested data: the measured compose file, the attested deploy log)
   policySteps(engines, containers);
   // U-identity-a: which weights are served under this name (boot-measured compose, or files of the signed deploy log)
-  checks.push(await checkWeights(o.model, { boot: bootCompose, repo: bootCompose ? composeRepoOf(bootCompose) : undefined, actions: logActions, fetchFile: o.fetchComposeFile }));
+  checks.push(await checkWeights(o.model, { boot: bootCompose, repo: bootRepo, actions: logActions, fetchFile: fetchComposeFile }));
 
   // 7. GPU
   const { gpuCount, gpuFirmware } = await gpuStep(ma);

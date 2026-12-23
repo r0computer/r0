@@ -5,8 +5,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 
-const dcap = vi.hoisted(() => ({ result: { ok: true, status: 'UpToDate', advisories: [] as string[] } as any }));
-vi.mock('../src/dcap.ts', async (orig) => ({ ...(await orig<any>()), verifyDcap: async () => ({ ...dcap.result, collateral: undefined }) }));
+const dcap = vi.hoisted(() => ({ result: { ok: true, status: 'UpToDate', advisories: [] as string[] } as any, calls: 0 }));
+vi.mock('../src/dcap.ts', async (orig) => ({ ...(await orig<any>()), verifyDcap: async () => { dcap.calls++; return { ...dcap.result, collateral: undefined }; } }));
 
 const { verifyNearReport } = await import('../src/near.ts');
 const { strictReason } = await import('../src/strict.ts');
@@ -22,6 +22,26 @@ const st = (r: any, id: string) => r.checks.find((c: any) => c.id === id)?.statu
 const debugQuote = (hex: string) => { const i = (48 + 120) * 2; return hex.slice(0, i) + (parseInt(hex.slice(i, i + 2), 16) | 1).toString(16).padStart(2, '0') + hex.slice(i + 2); };
 
 beforeEach(() => { dcap.result = { ok: true, status: 'UpToDate', advisories: [] }; });
+
+describe('U-speed: deployed compose files are fetched beside the quote checks', () => {
+  it('fetching starts before the deploy log quote is checked; files are read only from a verified log', async () => {
+    const at: number[] = [];
+    const fetchComposeFile = async (_r: string, _c: string, _f: string) => { at.push(dcap.calls); return new TextEncoder().encode('services: {}\n'); };
+    dcap.calls = 0;
+    const r = await verifyNearReport(report, { ...base, fetchComposeFile });
+    expect(at.length).toBeGreaterThan(0);
+    expect(Math.max(...at)).toBe(0); // before the model quote (1st check) and the deploy log quote (2nd)
+    expect(dcap.calls).toBe(2);
+    expect(st(r, 'code')).toBe('pass');
+    expect(r.checks.find((c) => c.id === 'weights')?.detail).toMatch(/does not match the hash the enclave signed/); // fetched bytes are hash-checked
+    // a deploy log that does not verify: its files may have been fetched, but they are not read
+    const b = clone(); b.model_attestations[0].compose_manager_attestation.actions_hash = '00'.repeat(32);
+    const r2 = await verifyNearReport(b, { ...base, fetchComposeFile });
+    expect(st(r2, 'code')).toBe('fail');
+    expect(r2.checks.find((c) => c.id === 'weights')?.status).not.toBe('pass');
+    expect(r2.checks.find((c) => c.id === 'weights')?.detail).not.toMatch(/does not match/);
+  });
+});
 
 describe('dstack attestation findings as regression tests (item 145)', () => {
   it('baseline: the recorded report passes every check with the library replaced', async () => {

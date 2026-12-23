@@ -14,6 +14,9 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf('--' + k); if (i < 0) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
 const restore = opt('restore'), modelWanted = opt('model'), runs = Number(opt('runs', 5)), pace = opt('pace', 'on'), quick = opt('quick', 'off');
 const net = opt('net', 'none'), cpu = Number(opt('cpu', 1)), prompt = opt('prompt', 'hi');
+// --stale N: before the last message, wait N minutes (a tap every minute, as a person reading would), so the check
+// from the first message has run out; shows whether that message waits for a new check (U-speed).
+const stale = Number(opt('stale', 0));
 const [url, out] = args;
 if (!url || !out || !restore) { console.error('usage: prod-speed.mjs <app url> <out.json> --restore DIR [--model text] [--runs N] [--pace on|off] [--net none|4g|slow] [--cpu N]'); process.exit(2); }
 
@@ -61,7 +64,8 @@ await p.locator('#bk-open').fill(fs.readFileSync(`${restore}/pass`, 'utf8').trim
 await p.getByRole('button', { name: 'Restore', exact: true }).click();
 await p.getByText(/Restored: .*\d+ credits/).waitFor({ timeout: 120000 }).catch((e) => fail('restore', e));
 await p.keyboard.press('Escape');
-await p.goto(url, { timeout: 120000, waitUntil: 'domcontentloaded' });
+// the app may reload itself after a restore: a navigation cut by that reload is tried again
+for (let k = 0; ; k++) { try { await p.waitForTimeout(1000); await p.goto(url, { timeout: 120000, waitUntil: 'domcontentloaded' }); break; } catch (e) { if (k >= 3 || !/ERR_ABORTED|interrupted/.test(String(e))) throw e; } }
 await settled().catch((e) => fail('check after restore', e));
 if (modelWanted) {
   await p.locator('button.model, .model-btn, [aria-label^="Model"]').first().click();
@@ -77,6 +81,10 @@ result.modelShown = (await p.locator('button.model, .model-btn, [aria-label^="Mo
 // 3. Messages: a fresh chat each time (same model), "hi", timed from the tap.
 for (let i = 0; i < runs; i++) {
   if (i) { await p.keyboard.press('Escape').catch(() => {}); await drawer(); await p.getByRole('button', { name: 'New chat' }).first().click().catch(() => {}); await p.keyboard.press('Escape').catch(() => {}); }
+  if (stale && i === runs - 1) {
+    for (let k = 0; k < stale; k++) { await p.waitForTimeout(60_000); await p.mouse.click(5, 300); }
+    result.staleMin = stale;
+  }
   await p.locator('textarea').fill(prompt);
   const before = bytesIn;
   await p.evaluate(() => {
