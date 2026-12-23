@@ -82,5 +82,5 @@ export function stockList(cfg: import('./api.ts').Config): Promise<StockToken[]>
 export function stockRule(hits: StockHit[]): string | undefined {
   if (!hits.length) return undefined;
   const names = hits.map((h) => h.symbol).join(' and ');
-  return `The user's message names a tokenized stock (${names}). No live data about it is attached. Do not state or guess its current price, NAV or other live market figures. If they matter, say that the user can tap "Check ${hits[0].symbol} with keldrin" above the message box to attach keldrin's verified record, then ask again.`;
+  return `The user's message names a tokenized stock (${names}). No live data about it is attached. Do not state or guess its current price, NAV or other live market figures. If the user asks for any of them, do not just say you have no live data: tell them to tap "Check ${hits[0].symbol} with keldrin" above the message box, which attaches keldrin's verified record, and then ask again.`;
 }
