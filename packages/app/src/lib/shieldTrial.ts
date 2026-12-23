@@ -38,9 +38,8 @@ export function claimTrial(c: Config): Promise<number> {
     let s: TrialState = (await state(c)) ?? { key: t.key, tokens: [] };
     if (s.day === today() && !s.pending) return 0;
     if (!s.pending) {
-      const { prepareToken } = await import('../../../attest/src/credits.ts');
-      const pk = b64urlDecode(t.key), pend = [];
-      for (let i = 0; i < t.perDay; i++) pend.push(await prepareToken(pk, SHIELDED_TRIAL_ORIGIN));
+      const { prepareTokens } = await import('./tokenWork.ts'); // U-tokenworker: in a worker
+      const pend = await prepareTokens(b64urlDecode(t.key), SHIELDED_TRIAL_ORIGIN, t.perDay);
       s = { ...s, pending: { body: JSON.stringify({ requests: pend.map((p) => b64url(p.request)) }), saved: pend.map((p) => p.save()) } };
       await vault.put(KEY, s);
     }
@@ -51,8 +50,8 @@ export function claimTrial(c: Config): Promise<number> {
     } catch { return 0; } // asked again at the next start, with the same requests
     if (r.status === 429) { await vault.put(KEY, { ...s, pending: undefined, day: today() }); return 0; }
     if (!r.ok || !Array.isArray(j?.responses)) { if (r.status < 500) await vault.put(KEY, { ...s, pending: undefined }); return 0; }
-    const { finalizeSaved } = await import('../../../attest/src/credits.ts');
-    const got = await finalizeSaved(b64urlDecode(t.key), s.pending!.saved, j.responses.map((x: string) => b64urlDecode(x)), SHIELDED_TRIAL_ORIGIN)
+    const { finalizeTokens } = await import('./tokenWork.ts');
+    const got = await finalizeTokens(b64urlDecode(t.key), s.pending!.saved, j.responses.map((x: string) => b64urlDecode(x)), SHIELDED_TRIAL_ORIGIN)
       .catch(() => [] as string[]); // a wrong signature does not get better by asking again
     await vault.put(KEY, { key: t.key, tokens: [...s.tokens, ...got], day: today() });
     return got.length;

@@ -15,6 +15,8 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile
 const p = await ctx.newPage();
 p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
+// what the page encodes before sealing: did the no-guess rule go into the request? (only the yes/no and the stock named leave the page)
+await p.addInitScript(() => { const enc = TextEncoder.prototype.encode; window.__rule = []; TextEncoder.prototype.encode = function (s) { if (typeof s === 'string' && s.includes('"messages"')) { const m = /names a tokenized stock \(([^)]+)\)/.exec(s); window.__rule.push(m ? m[1] : '-'); } return enc.call(this, s); }; });
 await p.route('**/api/credits/free', (r) => r.abort());
 const fail = async (m) => { console.log('FAILED:', m, errors.slice(0, 3)); await b.close(); process.exit(1); };
 const settled = () => p.waitForFunction(() => { const t = document.querySelector('.badge')?.textContent ?? ''; return /Verified|Partly|Blocked|Not verified/.test(t) && !/Checking|Verifying/.test(t); }, null, { timeout: 180000 });
@@ -48,5 +50,5 @@ await p.locator('.send').click();
 await p.locator('.send:not(.stop)').waitFor({ timeout: 120000 });
 const ans = await p.locator('.msg.assistant').last().innerText();
 await p.screenshot({ path: '/tmp/r0-prod-stockchip.png', caret: 'initial' });
-console.log(JSON.stringify({ ok: !errors.length, chip: label, told, answer: ans.slice(0, 900), errors }));
+console.log(JSON.stringify({ ok: !errors.length, chip: label, told, rule: await p.evaluate(() => window.__rule), answer: ans.slice(0, 900), errors }));
 await b.close();

@@ -10,6 +10,8 @@ import { ohttp, type Config } from './api.ts';
 import { oneAtATime } from './keyQueue.ts';
 import { b64url, b64urlDecode } from '../../../attest/src/bytes.ts';
 import type { SavedPending } from '../../../attest/src/credits.ts';
+/** = TICKET_ORIGIN in attest/credits.ts (a unit test checks it; importing it here would load the token libraries on the page) */
+export const TICKET_ORIGIN = ['shielded-ticket.r0.computer'];
 
 const KEY = 'shield-invite';
 export const BATCH = 10;
@@ -40,9 +42,8 @@ async function fill(c: Config, s: InviteState): Promise<InviteState> {
   if (!key) throw new Error('Shielded models are not switched on.');
   if (s.ticketKey !== key) s = { code: s.code, ticketKey: key, tokens: [] }; // key changed: old tickets and requests are void
   if (!s.pending) {
-    const { prepareToken, TICKET_ORIGIN } = await import('../../../attest/src/credits.ts');
-    const pk = b64urlDecode(key), pend = [];
-    for (let i = 0; i < BATCH; i++) pend.push(await prepareToken(pk, TICKET_ORIGIN));
+    const { prepareTokens } = await import('./tokenWork.ts'); // U-tokenworker: in a worker
+    const pend = await prepareTokens(b64urlDecode(key), TICKET_ORIGIN, BATCH);
     s = { ...s, pending: { body: JSON.stringify(pend.map((p) => b64url(p.request))), saved: pend.map((p) => p.save()) } };
     await vault.put(KEY, s);
   }
@@ -51,8 +52,8 @@ async function fill(c: Config, s: InviteState): Promise<InviteState> {
   if (r.status === 429) { s = { ...s, limitDay: today() }; await vault.put(KEY, s); throw Object.assign(new Error(LIMIT), { code: 'limit' }); }
   if (r.status === 403) throw Object.assign(new Error(String(r.json?.error ?? 'This invite code is not known.')), { code: 'unknown' });
   if (r.status !== 200 || !Array.isArray(r.json?.responses)) throw new Error(String(r.json?.error ?? `r0 answered ${r.status}`));
-  const { finalizeSaved, TICKET_ORIGIN } = await import('../../../attest/src/credits.ts');
-  const got = await finalizeSaved(b64urlDecode(key), s.pending!.saved, r.json.responses.map((x: string) => b64urlDecode(x)), TICKET_ORIGIN)
+  const { finalizeTokens } = await import('./tokenWork.ts');
+  const got = await finalizeTokens(b64urlDecode(key), s.pending!.saved, r.json.responses.map((x: string) => b64urlDecode(x)), TICKET_ORIGIN)
     .catch(async (e) => { await vault.put(KEY, { ...s, pending: undefined }); throw e; }); // a wrong signature does not get better by asking again
   s = { code: s.code, ticketKey: key, tokens: [...s.tokens, ...got] };
   await vault.put(KEY, s);

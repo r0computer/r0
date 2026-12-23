@@ -172,6 +172,8 @@ export default defineConfig({
     // and workers (this broke the PDF reader). Emit every script asset as .js; deploy.sh refuses any .mjs.
     rollupOptions: { output: { assetFileNames: (a: any) => (/\.mjs$/.test(a.names?.[0] ?? a.name ?? '') ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]') } },
   },
+  // U-tokenworker: the token worker is an ES module from the same build (assets/tokenWorker-[hash].js)
+  worker: { format: 'es' },
   define: { global: 'globalThis' },
   resolve: { alias: { buffer: 'buffer/' } },
   server: { proxy: { '/api': { target: process.env.R0_GW ?? 'http://127.0.0.1:8787', rewrite: (p) => p.replace(/^\/api/, '') } } },

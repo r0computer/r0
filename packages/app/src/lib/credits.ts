@@ -120,12 +120,12 @@ function pocket(P: Pocket) {
   interface CodeClaim { code: string; issuerKey: string; requests: string[]; saved: import('../../../attest/src/credits.ts').SavedPending[] }
   const CODE_KEY = P.vault + '-code';
   async function sendCode(c: Config, p: CodeClaim): Promise<{ n: number; credits?: number }> {
-    const [{ codeCall }, { finalizeSaved }] = await Promise.all([import('../../../attest/src/codeCall.ts'), import('../../../attest/src/credits.ts')]);
+    const [{ codeCall }, { finalizeTokens }] = await Promise.all([import('../../../attest/src/codeCall.ts'), import('./tokenWork.ts')]);
     let r: { status: number; json: any };
     try { r = await codeCall(ohttp(c), p.code, p.requests); } catch { throw new Error('No complete answer from r0. Your code is asked for again when you open Account.'); }
     if (r.status === 400 && Number.isInteger(r.json?.credits)) { await vault.del(CODE_KEY); return { n: 0, credits: r.json.credits }; }
     if (r.status !== 200) { if (r.status < 500 && r.status !== 429) await vault.del(CODE_KEY); throw new Error(r.json?.error ?? 'The code did not work.'); }
-    const t = await finalizeSaved(b64urlDecode(p.issuerKey), p.saved, r.json.responses.map((x: string) => b64urlDecode(x)), P.origin);
+    const t = await finalizeTokens(b64urlDecode(p.issuerKey), p.saved, r.json.responses.map((x: string) => b64urlDecode(x)), P.origin);
     await addTokens(c, t, 'code');
     await vault.del(CODE_KEY);
     return { n: t.length };
@@ -157,10 +157,8 @@ function pocket(P: Pocket) {
 
   async function prepare(c: Config, n: number, onProgress?: (i: number) => void) {
     const pk = b64urlDecode(P.key(c));
-    const out = [];
-    const { prepareToken } = await import('../../../attest/src/credits.ts'); // U4: token libraries load when credits are made
-    for (let i = 0; i < n; i++) { out.push(await prepareToken(pk, P.origin)); if (i % 10 === 0) { onProgress?.(i); await new Promise((r) => setTimeout(r, 0)); } }
-    return out;
+    const { prepareTokens } = await import('./tokenWork.ts'); // U4: token libraries load when credits are made; U-tokenworker: in a worker
+    return prepareTokens(pk, P.origin, n, onProgress);
   }
 
   // U-freeclaim: the gateway counts a claim before its answer arrives. The blinded requests are in the vault before they are
@@ -191,8 +189,8 @@ function pocket(P: Pocket) {
         if (r.status < 500) await vault.del(FREE_KEY); // refused: nothing of this claim is waiting
         throw new Error(j?.error ?? 'could not get free credits');
       }
-      const { finalizeSaved } = await import('../../../attest/src/credits.ts');
-      const tokens = await finalizeSaved(b64urlDecode(claim.issuerKey), claim.saved, j.responses.map((x: string) => b64urlDecode(x)))
+      const { finalizeTokens } = await import('./tokenWork.ts');
+      const tokens = await finalizeTokens(b64urlDecode(claim.issuerKey), claim.saved, j.responses.map((x: string) => b64urlDecode(x)))
         .catch(async (e) => { await vault.del(FREE_KEY); throw e; }); // a wrong signature does not get better by asking again
       await locked(async () => {
         const w = await load(c);
@@ -228,8 +226,8 @@ function pocket(P: Pocket) {
       if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); throw Object.assign(new Error(why), { dropped: true }); }
       throw pending(why);
     }
-    const { finalizeSaved } = await import('../../../attest/src/credits.ts');
-    const tokens = await finalizeSaved(b64urlDecode(p.issuerKey), p.saved, j.responses.map((x: string) => b64urlDecode(x)), P.origin);
+    const { finalizeTokens } = await import('./tokenWork.ts');
+    const tokens = await finalizeTokens(b64urlDecode(p.issuerKey), p.saved, j.responses.map((x: string) => b64urlDecode(x)), P.origin);
     await locked(async () => {
       if (!(await buys()).some((x) => x.header === p.header)) return; // another tab finished it
       const w = await load(c), have = new Set(w.tokens), add = tokens.filter((t) => !have.has(t)); // already there after a crash right here

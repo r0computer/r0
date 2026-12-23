@@ -48,6 +48,12 @@ try {
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const box = p.locator('textarea').first(), chip = p.locator('.stock-chip');
   const checks = () => asked.filter((a) => a.url.endsWith('/check'));
+  // the first message of a fresh chat, no tap: the rule goes with it (the production smoke found answers without it)
+  await box.fill('What is the price of NVDA right now? One sentence.');
+  await chip.first().waitFor({ timeout: 20000 });
+  await p.locator('.send').click();
+  await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
+  assert.match(await p.locator('.msg.assistant').last().innerText(), /r0's stock rule for: NVDAc\./, 'first message without the rule');
   await box.fill('how is AI changing chips');
   await p.waitForTimeout(1500);
   assert.equal(await chip.count(), 0, 'AI is not a ticker here');
