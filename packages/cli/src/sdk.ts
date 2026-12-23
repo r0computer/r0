@@ -402,7 +402,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   const cacheSecret = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   const stream = () => {
     const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits, sampling: p.sampling };
-    if (m.e2ee === 'chutes-v1') return chutesChat(o, { ...common, instanceId: id.instanceId ?? '' });
+    if (m.e2ee === 'chutes-v1') return chutesChat(o, { ...common, instanceId: id.instanceId ?? '', continuousUsage: true });
     if (m.e2ee === 'ehbp') return sealedChat(o, { ...common, providerModel: m.id.slice(m.id.indexOf('/') + 1), cacheSecret, kem: id.e2eeKem ?? 'xwing', host: id.host ?? '' });
     return privateChat(o, { ...common, pace: p.pace });
   };

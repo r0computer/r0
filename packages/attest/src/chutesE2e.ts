@@ -10,8 +10,10 @@
 // servers, r0's gateway) could drop or reorder whole chunks without this client noticing; a cut is noticed, and no one
 // on the path can read or forge a chunk. This client refuses chunks before the init, a second init, a repeated chunk
 // nonce and any chunk that does not open, refuses a running token count (usage.completion_tokens inside sealed chunks,
-// sent when the instance reports usage per chunk) that goes backwards, and calls an answer complete only after the
-// sealed [DONE] and a finish reason for every choice.
+// asked for with stream_options.continuous_usage_stats) that goes backwards, refuses a chunk without the count once
+// one had it (U-chutesorder2: so a moved chunk is caught), and calls an answer complete only after the sealed [DONE]
+// and a finish reason for every choice. A chunk dropped in the middle is still not caught: chunks hold different
+// numbers of tokens, so a gap in the count does not show that one is missing.
 import { ml_kem768 } from '@r0computer/post-quantum/ml-kem.js';
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
@@ -78,6 +80,11 @@ export class ChutesStreamOpener {
   usage: any;
   /** highest sealed usage.completion_tokens so far: a lower one later means chunks were moved */
   private tokens = -1;
+  /** U-chutesorder2: once a sealed chunk carried a running count, every later one must (the count is sealed, so no
+   *  one on the path can strip it to hide a moved chunk). */
+  private counted = false;
+  /** Every sealed data chunk so far carried the running count. */
+  get allCounted(): boolean { return this.counted; }
 
   constructor(private responseSk: Uint8Array) {}
 
@@ -129,14 +136,13 @@ export class ChutesStreamOpener {
         this.choices.add(idx);
         if (typeof ch?.finish_reason === 'string' && ch.finish_reason) this.finished.set(idx, ch.finish_reason);
       }
-      if (j?.usage) {
-        const t = j.usage.completion_tokens;
-        if (typeof t === 'number' && Number.isFinite(t)) {
-          if (t < this.tokens) throw new Error('sealed chunks arrived out of order');
-          this.tokens = t;
-        }
-        this.usage = j.usage;
-      }
+      const t = j?.usage?.completion_tokens;
+      if (typeof t === 'number' && Number.isFinite(t)) {
+        if (t < this.tokens) throw new Error('sealed chunks arrived out of order');
+        this.tokens = t;
+        this.counted = true;
+      } else if (this.counted) throw new Error('a sealed chunk came without its running token count');
+      if (j?.usage) this.usage = j.usage;
       out.push({ kind: 'data', json: j });
     }
     return out;

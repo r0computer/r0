@@ -289,7 +289,7 @@ export interface ChatMessage { role: 'system' | 'user' | 'assistant' | 'tool'; c
  * Sends a chat completion end-to-end encrypted to the attested enclave key (NEAR E2EE v4) through the relay and
  * gateway (outer OHTTP). Yields decrypted OpenAI chunk objects; verifies sequence numbers and the end marker.
  */
-export interface ChatFinish { usage?: any; chatId?: string; requestHash: string; responseHash: string; relay?: RelayView }
+export interface ChatFinish { usage?: any; chatId?: string; requestHash: string; responseHash: string; relay?: RelayView; /** U-chutesorder2 (Chutes): every sealed piece carried a running count, so a moved piece would have been refused */ counted?: boolean }
 
 export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; pace?: boolean; sampling?: Sampling }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
   const sess = encryptRequest(p.e2eeKey, '/v1/chat/completions', { model: p.model, messages: p.messages, stream: true, max_tokens: p.maxTokens, ...p.sampling });

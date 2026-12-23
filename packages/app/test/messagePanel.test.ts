@@ -79,6 +79,14 @@ describe('per-answer verification panel', () => {
     expect(row(ch, 'order').sentence.length).toBeLessThan(160);
     expect(messageRows(msg(snap(), r), rc, 'Not anchored yet.').some((x) => x.id === 'order')).toBe(false);
   });
+  it('U-chutesorder2: a Chutes answer whose pieces all carried the sealed count says moved pieces are caught', async () => {
+    const r = await realReceipt();
+    const rc = await verifyReceiptLocal(r, R0_KEY.address);
+    const ch = messageRows({ ...msg(snap({ provider: 'chutes' }), r), counted: true }, rc, 'Not anchored yet.');
+    expect(row(ch, 'order').status).toBe('pass');
+    expect(row(ch, 'order').sentence).toMatch(/moved on the way would have been refused.*removed from the middle would still not show/);
+    expect(row(ch, 'order').sentence.length).toBeLessThan(160);
+  });
 
   it('C1: onchain anchor row: not checked, anchored with a Basescan link, queued, failed', async () => {
     const r = await realReceipt();

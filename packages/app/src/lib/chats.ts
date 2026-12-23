@@ -36,6 +36,8 @@ export interface Msg {
   receipt?: Receipt;
   /** What the relay saw of this exchange (sizes and duration only). */
   relay?: RelayView;
+  /** U-chutesorder2: every sealed piece of this (Chutes) answer carried its running count. */
+  counted?: boolean;
   error?: string;
   /** The model's reasoning before its answer, as the enclave sent it (item 70). Shown collapsed, as plain text. */
   reasoning?: string;

@@ -14,11 +14,17 @@ export interface ChutesChatParams {
   messages: ChatMessage[];
   credits: string[] | ((bodyBytes: number) => Promise<string[]>);
   maxTokens?: number; signal?: AbortSignal; sampling?: Sampling;
+  /** U-chutesorder2: ask the instance for a running token count in every sealed chunk (stream_options). */
+  continuousUsage?: boolean;
+}
+
+/** The body sealed to the instance (only it reads this). */
+export function chutesBody(p: Pick<ChutesChatParams, 'model' | 'messages' | 'maxTokens' | 'sampling' | 'continuousUsage'>): Record<string, unknown> {
+  return { model: p.model.replace(/^chutes\//, ''), messages: p.messages, stream: true, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}), ...(p.continuousUsage ? { stream_options: { include_usage: true, continuous_usage_stats: true } } : {}), ...p.sampling };
 }
 
 export async function* chutesChat(o: OhttpClientOpts, p: ChutesChatParams): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
-  const providerModel = p.model.replace(/^chutes\//, '');
-  const s = await sealChutesRequest(p.e2eeKey, { model: providerModel, messages: p.messages, stream: true, ...(p.maxTokens ? { max_tokens: p.maxTokens } : {}), ...p.sampling });
+  const s = await sealChutesRequest(p.e2eeKey, chutesBody(p));
   const credits = typeof p.credits === 'function' ? await p.credits(s.body.length) : p.credits;
   const outer = await ohttpFetch(o, 'POST', '/v1/chat', [['x-r0-model', p.model], ['x-r0-credits', credits.join(',')], ['x-r0-chutes-instance', p.instanceId]], s.body, false, p.signal);
   if (outer.status !== 200) {
@@ -58,5 +64,5 @@ export async function* chutesChat(o: OhttpClientOpts, p: ChutesChatParams): Asyn
     throw Object.assign(new Error(why ? 'the provider reported an error before the answer was complete' : 'answer stream was cut off (no sealed end from the enclave)'), { status: 502, started: true });
   }
   const usage = opener.usage;
-  yield { usage, raw: null, finish: { usage, chatId: undefined, requestHash: bytesToHex(sha256(s.body)), responseHash: bytesToHex(resHash.digest()), ...(outer.wire ? { relay: relayView(outer.wire) } : {}) } };
+  yield { usage, raw: null, finish: { usage, chatId: undefined, ...(opener.allCounted ? { counted: true } : {}), requestHash: bytesToHex(sha256(s.body)), responseHash: bytesToHex(resHash.digest()), ...(outer.wire ? { relay: relayView(outer.wire) } : {}) } };
 }

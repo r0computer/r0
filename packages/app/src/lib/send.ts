@@ -229,7 +229,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   };
   try {
     const stream = model.e2ee === 'chutes-v1'
-      ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit })
+      ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, continuousUsage: true })
       : model.e2ee === 'ehbp'
       ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: effortFor(model) })
       : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceOn() });
@@ -263,6 +263,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   if (signal?.aborted) return { msg: { ...answer, stopped: true } }; // cut short by the user: no receipt for a partial answer
   if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined).catch(() => undefined);
   if (fin?.relay) answer.relay = fin.relay;
+  if (fin?.counted) answer.counted = true;
   if (v.evidence && !chat.incognito) await saveEvidence(v.evidence).catch(() => {});
   // Not awaited: the answer must not wait on the device's "last chat" record (it takes a lock shared with other tabs).
   void recordSend(model.id, v, !!chat.incognito).catch(() => {});

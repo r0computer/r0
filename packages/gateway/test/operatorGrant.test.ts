@@ -18,7 +18,9 @@ describe('operator test grant (P1e)', () => {
     expect(takeRequest(f, Date.parse('2026-12-21T00:00:01Z'))).toEqual({ day: '2026-12-21', requests: 1, usd: 0 });
   });
   it('stops at about 5 USD a day of minted credits, before minting, and starts again the next day (decisions l, l2)', async () => {
-    const d = tmp(), f = path.join(d, 'g.json'), key = path.join(d, 'issuer-key.json'), day1 = Date.parse('2026-12-22T10:00:00Z');
+    // day1 is today (UTC): mintTokens reads the real clock
+    const d = tmp(), f = path.join(d, 'g.json'), key = path.join(d, 'issuer-key.json'), day1 = Date.now();
+    const next = new Date(day1 - (day1 % 86_400_000) + 86_400_000 + 1000), nextDay = next.toISOString().slice(0, 10);
     await CreditIssuer.create({ keyFile: key });
     expect(chargeCredits(f, 4500, day1).usd).toBeCloseTo(4.5);
     expect(() => chargeCredits(f, 501, day1)).toThrow(/would pass today's 5 USD stop.*nothing was minted/);
@@ -27,8 +29,8 @@ describe('operator test grant (P1e)', () => {
     // requests are left, but the money is not: the request counter refuses too
     expect(() => takeRequest(f, day1)).toThrow(/5\.000 of 5 USD already spent/);
     await expect(mintTokens(key, 1, f)).rejects.toThrow(/USD stop/);
-    expect(readGrant(f, Date.parse('2026-12-23T00:00:01Z'))).toEqual({ day: '2026-12-23', requests: 0, usd: 0 });
-    expect(chargeCredits(f, 1, Date.parse('2026-12-23T00:00:01Z')).usd).toBeCloseTo(0.001);
+    expect(readGrant(f, next.getTime())).toEqual({ day: nextDay, requests: 0, usd: 0 });
+    expect(chargeCredits(f, 1, next.getTime()).usd).toBeCloseTo(0.001);
   });
   it('reads a file from before the USD stop as 0.02 USD per request, a broken spend as all spent, never as nothing', () => {
     const f = path.join(tmp(), 'g.json'), t = Date.parse('2026-12-22T10:00:00Z');

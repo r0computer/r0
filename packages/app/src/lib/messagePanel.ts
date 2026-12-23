@@ -114,7 +114,11 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     else if (legacy || !bind) rows.push({ id: 'encryption', title: 'Encryption', status: 'skip', sentence: 'Not recorded for this answer.' });
     else rows.push({ id: 'encryption', title: 'Encryption', status: bind.status, sentence: bind.status === 'pass' ? `Your message was encrypted${v?.provider === 'chutes' ? ' with post-quantum encryption (ML-KEM-768)' : ''} to a key that only this enclave holds.` : 'The encryption key was not proven to belong to this enclave.' });
     // U-chutesorder: the provider's sealed stream has no chunk numbers (NEAR AI and Tinfoil streams do).
-    if (v?.provider === 'chutes' && !legacy) rows.push({ id: 'order', title: 'Answer order', status: 'skip',
+    // U-chutesorder2: since 2026-12-23 every piece carries a sealed running count, which catches a moved piece.
+    if (v?.provider === 'chutes' && !legacy && m.counted) rows.push({ id: 'order', title: 'Answer order', status: 'pass',
+      sentence: 'Each piece carried a sealed running count, so a piece moved on the way would have been refused. One removed from the middle would still not show.',
+      detail: "This provider's format seals each piece on its own and does not number them. Its front servers or r0's gateway could still drop a whole piece; no one on the way can read or change one." });
+    else if (v?.provider === 'chutes' && !legacy) rows.push({ id: 'order', title: 'Answer order', status: 'skip',
       sentence: 'The pieces of this answer carry no numbers: a cut shows as incomplete, but a piece removed or moved on the way would not show.',
       detail: "This provider's format seals each piece on its own. Its front servers or r0's gateway could drop or reorder whole pieces; no one on the way can read or change one." });
   }

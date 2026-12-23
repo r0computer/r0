@@ -120,7 +120,20 @@ describe('Chutes stream rules (r0)', () => {
     o.line(st.init); o.line(st.chunks[0]); o.line(st.chunks[2]);
     expect(() => o.line(st.chunks[1])).toThrow(/out of order/);
   });
-  it('known limit: without a running count, a dropped middle chunk is not noticed (docs/providers.md says so)', async () => {
+  it('U-chutesorder2: once chunks carry the sealed count, a chunk without it is refused', async () => {
+    const { o, pk } = await setup();
+    const u = (t: string, n: number) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: t }, finish_reason: null }], usage: { completion_tokens: n } })}\n\n`;
+    const st = instanceStream(pk, [u('a', 1), delta('b'), u('c', 3)]);
+    o.line(st.init); o.line(st.chunks[0]);
+    expect(() => o.line(st.chunks[1])).toThrow(/without its running token count/);
+  });
+  it('U-chutesorder2: the Chutes client asks for the count inside the sealed body', async () => {
+    const { chutesBody } = await import('../src/chutesChat.ts');
+    const m = { model: 'chutes/Qwen/X-TEE', messages: [{ role: 'user' as const, content: 'hi' }] };
+    expect(chutesBody({ ...m, continuousUsage: true })).toMatchObject({ model: 'Qwen/X-TEE', stream: true, stream_options: { include_usage: true, continuous_usage_stats: true } });
+    expect(chutesBody(m)).not.toHaveProperty('stream_options');
+  });
+  it('known limit: a dropped middle chunk is not noticed (docs/providers.md says so)', async () => {
     const { o, pk } = await setup();
     const st = instanceStream(pk, [delta('do '), delta('not '), delta('stop', 'stop'), 'data: [DONE]\n\n']);
     const ev = [st.init, st.chunks[0], st.chunks[2], st.chunks[3]].flatMap((l) => o.line(l));
