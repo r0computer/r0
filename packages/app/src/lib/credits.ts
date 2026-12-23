@@ -7,6 +7,7 @@ import { oneAtATime } from './keyQueue.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../../attest/src/creditSettle.ts';
 import { append, USAGE_KEY, type UsageEntry, type UsageKind } from './usage.ts';
 import { getWallet, connectWallet, x402Signer, SMART_PAY_OFF } from './wallet.ts';
+import { withLocalReset } from './utcReset.ts';
 
 /** S1f: one wallet of blind credits. Verified credits (the default key, free and bought) and bought Shielded credits
  *  (their own key and origin, only bought) are kept apart: their own vault entries, locks, open purchases and doubts. */
@@ -187,7 +188,7 @@ function pocket(P: Pocket) {
       } catch { throw new Error('No complete answer from r0. Your free credits are asked for again on their own.'); }
       if (!r.ok) {
         if (r.status < 500) await vault.del(FREE_KEY); // refused: nothing of this claim is waiting
-        throw new Error(j?.error ?? 'could not get free credits');
+        throw new Error(withLocalReset(j?.error ?? 'could not get free credits'));
       }
       const { finalizeTokens } = await import('./tokenWork.ts');
       const tokens = await finalizeTokens(b64urlDecode(claim.issuerKey), claim.saved, j.responses.map((x: string) => b64urlDecode(x)))

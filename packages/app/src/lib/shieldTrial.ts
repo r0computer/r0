@@ -9,6 +9,7 @@ import { oneAtATime } from './keyQueue.ts';
 import { b64url, b64urlDecode } from '../../../attest/src/bytes.ts';
 import type { SavedPending } from '../../../attest/src/credits.ts';
 import { SHIELDED_TRIAL_ORIGIN } from '../../../attest/src/shieldedTrial.ts';
+import { withLocalReset } from './utcReset.ts';
 
 const KEY = 'shield-trial';
 interface TrialState { key: string; tokens: string[]; /** UTC day of the last answered claim */ day?: string; pending?: { body: string; saved: SavedPending[] } }
@@ -62,7 +63,7 @@ export function claimTrial(c: Config): Promise<number> {
 export function takeTrial(c: Config): Promise<string> {
   return locked(async () => {
     const s = await state(c);
-    if (!s?.tokens.length) throw Object.assign(new Error(TRIAL_USED_UP), { code: 'trial-used-up' });
+    if (!s?.tokens.length) throw Object.assign(new Error(withLocalReset(TRIAL_USED_UP)), { code: 'trial-used-up' });
     await vault.put(KEY, { ...s, tokens: s.tokens.slice(1) });
     return s.tokens[0];
   });

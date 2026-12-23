@@ -97,7 +97,7 @@ describe('S1d part 2: invite tickets on the device', () => {
       if (i < tickets.BATCH) { await tickets.takeTicket(cfg); continue; }
       // 11th: the vault is empty, a new batch of 10 is over the limit of 11 -> limit
       const r = await runShielded(cfg, chat('hi'), m, hooks);
-      expect(r.error).toBe(tickets.LIMIT);
+      expect(r.error?.startsWith(tickets.LIMIT + ' (00:00 UTC is ')).toBe(true);
     }
     expect(await credits.shielded.balance(cfg)).toBe(m.credits * 13);
     expect(inv().limitDay).toBe(new Date().toISOString().slice(0, 10));

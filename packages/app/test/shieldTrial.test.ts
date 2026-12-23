@@ -81,7 +81,7 @@ describe('S1-trial on the device', () => {
     expect(m.error).toBe(trialLib.NOT_IN_TRIAL);
     expect(seen.length).toBe(0);
     for (let i = 0; i < 5; i++) expect((await runShielded(cfg, chat('hi'), model(SIM), hooks)).error).toBeUndefined();
-    expect((await runShielded(cfg, chat('hi'), model(SIM), hooks)).error).toBe(trialLib.TRIAL_USED_UP);
+    expect((await runShielded(cfg, chat('hi'), model(SIM), hooks)).error?.startsWith(trialLib.TRIAL_USED_UP + ' (00:00 UTC is ')).toBe(true);
     expect(seen.length).toBe(5);
   });
 

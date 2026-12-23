@@ -111,6 +111,7 @@ import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 import { saveFile, sizeLabel } from '../lib/download.ts';
+import { untilUtcMidnight } from '../lib/utcReset.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -1389,7 +1390,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <Usage bal={bal} modelName={modelName} />
       <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {span(cfg.models.map((m) => m.credits))} per message. Long chats, documents and images cost more: {span(cfg.models.map((m) => m.creditsPer64k ?? 1))} for each further 64 KB, depending on the model.</p>
       <h3>Free</h3>
-      <p class="small">{cfg.freeCreditsPerDay} free credits per day per connection.</p>
+      <p class="small">{cfg.freeCreditsPerDay} free credits per day per connection, new ones from 00:00 UTC ({untilUtcMidnight()}).</p>
       <button class="btn" disabled={busy} onClick={free}>Get today's free credits</button>
       <CodeCredits cfg={cfg} busy={busy} setBusy={setBusy} onChange={onChange} />
       <h3>Buy with USDC (Base Sepolia testnet)</h3>

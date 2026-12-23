@@ -9,6 +9,7 @@ import { Icon } from './icons.tsx';
 import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../lib/shieldTickets.ts';
 import { trialOpen, trialCount } from '../lib/shieldTrial.ts';
 import type { Config } from '../lib/api.ts';
+import { untilUtcMidnight, withLocalReset } from '../lib/utcReset.ts';
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -135,7 +136,7 @@ export function ShieldInvite({ cfg }: { cfg: Config }) {
   const save = async (e: Event) => {
     e.preventDefault(); if (busy) return;
     setBusy(true); setMsg(undefined);
-    try { const n = await setInvite(cfg, code); setCode(''); setMsg({ ok: true, text: n ? `Invite code saved. ${n} tickets on this device.` : 'Invite code saved. It has no tickets left today; more from midnight UTC.' }); }
+    try { const n = await setInvite(cfg, code); setCode(''); setMsg({ ok: true, text: n ? `Invite code saved. ${n} tickets on this device.` : withLocalReset('Invite code saved. It has no tickets left today; more from midnight UTC.') }); }
     catch (er: any) { setMsg({ ok: false, text: String(er?.message ?? er) }); }
     finally { setBusy(false); void load(); }
   };
@@ -151,7 +152,7 @@ export function ShieldInvite({ cfg }: { cfg: Config }) {
             <input id="sh-inv-code" type="text" value={code} maxLength={80} placeholder="r0i-XXXX-XXXX-..." autocomplete="off" spellcheck={false} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
             <button class="btn ghost" type="submit" disabled={busy || !looksLikeCode(code)}>{busy ? 'Checking...' : 'Save'}</button>
           </form>}
-      {trial !== undefined && !state?.has && <p class="small sh-trial-n">Free trial: {trial} free Shielded message{trial === 1 ? '' : 's'} left on this device today, on models marked "Free trial", with short answers. {cfg.shielded?.trial?.perDay ?? 5} a day, from 00:00 UTC. No invite or payment needed.</p>}
+      {trial !== undefined && !state?.has && <p class="small sh-trial-n">Free trial: {trial} free Shielded message{trial === 1 ? '' : 's'} left on this device today, on models marked "Free trial", with short answers. {cfg.shielded?.trial?.perDay ?? 5} a day, from 00:00 UTC ({untilUtcMidnight()}). No invite or payment needed.</p>}
       {msg && <p class={`small ${msg.ok ? 'muted' : 'err'}`} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
     </section>
   );

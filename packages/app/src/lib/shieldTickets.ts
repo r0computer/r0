@@ -10,6 +10,7 @@ import { ohttp, type Config } from './api.ts';
 import { oneAtATime } from './keyQueue.ts';
 import { b64url, b64urlDecode } from '../../../attest/src/bytes.ts';
 import type { SavedPending } from '../../../attest/src/credits.ts';
+import { withLocalReset } from './utcReset.ts';
 /** = TICKET_ORIGIN in attest/credits.ts (a unit test checks it; importing it here would load the token libraries on the page) */
 export const TICKET_ORIGIN = ['shielded-ticket.r0.computer'];
 
@@ -49,7 +50,7 @@ async function fill(c: Config, s: InviteState): Promise<InviteState> {
   }
   const { shieldedTickets } = await import('../../../attest/src/shieldedChat.ts');
   const r = await shieldedTickets(ohttp(c), s.code, JSON.parse(s.pending!.body)).catch(() => { throw Object.assign(new Error('No complete answer from r0. Nothing was sent; try again.'), { code: 'lost' }); });
-  if (r.status === 429) { s = { ...s, limitDay: today() }; await vault.put(KEY, s); throw Object.assign(new Error(LIMIT), { code: 'limit' }); }
+  if (r.status === 429) { s = { ...s, limitDay: today() }; await vault.put(KEY, s); throw Object.assign(new Error(withLocalReset(LIMIT)), { code: 'limit' }); }
   if (r.status === 403) throw Object.assign(new Error(String(r.json?.error ?? 'This invite code is not known.')), { code: 'unknown' });
   if (r.status !== 200 || !Array.isArray(r.json?.responses)) throw new Error(String(r.json?.error ?? `r0 answered ${r.status}`));
   const { finalizeTokens } = await import('./tokenWork.ts');
@@ -91,7 +92,7 @@ export function takeTicket(c: Config): Promise<string> {
     let s = await invite();
     if (!s) throw Object.assign(new Error(NO_INVITE), { code: 'no-invite' });
     if (s.ticketKey !== c.shielded?.ticketKey || !s.tokens.length) {
-      if (s.limitDay === today() && s.ticketKey === c.shielded?.ticketKey) throw Object.assign(new Error(LIMIT), { code: 'limit' });
+      if (s.limitDay === today() && s.ticketKey === c.shielded?.ticketKey) throw Object.assign(new Error(withLocalReset(LIMIT)), { code: 'limit' });
       s = await fill(c, s);
     }
     const t = s.tokens[0];

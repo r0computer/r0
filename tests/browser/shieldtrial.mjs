@@ -72,6 +72,8 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   const inv = p.locator('.sh-invite');
   await inv.waitFor();
   await inv.locator('.sh-trial-n', { hasText: /Free trial: 3 free Shielded messages left on this device today/ }).waitFor();
+  // U-tz: the UTC reset is also given in the device's own clock (the browser runs on UTC here, so only the wait shows)
+  assert.match(await inv.locator('.sh-trial-n').innerText(), /from 00:00 UTC \((?:\d\d:\d\d your time, )?in \d+ (?:hour|minute)s?(?: \d+ minutes?)?\)\./);
   await inv.scrollIntoViewIfNeeded();
   await shot(p, `trial-settings-${w}`);
   await auditOrThrow(p, `trial settings ${w}`, { dialog: '[role=dialog]' });
