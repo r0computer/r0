@@ -124,11 +124,11 @@ describe('W-trade-out: quote and plan', () => {
   it('limits use the most the trade can take: balance, per-trade cap, a fresh quote that costs more', async () => {
     const i = order('buy 0.1 eth with usdc');
     const q = await getQuote(fakeBase({ balance: 400_500_000n }).read, i, OWNER);
-    const b = blockers(q, { capUsdc: 1000, slippageBps: 50, sim: { ok: true } });
+    const b = blockers(q, { capUsdc: 1000, slippageBps: 50, price: { ok: true }, sim: { ok: true } });
     expect(b.some((x) => /less than 40\d\.\d+ \(the most this trade can take\)/.test(x)), b.join('|')).toBe(true);
-    expect(blockers(q, { capUsdc: 401, slippageBps: 50, sim: { ok: true } }).some((x) => /above your per-trade limit of 401 USDC/.test(x))).toBe(true);
+    expect(blockers(q, { capUsdc: 401, slippageBps: 50, price: { ok: true }, sim: { ok: true } }).some((x) => /above your per-trade limit of 401 USDC/.test(x))).toBe(true);
     const ok = await getQuote(fakeBase().read, i, OWNER);
-    expect(blockers(ok, { capUsdc: 1000, slippageBps: 50, sim: { ok: true } })).toEqual([]);
+    expect(blockers(ok, { capUsdc: 1000, slippageBps: 50, price: { ok: true }, sim: { ok: true } })).toEqual([]);
     const shown = buildPlan(ok, OWNER, 50);
     const dearer = { ...ok, intent: { ...ok.intent, amountIn: ok.intent.amountIn + 2_000_000n } };
     expect(movedText(dearer, buildPlan(dearer, OWNER, 50), ok, shown)).toMatch(/you would now pay up to .* USDC instead of .* USDC/);
@@ -151,7 +151,7 @@ describe('W-trade-ref: reference size for the price impact', () => {
     const q = await getQuote(fakeBase().read, order('swap 0.00001613 cbbtc to usdc'), OWNER);
     expect(q.ref).toMatchObject({ self: true });
     expect(impactBps(q)).toBe(0);
-    expect(blockers(q, { capUsdc: 100, slippageBps: 50, sim: { ok: true } })).toEqual([]);
+    expect(blockers(q, { capUsdc: 100, slippageBps: 50, price: { ok: true }, sim: { ok: true } })).toEqual([]);
     expect(Object.fromEntries(cardLines(q, buildPlan(q, OWNER, 50), 50))['Price impact']).toBe('too small to measure (this trade is only a few USD)');
   });
   it('a big trade still shows its impact and is blocked above 3%', async () => {
@@ -159,7 +159,7 @@ describe('W-trade-ref: reference size for the price impact', () => {
     expect(q.ref?.self).toBeFalsy();
     expect(q.ref?.amountIn).toBe(500_000_000n); // a thousandth: 500 USDC
     expect(impactBps(q)).toBeGreaterThan(400);
-    expect(blockers(q, { capUsdc: 1e6, slippageBps: 50, sim: { ok: true } }).some((x) => /above the 3% limit/.test(x))).toBe(true);
+    expect(blockers(q, { capUsdc: 1e6, slippageBps: 50, price: { ok: true }, sim: { ok: true } }).some((x) => /above the 3% limit/.test(x))).toBe(true);
   });
   it('the test network has no reference quotes', async () => {
     let n = 0;

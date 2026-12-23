@@ -21,6 +21,11 @@ const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tok
 const ERC20 = parseAbi(['function approve(address,uint256)', 'function allowance(address,address) view returns (uint256)', 'function balanceOf(address) view returns (uint256)']);
 const TRANSFER = toEventSelector('Transfer(address,address,uint256)');
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
+// W-trade-easy (7): Chainlink feeds on Base (latestRoundData), answered by this fake node.
+const FEED = { '0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70': 'ETH', '0x7e860098f58bbfc8648a4311b374b1d669a2bc6b': 'USDC' };
+const AGG = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
+const feedAnswer = (usd) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
+const FEED_USD = { ETH: 2480, USDC: 1 };
 const methods = new Set(); let sims = 0;
 // 1 USDC buys 0.0004 ETH; above 500 USDC the pool gives 10% less (price impact); 7 USDC fails in simulation.
 let drop = false; // set through /drop: the pool then gives 5% less (the price moved after the card was shown)
@@ -29,7 +34,9 @@ const rate = (amt) => (drop ? (rate0(amt) * 95n) / 100n : rate0(amt));
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/drop') { drop = true; res.end('{}'); return; }
+    if (req.url === '/drop') { drop = true; FEED_USD.ETH = 2600; res.end('{}'); return; } // the market moved too (pool now about 2,632)
+    if (req.url === '/feedfar') { FEED_USD.ETH = 2000; res.end('{}'); return; }
+    if (req.url === '/feednear') { FEED_USD.ETH = 2480; res.end('{}'); return; }
     const calls = JSON.parse(b);
     res.end(JSON.stringify(calls.map((c) => {
       methods.add(c.method);
@@ -48,6 +55,7 @@ const node = http.createServer((req, res) => {
       if (c.method === 'eth_call') {
         const { to, data } = c.params[0];
         if (to.toLowerCase() === QUOTER) { const p = decodeFunctionData({ abi: Q, data }).args[0]; return p.fee === 500 ? r(encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [rate(p.amountIn), 0n, 1, 90000n] })) : { jsonrpc: '2.0', id: c.id, error: { message: 'execution reverted' } }; }
+        if (FEED[to.toLowerCase()]) return r(feedAnswer(FEED_USD[FEED[to.toLowerCase()]]));
         if (to.toLowerCase() === USDC) { const d = decodeFunctionData({ abi: ERC20, data }); return r(encodeFunctionResult({ abi: ERC20, functionName: d.functionName, result: d.functionName === 'allowance' ? 0n : 5000n * 10n ** 6n })); }
       }
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected ' + c.method } };
@@ -109,6 +117,17 @@ try {
   sheet = p.getByRole('dialog', { name: 'Swap on Base' });
   await sheet.getByText(/The simulation says this trade would not work: step 2 .*Too little received/).waitFor({ timeout: 30000 });
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+
+  // (7) the pool is far from the second price source: Buy is stopped on Base, with the reason on the card
+  await fetch('http://127.0.0.1:18545/feedfar');
+  await box.fill('buy 20 USDC of ETH');
+  await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
+  sheet = p.getByRole('dialog', { name: 'Swap on Base' });
+  await sheet.getByText(/^Price check: this pool prices 1 ETH at about 2,500 USD, 25\.0% away from 2,000 USD on Chainlink's ETH \/ USD feed\. The trade is stopped/).waitFor({ timeout: 30000 });
+  assert.ok(await sheet.getByRole('button', { name: 'Buy', exact: true }).isDisabled(), 'Buy enabled with the price far from the feed');
+  await p.screenshot({ path: `${out}/trade-pricegap-mobile.png`, fullPage: true, caret: 'initial' });
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  await fetch('http://127.0.0.1:18545/feednear');
 
   await box.fill('buy 100 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();

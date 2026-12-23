@@ -1,8 +1,7 @@
 // W-trade-easy: the short trade card. Amounts have at most 5 significant digits (a minimum rounded down, a maximum up),
 // the fee is in dollars at Base's own ETH price, and the network is named.
 import { describe, expect, it } from 'vitest';
-import { encodeFunctionResult, parseAbi } from 'viem';
-import { sig, cardSummary, buildPlan, ethUsd, NETS, type Quote, type Reader } from '../src/lib/swap.ts';
+import { sig, cardSummary, buildPlan, type Quote } from '../src/lib/swap.ts';
 
 const OWNER = '0x1111111111111111111111111111111111111111';
 const usdcToEth = (o: Partial<Quote> = {}): Quote => ({
@@ -48,23 +47,5 @@ describe('W-trade-easy short card', () => {
   it('mainnet card names Base', () => {
     const q = usdcToEth({ intent: { pay: 'USDC', receive: 'ETH', amount: '100', amountIn: 100_000_000n, net: 'base' } });
     expect(cardSummary(q, buildPlan(q, OWNER, 50), 3000).net).toBe('Base');
-  });
-});
-
-describe('W-trade-easy ETH price for the fee', () => {
-  const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)']);
-  it('reads Base mainnet pools (never the test pools), without any address', async () => {
-    const seen: { chain: string; body: string }[] = [];
-    const read: Reader = async (chain, calls) => {
-      seen.push({ chain, body: JSON.stringify(calls) });
-      return calls.map((c) => c.method === 'eth_gasPrice' ? { result: '0x1' } : (c.params as any)[0].to === NETS.base.quoter ? { result: encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [31_234_560n, 0n, 1, 100_000n] }) } : { error: 'x' });
-    };
-    expect(await ethUsd(read)).toBeCloseTo(3123.456, 3);
-    expect(seen.every((x) => x.chain === 'base')).toBe(true);
-    expect(seen).toHaveLength(1);
-    expect(await ethUsd(async () => { throw new Error('relay down'); })).toBeUndefined();
-    const at = (out: bigint): Reader => async (_c, calls) => calls.map((c) => c.method === 'eth_gasPrice' ? { result: '0x1' } : { result: encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [out, 0n, 1, 1n] }) });
-    expect(await ethUsd(at(10n))).toBeUndefined(); // 0.001 USD per ETH: a broken read
-    expect(await ethUsd(at(10n ** 15n))).toBeUndefined(); // 1e11 USD per ETH: a broken read
   });
 });

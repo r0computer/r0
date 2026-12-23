@@ -306,7 +306,9 @@ export function overLimit(q: Quote, capUsdc: number | undefined, slippageBps: nu
 
 /** Everything that stops the swap button, as plain sentences. Empty when the user may sign. `capOk`: the user allowed
  *  this one order above the limit on the card. */
-export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slippageBps: number; walletChainId?: number; ageMs?: number; /** mainnet: the user confirmed the delegation is theirs */ delegateOk?: boolean; sim?: { ok: boolean; why?: string } }): string[] {
+export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slippageBps: number; walletChainId?: number; ageMs?: number; /** mainnet: the user confirmed the delegation is theirs */ delegateOk?: boolean; sim?: { ok: boolean; why?: string };
+  /** W-trade-easy (7), mainnet: the pool against a second price source (lib/priceCheck.ts); undefined while it runs */
+  price?: { ok: boolean; text?: string } }): string[] {
   const out: string[] = [], N = net(q.intent);
   const over = overLimit(q, p.capUsdc, p.slippageBps);
   if (over && !p.capOk) out.push(over);
@@ -321,6 +323,8 @@ export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slipp
     if (imp === undefined) out.push('The price impact could not be measured, so the trade is not offered.');
     else if (imp > MAX_IMPACT_BPS) out.push(`This trade would move the pool's price by about ${(imp / 100).toFixed(1)}%, above the ${MAX_IMPACT_BPS / 100}% limit. Try a smaller amount.`);
     if (q.ownerDelegate && !p.delegateOk) out.push(`Your account has delegated its code to ${q.ownerDelegate} (EIP-7702). That contract can move what this swap sends you. Confirm below that you set it up yourself.`);
+    if (!p.price) out.push('Checking the price against a second source.');
+    else if (!p.price.ok) out.push(p.price.text ?? 'Price check: the price could not be compared with a second source. The trade is stopped.');
     if (!p.sim) out.push('Simulating the trade first.');
     else if (!p.sim.ok) out.push(`The simulation says this trade would not work: ${p.sim.why}. Nothing was sent.`);
   }
@@ -342,7 +346,7 @@ export function sig(v: bigint, decimals: number, mode: 'down' | 'near' | 'up' = 
 }
 
 /** The short card (W-trade-easy 3): the big line, the one line under it, the fee and the network. Full numbers are in
- *  cardLines (Details). `ethUsd`: an ETH price in USD for the fee (from Base's own pool), when known. */
+ *  cardLines (Details). `ethUsdPrice`: ETH's USD price for the fee (Chainlink on Base), when known. */
 export function cardSummary(q: Quote, plan: Plan, ethUsdPrice?: number): { big: string; bound: string; fee: string; net: string } {
   const tin = tok(q.intent, q.intent.pay), tout = tok(q.intent, q.intent.receive), N = net(q.intent), exOut = q.intent.out !== undefined;
   const big = exOut ? `about ${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} -> ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`
@@ -359,15 +363,6 @@ export function cardSummary(q: Quote, plan: Plan, ethUsdPrice?: number): { big: 
 
 /** The network fee estimate in wei: gas of the swap, plus about 50,000 for an approval when there is one. */
 export const feeWei = (q: Quote, plan: Plan) => (q.gasPrice ? q.gasPrice * (q.gasUnits + (plan.txs.length > 1 ? 50_000n : 0n)) : undefined);
-
-/** The USD price of 1 ETH from Base's own USDC/WETH pools (Uniswap v3, best tier, 0.01 ETH quoted), for the fee in
- *  dollars. Test pools hold test tokens, so this always reads Base. */
-export async function ethUsd(read: Reader): Promise<number | undefined> {
-  const q = await getQuote(read, { pay: 'ETH', receive: 'USDC', amount: '0.01', amountIn: 10n ** 16n, net: 'base' }).catch(() => undefined);
-  const v = q && q.amountOut > 0n ? (Number(q.amountOut) / 1e6) * 100 : undefined;
-  // A price far outside any ETH price seen is a broken read, not a price: then the fee is shown in ETH.
-  return v !== undefined && v >= 50 && v <= 1_000_000 ? v : undefined;
-}
 
 /** Card lines: what you pay, receive, price, slippage, fees, route. */
 export function cardLines(q: Quote, plan: Plan, slippageBps: number) {

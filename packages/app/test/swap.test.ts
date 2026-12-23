@@ -185,22 +185,22 @@ describe('W-trade: Base mainnet list (off until TRADE GO)', () => {
     expect(card.Price).toBe('1 AERO = 0.38 USDC (this pool, quoted now)');
     expect(card.Network).toBe('Base');
     expect(card['Network fee (estimate)']).not.toContain('test');
-    expect(blockers(q, { capUsdc: 10, slippageBps: 50, walletChainId: 84532, sim: { ok: true } })).toEqual(['Your wallet is not on Base; switch it first.']);
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, price: { ok: true }, walletChainId: 84532, sim: { ok: true } })).toEqual(['Your wallet is not on Base; switch it first.']);
     // Mainnet rules: no simulation yet, a failed one, an old quote, impact above 3%, a delegated account
-    expect(blockers(q, { capUsdc: 10, slippageBps: 50 })).toEqual(['Simulating the trade first.']);
-    expect(blockers(q, { capUsdc: 10, slippageBps: 50, sim: { ok: false, why: 'x' } })[0]).toMatch(/would not work: x/);
-    expect(blockers(q, { capUsdc: 10, slippageBps: 50, sim: { ok: true }, ageMs: 31_000 })).toEqual(['The quote is more than 30 seconds old; get a new one.']);
-    expect(blockers({ ...q, amountOut: 12n * 10n ** 18n }, { capUsdc: 10, slippageBps: 50, sim: { ok: true } })[0]).toMatch(/about 7\.7%, above the 3% limit/);
-    expect(blockers({ ...q, ownerDelegate: '0x' + 'dd'.repeat(20) }, { capUsdc: 10, slippageBps: 50, sim: { ok: true } })[0]).toMatch(/delegated its code/);
-    expect(blockers({ ...q, ownerDelegate: '0x' + 'dd'.repeat(20) }, { capUsdc: 10, slippageBps: 50, sim: { ok: true }, delegateOk: true })).toEqual([]);
-    expect(blockers({ ...q, ref: undefined }, { capUsdc: 10, slippageBps: 50, sim: { ok: true } })[0]).toMatch(/price impact could not be measured/);
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, price: { ok: true } })).toEqual(['Simulating the trade first.']);
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, price: { ok: true }, sim: { ok: false, why: 'x' } })[0]).toMatch(/would not work: x/);
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, price: { ok: true }, sim: { ok: true }, ageMs: 31_000 })).toEqual(['The quote is more than 30 seconds old; get a new one.']);
+    expect(blockers({ ...q, amountOut: 12n * 10n ** 18n }, { capUsdc: 10, slippageBps: 50, price: { ok: true }, sim: { ok: true } })[0]).toMatch(/about 7\.7%, above the 3% limit/);
+    expect(blockers({ ...q, ownerDelegate: '0x' + 'dd'.repeat(20) }, { capUsdc: 10, slippageBps: 50, price: { ok: true }, sim: { ok: true } })[0]).toMatch(/delegated its code/);
+    expect(blockers({ ...q, ownerDelegate: '0x' + 'dd'.repeat(20) }, { capUsdc: 10, slippageBps: 50, price: { ok: true }, sim: { ok: true }, delegateOk: true })).toEqual([]);
+    expect(blockers({ ...q, ref: undefined }, { capUsdc: 10, slippageBps: 50, price: { ok: true }, sim: { ok: true } })[0]).toMatch(/price impact could not be measured/);
     // The builder code goes on the swap only, only on mainnet, only when asked
     const withCode = buildPlan(q, '0x' + '12'.repeat(20), 50, 1_000, true);
     expect(withCode.txs[1].data.endsWith('62635f39326138357078720b0080218021802180218021802180218021')).toBe(true);
     expect(withCode.txs[0].data.endsWith('80218021802180218021')).toBe(false);
     expect(buildPlan(q, '0x' + '12'.repeat(20), 50, 1_000).txs[1].data.endsWith('80218021802180218021')).toBe(false);
     const aeroToCb = { ...q, intent: (p('swap 5 AERO to cbBTC', 'base') as any).intent };
-    expect(blockers(aeroToCb, { capUsdc: 10, slippageBps: 50 })).toContain('Neither side of this order is USDC, so r0 cannot compare it with your per-trade limit.');
-    expect(blockers(aeroToCb, { capUsdc: 10, capOk: true, slippageBps: 50 }).join(' ')).not.toMatch(/per-trade limit/);
+    expect(blockers(aeroToCb, { capUsdc: 10, slippageBps: 50, price: { ok: true } })).toContain('Neither side of this order is USDC, so r0 cannot compare it with your per-trade limit.');
+    expect(blockers(aeroToCb, { capUsdc: 10, capOk: true, slippageBps: 50, price: { ok: true } }).join(' ')).not.toMatch(/per-trade limit/);
   });
 });

@@ -988,3 +988,4 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .account .wallet-qr .qr-light { fill: var(--qr-light); }
 .account .wallet-qr .qr-dark { fill: var(--qr-dark); }
 .account .wallet-qr figcaption { flex: 1 1 12rem; margin: 0; }
+.swap-sheet .plain-list, .swap-sheet .warn-text { overflow-wrap: anywhere; }

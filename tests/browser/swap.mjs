@@ -3,7 +3,7 @@
 // (big line, at least, fee, network, one Buy button, Details closed), the per-trade limit from Settings asked once on
 // the card; signing goes to the user's (fake) browser wallet: switch to Base Sepolia, approve exactly 100 USDC, then the
 // router call. Nothing is signed or sent by the app or the model. "Ask the model to explain" attaches the check.
-//   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
+//   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/swap.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -19,6 +19,11 @@ const QUOTER = '0xc5290058841028f1614f3a6f0f5816cad0df5e27', ROUTER = '0x94cc0aa
 const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160,uint32,uint256 gasEstimate)']);
 const QO = parseAbi(['function quoteExactOutputSingle((address tokenIn,address tokenOut,uint256 amount,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountIn,uint160,uint32,uint256 gasEstimate)']);
 const ERC20 = parseAbi(['function approve(address,uint256)', 'function allowance(address,address) view returns (uint256)', 'function balanceOf(address) view returns (uint256)']);
+// W-trade-easy (7): Chainlink feeds on Base (latestRoundData), answered by this fake node.
+const FEED = { '0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70': 'ETH', '0x7e860098f58bbfc8648a4311b374b1d669a2bc6b': 'USDC' };
+const AGG = parseAbi(['function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)']);
+const feedAnswer = (usd) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
+const FEED_USD = { ETH: 1500, USDC: 1 };
 const methods = new Set(); let receipts = 0;
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
@@ -33,6 +38,7 @@ const node = http.createServer((req, res) => {
         const { to, data } = c.params[0];
         if (to.toLowerCase() === QUOTER && data.startsWith(toFunctionSelector(QO[0]))) { const p = decodeFunctionData({ abi: QO, data }).args[0]; return p.fee === 500 ? r(encodeFunctionResult({ abi: QO, functionName: 'quoteExactOutputSingle', result: [p.amount / (4n * 10n ** 8n), 0n, 1, 95000n] })) : { jsonrpc: '2.0', id: c.id, error: { message: 'execution reverted' } }; }
         if (to.toLowerCase() === QUOTER) { const p = decodeFunctionData({ abi: Q, data }).args[0]; return p.fee === 500 ? r(encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [p.amountIn * 4n * 10n ** 8n, 0n, 1, 90000n] })) : { jsonrpc: '2.0', id: c.id, error: { message: 'execution reverted' } }; }
+        if (FEED[to.toLowerCase()]) return r(feedAnswer(FEED_USD[FEED[to.toLowerCase()]]));
         if (to.toLowerCase() === USDC) { const d = decodeFunctionData({ abi: ERC20, data }); return r(encodeFunctionResult({ abi: ERC20, functionName: d.functionName, result: d.functionName === 'allowance' ? 0n : 1000n * 10n ** 6n })); }
       }
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected ' + c.method } };
@@ -95,6 +101,8 @@ try {
   assert.match(short, /fee (under \$0\.01|about [0-9.]+ \$?|about [0-9.]+ test ETH)/);
   assert.match(short, /Base Sepolia test/);
   await sheet.getByText('Trades are public on Base.').waitFor();
+  // (7) the test pool is far from the feed: a visible note, Buy not stopped for it on the test network
+  await sheet.getByText(/^Price check: this pool prices 1 ETH at about 2,500 USD, 66\.7% away from 1,500 USD on Chainlink's ETH \/ USD feed\. Test tokens have no value/).waitFor({ timeout: 20000 });
   assert.equal(await sheet.locator('.swap-card').isVisible(), false, 'Details open by default');
   assert.equal(await sheet.getByText(/^Who sees what/).isVisible(), false, 'who-sees-what outside Details');
   await sheet.getByText(/Your wallet asks twice: step 1 of 2 approves exactly/).waitFor();
