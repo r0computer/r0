@@ -282,6 +282,8 @@ async function main() {
       // MAIN2-b: present only while mainnet purchases are open (main2Gate)
       ...(mainIssuer && gate.on ? { main2: { key: mainIssuer.publicKeyB64, network: BASE_MAINNET, payTo: gate.payTo, packs: PACKS, buy: '/credits/base/buy', limits: LIMITS } } : {}),
       ...(remote ? { remoteMcp: { url: remoteIssuer + '/mcp' } } : {}),
+      // W-trade: swaps on Base mainnet in the app. OFF until the owner writes "TRADE GO" in TASK.md and the operator sets it.
+      ...(process.env.R0_TRADE_MAINNET === '1' ? { tradeMainnet: true } : {}),
     }),
   });
 

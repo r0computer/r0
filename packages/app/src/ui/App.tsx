@@ -1221,7 +1221,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {!streaming && tooLong && <div class="chip notice long-chip" role="status"><span>This is about {Math.round(tokens / 1000)}k tokens. {curModel!.name} reads {contextLabel(curModel!.context)} at once, so it will probably refuse. Pick a model with a larger context, or start a new chat.</span></div>}
           {editing !== undefined && <div class="chip editing-chip"><span><Icon name="edit" size={14} />Editing your last message. Sending replaces it and its answer.</span><button class="x" onClick={cancelEdit} aria-label="Cancel editing"><Icon name="close" size={14} /></button></div>}
           <VoicePanel v={voice} />
-          {!streaming && <SwapChip draft={draft} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
+          {!streaming && <SwapChip draft={draft} mainnet={!!cfg?.tradeMainnet} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
           <PageWarning />
           {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}
           {webElse && !curModel?.webSearch && <SearchElsewhere cfg={cfg} to={webCand} same={!!webCand && !!curModel && sameModelKey(webCand) === sameModelKey(curModel)} v={webCand && vmap[webCand.id]} busy={webBusy} name={curModel?.name ?? 'This model'}
@@ -1302,7 +1302,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : r.kind === 'token' ? 'Token check attached.' : r.kind === 'approvals' ? 'Approvals attached.' : 'Wallet report attached.');
         requestAnimationFrame(() => box.current?.focus()); // after the sheet gave focus back to the Wallet button
       }} /></Sheet>}
-      {sheet === 'swap' && swapIntent && <Sheet title="Swap (test network)" onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} onExplain={(r) => {
+      {sheet === 'swap' && swapIntent && <Sheet title={swapIntent.net === 'base' ? 'Swap on Base' : 'Swap (test network)'} onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} onExplain={(r) => {
         if (!attachReport(r)) { setSheet(''); return; }
         setDraft(TX_QUESTION); setSheet(''); setAnnounce('Swap check attached.');
         requestAnimationFrame(() => box.current?.focus());

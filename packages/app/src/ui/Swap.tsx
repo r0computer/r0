@@ -9,23 +9,23 @@ import { Select } from './Select.tsx';
 
 const CAP_KEY = 'swap-cap';
 const SLIPS = [10, 50, 100, 300];
-const EXPLORER = 'https://sepolia.basescan.org/tx/';
+const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'https://basescan.org/tx/' } as const;
 
 /** Under the message box: appears when the draft reads as a swap ("buy 100 USDC of ETH"). Nothing happens until the
  *  user taps it. */
-export function SwapChip({ draft, onOpen }: { draft: string; onOpen: (i: Intent) => void }) {
+export function SwapChip({ draft, onOpen, mainnet }: { draft: string; onOpen: (i: Intent) => void; /** W-trade: only when the gateway offers it (TRADE GO) */ mainnet?: boolean }) {
   const [r, setR] = useState<import('../lib/swap.ts').ParseResult>();
   useEffect(() => {
     if (!/^\s*(please\s+)?(buy|swap|sell|convert|exchange|trade)\b/i.test(draft)) { setR(undefined); return; }
     let live = true;
-    import('../lib/swap.ts').then((s) => { if (live) setR(s.parseIntent(draft)); });
+    import('../lib/swap.ts').then((s) => { if (live) setR(s.parseIntent(draft, mainnet ? 'base' : 'base-sepolia')); });
     return () => { live = false; };
-  }, [draft]);
+  }, [draft, mainnet]);
   if (!r) return null;
   if ('error' in r) return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />{r.error}</span></div>;
   return (
     <div class="chip notice swap-chip" role="status">
-      <span><Icon name="wallet" size={14} />This reads as a swap of {r.intent.amount} {r.intent.pay} for {r.intent.receive}. Test network only; you sign in your own wallet.</span>
+      <span><Icon name="wallet" size={14} />This reads as a swap of {r.intent.amount} {r.intent.pay} for {r.intent.receive}{r.intent.net === 'base' ? ' on Base. Real funds' : '. Test network only'}; you sign in your own wallet.</span>
       <button class="link" onClick={() => onOpen(r.intent)}>Get a quote</button>
     </div>
   );
@@ -49,10 +49,17 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   const [steps, setSteps] = useState<Step[]>();
   const [flags, setFlags] = useState<import('../lib/txExplain.ts').Flag[]>([]);
   const [signing, setSigning] = useState(false);
+  // W-trade (mainnet): the simulation of the current plan, the user's confirmation of their own delegation, and the
+  // builder code (on by default, said on the card, can be turned off).
+  const [sim, setSim] = useState<{ ok: boolean; why?: string; key: string }>();
+  const [delegateOk, setDelegateOk] = useState(false);
+  const [builder, setBuilder] = useState(true);
   // The refs change at once, the state only with the next render: a double click must not start two swaps, and a
   // closed card must not open another wallet prompt.
   const running = useRef(false), open = useRef(true);
   const eth = (globalThis as any).ethereum;
+  const NET = intent.net ?? 'base-sepolia';
+  const N = S?.NETS[NET] ?? { chainId: NET === 'base' ? 8453 : 84532, name: NET === 'base' ? 'Base' : 'Base Sepolia (test network)', test: NET !== 'base', tokens: {} as Record<string, { decimals: number }> };
 
   const reader = async () => { const { relayReader } = await import('../lib/walletInsight.ts'); return relayReader(cfg) as unknown as import('../lib/swap.ts').Reader; };
 
@@ -61,12 +68,13 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
     try {
       const s = S ?? (await import('../lib/swap.ts'));
       const x = await s.getQuote(await reader(), intent, o);
-      setQ(x); setQAt(Date.now()); setNow(Date.now());
+      setQ(x); setQAt(Date.now()); setNow(Date.now()); setSim(undefined);
       // The device's own checks of what will be signed (W2), shown on the card.
       if (o) {
         const tx = await import('../lib/txExplain.ts');
-        const plan = s.buildPlan(x, o, slip);
-        setFlags(plan.txs.flatMap((t) => tx.sortedFlags(tx.parseInput(JSON.stringify({ to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: s.CHAIN_ID }), 'base-sepolia'))).filter((f) => f.level !== 'info'));
+        const plan = s.buildPlan(x, o, slip, undefined, builder);
+        setFlags(plan.txs.flatMap((t) => tx.sortedFlags(tx.parseInput(JSON.stringify({ to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: N.chainId }), NET))).filter((f) => f.level !== 'info'));
+        if (!N.test) { const r = await s.simulatePlan(await reader(), x, plan, o).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) })); setSim({ ...(r.ok ? { ok: true } : { ok: false, why: r.why }), key: x.at }); }
       }
     } catch (e: any) { setErr(e.message || 'The quote failed.'); } finally { setBusy(false); }
   }
@@ -85,7 +93,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
     const t = setInterval(() => setNow(Date.now()), 5000);
     return () => { open.current = false; clearInterval(t); };
   }, []);
-  useEffect(() => { if (q && owner) quote(); }, [slip]);
+  useEffect(() => { if (q && owner) quote(); }, [slip, builder]);
 
   async function saveCap() {
     if (S?.thousands(capDraft)) { setErr('Write the limit without a comma, for example 1000.'); return; }
@@ -97,7 +105,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   async function waitReceipt(hash: string): Promise<boolean> {
     const read = await reader();
     for (let i = 0; i < 90; i++) {
-      const [r] = await read('base-sepolia', [{ method: 'eth_getTransactionReceipt', params: [hash] }]).catch(() => [{} as any]);
+      const [r] = await read(NET, [{ method: 'eth_getTransactionReceipt', params: [hash] }]).catch(() => [{} as any]);
       const st = (r?.result as any)?.status;
       if (st === '0x1') return true;
       if (st === '0x0') return false;
@@ -120,14 +128,16 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       const [acct] = await eth.request({ method: 'eth_requestAccounts' });
       if (String(acct).toLowerCase() !== owner.toLowerCase()) throw new Error(`Switch your browser wallet to ${owner}, the wallet connected in Account.`);
       let cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16);
-      if (cid !== S.CHAIN_ID) { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + S.CHAIN_ID.toString(16) }] }); cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16); }
+      if (cid !== N.chainId) { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + N.chainId.toString(16) }] }); cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16); }
       setChainId(cid);
-      if (cid !== S.CHAIN_ID) throw new Error(`Your wallet is not on ${S.NETWORK}. Nothing was sent.`);
+      if (cid !== N.chainId) throw new Error(`Your wallet is not on ${N.name}. Nothing was sent.`);
       // A fresh quote right before signing, so the minimum amount out matches the pool now.
       const fresh = await S.getQuote(await reader(), intent, owner);
-      const stop = S.blockers(fresh, { capUsdc: cap, slippageBps: slip, walletChainId: cid, ageMs: 0 });
+      const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
+      // Mainnet: the fresh plan is simulated again; it must work before the wallet is asked.
+      const fsim = N.test ? undefined : await S.simulatePlan(await reader(), fresh, plan, owner).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));
+      const stop = S.blockers(fresh, { capUsdc: cap, slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }) });
       if (stop.length) { setQ(fresh); setQAt(Date.now()); throw new Error(stop.join(' ')); }
-      const plan = S.buildPlan(fresh, owner, slip);
       setQ(fresh); setQAt(Date.now());
       const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait' }));
       setSteps([...st]);
@@ -135,7 +145,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
         if (!open.current) return; // the card was closed: nothing more is asked of the wallet
         const t = plan.txs[i];
         st[i] = { ...st[i], state: 'sign', note: 'Confirm it in your wallet.' }; setSteps([...st]);
-        const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + S.CHAIN_ID.toString(16) }] });
+        const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] });
         st[i] = { ...st[i], state: 'mining', hash, note: 'Waiting for the network.' }; setSteps([...st]);
         const ok = await waitReceipt(hash);
         st[i] = { ...st[i], state: ok ? 'done' : 'failed', note: ok ? undefined : 'Reverted onchain: nothing was swapped by this step.' }; setSteps([...st]);
@@ -151,30 +161,32 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   async function explain() {
     if (!S || !q || !owner) return;
     const tx = await import('../lib/txExplain.ts');
-    const plan = S.buildPlan(q, owner, slip);
+    const plan = S.buildPlan(q, owner, slip, undefined, builder);
     const parts: string[] = [];
     for (const t of plan.txs) {
-      const e = tx.parseInput(JSON.stringify({ to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: S.CHAIN_ID }), 'base-sepolia');
+      const e = tx.parseInput(JSON.stringify({ to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: N.chainId }), NET);
       parts.push(tx.explainText(e, { code: {}, source: {} }));
     }
-    onExplain({ name: 'swap check', summary: `${q.intent.amount} ${q.intent.pay} -> ${q.intent.receive} · ${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'} · Base Sepolia`,
-      text: `Swap prepared on the user's device (Base Sepolia test network). The user chose the amount; nothing has been signed. The user asks what these transactions do and what could go wrong. Do not give buy or sell advice.\n\n` + S.cardLines(q, plan, slip).map(([k, v]) => `- ${k}: ${v}`).join('\n') + '\n\n' + parts.join('\n\n') });
+    onExplain({ name: 'swap check', summary: `${q.intent.amount} ${q.intent.pay} -> ${q.intent.receive} · ${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'} · ${N.test ? 'Base Sepolia' : 'Base'}`,
+      text: `Swap prepared on the user's device (${N.name}). The user chose the amount; nothing has been signed. The user asks what these transactions do and what could go wrong. Do not give buy or sell advice.\n\n` + S.cardLines(q, plan, slip).map(([k, v]) => `- ${k}: ${v}`).join('\n') + '\n\n' + parts.join('\n\n') });
   }
 
   if (!S) return <p class="small muted">Loading…</p>;
-  const plan = q && owner ? S.buildPlan(q, owner, slip) : undefined;
+  const plan = q && owner ? S.buildPlan(q, owner, slip, undefined, builder) : undefined;
   const age = now - qAt;
   // The wallet's network is not a blocker here: signing asks the wallet to switch, and checks again after.
-  const stop = q ? S.blockers(q, { capUsdc: cap, slippageBps: slip, ageMs: age }) : [];
+  const curSim = sim && q && sim.key === q.at ? sim : undefined;
+  const stop = q ? S.blockers(q, { capUsdc: cap, slippageBps: slip, ageMs: age, delegateOk, sim: curSim }).filter((x) => owner || !/^Simulating/.test(x)) : [];
   // A finished swap cannot be signed again from this card: another trade needs a new request.
   const finished = !!steps?.length && steps.every((x) => x.state === 'done');
   const canSign = !!q && !!plan && walletKind === 'browser' && stop.length === 0 && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
   return (
     <div class="swap-sheet">
-      <p class="small">Test network only ({S.NETWORK}). Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
+      {N.test ? <p class="small">Test network only ({N.name}). Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
+        : <p class="small warn-text"><b>Base mainnet: real funds.</b> Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice. Only ETH, USDC, cbBTC, cbETH and AERO, by fixed address.</p>}
       {walletKind !== 'browser' && <p class="small warn-text">{walletKind ? 'Swaps are signed in a browser wallet; signing with the wallet connected or created in r0: soon.' : 'No wallet connected.'} Connect a browser wallet in Account to sign. You can still see the quote.</p>}
       {q && plan && <dl class="swap-card">{S.cardLines(q, plan, slip).map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>}
-      {q && !plan && <p class="small">Quote: {q.intent.amount} {q.intent.pay} for about {Number((Number(q.amountOut) / 10 ** S.TOKENS[q.intent.receive].decimals).toPrecision(6))} {q.intent.receive} (pool fee {q.fee / 10_000}%).</p>}
+      {q && !plan && <p class="small">Quote: {q.intent.amount} {q.intent.pay} for about {Number((Number(q.amountOut) / 10 ** N.tokens[q.intent.receive].decimals).toPrecision(6))} {q.intent.receive} (pool fee {q.fee / 10_000}%).</p>}
       {flags.length > 0 && <ul class="tx-flags">{flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : 'Caution'}</span> {f.text}</li>)}</ul>}
       {q && plan && flags.length === 0 && <p class="small muted">Device checks of these transactions: nothing flagged (exact-amount approval, minimum amount out set).</p>}
       <div class="swap-limits">
@@ -183,17 +195,20 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
         <label for="sw-slip">Slippage limit</label>
         <Select id="sw-slip" label="Slippage limit" value={slip} onChange={(v) => setSlip(Number(v))} options={SLIPS.map((x) => ({ value: x, label: `${x / 100}%` }))} />
       </div>
-      {walletKind === 'browser' && chainId !== undefined && chainId !== S.CHAIN_ID && <p class="small muted">Your wallet is on another network; signing will ask it to switch to {S.NETWORK}.</p>}
+      {walletKind === 'browser' && chainId !== undefined && chainId !== N.chainId && <p class="small muted">Your wallet is on another network; signing will ask it to switch to {N.name}.</p>}
+      {!N.test && q?.ownerDelegate && <label class="small check warn-text"><input type="checkbox" checked={delegateOk} onChange={(e) => setDelegateOk((e.target as HTMLInputElement).checked)} /> <span>My account's delegation to <span class="mono">{q.ownerDelegate}</span> is my own setup. (A delegation signed on a phishing site lets its contract move what this swap sends you.)</span></label>}
+      {!N.test && <label class="small check"><input type="checkbox" checked={builder} onChange={(e) => setBuilder((e.target as HTMLInputElement).checked)} /> Mark this trade as made through r0 (Base builder code bc_92a85pxr, added to the end of the swap's data). It changes nothing in the trade and r0 takes no fee.</label>}
+      {!N.test && q && owner && <p class="small muted" role="status">{!curSim ? 'Simulating the trade on the latest Base state\u2026' : curSim.ok ? 'Simulated on the latest Base state: it works and delivers at least the minimum. Nothing was sent.' : 'Simulation: it would not work. See below.'}</p>}
       {stop.length > 0 && q && <ul class="small warn-text plain-list">{stop.map((x) => <li>{x}</li>)}</ul>}
       {err && <p class="error" role="alert">{err}</p>}
-      {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
+      {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER[NET] + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
       {finished && <p class="small" role="status">Done. To swap again, write a new request in the message box.</p>}
       <div class="row">
         <button class="btn" disabled={!canSign} onClick={sign}><Icon name="wallet" size={14} />Sign in my wallet{plan ? ` (${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'})` : ''}</button>
         <button class="btn ghost" disabled={busy} onClick={() => quote()}>{busy ? 'Getting a quote…' : 'New quote'}</button>
         {plan && <button class="btn ghost" onClick={explain}>Ask the model to explain</button>}
       </div>
-      <p class="small muted">Quotes come from Uniswap v3 on {S.NETWORK}, read through r0's relay. Test tokens have no value; the pool price is not a market price.</p>
+      <p class="small muted">Quotes come from Uniswap v3 on {N.name}, read through r0's relay.{N.test ? ' Test tokens have no value; the pool price is not a market price.' : ' The price is this pool\u2019s, now; it can move before your transaction lands, down to the minimum shown.'}</p>
     </div>
   );
 }

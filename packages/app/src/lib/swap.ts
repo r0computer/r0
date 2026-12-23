@@ -5,19 +5,38 @@
 // advice. Hard limits: Base Sepolia only, ETH and USDC only (anything else is refused), a per-trade cap the user sets,
 // exact-amount approvals only, at most 3% slippage.
 import { decodeFunctionResult, encodeFunctionData, parseAbi, parseUnits, formatUnits as fmt } from 'viem';
+import { dataSuffix, withSuffix, R0_BUILDER_CODE } from '../../../gateway/src/builderCode.ts';
 
-export const CHAIN_ID = 84532;
-export const NETWORK = 'Base Sepolia (test network)';
-/** Uniswap v3 on Base Sepolia; checked live 2026-12-20 (code at each address, USDC/WETH pools with liquidity). */
-export const UNI = {
-  quoter: '0xC5290058841028F1614F3A6F0F5816cAd0df5E27',
-  router: '0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4',
-} as const;
-export const TOKENS = {
-  ETH: { symbol: 'ETH', address: '0x4200000000000000000000000000000000000006', decimals: 18, native: true }, // paid as WETH by the router
-  USDC: { symbol: 'USDC', address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', decimals: 6, native: false },
-} as const;
-export type Sym = keyof typeof TOKENS;
+// W-trade: the same code serves Base mainnet with a short fixed token list. Mainnet is OFF until the owner writes
+// "TRADE GO": the app only offers it when the gateway config says so (tradeMainnet), and the gateway reads that from
+// R0_TRADE_MAINNET.
+export type Net = 'base-sepolia' | 'base';
+export interface Tok { symbol: string; address: `0x${string}`; decimals: number; native: boolean }
+export interface NetSpec { chainId: number; name: string; test: boolean; quoter: `0x${string}`; router: `0x${string}`; tokens: Record<string, Tok> }
+const WETH = '0x4200000000000000000000000000000000000006';
+export const NETS: Record<Net, NetSpec> = {
+  /** Uniswap v3 on Base Sepolia; checked live 2026-12-20 (code at each address, USDC/WETH pools with liquidity). */
+  'base-sepolia': { chainId: 84532, name: 'Base Sepolia (test network)', test: true, quoter: '0xC5290058841028F1614F3A6F0F5816cAd0df5E27', router: '0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4',
+    tokens: { ETH: { symbol: 'ETH', address: WETH, decimals: 18, native: true }, USDC: { symbol: 'USDC', address: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', decimals: 6, native: false } } },
+  /** Uniswap v3 on Base; QuoterV2 and SwapRouter02 checked on chain 2026-12-23. Tokens by address only: a name or
+   *  symbol from anywhere else is never looked up, so a look-alike token cannot be bought here. */
+  base: { chainId: 8453, name: 'Base', test: false, quoter: '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a', router: '0x2626664c2603336E57B271c5C0b26F421741e481',
+    tokens: {
+      ETH: { symbol: 'ETH', address: WETH, decimals: 18, native: true },
+      USDC: { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6, native: false },
+      cbBTC: { symbol: 'cbBTC', address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', decimals: 8, native: false },
+      cbETH: { symbol: 'cbETH', address: '0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22', decimals: 18, native: false },
+      AERO: { symbol: 'AERO', address: '0x940181a94A35A4569E4529A3CDfB74e38FD98631', decimals: 18, native: false },
+    } },
+};
+/** Base Sepolia, kept for the W7 callers. */
+export const CHAIN_ID = NETS['base-sepolia'].chainId;
+export const NETWORK = NETS['base-sepolia'].name;
+export const UNI = { quoter: NETS['base-sepolia'].quoter, router: NETS['base-sepolia'].router } as const;
+export const TOKENS = NETS['base-sepolia'].tokens;
+export type Sym = string;
+const tok = (i: { net?: Net }, s: Sym) => NETS[i.net ?? 'base-sepolia'].tokens[s];
+const net = (i: { net?: Net }) => NETS[i.net ?? 'base-sepolia'];
 export const FEES = [100, 500, 3000, 10000] as const;
 export const DEFAULT_SLIPPAGE_BPS = 50;
 export const MAX_SLIPPAGE_BPS = 300;
@@ -25,17 +44,17 @@ export const MAX_SLIPPAGE_BPS = 300;
 const ADDRESS_THIS = '0x0000000000000000000000000000000000000002';
 const DEADLINE_SECS = 20 * 60;
 
-export interface Intent { pay: Sym; receive: Sym; amount: string; amountIn: bigint }
+export interface Intent { pay: Sym; receive: Sym; amount: string; amountIn: bigint; /** default Base Sepolia */ net?: Net }
 export type ParseResult = { intent: Intent } | { error: string } | undefined;
 
-const SYM = (s: string): Sym | 'unknown' => { const u = s.toUpperCase(); return u === 'ETH' ? 'ETH' : u === 'USDC' ? 'USDC' : 'unknown'; };
+const SYM = (n: Net, s: string): Sym | 'unknown' => Object.keys(NETS[n].tokens).find((k) => k.toUpperCase() === s.toUpperCase()) ?? 'unknown';
 
 /** "1,000": a comma before exactly three digits can be a thousands mark or a decimal comma. */
 export const thousands = (s: string) => /^[1-9]\d{0,2},\d{3}$/.test(s.trim());
 
 /** Reads a swap from the user's own words. Undefined when the text is not a swap request. Amounts must be written as
  *  numbers by the user: "all", "half", "max" or an amount the model suggested are never used. */
-export function parseIntent(text: string): ParseResult {
+export function parseIntent(text: string, n: Net = 'base-sepolia'): ParseResult {
   const t = text.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
   if (t.length > 120) return undefined;
   const N = '(\\d+(?:[.,]\\d+)?)', W = '([A-Za-z][A-Za-z0-9]{0,10})';
@@ -48,17 +67,17 @@ export function parseIntent(text: string): ParseResult {
     const m = re.exec(t);
     if (!m) continue;
     const [amount, a, b] = pick(m);
-    const pay = SYM(a), receive = SYM(b);
-    if (pay === 'unknown' || receive === 'unknown') return { error: `Only ETH and USDC on ${NETWORK} can be swapped here. Other tokens are refused, so an unknown or look-alike token can never be bought by mistake.` };
+    const pay = SYM(n, a), receive = SYM(n, b), list = Object.keys(NETS[n].tokens);
+    if (pay === 'unknown' || receive === 'unknown') return { error: `Only ${list.slice(0, -1).join(', ')} and ${list.at(-1)} on ${NETS[n].name} can be swapped here. Other tokens are refused, so an unknown or look-alike token can never be bought by mistake.` };
     if (pay === receive) return { error: 'Pick two different tokens.' };
-    const dec = TOKENS[pay].decimals;
+    const dec = NETS[n].tokens[pay].decimals;
     // "1,000" is a thousand to some and one to others: never guess an amount.
     if (thousands(amount)) return { error: `"${amount}" can mean ${amount.replace(',', '')} or ${amount.replace(',', '.')}. Write it without the comma.` };
     const clean = amount.replace(',', '.');
     if ((clean.split('.')[1] ?? '').length > dec) return { error: `${pay} has ${dec} decimals; use fewer digits after the point.` };
     const amountIn = parseUnits(clean, dec);
     if (amountIn <= 0n) return { error: 'The amount must be more than zero.' };
-    return { intent: { pay, receive, amount: clean, amountIn } };
+    return { intent: { pay, receive, amount: clean, amountIn, ...(n !== 'base-sepolia' ? { net: n } : {}) } };
   }
   // "buy 0.1 ETH with USDC": the user named what to receive, not what to pay. Only exact amounts in are supported.
   if (new RegExp(`^(?:please )?buy ${N} ${W} (?:with|for|using) ${W}$`, 'i').test(t)) return { error: 'Say how much you pay, for example "buy ETH with 100 USDC" or "swap 0.01 ETH to USDC".' };
@@ -66,7 +85,7 @@ export function parseIntent(text: string): ParseResult {
 }
 
 export type Call = { method: string; params: unknown[] };
-export type Reader = (chain: 'base-sepolia', calls: Call[]) => Promise<{ result?: unknown; error?: string }[]>;
+export type Reader = (chain: Net, calls: Call[]) => Promise<{ result?: unknown; error?: string }[]>;
 
 const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)']);
 const ERC20 = parseAbi(['function approve(address spender,uint256 amount)', 'function allowance(address owner,address spender) view returns (uint256)', 'function balanceOf(address) view returns (uint256)']);
@@ -80,21 +99,29 @@ export interface Quote {
   intent: Intent; fee: number; amountOut: bigint; gasUnits: bigint; gasPrice?: bigint;
   /** current allowance and balance of the paying token for `owner` (when known) */
   allowance?: bigint; balance?: bigint; at: string;
+  /** Mainnet: the same pool quoted for a thousandth of the amount, for the price impact. */
+  ref?: { amountIn: bigint; amountOut: bigint };
+  /** Mainnet: the owner's account has EIP-7702 code: a contract can act for it, including moving what it receives. */
+  ownerDelegate?: string;
 }
 
 /** Best quote over the pool fee tiers, read through r0's relay in one trip (plus the owner's allowance and balance). */
 export async function getQuote(read: Reader, intent: Intent, owner?: string): Promise<Quote> {
-  const tin = TOKENS[intent.pay], tout = TOKENS[intent.receive];
-  const calls: Call[] = FEES.map((fee) => ({ method: 'eth_call', params: [{ to: UNI.quoter, data: encodeFunctionData({ abi: Q, functionName: 'quoteExactInputSingle', args: [{ tokenIn: tin.address, tokenOut: tout.address, amountIn: intent.amountIn, fee, sqrtPriceLimitX96: 0n }] }) }, 'latest'] }));
+  const tin = tok(intent, intent.pay), tout = tok(intent, intent.receive), N = net(intent);
+  const calls: Call[] = FEES.map((fee) => ({ method: 'eth_call', params: [{ to: N.quoter, data: encodeFunctionData({ abi: Q, functionName: 'quoteExactInputSingle', args: [{ tokenIn: tin.address, tokenOut: tout.address, amountIn: intent.amountIn, fee, sqrtPriceLimitX96: 0n }] }) }, 'latest'] }));
   calls.push({ method: 'eth_gasPrice', params: [] });
   if (owner) {
     if (tin.native) calls.push({ method: 'eth_getBalance', params: [owner, 'latest'] });
     else calls.push(
-      { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'allowance', args: [owner as `0x${string}`, UNI.router] }) }, 'latest'] },
+      { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'allowance', args: [owner as `0x${string}`, N.router] }) }, 'latest'] },
       { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'balanceOf', args: [owner as `0x${string}`] }) }, 'latest'] },
     );
   }
-  const r = await read('base-sepolia', calls);
+  const main = !N.test, refIn = intent.amountIn / 1000n > 0n ? intent.amountIn / 1000n : 1n, refAt = calls.length;
+  if (main) calls.push(...FEES.map((fee) => ({ method: 'eth_call', params: [{ to: N.quoter, data: encodeFunctionData({ abi: Q, functionName: 'quoteExactInputSingle', args: [{ tokenIn: tin.address, tokenOut: tout.address, amountIn: refIn, fee, sqrtPriceLimitX96: 0n }] }) }, 'latest'] })));
+  const codeAt = calls.length;
+  if (main && owner) calls.push({ method: 'eth_getCode', params: [owner, 'latest'] });
+  const r = await read(intent.net ?? 'base-sepolia', calls);
   let best: { fee: number; out: bigint; gas: bigint } | undefined;
   FEES.forEach((fee, i) => {
     const x = r[i]?.result;
@@ -104,7 +131,7 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
       if (out > 0n && (!best || out > best.out)) best = { fee, out, gas };
     } catch { /* malformed: ignore this tier */ }
   });
-  if (!best) throw new Error(`No Uniswap pool on ${NETWORK} can quote this right now.`);
+  if (!best) throw new Error(`No Uniswap pool on ${N.name} can quote this right now.`);
   const big = (x: unknown) => (typeof x === 'string' && /^0x[0-9a-fA-F]+$/.test(x) ? BigInt(x) : undefined);
   const q: Quote = { intent, fee: best.fee, amountOut: best.out, gasUnits: best.gas, gasPrice: big(r[FEES.length]?.result), at: new Date().toISOString() };
   if (owner) {
@@ -112,7 +139,43 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
     if (tin.native) q.balance = big(r[k]?.result);
     else { q.allowance = big(r[k]?.result); q.balance = big(r[k + 1]?.result); }
   }
+  if (main) {
+    const x = r[refAt + FEES.indexOf(best.fee as any)]?.result;
+    try { if (typeof x === 'string' && x.length > 10) q.ref = { amountIn: refIn, amountOut: (decodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', data: x as `0x${string}` }) as unknown as readonly [bigint])[0] }; } catch { /* no reference: impact unknown */ }
+    const code = r[codeAt]?.result;
+    if (owner && typeof code === 'string' && /^0xef0100[0-9a-fA-F]{40}$/.test(code)) q.ownerDelegate = '0x' + code.slice(8);
+  }
   return q;
+}
+
+/** How much worse this trade's price is than a trade a thousand times smaller in the same pool, in basis points.
+ *  Undefined when the small quote is missing. */
+export function impactBps(q: Quote): number | undefined {
+  if (!q.ref || q.ref.amountOut <= 0n || q.intent.amountIn <= 0n) return undefined;
+  // (out/in) / (refOut/refIn), kept in integers
+  const ratio = (q.amountOut * q.ref.amountIn * 10_000n) / (q.intent.amountIn * q.ref.amountOut);
+  return Math.max(0, 10_000 - Number(ratio));
+}
+export const MAX_IMPACT_BPS = 300;
+
+/** Mainnet only: the whole plan run once on a copy of the latest state (eth_simulateV1 through the relay), from the
+ *  owner's account. Nothing is signed or sent. Returns what the owner would receive of the token bought, or why it
+ *  failed. */
+export async function simulatePlan(read: Reader, q: Quote, plan: Plan, owner: string): Promise<{ ok: true; received: bigint } | { ok: false; why: string }> {
+  const n = q.intent.net ?? 'base-sepolia', tout = tok(q.intent, q.intent.receive);
+  const calls = plan.txs.map((t) => ({ from: owner, to: t.to, data: t.data, ...(t.value ? { value: '0x' + t.value.toString(16) } : {}) }));
+  const [r] = await read(n, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls }], traceTransfers: true, validation: false }, 'latest'] }]);
+  if (!Array.isArray(r?.result)) return { ok: false, why: `the simulation could not run (${String(r?.error ?? 'no answer').slice(0, 80)})` };
+  const res = r.result as { status?: string; error?: string; logs?: { address: string; topics: string[]; data: string }[] }[];
+  const bad = res.findIndex((c) => c?.status !== '0x1');
+  if (bad >= 0) return { ok: false, why: `step ${bad + 1} (${plan.txs[bad]?.what}) would fail${res[bad]?.error ? `: ${String(res[bad].error).slice(0, 80)}` : ''}` };
+  // ETH moves show as Transfer logs from 0xeeee...eeee when traceTransfers is on.
+  const from = tout.native ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : tout.address.toLowerCase(), me = owner.toLowerCase().slice(2);
+  const TRANSFER = '0xddf252ad';
+  const received = res.flatMap((c) => c.logs ?? []).filter((l) => l.address.toLowerCase() === from && l.topics?.[0]?.startsWith(TRANSFER) && l.topics?.[2]?.toLowerCase().endsWith(me))
+    .reduce((a, l) => a + BigInt(l.data && l.data !== '0x' ? l.data : 0), 0n);
+  if (received < plan.minOut) return { ok: false, why: `the simulation would deliver ${fmt(received, tout.decimals)} ${tout.symbol} to your account, less than the minimum ${fmt(plan.minOut, tout.decimals)}` };
+  return { ok: true, received };
 }
 
 export interface Tx { to: string; data: `0x${string}`; value: bigint; what: string }
@@ -120,57 +183,72 @@ export interface Plan { txs: Tx[]; minOut: bigint; deadline: bigint }
 
 /** The transactions the user signs, in order: an approval of exactly the amount paid (only when the current allowance is
  *  lower), then the swap. Never an unlimited approval. */
-export function buildPlan(q: Quote, owner: string, slippageBps: number, now = Math.floor(Date.now() / 1000)): Plan {
+/** builder: mainnet only, and only when the card says so: the swap's data ends with r0's ERC-8021 builder code, which
+ *  marks the trade as made through r0. It changes nothing in the trade and r0 takes no fee. */
+export function buildPlan(q: Quote, owner: string, slippageBps: number, now = Math.floor(Date.now() / 1000), builder = false): Plan {
   if (!Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > MAX_SLIPPAGE_BPS) throw new Error(`Slippage must be between 0.01% and ${MAX_SLIPPAGE_BPS / 100}%.`);
   if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) throw new Error('No wallet address to receive the tokens.');
-  const { intent } = q, tin = TOKENS[intent.pay], tout = TOKENS[intent.receive];
+  const { intent } = q, tin = tok(intent, intent.pay), tout = tok(intent, intent.receive), N = net(intent);
   const minOut = (q.amountOut * BigInt(10_000 - slippageBps)) / 10_000n;
   const deadline = BigInt(now + DEADLINE_SECS);
   const txs: Tx[] = [];
   if (!tin.native && (q.allowance ?? 0n) < intent.amountIn) {
     txs.push({ to: tin.address, value: 0n, what: `Approve exactly ${fmt(intent.amountIn, tin.decimals)} ${tin.symbol} for the Uniswap router`,
-      data: encodeFunctionData({ abi: ERC20, functionName: 'approve', args: [UNI.router, intent.amountIn] }) });
+      data: encodeFunctionData({ abi: ERC20, functionName: 'approve', args: [N.router, intent.amountIn] }) });
   }
   const toEth = tout.native;
   const swap = encodeFunctionData({ abi: ROUTER_ABI, functionName: 'exactInputSingle', args: [{ tokenIn: tin.address, tokenOut: tout.address, fee: q.fee, recipient: (toEth ? ADDRESS_THIS : owner) as `0x${string}`, amountIn: intent.amountIn, amountOutMinimum: minOut, sqrtPriceLimitX96: 0n }] });
   const inner = toEth ? [swap, encodeFunctionData({ abi: ROUTER_ABI, functionName: 'unwrapWETH9', args: [minOut, owner as `0x${string}`] })] : [swap];
-  txs.push({ to: UNI.router, value: tin.native ? intent.amountIn : 0n, what: `Swap ${fmt(intent.amountIn, tin.decimals)} ${tin.symbol} for at least ${fmt(minOut, tout.decimals)} ${tout.symbol}`,
-    data: encodeFunctionData({ abi: ROUTER_ABI, functionName: 'multicall', args: [deadline, inner] }) });
+  txs.push({ to: N.router, value: tin.native ? intent.amountIn : 0n, what: `Swap ${fmt(intent.amountIn, tin.decimals)} ${tin.symbol} for at least ${fmt(minOut, tout.decimals)} ${tout.symbol}`,
+    data: withSuffix(encodeFunctionData({ abi: ROUTER_ABI, functionName: 'multicall', args: [deadline, inner] }), builder && !N.test ? dataSuffix([R0_BUILDER_CODE]) : '') });
   return { txs, minOut, deadline };
 }
 
 /** The trade's size in USDC, for the user's per-trade cap (the USDC side of the trade). */
-export const usdcValue = (q: Quote) => (q.intent.pay === 'USDC' ? q.intent.amountIn : q.amountOut);
+export const usdcValue = (q: Quote) => (q.intent.pay === 'USDC' ? q.intent.amountIn : q.intent.receive === 'USDC' ? q.amountOut : undefined);
 
 /** Everything that stops the swap button, as plain sentences. Empty when the user may sign. */
-export function blockers(q: Quote, p: { capUsdc?: number; slippageBps: number; walletChainId?: number; ageMs?: number }): string[] {
-  const out: string[] = [];
-  const v = Number(fmt(usdcValue(q), 6));
+export function blockers(q: Quote, p: { capUsdc?: number; slippageBps: number; walletChainId?: number; ageMs?: number; /** mainnet: the user confirmed the delegation is theirs */ delegateOk?: boolean; sim?: { ok: boolean; why?: string } }): string[] {
+  const out: string[] = [], N = net(q.intent);
+  const u = usdcValue(q), v = u === undefined ? NaN : Number(fmt(u, 6));
   if (p.capUsdc === undefined || !(p.capUsdc > 0)) out.push('Set your per-trade limit first.');
+  else if (u === undefined) out.push('The per-trade limit is in USDC, so one side of the trade must be USDC.');
   else if (v > p.capUsdc) out.push(`This trade is about ${v.toFixed(2)} USDC, above your per-trade limit of ${p.capUsdc} USDC.`);
   if (p.slippageBps > MAX_SLIPPAGE_BPS) out.push(`Slippage above ${MAX_SLIPPAGE_BPS / 100}% is not allowed.`);
-  if (q.balance !== undefined && q.balance < q.intent.amountIn) out.push(`Your wallet has ${fmt(q.balance, TOKENS[q.intent.pay].decimals)} ${q.intent.pay}, less than ${q.intent.amount}.`);
-  if (p.walletChainId !== undefined && p.walletChainId !== CHAIN_ID) out.push(`Your wallet is not on ${NETWORK}; switch it first.`);
-  if ((p.ageMs ?? 0) > 60_000) out.push('The quote is more than a minute old; get a new one.');
+  if (q.balance !== undefined && q.balance < q.intent.amountIn) out.push(`Your wallet has ${fmt(q.balance, tok(q.intent, q.intent.pay).decimals)} ${q.intent.pay}, less than ${q.intent.amount}.`);
+  if (p.walletChainId !== undefined && p.walletChainId !== net(q.intent).chainId) out.push(`Your wallet is not on ${net(q.intent).name}; switch it first.`);
+  if (N.test && (p.ageMs ?? 0) > 60_000) out.push('The quote is more than a minute old; get a new one.');
+  if (!N.test) {
+    if ((p.ageMs ?? 0) > 30_000) out.push('The quote is more than 30 seconds old; get a new one.');
+    const imp = impactBps(q);
+    if (imp === undefined) out.push('The price impact could not be measured, so the trade is not offered.');
+    else if (imp > MAX_IMPACT_BPS) out.push(`This trade would move the pool's price by about ${(imp / 100).toFixed(1)}%, above the ${MAX_IMPACT_BPS / 100}% limit. Try a smaller amount.`);
+    if (q.ownerDelegate && !p.delegateOk) out.push(`Your account has delegated its code to ${q.ownerDelegate} (EIP-7702). That contract can move what this swap sends you. Confirm below that you set it up yourself.`);
+    if (!p.sim) out.push('Simulating the trade first.');
+    else if (!p.sim.ok) out.push(`The simulation says this trade would not work: ${p.sim.why}. Nothing was sent.`);
+  }
   return out;
 }
 
 /** Card lines: what you pay, receive, price, slippage, fees, route. */
 export function cardLines(q: Quote, plan: Plan, slippageBps: number) {
-  const tin = TOKENS[q.intent.pay], tout = TOKENS[q.intent.receive];
+  const tin = tok(q.intent, q.intent.pay), tout = tok(q.intent, q.intent.receive), N = net(q.intent);
   const inF = Number(fmt(q.intent.amountIn, tin.decimals)), outF = Number(fmt(q.amountOut, tout.decimals));
-  const ethPrice = q.intent.pay === 'ETH' ? outF / inF : inF / outF;
+  // Price of the non-USDC side in USDC when there is one, else of what you pay in what you receive.
+  const price = tout.symbol === 'USDC' ? `1 ${tin.symbol} = ${(outF / inF).toFixed(2)} USDC` : tin.symbol === 'USDC' ? `1 ${tout.symbol} = ${(inF / outF).toFixed(2)} USDC` : `1 ${tin.symbol} = ${(outF / inF).toPrecision(6)} ${tout.symbol}`;
   const gasEth = q.gasPrice ? fmt(q.gasPrice * (q.gasUnits + (plan.txs.length > 1 ? 50_000n : 0n)), 18) : undefined;
   return [
     ['You pay', `${q.intent.amount} ${tin.symbol}`],
     ['You receive (quoted)', `${fmt(q.amountOut, tout.decimals)} ${tout.symbol}`],
     ['At least (after slippage)', `${fmt(plan.minOut, tout.decimals)} ${tout.symbol}`],
-    ['Price', `1 ETH = ${ethPrice.toFixed(2)} USDC (test network pool, not a market price)`],
+    ['Price', `${price}${N.test ? ' (test network pool, not a market price)' : ' (this pool, quoted now)'}`],
     ['Slippage limit', `${slippageBps / 100}%`],
     ['Pool fee', `${q.fee / 10_000}% (Uniswap v3)`],
-    ['Network fee (estimate)', gasEth ? `about ${Number(gasEth).toPrecision(2)} test ETH` : 'unknown'],
-    ['Route', `${tin.symbol} -> ${tout.symbol}, one Uniswap v3 pool, router ${UNI.router}`],
-    ['Network', NETWORK],
+    ...(N.test ? [] : [['Price impact', (() => { const i = impactBps(q); return i === undefined ? 'unknown' : `about ${(i / 100).toFixed(2)}%`; })()] as [string, string]]),
+    ...(N.test ? [] : [['Tokens', `${tin.symbol} ${tin.native ? '(native ETH)' : tin.address}, ${tout.symbol} ${tout.native ? '(native ETH)' : tout.address}: both on r0's fixed list`] as [string, string]]),
+    ['Network fee (estimate)', gasEth ? `about ${Number(gasEth).toPrecision(2)} ${N.test ? 'test ' : ''}ETH` : 'unknown'],
+    ['Route', `${tin.symbol} -> ${tout.symbol}, one Uniswap v3 pool, router ${N.router}`],
+    ['Network', N.name],
     ['Transactions to sign', plan.txs.map((t, i) => `${i + 1}. ${t.what}`).join('; ')],
   ] as [string, string][];
 }

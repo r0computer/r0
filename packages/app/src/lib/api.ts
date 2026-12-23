@@ -14,7 +14,7 @@ export interface ChainInfo { network: 'base' | 'base-sepolia' | 'anvil-fork' | '
 export interface Config {
   mode: 'demo' | 'live'; provider: string; models: Model[]; issuerKey: string; gatewayKeyConfig: string; gatewayKeyConfigs?: string; gatewayKeys?: { id: number; kem: string; notBefore: string; currentUntil: string; expires: string }[]; /** item 85: application/ohttp-keys-ext-00, hex */ gatewayKeysExt?: string; freeCreditsPerDay: number;
   chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];
-  paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean;
+  paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean; /** W-trade: swaps on Base mainnet (off until TRADE GO) */ tradeMainnet?: boolean;
   /** M1: r0's remote MCP server for web assistants, when switched on. */ remoteMcp?: { url: string };
   providers?: ProviderInfo[];
   /** S1c: models at providers that read the text (no enclave). Absent until a provider key exists and the owner has

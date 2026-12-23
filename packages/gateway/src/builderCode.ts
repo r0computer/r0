@@ -14,9 +14,10 @@ export function dataSuffix(codes: string[]): Hex {
   if (!codes.length) throw new Error('at least one builder code');
   const text = codes.join(',');
   if (!/^[\x21-\x7e]+$/.test(text) || codes.some((c) => !c || c.includes(','))) throw new Error('builder codes must be printable ASCII without commas');
-  const bytes = Buffer.from(text, 'ascii');
-  if (bytes.length > 255) throw new Error('builder codes too long');
-  return `0x${bytes.toString('hex')}${bytes.length.toString(16).padStart(2, '0')}00${ERC8021_MARKER}` as Hex;
+  // Plain ASCII to hex, no Buffer: the app uses this in the browser too (W-trade).
+  if (text.length > 255) throw new Error('builder codes too long');
+  const hex = [...text].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+  return `0x${hex}${text.length.toString(16).padStart(2, '0')}00${ERC8021_MARKER}` as Hex;
 }
 
 /** Reads the Schema 0 codes at the end of calldata, or undefined when there is no suffix. */
@@ -28,7 +29,7 @@ export function readSuffix(data: Hex): string[] | undefined {
   const len = parseInt(rest.slice(-4, -2), 16);
   const codes = rest.slice(-4 - len * 2, -4);
   if (codes.length !== len * 2) return undefined;
-  return Buffer.from(codes, 'hex').toString('ascii').split(',');
+  return (codes.match(/../g) ?? []).map((b) => String.fromCharCode(parseInt(b, 16))).join('').split(',');
 }
 
 /** The suffix for r0's own operator transactions, or '' when turned off. */

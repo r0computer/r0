@@ -141,3 +141,44 @@ describe('W2 flags a swap that accepts any price', () => {
     expect(sortedFlags(e).some((f) => /minimum amount out is 0/.test(f.text))).toBe(true);
   });
 });
+
+describe('W-trade: Base mainnet list (off until TRADE GO)', () => {
+  it('parses only listed tokens on Base, keeps the network in the intent', async () => {
+    const { parseIntent: p, NETS: N } = await import('../src/lib/swap.ts');
+    const r = p('swap 5 usdc to aero', 'base') as any;
+    expect(r.intent).toMatchObject({ pay: 'USDC', receive: 'AERO', amountIn: 5_000_000n, net: 'base' });
+    expect((p('swap 0.5 cbbtc to usdc', 'base') as any).intent.amountIn).toBe(50_000_000n);
+    expect((p('swap 5 USDC to PEPE', 'base') as any).error).toMatch(/Only ETH, USDC, cbBTC, cbETH and AERO on Base/);
+    // The testnet stays ETH and USDC only, and has no network field (W7 callers unchanged)
+    expect((p('swap 5 USDC to AERO') as any).error).toMatch(/Only ETH and USDC on Base Sepolia/);
+    expect((p('swap 5 USDC to ETH') as any).intent.net).toBeUndefined();
+    expect(N.base.chainId).toBe(8453);
+  });
+  it('card and limits follow the network', async () => {
+    const { parseIntent: p, buildPlan, cardLines, blockers } = await import('../src/lib/swap.ts');
+    const intent = (p('swap 5 USDC to AERO', 'base') as any).intent;
+    const q: any = { intent, fee: 500, amountOut: 13n * 10n ** 18n, gasUnits: 150_000n, gasPrice: 10_000_000n, allowance: 0n, balance: 10_000_000n, at: '', ref: { amountIn: 5_000n, amountOut: 13n * 10n ** 15n } };
+    const plan = buildPlan(q, '0x' + '12'.repeat(20), 50);
+    expect(plan.txs.map((t) => t.to.toLowerCase())).toEqual(['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', '0x2626664c2603336e57b271c5c0b26f421741e481']);
+    const card = Object.fromEntries(cardLines(q, plan, 50));
+    expect(card.Price).toBe('1 AERO = 0.38 USDC (this pool, quoted now)');
+    expect(card.Network).toBe('Base');
+    expect(card['Network fee (estimate)']).not.toContain('test');
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, walletChainId: 84532, sim: { ok: true } })).toEqual(['Your wallet is not on Base; switch it first.']);
+    // Mainnet rules: no simulation yet, a failed one, an old quote, impact above 3%, a delegated account
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50 })).toEqual(['Simulating the trade first.']);
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, sim: { ok: false, why: 'x' } })[0]).toMatch(/would not work: x/);
+    expect(blockers(q, { capUsdc: 10, slippageBps: 50, sim: { ok: true }, ageMs: 31_000 })).toEqual(['The quote is more than 30 seconds old; get a new one.']);
+    expect(blockers({ ...q, amountOut: 12n * 10n ** 18n }, { capUsdc: 10, slippageBps: 50, sim: { ok: true } })[0]).toMatch(/about 7\.7%, above the 3% limit/);
+    expect(blockers({ ...q, ownerDelegate: '0x' + 'dd'.repeat(20) }, { capUsdc: 10, slippageBps: 50, sim: { ok: true } })[0]).toMatch(/delegated its code/);
+    expect(blockers({ ...q, ownerDelegate: '0x' + 'dd'.repeat(20) }, { capUsdc: 10, slippageBps: 50, sim: { ok: true }, delegateOk: true })).toEqual([]);
+    expect(blockers({ ...q, ref: undefined }, { capUsdc: 10, slippageBps: 50, sim: { ok: true } })[0]).toMatch(/price impact could not be measured/);
+    // The builder code goes on the swap only, only on mainnet, only when asked
+    const withCode = buildPlan(q, '0x' + '12'.repeat(20), 50, 1_000, true);
+    expect(withCode.txs[1].data.endsWith('62635f39326138357078720b0080218021802180218021802180218021')).toBe(true);
+    expect(withCode.txs[0].data.endsWith('80218021802180218021')).toBe(false);
+    expect(buildPlan(q, '0x' + '12'.repeat(20), 50, 1_000).txs[1].data.endsWith('80218021802180218021')).toBe(false);
+    const aeroToCb = { ...q, intent: (p('swap 5 AERO to cbBTC', 'base') as any).intent };
+    expect(blockers(aeroToCb, { capUsdc: 10, slippageBps: 50 })).toContain('The per-trade limit is in USDC, so one side of the trade must be USDC.');
+  });
+});
