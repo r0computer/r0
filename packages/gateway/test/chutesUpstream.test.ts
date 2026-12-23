@@ -106,6 +106,16 @@ describe('Chutes provider with r0 key (P6c)', () => {
     expect(chutesCandidate(catalog.data[5])).toMatch(/TEE/);
     expect(chutesCredits({ pricing: { prompt: 1.85, completion: 9.5 } })).toBe(14);
   });
+  it('an unpinned VM image is recorded for the operator (U-chutespinwatch)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'r0-pin-'));
+    const detail = 'MRTD 261ce538b435e2d0…, RTMR3 828ffb9290d18db8… match none of the 91 values r0 pinned on 2026-12-23';
+    const up = new ChutesUpstream('cpk_test', async () => ({ state: 'failed', checks: [{ id: 'intel', status: 'pass' }, { id: 'compose', status: 'fail', detail }] }) as any, provider().f, Date.now, new EvidenceDesk({ windowMs: 0, gatherMs: 0 }), join(dir, 'chutes.json'));
+    await up.refresh();
+    expect(up.models()).toEqual([]);
+    const saved = JSON.parse(readFileSync(join(dir, 'chutes.json.unknown-images.json'), 'utf8'));
+    expect(saved).toEqual([expect.objectContaining({ mrtd: '261ce538b435e2d0', rtmr3: '828ffb9290d18db8', models: ['chutes/Qwen/Qwen4-35B-A3B-TEE'] })]);
+    rmSync(dir, { recursive: true });
+  });
   it('a model whose check does not pass is not listed', async () => {
     const up = new ChutesUpstream('cpk_test', async () => ({ state: 'failed', checks: [{ id: 'binding', status: 'fail' }] }) as any, provider().f);
     await up.refresh();

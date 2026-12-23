@@ -320,7 +320,10 @@ ignores the provider's own `verified`, `tcb_status` and `gpu_verdict` fields:
   (`chutesMeasurements.ts`, read 2026-12-20, refreshed 2026-12-23 with VM image 1.6.1, regenerated for review by
   `tools/chutes-measurements.py`). That list is not signed, so r0 never fetches it at run time, and r0 pins only
   versions that have a public release in the provider's image repository (1.6.2 was listed on 2026-12-23 without
-  one and is left out). It covers firmware, kernel, initramfs and the measured file
+  one and is left out). When an instance's quote is signed by Intel but its image matches no pin, the gateway logs
+  `chutes_unknown_image` and keeps the register prefixes in `.data/chutes-models.json.unknown-images.json`, so a
+  provider image change is reviewed and pinned instead of models silently dropping off the list. The model stays
+  unlisted until then. It covers firmware, kernel, initramfs and the measured file
   system; GPU count must match the entry.
 - GPUs: each NVIDIA report must carry report_data[0:32] as its nonce (so it commits to our nonce) and pass
   NVIDIA's attestation service, as for NEAR's own models.

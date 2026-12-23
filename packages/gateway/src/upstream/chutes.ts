@@ -4,7 +4,7 @@
 // device checks everything itself (packages/attest/src/chutesDirect.ts).
 import fs from 'node:fs';
 import { nameFromWeights } from './modelName.ts';
-import { CHUTES_PROVIDER } from '../../../attest/src/chutesDirect.ts';
+import { CHUTES_PROVIDER, unknownChutesImage } from '../../../attest/src/chutesDirect.ts';
 import { refusedReason } from '../../../attest/src/modelPolicy.ts';
 import { newNonce } from '../../../attest/src/near.ts';
 import type { VerificationResult } from '../../../attest/src/types.ts';
@@ -145,6 +145,22 @@ export class ChutesUpstream implements Upstream {
       }
     } catch { /* first start, or unreadable: the round fills the list */ }
   }
+  /** U-chutespinwatch: VM images the provider runs that r0 has not pinned (reviewed) yet, by register prefixes. */
+  readonly unknownImages = new Map<string, { mrtd: string; rtmr3: string; firstSeen: string; lastSeen: string; models: string[] }>();
+
+  private sawUnknownImage(model: string, img: { mrtd: string; rtmr3: string }): void {
+    const key = `${img.mrtd} ${img.rtmr3}`, at = new Date(this.now()).toISOString();
+    const was = this.unknownImages.get(key);
+    const models = [...new Set([...(was?.models ?? []), model.slice(0, 80)])].slice(-20);
+    this.unknownImages.set(key, { ...img, firstSeen: was?.firstSeen ?? at, lastSeen: at, models });
+    log({ event: 'chutes_unknown_image', model: model.slice(0, 80), mrtd: img.mrtd, rtmr3: img.rtmr3, models: models.length });
+    if (!this.file) return;
+    try {
+      fs.writeFileSync(this.file + '.unknown-images.tmp', JSON.stringify([...this.unknownImages.values()], null, 1), { mode: 0o600 });
+      fs.renameSync(this.file + '.unknown-images.tmp', this.file + '.unknown-images.json');
+    } catch { /* a note for the operator only */ }
+  }
+
   private save(): void {
     if (!this.file) return;
     try {
@@ -192,7 +208,11 @@ export class ChutesUpstream implements Upstream {
         if (rep.status !== 200) { const was = this.available.find((x) => x.id === info.id); if (was) keep.push(was); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: 'unreachable', status: rep.status }); continue; }
         const v = await this.verify(rep.body, nonce, info.id);
         if (v && chutesListable(v)) { keep.push({ ...info, checkedAt: new Date(this.now()).toISOString() }); this.available = [...this.available.filter((x) => x.id !== info.id), keep.at(-1)!]; }
-        else { this.available = this.available.filter((x) => x.id !== info.id); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: v?.state ?? 'unreachable', status: rep.status }); }
+        else {
+          this.available = this.available.filter((x) => x.id !== info.id); log({ event: 'chutes_check', model: info.id.slice(0, 80), reason: v?.state ?? 'unreachable', status: rep.status });
+          const img = unknownChutesImage(v);
+          if (img) this.sawUnknownImage(info.id, img);
+        }
       } catch { /* keep the previous state for this model */ }
     }
     this.available = this.available.filter((x) => cands.some((m: any) => CHUTES_PREFIX + m.id === x.id));

@@ -36,6 +36,14 @@ function b64(s: unknown): Uint8Array | undefined {
 const cat = (...xs: Uint8Array[]) => { const o = new Uint8Array(xs.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of xs) { o.set(x, i); i += x.length; } return o; };
 const h = (s: string) => sha256(enc.encode(s));
 
+/** U-chutespinwatch: the registers of a quote that Intel signed but whose VM image is not among r0's pins (the provider
+ *  may have moved to a new image), read back from the check's own wording above; undefined for any other result. */
+export function unknownChutesImage(v: { checks: { id: string; status: string; detail?: string }[] } | undefined): { mrtd: string; rtmr3: string } | undefined {
+  const c = v?.checks.find((x) => x.id === 'compose' && x.status === 'fail');
+  const m = /^MRTD ([0-9a-f]{16})…, RTMR3 ([0-9a-f]{16})… match none of the /.exec(c?.detail ?? '');
+  return m ? { mrtd: m[1], rtmr3: m[2] } : undefined;
+}
+
 /** Semver-ish compare of "1.6.0"-style versions. */
 export function versionAtLeast(v: string, min: string): boolean {
   const a = v.split('.').map((x) => parseInt(x, 10) || 0), b = min.split('.').map((x) => parseInt(x, 10) || 0);
@@ -82,7 +90,7 @@ export async function verifyChutesDirect(r: any, o: NearVerifyOptions, s: Chutes
   const gpus = Array.isArray(e.gpu_evidence) ? e.gpu_evidence : [];
   if (!hit) {
     add('compose', 'Enclave runs a VM image the provider published (firmware, kernel, boot files, file system)', 'fail',
-      `MRTD ${td.mrTd.slice(0, 16)}…, RTMR3 ${td.rtmr3.slice(0, 16)}… match none of the ${CHUTES_MEASUREMENTS.length} values r0 pinned on ${CHUTES_MEASUREMENTS_READ}`);
+      `MRTD ${lc(td.mrTd).slice(0, 16)}…, RTMR3 ${lc(td.rtmr3).slice(0, 16)}… match none of the ${CHUTES_MEASUREMENTS.length} values r0 pinned on ${CHUTES_MEASUREMENTS_READ}`);
     return done();
   }
   // An instance may use only some of the host's GPUs (a 1-GPU model on an 8-GPU machine), never more, never none.
