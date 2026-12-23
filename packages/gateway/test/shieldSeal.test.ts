@@ -19,7 +19,7 @@ const TOKEN = 'gw-' + 'x'.repeat(40);
 const SECRET = 'Maria Lopez lives at 12 Elm Street';
 const upstreamSeen: any[] = [];
 const fakeProvider: typeof fetch = async (_u, init: any) => {
-  upstreamSeen.push({ auth: init.headers.authorization, body: JSON.parse(init.body) });
+  upstreamSeen.push({ auth: init.headers.authorization, headers: Object.keys(init.headers).sort(), ref: init.headers['HTTP-Referer'], title: init.headers['X-Title'], body: JSON.parse(init.body) });
   const said = JSON.parse(init.body).messages.at(-1).content;
   const sse = `data: ${JSON.stringify({ id: 'gen-1', provider: 'X', choices: [{ delta: { content: `Echo: ${said}` } }] })}\n\n`
     + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { cost: 0.00042 } })}\n\ndata: [DONE]\n\n`;
@@ -84,6 +84,7 @@ describe('S1-seal: the Shielded forwarder (simulation)', () => {
     expect(up.auth).toBe('Bearer sk-or-test-not-real');
     expect(up.body).toMatchObject({ model: 'acme/m1', max_tokens: 500, stream: true, provider: { zdr: true, data_collection: 'deny', only: ['acme'], allow_fallbacks: false } });
     expect(up.body.user).toBeUndefined();
+    expect([up.headers, up.ref, up.title]).toEqual([['HTTP-Referer', 'X-Title', 'authorization', 'content-type'], 'https://app.r0.computer', 'r0']); // S1-terms
     expect(cap.state().spent).toBeCloseTo(0.00042, 6);
   });
 

@@ -72,7 +72,7 @@ await box.fill('My name is Maria Lopez. Write me a haiku.');
 await p.locator('.send').click();
 const pv = p.locator('#shield-preview');
 await pv.waitFor(); // first Shielded message of the chat
-await pv.getByRole('button', { name: 'Send as shown' }).click();
+await pv.getByRole('button', { name: /^(Accept and send|Send as shown)$/ }).click();
 await p.locator('.msg.assistant').first().getByText(/Reply to/).waitFor({ timeout: 30000 });
 await box.fill('Thanks Maria Lopez, make it shorter.');
 await p.locator('.send').click();

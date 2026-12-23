@@ -10,6 +10,7 @@ import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../
 import { trialOpen, trialCount } from '../lib/shieldTrial.ts';
 import type { Config } from '../lib/api.ts';
 import { untilUtcMidnight, withLocalReset } from '../lib/utcReset.ts';
+import { policyFor, policyAccepted } from '../lib/shieldPolicy.ts';
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -25,11 +26,12 @@ export function preview(text: string, map: ChatShield, always: string[]) {
   return { all, on, text: r.text, token, sensitive: looksSensitive(text, all) };
 }
 
-export function ShieldPanel({ text, docText, persona, map, always, modelName, canVerified, incognito, onChange, onAlways, onSend, onEdit, onVerified }: {
-  text: string; /** text of attached documents (also swapped) */ docText?: string; /** the chat's persona or folder instructions (also sent, swapped) */ persona?: string; map: ChatShield; always: string[]; modelName: string; canVerified: boolean; incognito: boolean;
+export function ShieldPanel({ text, model, docText, persona, map, always, modelName, canVerified, incognito, onChange, onAlways, onSend, onEdit, onVerified }: {
+  text: string; /** S1-terms: the Shielded model, for its maker's usage policy */ model?: { id: string; family?: string }; /** text of attached documents (also swapped) */ docText?: string; /** the chat's persona or folder instructions (also sent, swapped) */ persona?: string; map: ChatShield; always: string[]; modelName: string; canVerified: boolean; incognito: boolean;
   onChange: (m: ChatShield) => void; onAlways: (term: string) => void; onSend: () => void; onEdit: () => void; onVerified: () => void;
 }) {
   const p = preview(text, map, always);
+  const policy = model ? policyFor(model) : undefined, ask = !!policy && !policyAccepted();
   const inDocs = docText ? preview(docText, map, always).on.length : 0;
   const [word, setWord] = useState('');
   const [keep, setKeep] = useState(false);
@@ -80,8 +82,9 @@ export function ShieldPanel({ text, docText, persona, map, always, modelName, ca
         <button class="btn ghost" type="submit" disabled={word.trim().length < 2}>Hide</button>
       </form>
       <p class="small muted">{MISSES_LINE} The list of placeholders stays {incognito ? 'in this tab only' : 'with this chat in your encrypted vault'}.</p>
+      {ask && <p class="small sh-policy" id="sh-policy">Each Shielded model's maker sets rules for its use. By sending, you agree to follow them: <a href={policy!.url} target="_blank" rel="noopener noreferrer">{policy!.label}</a>. Asked once on this device.</p>}
       <div class="guard-actions">
-        <button class="btn" onClick={onSend}>Send as shown</button>
+        <button class="btn" onClick={onSend} aria-describedby={ask ? 'sh-policy' : undefined}>{ask ? 'Accept and send' : 'Send as shown'}</button>
         <button class="btn ghost" onClick={onEdit}>Edit</button>
       </div>
     </div>

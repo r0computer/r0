@@ -8,6 +8,7 @@ import { pickable, pickerModels, groupByFamily, contextLabel, notCheckedWhy, typ
 import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId, HW_ONLY } from '../lib/modelFilter.ts';
 import { Icon } from './icons.tsx';
 import { SHIELDED_LINE, SHIELDED_TEXT } from '../lib/shieldTurn.ts';
+import { policyFor } from '../lib/shieldPolicy.ts';
 import { useTextField } from './useTyping.ts';
 import { isPhone, useOutsidePress, useSwipeClose } from './dismiss.ts';
 import type { LastCheck } from '../lib/lastChecks.ts';
@@ -241,6 +242,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
                     <span class="tag">Personal data swapped on this device</span>
                     {trial.includes(m.id) && <span class="tag sh-trial">Free trial</span>}
                     {locked(m) && <span class="tag sh-invonly">Invite only</span>}
+                    {(() => { const pol = policyFor(m); return <a class="tag sh-pol" href={pol.url} target="_blank" rel="noopener noreferrer" tabIndex={-1} title={`Rules for using ${m.name}: ${pol.label}`} aria-label={`Usage rules for ${m.name}: ${pol.label} (opens a new tab)`} onClick={(e) => e.stopPropagation()}>Usage policy</a>; })()}
                   </div>
                 </li>
               )];

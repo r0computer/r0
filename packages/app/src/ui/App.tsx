@@ -110,6 +110,7 @@ import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
 import { ShieldPanel, ShieldHide, ShieldInvite, preview as shieldPreview } from './ShieldPanel.tsx';
+import { policyAccepted, acceptPolicy } from '../lib/shieldPolicy.ts';
 import { trialOpen, claimTrial, inTrial } from '../lib/shieldTrial.ts';
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
@@ -779,7 +780,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       if (!force) {
         const hide = await hideList().catch(() => [] as string[]); setAlways(hide);
         const n = needsPreview(chat.shield, [text, ...docs.filter((d) => !d.wallet).map((d) => d.text), chat.persona?.prompt ?? ''], hide, alwaysPreview());
-        if (n.show) { setGuard(undefined); setShPrev(true); setAnnounce('Check what the provider will see, then send.'); return; }
+        if (n.show || !policyAccepted()) { setGuard(undefined); setShPrev(true); setAnnounce('Check what the provider will see, then send.'); return; }
         setShSent({ line: n.line, text: shieldPreview(text, chat.shield ?? { entries: [] }, hide).text });
       }
       setShPrev(false);
@@ -928,8 +929,15 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setChat((x) => (x.id === id ? { ...x, memory: undefined, memoryOff: true } : x));
     setNote('Memory notes are left out of this chat from the next message on.');
   }
+  /** S1-terms: a Shielded message needs the maker's usage policy accepted on this device first (the preview of a new
+   *  message asks); asking again or continuing never skips that. */
+  function policyBlocked(): boolean {
+    if (!isShielded(cfg, chat.model) || policyAccepted()) return false;
+    setNote("Shielded models need their maker's usage policy accepted first. Type a message and send it: the preview shows the policy and asks once. Nothing was sent.");
+    return true;
+  }
   async function regenerate() {
-    if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
+    if (streaming || policyBlocked() || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
     const c = forRegenerate(chat);
     if (!c || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
     await turn(c, cmpModel, false, { messages: chat.messages });
@@ -954,7 +962,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   }
   /** U-speed2: the same question again, with the model's own (longer) thinking. Earlier answer kept if this fails. */
   async function thinkLonger() {
-    if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
+    if (streaming || policyBlocked() || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
     const c = forRegenerate(chat);
     const q = c?.messages.at(-1);
     if (!c || !q || q.role !== 'user' || holdForCompare({ go: 'longer' }) || starting.current || !(await begin())) return;
@@ -963,7 +971,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   }
   /** The model stopped at its length limit: ask for the rest as an ordinary, visible message. */
   async function continueCut() {
-    if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW)) || starting.current || !(await begin())) return;
+    if (streaming || policyBlocked() || (!navigator.onLine && await heldOffline(OFFLINE_NOW)) || starting.current || !(await begin())) return;
     await turn(withUserMessage(chat, 'Continue exactly where you stopped.'), undefined, true);
   }
 
@@ -1365,10 +1373,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {stockBusy && !streaming && !againHits.length && <div class="chip notice short stock-busy" role="status"><span>Checking {stockBusy} with keldrin…</span></div>}
           {shOn && !invited && !inTrial(cfg, chat.model) && (() => { const to = closestTrial(cfg, chat.model); return <div class="chip notice sh-locked" role="status"><span>{model?.name ?? 'This model'} is invite only.</span>{to && <button class="link" onClick={() => { setChat((x) => ({ ...x, model: to.id })); setNote(''); box.current?.focus(); }}>Switch to {to.name} (free trial)</button>}</div>; })()}
           {shSent && shOn && !shPrev && <div class="chip notice short sh-sent" role="status"><span>{shSent.line}</span> · <button class="link" aria-expanded={!!shSent.open} onClick={() => setShSent({ ...shSent, open: !shSent.open })}>{shSent.open ? 'Hide' : 'View'}</button>{shSent.open && <span class="sh-sent-text small">As sent: <span class="mono">{shSent.text}</span></span>}</div>}
-          {shPrev && shOn && <ShieldPanel text={draft} persona={chat.persona?.prompt} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
+          {shPrev && shOn && <ShieldPanel text={draft} model={model} persona={chat.persona?.prompt} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
             canVerified={models.length > 0} incognito={!!chat.incognito}
             onChange={(m) => setChat((x) => ({ ...x, shield: m }))} onAlways={(t) => { void setHideList([...always, t]).then(setAlways).catch(() => setNote('Not saved on this device.')); }}
-            onSend={() => send(true)} onEdit={() => { setShPrev(false); box.current?.focus(); }}
+            onSend={() => { acceptPolicy(); void send(true); }} onEdit={() => { setShPrev(false); box.current?.focus(); }}
             onVerified={() => { const to = replacementFor(models, chat.model); setShPrev(false); if (to) { setChat((x) => ({ ...x, model: to.id })); setNote(`Switched to ${to.name}, a Verified model. Press Send again.`); } box.current?.focus(); }} />}
           <ImageChips imgs={imgs} model={curModel} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
           {imgTool && imageModel(cfg) && <ImagePanel key={chat.id} chat={chat.id} cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}

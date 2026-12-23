@@ -46,11 +46,11 @@ for (let i = 0; i < 6; i++) {
     for (const v of ['Mehmet', 'Y\u0131lmaz', 'Ay\u015fe', 'Demir', 'mehmet@example.com', '0532']) assert.ok(!t.includes(v), `preview shows ${v}: ${t}`);
     console.log('preview: ' + t);
     await p.screenshot({ path: `${out}/preview.png`, caret: 'initial' });
-    await pv.getByRole('button', { name: 'Send as shown' }).click();
+    await pv.getByRole('button', { name: /^(Accept and send|Send as shown)$/ }).click();
   } else {
     // S1-ux: a follow-up with nothing new goes at once; the preview opens only when something new is found
     await Promise.race([pv.waitFor(), p.locator('.msg.user').nth(i).waitFor()]);
-    if (await pv.isVisible()) await pv.getByRole('button', { name: 'Send as shown' }).click();
+    if (await pv.isVisible()) await pv.getByRole('button', { name: /^(Accept and send|Send as shown)$/ }).click();
   }
   if (i < 5) {
     const ans = p.locator('.msg.assistant').nth(i);

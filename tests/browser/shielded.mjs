@@ -57,6 +57,7 @@ const p = await open({ width: 1280, height: 860 }, false);
 // (a batch of 10 blind-signed tickets).
 await p.locator('.model-btn').click();
 await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).locator('.sh-invonly', { hasText: 'Invite only' }).waitFor();
+assert.match(await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).locator('a.sh-pol', { hasText: 'Usage policy' }).getAttribute('href'), /^https:\/\//); // S1-terms
 await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
 await p.getByText('Shielded demo (simulated) is invite only.').first().waitFor();
 await p.locator('.picker-pop').getByRole('button', { name: 'Close model list' }).click();
@@ -143,7 +144,15 @@ const verifiedBefore = await acctCredits(p);
 assert.ok(verifiedBefore > 0, 'free Verified credits at start');
 await pickShielded(p);
 await p.locator('textarea').fill('hello again');
-await p.locator('.send').click(); // S1-ux: nothing to hide and nothing new, so no full preview
+await p.locator('.send').click(); // S1-ux: nothing to hide and nothing new, but the usage policy is not accepted yet
+await pv.waitFor();
+// S1-terms: the first Shielded message on this device asks once to follow the maker's usage policy
+assert.match(await pv.locator('.sh-policy').innerText(), /Each Shielded model's maker sets rules for its use\. By sending, you agree to follow them: .+\. Asked once on this device\./);
+assert.match(await pv.locator('.sh-policy a').getAttribute('href'), /^https:\/\//);
+assert.equal(await pv.getByRole('button', { name: 'Send as shown' }).count(), 0);
+await shot(p, 'shielded-policy-1280');
+await pv.getByRole('button', { name: 'Accept and send' }).click();
+assert.equal(await p.evaluate(() => localStorage.getItem('r0-shield-policy-ok')), '1');
 await p.locator('.msg.assistant').getByText(/Not enough Shielded credits/).waitFor();
 assert.equal(await acctCredits(p), verifiedBefore, 'Verified credits were spent on Shielded');
 await acctItem(p, 'Account');
@@ -186,6 +195,7 @@ await p.locator('textarea').fill(MSG);
 await p.locator('.send').click();
 await pv.waitFor();
 assert.match(await pv.innerText(), /Memory notes are never sent to Shielded models\./);
+assert.equal(await pv.locator('.sh-policy').count(), 0); // accepted at 5c
 await pv.getByRole('button', { name: 'Send as shown' }).click();
 const ans = p.locator('.msg.assistant').filter({ hasText: 'Simulated provider.' }).last();
 await ans.getByText(/Reply to Maria Lopez\./).waitFor({ timeout: 30000 });
@@ -213,6 +223,9 @@ await p.locator('.send').click();
 await pv.waitFor();
 const t2 = await pv.locator('.sh-text').innerText();
 assert.ok(t2.includes('[EMAIL_1]') && t2.includes('[PERSON_1]'), `same placeholders after reload: ${t2}`);
+// accepted once: no policy line again, the usual button
+assert.equal(await pv.locator('.sh-policy').count(), 0);
+await pv.getByRole('button', { name: 'Send as shown' }).waitFor();
 await pv.getByRole('button', { name: 'Edit' }).click();
 
 // 7. Settings: the always-hide list, remove an entry

@@ -969,3 +969,4 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .share-limits h2, .share-page section > h2 { font-size: var(--fs-md); }
 .share-foot { margin-top: var(--sp-6); }
 @media (forced-colors: active) { .share-verdict { border-left-width: 3px; } }
+.tag.sh-pol { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }

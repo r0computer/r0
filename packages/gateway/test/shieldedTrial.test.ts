@@ -9,7 +9,7 @@ import { createApp } from '../src/app.ts';
 import { MockUpstream } from '../src/upstream/mock.ts';
 import { CreditIssuer } from '../src/credits.ts';
 import { loadOrCreateGatewayKey } from '../src/ohttpLayer.ts';
-import { ShieldedService, SpendCap, ZDR_LIST, appendDayLine, DAILY_HEADING } from '../src/shielded.ts';
+import { ShieldedService, SpendCap, ZDR_LIST, appendDayLine, DAILY_HEADING, growthWarning } from '../src/shielded.ts';
 import { ShieldedTrial } from '../src/shieldedTrial.ts';
 import { InviteBook } from '../src/shieldedTickets.ts';
 import { inProcessFetch } from './helpers.ts';
@@ -163,5 +163,27 @@ describe('S1-trial: the owner\'s daily line', () => {
     now = Date.parse('2026-12-24T00:10:00Z');
     c.state(); // a day without messages writes nothing
     expect(fs.readFileSync(todo, 'utf8')).toBe(t);
+  });
+  it('S1-terms: a day with 10 times the messages of the week before gets a warning line, once', () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-grow-'));
+    const todo = path.join(d, 'OWNER_TODO.md');
+    const day = (n: number, messages: number) => ({ day: `2026-12-${String(n).padStart(2, '0')}`, spent: 0.1, messages, trial: 0, cap: 5 });
+    for (const [n, m] of [[10, 30], [11, 50], [12, 40]] as const) appendDayLine(todo, day(n, m));
+    expect(fs.readFileSync(todo, 'utf8')).not.toContain('WARNING');
+    appendDayLine(todo, day(13, 399)); // average 40: 10 times is 400
+    expect(fs.readFileSync(todo, 'utf8')).not.toContain('WARNING');
+    appendDayLine(todo, day(14, 1300)); // average of 30, 50, 40, 399 = 129.75: 1300 is just over 10 times
+    const t = fs.readFileSync(todo, 'utf8');
+    expect(t).toContain('- 2026-12-14: Shielded 1300 messages');
+    expect(t).toContain('- WARNING 2026-12-14: Shielded volume 1300 messages, 10 times the average of the 4 days before (129.8). OpenRouter asked to be told before very high volume');
+    appendDayLine(todo, day(14, 1300)); // the same day again (a second process) writes nothing
+    expect(fs.readFileSync(todo, 'utf8')).toBe(t);
+    // a quiet week: the floor of 10 messages keeps 1 -> 12 from counting as growth; the first day has nothing to compare
+    expect(growthWarning('- 2026-12-01: Shielded 1 message (0 invited, 1 trial)\n', day(2, 12))).toBeUndefined();
+    expect(growthWarning('', day(2, 5000))).toBeUndefined();
+    expect(growthWarning('- 2026-12-01: Shielded 1 message (0 invited, 1 trial)\n', day(2, 100))).toMatch(/^- WARNING 2026-12-02: Shielded volume 100 messages, 100 times/);
+    // only the 7 days before count
+    const week = Array.from({ length: 8 }, (_, i) => `- 2026-12-0${i + 1}: Shielded ${i === 0 ? 10000 : 20} messages (x)\n`).join('');
+    expect(growthWarning(week, day(9, 200))).toMatch(/average of the 7 days before \(20\.0\)/);
   });
 });

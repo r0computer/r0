@@ -28,6 +28,8 @@ import { sealReportData, SEAL_KIND, type SealDoc } from '../../attest/src/shield
 import { tsmQuote } from './tsm.ts';
 
 export const OPENROUTER_CHAT = 'https://openrouter.ai/api/v1/chat/completions';
+/** S1-terms: the same fixed attribution as the gateway's path (OpenRouter asks for it); nothing about the user. */
+export const ATTRIBUTION = Object.freeze({ 'HTTP-Referer': 'https://app.r0.computer', 'X-Title': 'r0' });
 
 export interface ForwarderOpts {
   compose: string;           // sha256 hex of the deployed configuration
@@ -124,7 +126,7 @@ export function createForwarder(o: ForwarderOpts) {
         try {
           up = await f(o.upstream ?? OPENROUTER_CHAT, {
             method: 'POST',
-            headers: { authorization: `Bearer ${secrets.openrouterKey}`, 'content-type': 'application/json' },
+            headers: { authorization: `Bearer ${secrets.openrouterKey}`, 'content-type': 'application/json', ...ATTRIBUTION },
             body: JSON.stringify({ model: upstream, messages: msgs, stream: true, max_tokens: maxTokens, usage: { include: true },
               provider: { zdr: true, data_collection: 'deny', only, allow_fallbacks: false } }),
             signal: AbortSignal.timeout(300_000),

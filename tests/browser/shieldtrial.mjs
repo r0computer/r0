@@ -47,7 +47,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   const t = await pv.locator('.sh-text').innerText();
   assert.ok(t.includes('[PERSON_1]') && t.includes('[EMAIL_1]') && !t.includes('Anna Keller'), `preview: ${t}`);
   await auditOrThrow(p, `trial preview ${w}`);
-  await pv.getByRole('button', { name: 'Send as shown' }).click();
+  await pv.getByRole('button', { name: /^(Accept and send|Send as shown)$/ }).click();
   const ans = p.locator('.msg.assistant').last();
   await ans.getByText(/I see no e-mail address/).waitFor({ timeout: 30000 });
   assert.match(await ans.innerText(), /Reply to Anna Keller/);

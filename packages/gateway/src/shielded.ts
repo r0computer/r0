@@ -24,6 +24,9 @@ import { TRIAL_MAX_OUTPUT, TRIAL_MAX_BODY } from '../../attest/src/shieldedTrial
 
 export const ZDR_LIST = 'https://openrouter.ai/api/v1/endpoints/zdr';
 export const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
+/** S1-terms: OpenRouter's written permission asks for these on every request. The same fixed values for everyone:
+ *  never anything about the user, the chat or the page. */
+export const ATTRIBUTION = Object.freeze({ 'HTTP-Referer': 'https://app.r0.computer', 'X-Title': 'r0' });
 
 /** The starting list (research/s1-shielded.md). Only models r0 cannot serve Verified; never abliterated ones. */
 /** `rec`: one of the 8 shown before "Show all" in the app's picker; `code`: made for coding; `old`: an older generation
@@ -271,10 +274,21 @@ export function dayLine(t: DayTotals): string {
   return `- ${t.day}: Shielded ${t.messages} message${t.messages === 1 ? '' : 's'} (${t.messages - t.trial} invited, ${t.trial} trial), ${t.spent.toFixed(3)} USD upstream of the ${t.cap} USD daily cap\n`;
 }
 export const DAILY_HEADING = '## Shielded daily (written by the gateway after each UTC day)';
+/** S1-terms: OpenRouter asked to be told before very high volume. A day with 10 times the messages of the 7 days
+ *  before it (their average, at least GROWTH_FLOOR so a quiet week does not raise it at 10 messages) gets a warning
+ *  line under its daily line. Read from the daily lines already in the file, so it holds across restarts. */
+export const GROWTH_FLOOR = 10;
+export function growthWarning(cur: string, t: DayTotals): string | undefined {
+  const before = [...cur.matchAll(/^- (\d{4}-\d{2}-\d{2}): Shielded (\d+) message/gm)].filter((m) => m[1] < t.day).slice(-7).map((m) => Number(m[2]));
+  if (!before.length) return undefined;
+  const avg = before.reduce((a, b) => a + b, 0) / before.length;
+  if (t.messages < 10 * Math.max(avg, GROWTH_FLOOR)) return undefined;
+  return `- WARNING ${t.day}: Shielded volume ${t.messages} messages, ${Math.floor(t.messages / Math.max(avg, 1))} times the average of the ${before.length} day${before.length === 1 ? '' : 's'} before (${avg.toFixed(1)}). OpenRouter asked to be told before very high volume: write to them (S1-terms).\n`;
+}
 export function appendDayLine(file: string, t: DayTotals) {
   let cur = ''; try { cur = fs.readFileSync(file, 'utf8'); } catch { /* new file */ }
   if (cur.includes(`- ${t.day}: Shielded `)) return; // once per day, also across restarts
-  const add = (cur.includes(DAILY_HEADING) ? '' : `${cur.endsWith('\n') || !cur ? '' : '\n'}\n${DAILY_HEADING}\n\n`) + dayLine(t);
+  const add = (cur.includes(DAILY_HEADING) ? '' : `${cur.endsWith('\n') || !cur ? '' : '\n'}\n${DAILY_HEADING}\n\n`) + dayLine(t) + (growthWarning(cur, t) ?? '');
   fs.appendFileSync(file, add);
 }
 
@@ -391,8 +405,9 @@ export class ShieldedService {
     try {
       up = await this.f(CHAT_URL, {
         method: 'POST',
-        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-        // No `user`, no referer or title: nothing that tells requests apart. zdr + pinned strict endpoints, no fallbacks.
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', ...ATTRIBUTION },
+        // No `user`; referer and title are the same fixed values for everyone (S1-terms): nothing that tells requests
+        // apart. zdr + pinned strict endpoints, no fallbacks.
         body: JSON.stringify({ model: m.upstream, messages: msgs, stream: true, max_tokens: maxTokens, usage: { include: true },
           provider: { zdr: true, data_collection: 'deny', only: m.tags, allow_fallbacks: false } }),
         signal: AbortSignal.timeout(300_000),

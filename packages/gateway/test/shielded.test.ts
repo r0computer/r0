@@ -172,7 +172,9 @@ describe('S1d: a Shielded message through the relay', () => {
     expect(b.provider).toEqual({ zdr: true, data_collection: 'deny', only: ['google-vertex/global', 'amazon-bedrock'], allow_fallbacks: false });
     expect(b.max_tokens).toBe(50);
     expect(b.user).toBeUndefined();
-    expect(Object.keys(sent[0].headers).sort()).toEqual(['authorization', 'content-type']);
+    // S1-terms: only the fixed attribution OpenRouter asked for, the same for everyone
+    expect(Object.keys(sent[0].headers).sort()).toEqual(['HTTP-Referer', 'X-Title', 'authorization', 'content-type']);
+    expect([sent[0].headers['HTTP-Referer'], sent[0].headers['X-Title']]).toEqual(['https://app.r0.computer', 'r0']);
     expect(svc.cap.state().spent).toBeCloseTo(0.0021);
     expect(logs.join('\n')).not.toContain('PERSON_1');
   });
