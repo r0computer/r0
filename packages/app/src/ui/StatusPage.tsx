@@ -121,7 +121,7 @@ export function StatusPage() {
           <li><span class="cell bad" aria-hidden="true" />Failed or unreachable (shortest bar)</li>
           <li><span class="cell none" aria-hidden="true" />No check</li>
         </ul>
-        {models.length > 0 && <Glance models={models} />}
+        {models.length > 0 && <Glance models={models} cfg={cfg} />}
         <h2>Models</h2>
         {models.length ? <ul class="plist">{models.map((t) => <Target key={t.id} t={t} cfg={cfg} />)}</ul> : <p class="small">No checks yet.</p>}
         {providers.length > 0 && <><h2>Providers not answering yet</h2><ul class="plist">{providers.map((t) => <Target key={t.id} t={t} cfg={cfg} />)}</ul></>}
@@ -133,8 +133,11 @@ export function StatusPage() {
 }
 
 /** Every model's latest result in a few lines; a tap on a name scrolls to its card and moves focus there. */
-function Glance({ models }: { models: StatusTarget[] }) {
+function Glance({ models, cfg }: { models: StatusTarget[]; cfg?: Config }) {
   const groups = overview(models);
+  // The same model at several providers: name the provider so each link is unambiguous.
+  const twice = new Set(models.map((m) => m.name).filter((n, i, a) => a.indexOf(n) !== i));
+  const via = new Map(models.map((m) => [m.id, providerName(cfg, m.provider)]));
   const jump = (id: string) => {
     const el = document.getElementById(cardId(id));
     if (!el) return;
@@ -148,7 +151,7 @@ function Glance({ models }: { models: StatusTarget[] }) {
       {groups.map((g) => (
         <div key={g.word} class="glance-group">
           <span class={`spill ${g.cls}`}><Icon name={g.icon} size={12} />{g.word} ({g.items.length})</span>
-          <ul class="glance-list small">{g.items.map((m) => <li key={m.id}><button class="link" onClick={() => jump(m.id)}>{m.name}</button></li>)}</ul>
+          <ul class="glance-list small">{g.items.map((m) => <li key={m.id}><button class="link" onClick={() => jump(m.id)}>{m.name}{twice.has(m.name) && <span class="muted"> via {via.get(m.id)}</span>}</button></li>)}</ul>
         </div>
       ))}
     </section>

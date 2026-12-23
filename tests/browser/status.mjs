@@ -71,6 +71,8 @@ assert.ok(await m.evaluate(() => document.documentElement.scrollWidth) <= 390, '
   await m.waitForFunction((n) => { const a = document.activeElement; return a?.classList.contains('scard') && a.innerText.startsWith(n) && Math.abs(a.getBoundingClientRect().top) < 40; }, name, { timeout: 5000 });
   assert.equal(await m.evaluate(() => location.hash), '#/status', 'route kept');
   await m.screenshot({ path: `${out}/54b-status-glance.png`, caret: 'initial' });
+  const texts = await names.allInnerTexts();
+  assert.equal(new Set(texts).size, texts.length, 'each name is unambiguous (provider added when a model is at several)');
   r.glance = `${nCards} names, jump to ${name}`;
   await m.evaluate(() => scrollTo(0, 0));
 }
