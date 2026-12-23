@@ -10,6 +10,7 @@ import { copyText } from './md.tsx';
 import { CREATE_LINES } from '../lib/baseAccount.ts';
 import { Icon } from './icons.tsx';
 import { WalletQr } from './WalletQr.tsx';
+import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export const KEEP_DOC = 'https://docs.r0.computer/how-it-works.html#what-r0-s-servers-keep-about-you';
@@ -134,6 +135,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
           <button class={inCb ? 'btn' : 'btn ghost'} disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>{inCb ? 'Connect Coinbase Wallet' : 'Connect browser wallet'}</button>
           {!inCb && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.connectBase, 'Coinbase Wallet connected.')}>Connect Coinbase Wallet</button>}
           {!browserWallet && <p class="small muted">No browser wallet found on this device. Creating one above needs no app or extension.</p>}
+          {!browserWallet && showWalletApps() && <p class="small">{WALLET_APPS.map((w) => <a class="link" href={w.href} rel="noopener noreferrer">{`Open in the ${w.name} app`}</a>)} <span class="muted">{WALLET_APP_NOTE}</span></p>}
         </div>
         <p class="small acct-sub"><b>For credits only</b> <span class="muted">(these do not sign trades)</span></p>
         <div class="account-actions">

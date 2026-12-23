@@ -74,6 +74,11 @@ try {
   assert.match(text, /On a new phone you get back in with the same passkey, synced by your iCloud or Google account; if you lose that, r0 cannot help\./);
   assert.match(text, /Base Account is run by Coinbase: Coinbase sees this wallet, and its window sees your IP address\./);
   await sheet.getByRole('button', { name: 'I already have a wallet' }).waitFor();
+  // W-trade-wallets: on a touch device with no wallet in the page, the documented MetaMask link (bare host, no order)
+  if (await p.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+    assert.equal(await sheet.getByRole('link', { name: 'Open in the MetaMask app' }).getAttribute('href'), 'https://link.metamask.io/dapp/app.r0.computer');
+    await sheet.getByText(/type the order again there/).waitFor();
+  }
   await p.screenshot({ path: `${out}/basetrade-nowallet-390.png`, fullPage: true, caret: 'initial' });
   // 2. cancel in the middle: the user declines in the window; nothing is kept
   mode = 'decline';

@@ -7,6 +7,7 @@ import type { Intent, Quote, Plan } from '../lib/swap.ts';
 import { CREATE_LINES } from '../lib/baseAccount.ts';
 import { Icon } from './icons.tsx';
 import { Select } from './Select.tsx';
+import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
 
 const CAP_KEY = 'swap-cap';
 const SLIPS = [10, 50, 100, 300];
@@ -377,6 +378,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       {!walletKind && walletLib && <div class="swap-nowallet">
         <p class="small">To trade, you need a wallet. The quote below works without one.</p>
         <div class="row"><button class="btn" onClick={createWallet}><Icon name="wallet" size={14} />Create wallet</button>{onAccount && <button class="btn ghost" onClick={onAccount}>I already have a wallet</button>}</div>
+        {showWalletApps() && <p class="small">{WALLET_APPS.map((w) => <a class="link" href={w.href} rel="noopener noreferrer">{`Open in the ${w.name} app`}</a>)} <span class="muted">{WALLET_APP_NOTE}</span></p>}
         <p class="small muted">{CREATE_LINES}</p>
       </div>}
       {created && <p class="small" role="status">Wallet ready: <span class="mono">{created.slice(0, 6)}…{created.slice(-4)}</span>. Your order is unchanged.</p>}

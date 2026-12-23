@@ -26,6 +26,13 @@ try {
   assert.ok(await sheet.getByRole('button', { name: 'Create wallet' }).isVisible());
   assert.ok(await sheet.getByRole('button', { name: 'Buy', exact: true }).isDisabled());
   assert.equal(await sheet.getByText(/^Quotes come from Uniswap v3/).isVisible(), false, 'Details open by default');
+  // W-trade-easy (7): the real Chainlink ETH / USD feed on Base, read through the relay: the test pool is not a market
+  // price, so a note is expected when they differ by more than 3%; either way the page must not say it could not compare.
+  await p.waitForTimeout(4000);
+  const t2 = await sheet.innerText();
+  assert.doesNotMatch(t2, /no fresh price from a second source/);
+  if (/Price check: /.test(t2)) assert.match(t2, /Price check: this pool prices 1 ETH at about [0-9,.]+ USD, [0-9.]+% away from [0-9,.]+ USD on Chainlink's ETH \/ USD feed\. Test tokens have no value/);
+  console.log('price note:', (t2.match(/Price check: [^\n]*/) ?? ['none (within 3%)'])[0]);
   await p.screenshot({ path: `${out}/prod-wtrade-easy-390.png`, fullPage: true, caret: 'initial' });
   // W-trade-chat: typed orders on Send open the card and never reach the model; questions show nothing.
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
