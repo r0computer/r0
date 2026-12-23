@@ -1,6 +1,8 @@
 // W-trade check on a local anvil fork of Base MAINNET (nothing is sent to the real chain, no real funds, no key): the
 // app's own code parses the words, quotes through QuoterV2, builds the plan; an anvil dev account signs on the fork.
-// Checks each trade receives at least the minimum, pays exactly the amount, and leaves no approval behind.
+// Checks each trade receives at least the minimum, pays exactly the amount, and leaves no approval behind. Exact output
+// ("buy 0.001 eth with usdc", W-trade-out): receives exactly the amount, pays at most the maximum, unused ETH comes back.
+// Every trade must have a measurable price impact (W-trade-ref), or mainnet would refuse it.
 //   bash -c 'anvil --fork-url https://base-rpc.publicnode.com --port 18548 --chain-id 8453 --silent & sleep 8; npx tsx tools/trade-fork-check.ts http://127.0.0.1:18548; kill %1'
 import { createPublicClient, createWalletClient, http, parseAbi, formatUnits } from 'viem';
 import { base } from 'viem/chains';
@@ -46,8 +48,12 @@ async function run(text: string) {
   const [i1, o1] = [await bal(pay), await bal(receive)];
   const paid = i0 - i1 - (N.tokens[pay].native ? gas : 0n), got = o1 - o0 + (N.tokens[receive].native ? gas : 0n);
   const allowance = N.tokens[pay].native ? 0n : await pub.readContract({ address: N.tokens[pay].address, abi: ERC20, functionName: 'allowance', args: [ME, N.router] });
-  console.log(JSON.stringify({ text, fee: q.fee, txs: plan.txs.length, paid: formatUnits(paid, N.tokens[pay].decimals), got: formatUnits(got, N.tokens[receive].decimals), simulated: formatUnits(sim.received, N.tokens[receive].decimals), impactBps: impactBps(q), minOut: formatUnits(plan.minOut, N.tokens[receive].decimals), allowanceAfter: allowance.toString() }));
-  if (paid !== p.intent.amountIn) throw new Error(`${text}: paid ${paid}, not exactly ${p.intent.amountIn}`);
+  console.log(JSON.stringify({ text, fee: q.fee, txs: plan.txs.length, paid: formatUnits(paid, N.tokens[pay].decimals), got: formatUnits(got, N.tokens[receive].decimals), simulated: formatUnits(sim.received, N.tokens[receive].decimals), impactBps: impactBps(q), minOut: formatUnits(plan.minOut, N.tokens[receive].decimals), maxIn: formatUnits(plan.maxIn, N.tokens[pay].decimals), allowanceAfter: allowance.toString() }));
+  if (impactBps(q) === undefined) throw new Error(`${text}: price impact not measurable, mainnet would refuse it`);
+  if (p.intent.out !== undefined) {
+    if (got !== p.intent.out) throw new Error(`${text}: received ${got}, not exactly ${p.intent.out}`);
+    if (paid > plan.maxIn || paid <= 0n) throw new Error(`${text}: paid ${paid}, above the maximum ${plan.maxIn}`);
+  } else if (paid !== p.intent.amountIn) throw new Error(`${text}: paid ${paid}, not exactly ${p.intent.amountIn}`);
   if (got < plan.minOut) throw new Error(`${text}: received less than the minimum`);
   if (allowance !== 0n) throw new Error(`${text}: approval not used up exactly`);
 }
@@ -60,6 +66,13 @@ await run('5 dolarlik aero al');
 await run('sell half my aero for usdc');
 await run('swap 0.001 ETH to cbBTC');
 await run("cbbtc'min yarisini eth'ye sat");
+// W-trade-out: exact amounts bought, paid in a token (approval set back to 0) and in ETH (refund in the same call)
+await run('buy 0.001 eth with usdc');
+await run('buy 3 usdc with eth');
+await run('buy 2 aero with usdc');
+await run('buy 0.00002 cbbtc with eth');
+// W-trade-ref: a tiny trade of an 8-decimal token (was refused: "impact could not be measured")
+await run('swap 0.00001 cbBTC to ETH');
 for (const t of ['should i buy eth?', 'how do i buy eth']) if (parseOrder(t, 'base') !== undefined) throw new Error(`${t}: read as an order`);
 if (parseOrder('swap 0.1 eth to NVDAc', 'base', (w) => (/^nvdac$/i.test(w) ? { symbol: 'NVDAc', contract: '0x' + '1'.repeat(40) } : undefined))?.kind !== 'stock') throw new Error('a tokenized stock was offered');
 const bad = parseIntent('swap 5 USDC to PEPE', 'base') as any;

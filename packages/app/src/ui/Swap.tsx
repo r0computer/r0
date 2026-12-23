@@ -47,7 +47,7 @@ export function SwapChip({ draft, onOpen, mainnet, untyped }: { draft: string; o
     const i = r.intent;
     return (
       <div class="chip notice swap-chip" role="status">
-        <span><Icon name="wallet" size={14} />This reads as a swap of {i.amount} {i.part ? '' : i.pay + ' '}for {i.receive}{i.net === 'base' ? ' on Base. Real funds' : '. Test network only'}; you sign in your own wallet.{r.note ? ` ${r.note}` : ''} Send or tap to see the quote.</span>
+        <span><Icon name="wallet" size={14} />{i.out !== undefined ? <>This reads as buying exactly {i.amount.replace(/^the cost of /, '')}, paid in {i.pay}</> : <>This reads as a swap of {i.amount} {i.part ? '' : i.pay + ' '}for {i.receive}</>}{i.net === 'base' ? ' on Base. Real funds' : '. Test network only'}; you sign in your own wallet.{r.note ? ` ${r.note}` : ''} Send or tap to see the quote.</span>
         <button class="link" onClick={() => onOpen(i, r.note)}>Get a quote</button>
       </div>
     );
@@ -209,10 +209,11 @@ export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; inten
       // The user agreed to the card they saw: if the pool now gives less than that card's minimum, stop and show the new
       // card instead of signing a lower minimum than the one on screen.
       const shown = S.buildPlan(q, owner, slip, undefined, builder);
-      if (plan.minOut < shown.minOut) {
+      const moved = S.movedText(fresh, plan, q, shown);
+      if (moved) {
         setQ(fresh); setQAt(Date.now()); setSim(undefined);
         if (!N.test) S.simulatePlan(await reader(), fresh, plan, owner).then((r) => setSim({ ...(r.ok ? { ok: true } : { ok: false, why: r.why }), key: fresh.at })).catch(() => {});
-        throw new Error(`The price moved since this card was shown: you would now get at least ${S.formatAmount(fresh, plan.minOut)} instead of ${S.formatAmount(q, shown.minOut)}. Nothing was sent. Check the new card, then sign again if you agree.`);
+        throw new Error(`The price moved since this card was shown: ${moved}. Nothing was sent. Check the new card, then sign again if you agree.`);
       }
       // Mainnet: the fresh plan is simulated again; it must work before the wallet is asked.
       const fsim = N.test ? undefined : await S.simulatePlan(await reader(), fresh, plan, owner).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));

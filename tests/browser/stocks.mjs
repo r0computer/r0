@@ -47,7 +47,10 @@ try {
   await box.fill(`${T} stock`);
   await sheet.getByRole('button', { name: 'Look up' }).click();
   await sheet.getByText(/Type a ticker/).waitFor();
-  assert.equal(asked.length, 0, 'a refused input reached keldrin');
+  // Since K1-chat the server also fetches keldrin's token list (/v1/assets) for the device's matcher: count only lookups.
+  const looks = () => asked.filter((a) => a.url !== '/v1/assets');
+  assert.ok(asked.every((a) => a.url !== '/v1/assets' || (a.client === 'r0' && a.xff === undefined)), 'the list request carried a user address');
+  assert.equal(looks().length, 0, 'a refused input reached keldrin');
   await box.fill(T);
   await sheet.getByText(new RegExp(`Sent: only ${T}, through r0's relay`)).waitFor();
   await sheet.getByRole('button', { name: 'Look up' }).click();
@@ -59,10 +62,10 @@ try {
   assert.match(t, /nav_dex_gap: needs review/);
   assert.match(t, /Source: keldrin/);
   assert.equal(await result.getByRole('link', { name: 'its page for this stock' }).getAttribute('href'), 'https://usekeldrin.co/stocks/NVDAc');
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].url, `/v1/assets/${T}/check`);
-  assert.equal(asked[0].client, 'r0');
-  assert.equal(asked[0].xff, undefined, 'the user address was passed on to keldrin');
+  assert.equal(looks().length, 1);
+  assert.equal(looks()[0].url, `/v1/assets/${T}/check`);
+  assert.equal(looks()[0].client, 'r0');
+  assert.equal(looks()[0].xff, undefined, 'the user address was passed on to keldrin');
   await p.screenshot({ path: `${out}/k1-stock-mobile.png`, caret: 'initial' });
   await sheet.getByRole('button', { name: 'Attach and ask the model' }).click();
   await sheet.waitFor({ state: 'detached', timeout: 10000 });

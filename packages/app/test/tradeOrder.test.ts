@@ -74,10 +74,10 @@ describe('W-trade-chat: typed orders', () => {
     for (const t of ['swap 0.1 eth to NVDAc', 'buy nvdac with 100 usdc', 'buy 100 usd of amdc', 'sell 2 nvdac', '100 dolarlik nvdac al', 'buy nvda'])
       expect(order(t), t).toMatchObject({ kind: 'stock', text: expect.stringMatching(/buying or selling tokenized stocks here is off/) });
   });
-  it('amounts of what is bought are not guessed into a payment', () => {
-    expect(order('buy 0.1 eth')).toMatchObject({ kind: 'refuse', text: expect.stringMatching(/starts from what you pay/) });
-    expect(order('buy 0.1 eth with usdc')).toMatchObject({ kind: 'refuse' });
-    expect(order('0.1 eth al')).toMatchObject({ kind: 'refuse' });
+  it('amounts of what is bought are exact amounts out, never turned into a payment (W-trade-out)', () => {
+    expect(order('buy 0.1 eth')).toMatchObject({ kind: 'ask', missing: ['pay'], question: 'Buy 0.1 ETH: pay with which token?' });
+    expect(intent('buy 0.1 eth with usdc')).toMatchObject({ pay: 'USDC', receive: 'ETH', amountIn: 0n, out: 10n ** 17n });
+    expect(order('0.1 eth al')).toMatchObject({ kind: 'ask', missing: ['pay'] });
     expect(order('swap 1,000 usdc to eth')).toMatchObject({ kind: 'refuse', text: expect.stringMatching(/without the comma/) });
     expect(order('swap 0.0000001 usdc to eth')).toMatchObject({ kind: 'refuse', text: expect.stringMatching(/decimals/) });
     expect(order('swap 0 usdc to eth')).toMatchObject({ kind: 'refuse' });

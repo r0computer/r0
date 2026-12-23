@@ -1,9 +1,11 @@
 // Production smoke for W7 (no wallet, nothing signed or sent, no chat): a typed swap request gets a real quote from
 // Uniswap v3 on Base Sepolia through the r0 relay; signing stays impossible without a connected browser wallet.
-// Usage: node tests/browser/prod-swap.mjs [appUrl]
+// Usage: node tests/browser/prod-swap.mjs [appUrl] [outDir]
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 const url = process.argv[2] ?? 'https://app.r0.computer/';
+const out = process.argv[3] ?? '/tmp/r0-prod-swap';
+(await import('node:fs')).mkdirSync(out, { recursive: true });
 const b = await chromium.launch();
 try {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage();
@@ -20,6 +22,25 @@ try {
   const t = await sheet.innerText();
   assert.match(t, /Connect a browser wallet in Account to sign/);
   assert.ok(await sheet.getByRole('button', { name: /Sign in my wallet/ }).isDisabled());
+  // W-trade-chat: typed orders on Send open the card and never reach the model; questions show nothing.
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  const box = p.getByRole('textbox', { name: 'Message' });
+  await box.fill('should i buy eth?');
+  await p.waitForTimeout(800);
+  assert.equal(await p.locator('.swap-chip').count(), 0, 'a question showed a trade chip');
+  await box.fill('2 dolarlik eth al');
+  await p.locator('.swap-chip').getByText(/swap of 2 USDC for ETH/).waitFor();
+  await box.press('Enter');
+  await sheet.getByText(/^Quote: 2 USDC for about/).waitFor({ timeout: 45000 });
+  await sheet.getByText('Dollars are paid in USDC.').waitFor();
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  await box.fill('sell half my usdc');
+  await p.locator('.swap-ask').getByText('Sell half of your USDC for which token?').waitFor();
+  await box.press('Enter');
+  await p.getByText(/Nothing was sent to the model/).first().waitFor();
+  assert.equal(await p.locator('.msg.user').count(), 0, 'an order reached the chat');
+  await p.screenshot({ path: `${out}/wtrade-chat-prod-ask-390.png`, caret: 'initial' });
+  assert.equal(await p.locator('.page-watch').count(), 0);
   assert.deepEqual(direct, []);
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, quote: t.match(/Quote: [^\n]*/)?.[0] }));

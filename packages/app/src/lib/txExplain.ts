@@ -51,6 +51,7 @@ const ABI = parseAbi([
   'function execute(bytes commands, bytes[] inputs)',
   // Uniswap SwapRouter02 (W7 swap card)
   'function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params)',
+  'function exactOutputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 amountOut, uint256 amountInMaximum, uint160 sqrtPriceLimitX96) params)',
   'function unwrapWETH9(uint256 amountMinimum, address recipient)',
   'function refundETH()',
   // W-suite A1: changes of who controls a contract or an account
@@ -359,6 +360,14 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
       step('exactInputSingle (Uniswap v3 swap)', [['pay token', tokenLabel(ch, x.tokenIn)], ['receive token', tokenLabel(ch, x.tokenOut)], ['pool fee', `${Number(x.fee) / 10_000}%`], ['recipient', recipient], ['amount in', amountText(ch, x.tokenIn, x.amountIn)], ['minimum out', amountText(ch, x.tokenOut, x.amountOutMinimum)]]);
       if (isAddr(x.recipient) && lc(x.recipient) !== '0x0000000000000000000000000000000000000002') e.addresses.push([x.recipient, 'recipient']);
       if (x.amountOutMinimum === 0n) e.flags.push({ level: 'warn', text: 'The minimum amount out is 0: the swap accepts any price, so a sandwich attack can take almost everything.' });
+      break;
+    }
+    case 'exactOutputSingle': {
+      const x = a[0];
+      const recipient = lc(x.recipient) === '0x0000000000000000000000000000000000000002' ? 'the router itself (to unwrap to ETH next)' : x.recipient;
+      step('exactOutputSingle (Uniswap v3 swap, exact amount bought)', [['pay token', tokenLabel(ch, x.tokenIn)], ['receive token', tokenLabel(ch, x.tokenOut)], ['pool fee', `${Number(x.fee) / 10_000}%`], ['recipient', recipient], ['amount out', amountText(ch, x.tokenOut, x.amountOut)], ['maximum in', amountText(ch, x.tokenIn, x.amountInMaximum)]]);
+      if (isAddr(x.recipient) && lc(x.recipient) !== '0x0000000000000000000000000000000000000002') e.addresses.push([x.recipient, 'recipient']);
+      if (x.amountInMaximum >= UNLIMITED) e.flags.push({ level: 'warn', text: 'The maximum amount in has no real limit: the swap accepts any price, so a sandwich attack can take far more than the quote.' });
       break;
     }
     case 'unwrapWETH9': step('unwrapWETH9 (turn WETH into ETH)', [['minimum', amountText(ch, undefined, a[0], 18)], ['to', a[1]]]); e.addresses.push([a[1], 'recipient']); break;

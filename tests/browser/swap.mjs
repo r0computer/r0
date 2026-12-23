@@ -8,7 +8,7 @@ import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import { decodeFunctionData, encodeFunctionResult, parseAbi } from 'viem';
+import { decodeFunctionData, encodeFunctionResult, parseAbi, toFunctionSelector } from 'viem';
 import { acctItem } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-swap';
@@ -16,6 +16,7 @@ fs.mkdirSync(out, { recursive: true });
 const ME = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const QUOTER = '0xc5290058841028f1614f3a6f0f5816cad0df5e27', ROUTER = '0x94cc0aac535ccdb3c01d6787d6413c739ae12bc4', USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160,uint32,uint256 gasEstimate)']);
+const QO = parseAbi(['function quoteExactOutputSingle((address tokenIn,address tokenOut,uint256 amount,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountIn,uint160,uint32,uint256 gasEstimate)']);
 const ERC20 = parseAbi(['function approve(address,uint256)', 'function allowance(address,address) view returns (uint256)', 'function balanceOf(address) view returns (uint256)']);
 const methods = new Set(); let receipts = 0;
 const node = http.createServer((req, res) => {
@@ -29,6 +30,7 @@ const node = http.createServer((req, res) => {
       if (c.method === 'eth_getTransactionReceipt') { receipts++; return r({ status: '0x1', transactionHash: c.params[0] }); }
       if (c.method === 'eth_call') {
         const { to, data } = c.params[0];
+        if (to.toLowerCase() === QUOTER && data.startsWith(toFunctionSelector(QO[0]))) { const p = decodeFunctionData({ abi: QO, data }).args[0]; return p.fee === 500 ? r(encodeFunctionResult({ abi: QO, functionName: 'quoteExactOutputSingle', result: [p.amount / (4n * 10n ** 8n), 0n, 1, 95000n] })) : { jsonrpc: '2.0', id: c.id, error: { message: 'execution reverted' } }; }
         if (to.toLowerCase() === QUOTER) { const p = decodeFunctionData({ abi: Q, data }).args[0]; return p.fee === 500 ? r(encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [p.amountIn * 4n * 10n ** 8n, 0n, 1, 90000n] })) : { jsonrpc: '2.0', id: c.id, error: { message: 'execution reverted' } }; }
         if (to.toLowerCase() === USDC) { const d = decodeFunctionData({ abi: ERC20, data }); return r(encodeFunctionResult({ abi: ERC20, functionName: d.functionName, result: d.functionName === 'allowance' ? 0n : 1000n * 10n ** 6n })); }
       }
@@ -175,13 +177,42 @@ try {
   await s2.getByText(/above your per-trade limit of 200 USDC/).waitFor();
   await p.screenshot({ path: `${out}/wtrade-chat-half-card-mobile.png`, fullPage: true, caret: 'initial' });
   await p.keyboard.press('Escape'); await s2.waitFor({ state: 'detached' });
-  // Pasted orders: never a card.
-  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  // Pasted orders: never a card. (WebKit has no clipboard permissions in Playwright: Chromium only.)
+  if (await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).then(() => true, () => false)) {
+    await box2.fill('');
+    await p.evaluate(() => navigator.clipboard.writeText('swap 5 usdc to eth'));
+    await box2.focus(); await p.keyboard.press('Control+V');
+    await p.locator('.swap-chip').getByText(/was pasted or transcribed\. Type the swap yourself/).waitFor();
+    assert.equal(await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).count(), 0);
+  }
   await box2.fill('');
-  await p.evaluate(() => navigator.clipboard.writeText('swap 5 usdc to eth'));
-  await box2.focus(); await p.keyboard.press('Control+V');
-  await p.locator('.swap-chip').getByText(/was pasted or transcribed\. Type the swap yourself/).waitFor();
-  assert.equal(await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).count(), 0);
+  // W-trade-out: "buy 0.01 eth" is an exact amount bought: the chip asks only which token pays, the card receives
+  // exactly 0.01 ETH, pays at most the quote plus slippage, and sets the approval back to 0 in the same bundle.
+  await box2.fill('buy 0.01 eth');
+  const ask2 = p.locator('.swap-ask');
+  await ask2.getByText('Buy 0.01 ETH: pay with which token?').waitFor();
+  assert.equal(await ask2.getByLabel('Amount you pay').count(), 0, 'asked for an amount the user gave');
+  await ask2.locator('#sw-pay').click();
+  await p.getByRole('option', { name: 'USDC', exact: true }).click();
+  await ask2.getByRole('button', { name: 'Get a quote' }).click();
+  s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
+  await s2.locator('.swap-card').waitFor({ timeout: 30000 });
+  const card3 = await s2.locator('.swap-card').innerText();
+  assert.match(card3, /You receive\s+exactly 0\.01 ETH \(the amount you typed\)/);
+  assert.match(card3, /You pay \(quoted\)\s+25 USDC/);
+  assert.match(card3, /At most \(after slippage\)\s+25\.125 USDC/);
+  await watch('exact-output card');
+  await p.screenshot({ path: `${out}/wtrade-out-card-mobile.png`, fullPage: true, caret: 'initial' });
+  await s2.locator('button:enabled', { hasText: 'Sign in my wallet (3 transactions)' }).click();
+  await s2.locator('.swap-steps li.st-done').nth(2).waitFor({ timeout: 30000 });
+  const batch3 = (await p.evaluate(() => window.__wallet.calls)).filter((c) => c.method === 'wallet_sendCalls');
+  assert.equal(batch3.length, 2, 'not one bundled prompt for the exact-output trade');
+  const b3 = batch3[1].params[0].calls;
+  assert.equal(b3.length, 3);
+  assert.equal(decodeFunctionData({ abi: ERC20, data: b3[0].data }).args[1], 25_125_000n, 'approval is not the maximum in');
+  assert.equal(decodeFunctionData({ abi: ERC20, data: b3[2].data }).args[1], 0n, 'approval not set back to 0');
+  await p.keyboard.press('Escape'); await s2.waitFor({ state: 'detached' });
+  assert.equal(await users(), before, 'the exact-output order went to the model');
   await box2.fill('');
   assert.deepEqual([...methods].sort(), ['eth_call', 'eth_gasPrice', 'eth_getTransactionReceipt']);
   assert.deepEqual(direct, [], 'the browser called a node or the chain route directly');

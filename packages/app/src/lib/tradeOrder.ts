@@ -10,7 +10,8 @@ import { NETS, thousands, type Intent, type Net } from './swap.ts';
 export type Side = 'buy' | 'sell' | 'swap';
 /** A part of the wallet's balance of the paying token, read on the device when the quote is made. */
 export interface Part { num: number; den: number; label: string }
-export interface Draft { side: Side; net: Net; pay?: string; receive?: string; amount?: string; part?: Part; /** the amount was written in dollars and is paid in USDC */ usd?: boolean }
+export interface Draft { side: Side; net: Net; pay?: string; receive?: string; amount?: string; part?: Part; /** the amount was written in dollars and is paid in USDC */ usd?: boolean;
+  /** W-trade-out: "buy 0.1 eth": the exact amount of the token bought, as typed */ outAmount?: string }
 export type Missing = 'amount' | 'pay' | 'receive';
 export interface Option { symbol: string; address: string }
 export interface StockRef { symbol: string; contract: string }
@@ -189,14 +190,12 @@ export function parseOrder(text: string, n: Net = 'base-sepolia', stock?: (w: st
     if (sh.pay?.amount) d.amount = sh.pay.amount;
     if (sh.pay?.usd) d.usd = true;
     if (sh.pay?.part) d.part = sh.pay.part;
+    if (sh.outAmount !== undefined) d.outAmount = sh.outAmount;
     const options = near.r.near.map((s) => ({ symbol: s, address: NETS[n].tokens[s].native ? 'native ETH' : NETS[n].tokens[s].address }));
     return { kind: 'pick', draft: d, slot: near.slot, word: bare(near.w), options, question: `"${bare(near.w)}" is not on r0's list for ${label}. Did you mean ${options.map((o) => `${o.symbol} (${o.address})`).join(' or ')}?` };
   }
-  if (sh.outAmount !== undefined) {
-    const what = resolved.receive ?? sh.receive;
-    return { kind: 'refuse', text: `The card starts from what you pay. Write that, for example "buy ${what} with 100 USDC" or "100 dolarlik ${what} al".` };
-  }
   Object.assign(d, resolved);
+  if (sh.outAmount !== undefined) d.outAmount = sh.outAmount;
   if (sh.pay?.amount) d.amount = sh.pay.amount;
   if (sh.pay?.usd) d.usd = true;
   if (sh.pay?.part) d.part = sh.pay.part;
@@ -211,12 +210,23 @@ export function finish(d: Draft): Order {
   const N = NETS[d.net], missing: Missing[] = [];
   if (!d.pay) missing.push('pay');
   if (!d.receive) missing.push('receive');
-  if (!d.amount && !d.part) missing.push('amount');
+  if (!d.amount && !d.part && !d.outAmount) missing.push('amount');
   if (d.pay && d.receive && d.pay === d.receive) return { kind: 'refuse', text: 'Pick two different tokens.' };
   if (missing.length) return { kind: 'ask', draft: d, missing, question: question(d, missing) };
   const pay = d.pay!, receive = d.receive!, t = N.tokens[pay];
   if (!t || !N.tokens[receive]) return { kind: 'refuse', text: `Only ${list(d.net)} on ${N.name}.` };
   const note = d.usd && pay === 'USDC' ? 'Dollars are paid in USDC.' : undefined;
+  if (d.outAmount !== undefined) {
+    // W-trade-out: the amount bought, exactly as typed; the quote finds what it costs.
+    const o = d.outAmount.trim(), r = N.tokens[receive];
+    if (!/^\d+(?:[.,]\d+)?$/.test(o)) return { kind: 'refuse', text: 'Write the amount as a number, for example "buy 0.1 ETH with USDC".' };
+    if (thousands(o)) return { kind: 'refuse', text: `"${o}" can mean ${o.replace(',', '')} or ${o.replace(',', '.')}. Write it without the comma.` };
+    const clean = o.replace(',', '.');
+    if ((clean.split('.')[1] ?? '').length > r.decimals) return { kind: 'refuse', text: `${receive} has ${r.decimals} decimals; use fewer digits after the point.` };
+    const out = parseUnits(clean, r.decimals);
+    if (out <= 0n) return { kind: 'refuse', text: 'The amount must be more than zero.' };
+    return { kind: 'order', intent: { pay, receive, amount: `the cost of ${clean} ${receive}`, amountIn: 0n, out, ...(d.net !== 'base-sepolia' ? { net: d.net } : {}) } };
+  }
   if (d.part) {
     if (t.native && d.part.num >= d.part.den) return { kind: 'refuse', text: 'All of your ETH would leave nothing for the network fee. Write an amount, or a part such as half.' };
     if (!(d.part.num > 0) || d.part.num > d.part.den) return { kind: 'refuse', text: 'The part must be more than 0% and at most 100%.' };
@@ -237,7 +247,7 @@ function question(d: Draft, m: Missing[]): string {
   if (has('receive') && has('amount')) return `Sell ${d.pay ?? 'what'}: how much, and for which token?`;
   if (has('receive')) return `${d.part ? `Sell ${d.part.label} of your ${d.pay}` : `Sell ${d.amount} ${d.pay}`} for which token?`;
   if (has('pay') && has('amount')) return `Buy ${d.receive}: pay with which token, and how much?`;
-  if (has('pay')) return `Pay with which token?`;
+  if (has('pay')) return d.outAmount ? `Buy ${d.outAmount} ${d.receive}: pay with which token?` : `Pay with which token?`;
   return `How much ${d.pay} do you want to pay${d.side === 'buy' ? ` for ${d.receive}` : ` for ${d.receive}`}?`;
 }
 
