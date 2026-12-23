@@ -17,23 +17,23 @@ describe('U-effort: what Quick sends', () => {
   });
 });
 
-describe('U-speed: Quick for short questions', () => {
-  const kimi = { quick: 'low', e2ee: 'near-v4', quickAuto: true };
-  it('only short questions without files, only on models marked quickAuto, only when the setting is on', async () => {
-    const { effortOf, shortQuestion } = await import('../src/lib/quick.ts');
-    expect(shortQuestion('hi')).toBe(true);
-    expect(shortQuestion('')).toBe(false);
-    expect(shortQuestion('word '.repeat(26))).toBe(false);
-    expect(shortQuestion('x'.repeat(241))).toBe(false);
-    expect(shortQuestion('fix ```a```')).toBe(false);
-    expect(effortOf(kimi, { text: 'Why is the sky blue?', files: 0 }, false, true)).toEqual({ effort: 'low', auto: true });
-    expect(effortOf(kimi, { text: 'Why is the sky blue?', files: 1 }, false, true)).toEqual({});
-    expect(effortOf(kimi, { text: 'word '.repeat(40), files: 0 }, false, true)).toEqual({});
-    expect(effortOf(kimi, { text: 'hi', files: 0 }, false, false)).toEqual({}); // setting off
-    expect(effortOf({ quick: 'low', e2ee: 'near-v4' }, { text: 'hi', files: 0 }, false, true)).toEqual({}); // not marked (DeepSeek, Qwen)
-    expect(effortOf({ ...kimi, e2ee: 'chutes-v1' }, { text: 'hi', files: 0 }, false, true)).toEqual({}); // never Chutes
-    // Quick (always) wins and is not "automatic"
-    expect(effortOf(kimi, { text: 'word '.repeat(40), files: 2 }, true, false)).toEqual({ effort: 'low' });
+describe('U-speed2: short thinking by default', () => {
+  const kimi = { quick: 'none', e2ee: 'near-v4', quickAuto: true };
+  it('every message to a marked model, unless this one asked to think longer or the setting is off', async () => {
+    const { effortOf, shortByDefault } = await import('../src/lib/quick.ts');
+    expect(effortOf(kimi, {}, false, true)).toEqual({ effort: 'none', auto: true });
+    expect(effortOf(kimi, { longer: true }, false, true)).toEqual({});
+    expect(effortOf(kimi, { longer: true }, true, true)).toEqual({}); // Think longer also beats Quick
+    expect(effortOf(kimi, {}, false, false)).toEqual({}); // setting off
+    expect(effortOf(kimi, {}, true, false)).toEqual({ effort: 'none' }); // setting off, Quick on
+    expect(effortOf({ quick: 'low', e2ee: 'ehbp' }, {}, false, true)).toEqual({}); // not marked (gpt-oss)
+    expect(effortOf({ quick: 'low', e2ee: 'ehbp' }, {}, true, true)).toEqual({ effort: 'low' }); // Quick there
+    expect(effortOf({ ...kimi, e2ee: 'chutes-v1' }, {}, false, true)).toEqual({}); // never Chutes
+    expect(effortOf({ quickAuto: true, e2ee: 'near-v4' }, {}, false, true)).toEqual({}); // no level listed
+    expect(effortOf({ ...kimi, quick: 'high' }, {}, false, true)).toEqual({}); // only the two known values
+    expect(shortByDefault(kimi, true)).toBe(true);
+    expect(shortByDefault(kimi, false)).toBe(false);
+    expect(shortByDefault(undefined, true)).toBe(false);
   });
 });
 

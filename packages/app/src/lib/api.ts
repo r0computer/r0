@@ -6,7 +6,7 @@ export interface Model { id: string; name: string; provider: string; credits: nu
   /** Extra credits per started 64 KiB of request beyond the first (default 1). */ creditsPer64k?: number;
   /** U-websearch: extra credits for a message with web search. */ webSearch?: number;
   /** U-effort: the least thinking this model takes. */ quick?: 'none' | 'low';
-  /** U-speed: less thinking measured faster for short questions on this model (Quick for short questions). */ quickAuto?: boolean;
+  /** U-speed2: short thinking measured faster on this model, so the app asks for it by default (Settings, Short thinking). */ quickAuto?: boolean;
   /** Takes images as input. */ images?: boolean; /** U-inkling2: the provider marks it experimental. */ experimental?: boolean; /** Family for grouping (publisher). */ family?: string;
   /** S1-more (Shielded): takes a reasoning setting, is made for coding, is one of the 8 shown first. */ reasoning?: boolean; code?: boolean; recommended?: boolean; /** S1-all: an older generation or dated version, under "Older models" */ older?: boolean;
   /** When the gateway's own full attestation check last passed (the browser still checks before sending). */ checkedAt?: string; /** P3c: it passed only partly */ checkedPartly?: boolean }

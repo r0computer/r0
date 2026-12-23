@@ -16,7 +16,7 @@ import { useTextField } from './useTyping.ts';
 import { TEXT_SIZES, setTextSize, textSize } from '../lib/textSize.ts';
 import { OptsRow } from './OptsRow.tsx';
 import { PageWarning } from './PageWarning.tsx';
-import { quickOn, setQuickOn, effortFor, autoQuickOn, setAutoQuickOn } from '../lib/quick.ts';
+import { quickOn, setQuickOn, effortFor, autoQuickOn, setAutoQuickOn, shortByDefault } from '../lib/quick.ts';
 import { paceOn, setPaceOn, paceChoice, saveDataRequested } from '../lib/pace.ts';
 import { cacheSaltOn, setCacheSaltOn } from '../lib/cacheSalt.ts';
 import { identityHintOn, setIdentityHintOn } from '../lib/identityHint.ts';
@@ -447,6 +447,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   };
   const [quick, setQuick] = useState(quickOn());
   const canQuick = !!curModel && !!effortFor(curModel, true);
+  // U-speed2: short thinking is this model's default; "Think longer" asks for the model's own thinking for one message.
+  const shortHere = shortByDefault(curModel); // read on every draw: the Settings sheet may have changed it
+  const [longer, setLonger] = useState(false);
   const webAny = models.some((m) => m.webSearch);
   const webOn = web && !compare && !!curModel?.webSearch;
   // The same open weights at a provider with web search come first, then the cheapest model that has it. Its enclave is
@@ -764,7 +767,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     const shielded = isShielded(cfg, chat.model);
     if (!shielded && holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
-    let c = withUserMessage(chat, text, docs, editing, imgs);
+    let c = withUserMessage(chat, text, docs, editing, imgs, longer && shortHere);
+    setLonger(false); // for one message only
     // U-memory: a chat's notes are picked on this device from its first question (again when that one is edited)
     if (c.messages.filter((m) => m.role === 'user').length === 1 && !c.memoryOff && memory.usable(c) && !shielded) { // U-shieldmemory: none for Shielded models
       const folder = chat.startIn?.id ?? list.find((l) => l.id === chat.id)?.folder;
@@ -878,6 +882,15 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (!c || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
     await turn(c, cmpModel, false, { messages: chat.messages });
   }
+  /** U-speed2: the same question again, with the model's own (longer) thinking. Earlier answer kept if this fails. */
+  async function thinkLonger() {
+    if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
+    const c = forRegenerate(chat);
+    const q = c?.messages.at(-1);
+    if (!c || !q || q.role !== 'user' || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
+    const asked = { ...c, messages: [...c.messages.slice(0, -1), { ...q, longer: true }] };
+    await turn(asked, cmpModel, false, { messages: chat.messages });
+  }
   /** The model stopped at its length limit: ask for the rest as an ordinary, visible message. */
   async function continueCut() {
     if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW)) || starting.current || !(await begin())) return;
@@ -933,7 +946,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {live && !m.content && !m.reasoning && <p class="small muted waiting">{checked[col ?? 'main'] ? 'Waiting for the model…' : 'Checking the enclave…'}</p>}
       <SearchRecord m={m} live={!!live} />
       {!live && m.content && <InvisibleNote text={m.content} />}
-      {!live && !m.content && !m.error && !m.stopped && typeof m.reasoning === 'string' && m.reasoning && <div class="small muted no-answer">The model used its output on reasoning and gave no answer. Try again{canQuick && !quick && m.model === chat.model ? ' with Quick turned on under the message box' : ', or ask for a shorter answer'}.</div>}
+      {!live && !m.content && !m.error && !m.stopped && typeof m.reasoning === 'string' && m.reasoning && <div class="small muted no-answer">The model used its output on reasoning and gave no answer. Try again{canQuick && !quick && !shortHere && m.model === chat.model ? ' with Quick turned on under the message box' : ', or ask for a shorter answer'}.</div>}
       {m.error && <div class="error" role="alert">{m.error}{errorDoc(m.error) && <> <DocLink href={errorDoc(m.error)} what="why this message was not sent" /></>}{!live && m.content && col === undefined && i === chat.messages.length - 1 && !streaming && <> The part above is kept. <button class="link" onClick={continueCut}>Continue</button></>}</div>}
       {!live && m.cut && m.content && <div class="small muted cut-note">The model reached its length limit, so this answer ends early.{col === undefined && i === chat.messages.length - 1 && !streaming && <> <button class="link" onClick={continueCut}>Continue</button></>}</div>}
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
@@ -945,6 +958,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
           {m.content && <ReadAloud cfg={cfg} text={m.content} incognito={!!chat.incognito} onSpent={() => { void credits.balance(cfg).then(setBal); }} onNote={setNote} />}
           {col === 'alt' && i === chat.messages.length - 1 && !m.error && <button class="act" onClick={() => useAnswer(i)} aria-label={`Continue with the answer from ${modelName(m.model)}`}><Icon name="next" size={13} />Continue with this</button>}
+          {col !== 'alt' && i === chat.messages.length - 1 && !streaming && m.quickAuto && !m.error && forRegenerate(chat) && <button class="act think-longer" onClick={thinkLonger} aria-label="Ask again and let the model think longer" title="This answer used short thinking. Ask the same question again and let the model think as long as it wants: slower, often better on hard questions."><Icon name="bolt" size={13} />Think longer</button>}
           {col !== 'alt' && i === chat.messages.length - 1 && !streaming && forRegenerate(chat) && <button class="act" onClick={regenerate} aria-label={m.error ? 'Try again' : 'Regenerate answer'}><Icon name="redo" size={13} />{m.error ? 'Try again' : 'Regenerate'}</button>}
         </MessageVerify>
       )}
@@ -1294,7 +1308,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                 : <span class="cmp-state">{held ? 'checking the second model, then both answer…' : restBusy ? 'checking the other models…' : 'no other verified model right now'}</span>)}
             </>}
             {webAny && <button class={`seg web-toggle ${webOn ? 'on' : ''}`} aria-pressed={webOn} disabled={streaming} onClick={() => { if (webOn) { setWeb(false); return; } if (!curModel?.webSearch) { checkWeb(); setWebElse(!webElse); return; } setCompare(false); setWeb(true); }} title="Search the web for the next message. The search words leave the enclave; r0 does not see them."><Icon name="search" size={12} />Web search</button>}
-            {canQuick && <button class={`seg quick-toggle ${quick ? 'on' : ''}`} aria-pressed={quick} disabled={streaming} onClick={() => { setQuickOn(!quick); setQuick(!quick); setAnnounce(quick ? 'Quick answers off.' : 'Quick answers on: the model thinks less before it answers.'); }} title="Less thinking before the answer: faster, but weaker on hard questions. Stays on until you turn it off. r0 is not told."><Icon name="bolt" size={12} />Quick</button>}
+            {shortHere && <button class={`seg longer-toggle ${longer ? 'on' : ''}`} aria-pressed={longer} disabled={streaming} onClick={() => { setLonger(!longer); setAnnounce(longer ? 'Short thinking for the next message.' : 'Think longer: the next message lets the model think as long as it wants.'); }} title="This model thinks briefly by default, for a faster answer. Turn this on for one hard question (maths, code, a plan): slower, often better. r0 is not told."><Icon name="bolt" size={12} />Think longer</button>}
+            {canQuick && !shortHere && <button class={`seg quick-toggle ${quick ? 'on' : ''}`} aria-pressed={quick} disabled={streaming} onClick={() => { setQuickOn(!quick); setQuick(!quick); setAnnounce(quick ? 'Quick answers off.' : 'Quick answers on: the model thinks less before it answers.'); }} title="Less thinking before the answer: faster, but weaker on hard questions. Stays on until you turn it off. r0 is not told."><Icon name="bolt" size={12} />Quick</button>}
             {imageModel(cfg) && <button class={`seg image-toggle ${imgTool ? 'on' : ''}`} aria-pressed={imgTool} onClick={() => setImgTool(!imgTool)} title="Make an image from a description. The description is encrypted to the checked enclave."><Icon name="image" size={12} />Image</button>}
             <button class="seg wallet-toggle" onClick={() => setSheet('wallet')} disabled={streaming} title="Check an address or a transaction and ask the model about it. Read-only: r0 never signs or sends."><Icon name="wallet" size={12} />Wallet</button>
             <button class={`seg incog-toggle ${chat.incognito ? 'on' : ''}`} aria-pressed={!!chat.incognito} onClick={() => setIncognito(!chat.incognito)} title="Incognito chats are never saved"><Icon name="incognito" size={12} />Incognito</button>
@@ -1446,7 +1461,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <h3>Typing and copying</h3>
       <SpellToggle />
       <ClipToggle />
-      <h3>Quick for short questions</h3>
+      <h3>Short thinking</h3>
       <AutoQuickToggle names={[...new Set(cfg.models.filter((m) => m.quickAuto).map((m) => m.name))]} />
       <h3>Answer pace</h3>
       <PaceToggle />
@@ -1783,7 +1798,7 @@ function AutoQuickToggle({ names }: { names: string[] }) {
   const [on, setOn] = useState(autoQuickOn());
   return (
     <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setAutoQuickOn(v); setOn(v); }} />
-      Ask for less thinking when a question is short (up to 25 words, no files), only on models where r0 measured that it answers sooner{names.length ? ` (${names.join(', ')} today)` : ' (none listed today)'}. The answer says when this was used. Turn on Quick under the message box for every question instead. Sent only inside the encrypted message.</label>
+      Ask for short thinking by default, on models where r0 measured that it answers sooner{names.length ? ` (${names.join(', ')} today)` : ' (none listed today)'}. Simple questions get their first words a second or more earlier. For one hard question, turn on Think longer under the message box, or press Think longer on an answer. Sent only inside the encrypted message.</label>
   );
 }
 

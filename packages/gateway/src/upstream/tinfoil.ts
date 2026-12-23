@@ -52,6 +52,12 @@ const MAX_AUDIO_REPLY = 2_000_000;
 export const quickEffort = (listed: any): 'none' | 'low' | undefined =>
   listed?.reasoning === true && Array.isArray(listed.supported_efforts) ? (['none', 'low'] as const).find((e) => listed.supported_efforts.includes(e)) : undefined;
 
+/** U-speed2 (live, 2026-12-23): Tinfoil models where the least thinking measured faster ("Why is the sky blue? Two
+ *  sentences", first answer word): Kimi K3.1 Pro 2.2 -> 1.2 s at "low", GLM 5.3 2.7 -> 0.3 s, DeepSeek V4.1 Flash
+ *  1.2 -> 0.7 s at "none". gpt-oss-120b already thinks a few words (no gain); Gemma, Inkling and Llama do not think. */
+export const TINFOIL_QUICK_AUTO = new Set(['kimi-k3-1-pro', 'glm-5-3', 'deepseek-v4-1-flash', 'deepseek-v4-1-flash-1214']);
+export const quickMarks = (id: string, quick: unknown) => (quick === 'none' || quick === 'low' ? { quick, ...(TINFOIL_QUICK_AUTO.has(id.slice(TINFOIL_MODEL_PREFIX.length)) ? { quickAuto: true as const } : {}) } : {});
+
 const json = (o: unknown) => new TextEncoder().encode(JSON.stringify(o));
 
 /** Fetches a router attestation document for the browser's nonce: { host, document } (document = raw JSON text). */
@@ -78,7 +84,7 @@ export class TinfoilUpstream implements Upstream {
   constructor(private apiKey: string, private fetchImpl: typeof fetch = fetch, private candidates = TINFOIL_CANDIDATES, private now?: () => Date, private audioCandidates = TINFOIL_AUDIO_CANDIDATES, private post: TrailerPost = fetchImpl === fetch ? trailerPost : fetchPost(fetchImpl), readonly unpaid = new DailyCount(), private file?: string) {
     // U-restart: names, prices and limits come from this build; only what the check found is taken from the file.
     const saved = new Map(loadList<any>(file, (now?.() ?? new Date()).getTime(), (id) => id.startsWith(TINFOIL_MODEL_PREFIX)).map((m) => [m.id, m]));
-    this.available = candidates.filter((c) => saved.has(c.id)).map((c) => { const { checkedAt, checkedPartly, quick } = saved.get(c.id); return { ...c, checkedAt, ...(checkedPartly === true ? { checkedPartly: true } : {}), ...(quick === 'none' || quick === 'low' ? { quick } : {}) }; });
+    this.available = candidates.filter((c) => saved.has(c.id)).map((c) => { const { checkedAt, checkedPartly, quick } = saved.get(c.id); return { ...c, checkedAt, ...(checkedPartly === true ? { checkedPartly: true } : {}), ...quickMarks(c.id, quick) }; });
     this.availableAudio = audioCandidates.filter((c) => saved.has(c.id));
   }
   /** U-websearch: sell web search with this provider's chat models (off until switched on), and today's count. */
@@ -106,7 +112,7 @@ export class TinfoilUpstream implements Upstream {
         const at = (this.now?.() ?? new Date()).toISOString(), partly = v.state !== 'verified';
         ok = this.candidates.filter((c) => ids.has(c.id.slice(TINFOIL_MODEL_PREFIX.length))).map((c) => {
           const quick = quickEffort(ids.get(c.id.slice(TINFOIL_MODEL_PREFIX.length)));
-          return { ...c, checkedAt: at, ...(partly ? { checkedPartly: true } : {}), ...(quick ? { quick } : {}) };
+          return { ...c, checkedAt: at, ...(partly ? { checkedPartly: true } : {}), ...quickMarks(c.id, quick) };
         });
         okAudio = this.audioCandidates.filter((c) => ids.has(c.id.slice(TINFOIL_MODEL_PREFIX.length)));
       } else { verdict = !!v; log({ event: 'tinfoil_attest', state: v?.state ?? 'unreachable' }); }

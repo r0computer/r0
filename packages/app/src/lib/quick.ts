@@ -15,29 +15,29 @@ export function effortFor(m: { quick?: string; e2ee?: string }, on = quickOn()):
   return on && m.e2ee !== 'chutes-v1' && (m.quick === 'none' || m.quick === 'low') ? m.quick : undefined;
 }
 
-// U-speed: "Quick for short questions". Measured on 2026-12-23 (research/u-speed.md): asking for less thinking made
-// Kimi K3.1 Pro answer a short question about 3 s sooner (and GLM 5.3 Flash about 9 s in U-effort3), while DeepSeek
-// V4.1 Flash already thinks briefly and Qwen thought more. So the gateway marks only the models where it measured
-// faster (quickAuto), and the device asks for less thinking only for a short question without files. A device
-// setting, on unless the user turns it off; the answer says when it was used. Travels only inside the sealed body.
-const AUTO_KEY = 'r0-quick-auto'; // '0': off
+// U-speed2: "Short thinking" by default. Measured on 2026-12-23 (research/u-speed.md): with the model's least thinking
+// level, a simple question got its first answer word 1-5 s sooner on every model the gateway marks (quickAuto), with an
+// answer of the same length. So the device asks for that level on every message to those models, unless the user
+// asks this one message to think longer (the switch under the message box, or "Think longer" on an answer) or turns
+// the default off in Settings. Hard questions (maths, code, long plans) can be weaker without thinking: that is what
+// the switch is for. Travels only inside the sealed body, so r0 is not told.
+const AUTO_KEY = 'r0-quick-auto'; // '0': off (the key of U-speed's "Quick for short questions", now for every message)
 
 export function autoQuickOn(): boolean { try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch { return true; } }
 export function setAutoQuickOn(on: boolean): void {
   try { if (on) localStorage.removeItem(AUTO_KEY); else localStorage.setItem(AUTO_KEY, '0'); } catch { /* storage blocked */ }
 }
 
-/** A short question: at most 25 words and 240 characters, no code block. */
-export function shortQuestion(text: string): boolean {
-  const t = text.trim();
-  return !!t && t.length <= 240 && !t.includes('```') && t.split(/\s+/).length <= 25;
+/** Short thinking applies to this model by default (the gateway measured it faster, and the setting is on). */
+export function shortByDefault(m: { quick?: string; e2ee?: string; quickAuto?: boolean } | undefined, auto = autoQuickOn()): boolean {
+  return !!m && auto && !!m.quickAuto && !!effortFor(m, true);
 }
 
-/** The thinking level to send and whether it was chosen automatically. Quick (always) wins; otherwise a short
- *  question without files to a model marked quickAuto gets the model's low level. */
-export function effortOf(m: { quick?: string; e2ee?: string; quickAuto?: boolean }, last: { text: string; files: number }, on = quickOn(), auto = autoQuickOn()): { effort?: 'none' | 'low'; auto?: true } {
+/** The thinking level to send and whether it was the default. "Think longer" (this message) sends no level, so the
+ *  model thinks as long as it wants; otherwise Quick (always, for models without the default) or the default. */
+export function effortOf(m: { quick?: string; e2ee?: string; quickAuto?: boolean }, o: { longer?: boolean } = {}, on = quickOn(), auto = autoQuickOn()): { effort?: 'none' | 'low'; auto?: true } {
+  if (o.longer) return {};
+  if (shortByDefault(m, auto)) return { effort: effortFor(m, true), auto: true };
   const always = effortFor(m, on);
-  if (always) return { effort: always };
-  const low = effortFor(m, true);
-  return low && auto && m.quickAuto && !last.files && shortQuestion(last.text) ? { effort: low, auto: true } : {};
+  return always ? { effort: always } : {};
 }

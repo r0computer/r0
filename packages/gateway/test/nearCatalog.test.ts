@@ -282,13 +282,11 @@ describe('a list that cannot be refreshed does not stay for ever (self-audit 202
   });
 });
 
-describe('U-effort3: Quick only on NEAR models that thought less at "low" in the live test', () => {
-  it('marks Kimi K3.1 Pro, GLM 5.3 Flash and DeepSeek V4.1 Flash, not Qwen', () => {
+describe('U-speed2: short thinking on the NEAR models where it measured faster (live, 2026-12-23)', () => {
+  it('marks the least level of each measured model, nothing else', () => {
     const e = (id: string) => ({ id, name: id, context: 1, maxOutput: 1, inputs: ['text'], outputs: ['text'], inPrice: 0, outPrice: 0, attestationSupported: true, providerType: 'x' });
-    for (const id of ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1017']) expect(toModelInfo(e(id), 'near-ai').quick).toBe('low');
-    for (const id of ['Qwen/Qwen3.8-27B', 'Qwen/Qwen3.6-35B-A3B-FP8']) expect(toModelInfo(e(id), 'near-ai').quick).toBeUndefined();
-    // U-speed: automatic less thinking for short questions only where it measured faster
-    for (const id of ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash']) expect(toModelInfo(e(id), 'near-ai').quickAuto).toBe(true);
-    for (const id of ['deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1017', 'Qwen/Qwen3.6-35B-A3B-FP8']) expect(toModelInfo(e(id), 'near-ai').quickAuto).toBeUndefined();
+    for (const id of ['moonshotai/kimi-k3.1-pro', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1017', 'Qwen/Qwen3.8-27B', 'Qwen/Qwen3.6-35B-A3B-FP8']) expect(toModelInfo(e(id), 'near-ai')).toMatchObject({ quick: 'none', quickAuto: true });
+    expect(toModelInfo(e('z-ai/glm-5.3-flash'), 'near-ai')).toMatchObject({ quick: 'low', quickAuto: true });
+    for (const id of ['Qwen/Qwen3-VL-30B-A3B-Instruct', 'meta-llama/Llama-4', 'constructor', 'toString']) { expect(toModelInfo(e(id), 'near-ai').quick).toBeUndefined(); expect(toModelInfo(e(id), 'near-ai').quickAuto).toBeUndefined(); }
   });
 });

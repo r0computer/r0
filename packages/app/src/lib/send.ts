@@ -187,9 +187,9 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     gpuCount: v.identity?.gpuCount, teeType: v.identity?.teeType, nonce: v.nonce, ...(v.unreached ? { unreached: true } : {}),
     ...(model.e2ee === 'ehbp' && v.identity?.e2eeKem ? { kem: v.identity.e2eeKem } : {}),
   };
-  // U-speed: Quick, or less thinking for a short question to a model where that measured faster (Settings).
+  // U-speed2: short thinking by default where it measured faster, unless this question asked to think longer.
   const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
-  const think = effortOf(model, { text: lastUser?.content ?? '', files: lastUser ? docsOf(lastUser).length + imagesOf(lastUser).length : 0 });
+  const think = effortOf(model, { longer: !!lastUser?.longer });
   const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, verify: snap, page, ...(search ? { search: { queries: [], sources: [] } } : {}), ...(think.auto ? { quickAuto: true } : {}) };
   if (v.state === 'failed' || !v.identity?.e2eeKey) return { msg: { ...base, error: v.unreached ? (notCheckedWhy(v) ? `${notCheckedWhy(v)}. Nothing was sent.` : UNREACHED) : 'Enclave verification failed, so nothing was sent. Open the badge for details.' }, retry: v.unreached ? 'its enclave could not be checked' : 'its enclave did not verify' };
   // Review 80a: the key log is served by the same gateway as the relay key. If it could not be loaded, the key this

@@ -52,8 +52,10 @@ export interface Msg {
   /** Compare mode: a second model's answer to the same question, shown side by side. Never sent back to a model;
    *  follow-up questions use the main answer (the user can swap which one that is). */
   alt?: Msg;
-  /** U-speed: a short question, so the model was asked to think less (Settings: Quick for short questions). */
+  /** U-speed2: the model was asked for short thinking, the default for this model (Settings: Short thinking). */
   quickAuto?: boolean;
+  /** U-speed2 (a question): the user asked the model to think longer for this one message. */
+  longer?: boolean;
   /** This answer came from another provider because the chosen one failed before answering. */
   failover?: { from: string; fromProvider: string; reason: string };
   /** Review 97e: this answer came from a backup file or a readable export; its checks were run by the browser that

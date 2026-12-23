@@ -24,11 +24,14 @@ const GRANT = path.join(DATA, 'operator-grant.json');
 const argv = process.argv.slice(2);
 const flag = (k: string) => { const i = argv.indexOf('--' + k); if (i < 0) return undefined; const v = argv[i + 1]; argv.splice(i, 2); return v; };
 const runs = Number(flag('runs') ?? 5), modes = (flag('modes') ?? 'r0,r0-nopace,direct').split(','), effort = flag('effort');
+const extra: Record<string, unknown> = JSON.parse(flag('sampling') ?? '{}'); // U-speed2: e.g. {"chat_template_kwargs":{"enable_thinking":false}}
 const prompt = flag('prompt') ?? 'hi', maxTokens = Number(flag('max-tokens') ?? 1000), out = flag('out');
 const models = argv;
 if (!models.length) { console.error('usage: speed [--runs N] [--modes r0,r0-nopace,direct] [--effort low] MODEL...'); process.exit(2); }
 
-type Run = { model: string; mode: string; ok: boolean; err?: string; before?: number; check?: number; send?: number; headers?: number; firstReasoning?: number; firstAnswer?: number; end?: number; reasoningWords?: number; answerWords?: number; fetches?: number };
+type Run = { model: string; mode: string; ok: boolean; err?: string; before?: number; check?: number; send?: number; headers?: number; firstReasoning?: number; firstAnswer?: number; end?: number; reasoningWords?: number; answerWords?: number; fetches?: number; gapP95?: number; gapMax?: number; pieces?: number };
+// U-speed2: gaps between answer pieces as they arrive (the smoothness the device can show at best)
+const gapStats = (ts: number[]) => { const g = ts.slice(1).map((t, i) => t - ts[i]).sort((a, b) => a - b); return { pieces: ts.length, gapP95: g.length ? Math.round(g[Math.floor(0.95 * (g.length - 1))]) : undefined, gapMax: g.length ? Math.round(g[g.length - 1]) : undefined }; };
 const now = () => performance.now();
 const ms = (t?: number, t0 = 0) => (t === undefined ? undefined : Math.round(t - t0));
 
@@ -50,16 +53,17 @@ async function viaR0(model: string, pace: boolean): Promise<Run> {
     const res = await fetch(u, init); (e as any).headers = now(); return res;
   };
   let fr: number | undefined, fa: number | undefined, reasoning = '', answer = '';
+  const at: number[] = [];
   try {
     const res = await chat({ question: prompt, model, receipt: false, maxTokens, pace, fetchImpl,
-      ...(effort ? { sampling: { reasoning_effort: effort } as any } : {}),
-      onReasoning: (d) => { fr ??= now(); reasoning += d; }, onDelta: (d) => { fa ??= now(); answer += d; },
+      sampling: { ...extra, ...(effort ? { reasoning_effort: effort } : {}) } as any,
+      onReasoning: (d) => { fr ??= now(); reasoning += d; }, onDelta: (d) => { fa ??= now(); answer += d; at.push(now()); },
       tokens: async (n) => { const t = await mintTokens(path.join(SECRETS, "issuer-key.json"), n, GRANT); tSend = now(); return t; } });
     if (!res.sent) throw new Error('a check failed, nothing was sent');
     const end = now();
     const chatReq = log.find((e) => e.start >= tSend);
     // the enclave check: from the key log's end to the last request before sending (report, collateral, GPU, AMD)
-    Object.assign(r, { ok: true, before: ms(tSend, t0), send: ms(chatReq?.start, t0), headers: ms(chatReq?.headers, t0), firstReasoning: ms(fr, t0), firstAnswer: ms(fa, t0), end: ms(end, t0), reasoningWords: words(reasoning), answerWords: words(answer), fetches: log.length });
+    Object.assign(r, { ok: true, before: ms(tSend, t0), send: ms(chatReq?.start, t0), headers: ms(chatReq?.headers, t0), firstReasoning: ms(fr, t0), firstAnswer: ms(fa, t0), end: ms(end, t0), reasoningWords: words(reasoning), answerWords: words(answer), fetches: log.length, ...gapStats(at) });
   } catch (e: any) { r.err = String(e?.message ?? e).slice(0, 160); }
   return r;
 }
@@ -75,21 +79,22 @@ async function direct(model: string): Promise<Run> {
     if (v.state === 'failed' || !v.identity?.e2eeKey) throw new Error(`attestation did not pass (${v.state}); nothing was sent`);
     r.check = ms(now(), t0);
     chargeCredits(GRANT, 10); // paid with the provider key: a fixed estimate against the day's USD stop (as smoke.ts)
-    const s = encryptRequest(v.identity.e2eeKey, '/v1/chat/completions', { model, messages: [{ role: 'user', content: prompt }], stream: true, max_tokens: maxTokens, ...(effort ? { reasoning_effort: effort } : {}) });
+    const s = encryptRequest(v.identity.e2eeKey, '/v1/chat/completions', { model, messages: [{ role: 'user', content: prompt }], stream: true, max_tokens: maxTokens, ...extra, ...(effort ? { reasoning_effort: effort } : {}) });
     const tSend = now();
     const res = await fetch(`${NEAR_BASE}/v1/chat/completions`, { method: 'POST', headers: { ...s.headers, authorization: `Bearer ${providerKey()}` }, body: JSON.stringify(s.body), signal: AbortSignal.timeout(180_000) });
     const tH = now();
     if (!res.ok || !res.body) throw new Error(`provider returned ${res.status}`);
     const d = new E2eeSseDecoder(s), td = new TextDecoder();
     let fr: number | undefined, fa: number | undefined, reasoning = '', answer = '';
+    const at: number[] = [];
     for await (const c of res.body as any) for (const o of d.push(td.decode(c, { stream: true }))) {
       const a = o.choices?.[0]?.delta?.content ?? '', rr = o.choices?.[0]?.delta?.reasoning_content ?? o.choices?.[0]?.delta?.reasoning ?? '';
-      if (a) { fa ??= now(); answer += a; }
+      if (a) { fa ??= now(); answer += a; at.push(now()); }
       if (rr) { fr ??= now(); reasoning += rr; }
     }
     if (!d.done) throw new Error('stream ended before the encrypted end marker');
     // Times relative to the send, shifted by the check, so the columns line up with the r0 modes.
-    Object.assign(r, { ok: true, before: ms(tSend, t0), send: ms(tSend, t0), headers: ms(tH, t0), firstReasoning: ms(fr, t0), firstAnswer: ms(fa, t0), end: ms(now(), t0), reasoningWords: words(reasoning), answerWords: words(answer), fetches: 2 });
+    Object.assign(r, { ok: true, before: ms(tSend, t0), send: ms(tSend, t0), headers: ms(tH, t0), firstReasoning: ms(fr, t0), firstAnswer: ms(fa, t0), end: ms(now(), t0), reasoningWords: words(reasoning), answerWords: words(answer), fetches: 2, ...gapStats(at) });
   } catch (e: any) { r.err = String(e?.message ?? e).replace(/Bearer\s+\S+/g, 'Bearer <key>').slice(0, 160); }
   return r;
 }
@@ -112,7 +117,7 @@ for (const model of models) {
     return rs.length ? `${m} ${rs.length}/${mine.filter((r) => r.mode === m).length} ok: before send ${med(rs.map((r) => r.before))} ms, first word ${med(rs.map((r) => first(r) - r.send!))} ms after send, first answer word ${med(rs.map((r) => r.firstAnswer))} ms, end ${med(rs.map((r) => r.end))} ms` : `${m} 0 ok`;
   });
   const g = readGrant(GRANT);
-  fs.appendFileSync(PROGRESS, `- ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC: U-speed measurement (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today, about ${g.usd.toFixed(3)} of ${OPERATOR_DAILY_USD} USD): ${model}, prompt of ${words(prompt)} word(s)${effort ? `, effort ${effort}` : ''}, medians: ${byMode.join('; ')}\n`);
+  fs.appendFileSync(PROGRESS, `- ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC: U-speed measurement (operator grant ${g.requests}/${OPERATOR_DAILY_LIMIT} today, about ${g.usd.toFixed(3)} of ${OPERATOR_DAILY_USD} USD): ${model}, prompt of ${words(prompt)} word(s)${effort ? `, effort ${effort}` : ''}${Object.keys(extra).length ? `, ${JSON.stringify(extra)}` : ''}, medians: ${byMode.join('; ')}\n`);
 }
 if (out) fs.writeFileSync(out, JSON.stringify(all, null, 1));
 console.log(`(${DEFAULT_API})`);

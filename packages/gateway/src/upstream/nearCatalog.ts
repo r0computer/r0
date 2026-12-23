@@ -116,10 +116,22 @@ const CREDIT_USD = 0.001;
 /** U-effort3 (live, 2026-12-23): NEAR models that think clearly less at reasoning_effort "low" (a primes question:
  *  Kimi K3.1 Pro 171 -> 40 reasoning words, GLM 5.3 Flash 217 -> 16, DeepSeek V4.1 Flash 65 -> 36). Qwen3.8 thought
  *  more, so Qwen models are not listed. Only these get the app's Quick setting. */
-/** U-speed: models where a short question measured faster with less thinking (research/u-speed.md, U-effort3);
- *  the app then asks for it on short questions unless the user turned that off. */
-export const NEAR_QUICK_AUTO = new Set(['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash']);
-export const NEAR_QUICK_LOW = new Set(['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1017']);
+/** U-speed2 (live, 2026-12-23, research/u-speed.md): the least thinking each NEAR model takes, and measured faster.
+ *  "Why is the sky blue? Two sentences", first answer word after send: Qwen3.6 35B 2.0-2.5 s -> 0.3 s at "none",
+ *  Qwen3.8 27B 5.4 -> 0.5 s, DeepSeek V4.1 Flash 1017 2.5 -> 0.9 s, 1214 1.1 -> 0.4 s, Kimi K3.1 Pro 5.4 -> 0.5 s,
+ *  each with an answer of the same length. GLM 5.3 Flash was overloaded at NEAR that day; "low" measured faster in
+ *  U-effort3, so it keeps "low". The app asks for this level by default (Short thinking) unless the user asks the
+ *  model to think longer. Models not listed here are sent no level. */
+export const NEAR_QUICK: Record<string, 'none' | 'low'> = {
+  'Qwen/Qwen3.6-35B-A3B-FP8': 'none', 'Qwen/Qwen3.8-27B': 'none',
+  'deepseek-ai/DeepSeek-V4.1-Flash-1017': 'none', 'deepseek-ai/DeepSeek-V4.1-Flash-1214': 'none',
+  'moonshotai/kimi-k3.1-pro': 'none', 'z-ai/glm-5.3-flash': 'low',
+};
+/** The thinking marks of a NEAR model (every listed one measured faster, so each is also quickAuto). */
+export function nearQuick(id: string): { quick?: 'none' | 'low'; quickAuto?: true } {
+  const q = Object.hasOwn(NEAR_QUICK, id) ? NEAR_QUICK[id] : undefined;
+  return q ? { quick: q, quickAuto: true } : {};
+}
 /** Credits per message from the provider's token prices: a message of 2,000 tokens in and 1,500 out, rounded up. */
 export function creditsFromPrices(inPrice: number, outPrice: number): number {
   return Math.max(1, Math.ceil((2000 * inPrice + 1500 * outPrice) / CREDIT_USD - 1e-9));
@@ -146,6 +158,6 @@ export function toModelInfo(e: CatalogEntry, provider: string, checkedAt?: strin
     context: e.context || 32768, maxOutput: Math.min(MAX_OUTPUT, e.maxOutput || MAX_OUTPUT),
     images: e.inputs.includes('image') || undefined, family: familyOf(e.id),
     ...(/^[\w.-]+\/[\w.-]+$/.test(e.id) ? { weights: e.id } : {}), ...(checkedAt ? { checkedAt } : {}),
-    ...(NEAR_QUICK_LOW.has(e.id) ? { quick: 'low' as const, ...(NEAR_QUICK_AUTO.has(e.id) ? { quickAuto: true } : {}) } : {}),
+    ...nearQuick(e.id),
   };
 }

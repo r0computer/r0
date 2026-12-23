@@ -12,9 +12,9 @@ export function lastUserIndex(c: Chat): number {
 }
 
 /** Appends a user message. With editIndex (the last user message), that message and everything after it are replaced. */
-export function withUserMessage(c: Chat, text: string, docs: DocAttachment[] = [], editIndex?: number, images: ImageAttachment[] = []): Chat {
+export function withUserMessage(c: Chat, text: string, docs: DocAttachment[] = [], editIndex?: number, images: ImageAttachment[] = [], longer = false): Chat {
   const base = editIndex !== undefined && editIndex >= 0 && editIndex === lastUserIndex(c) ? c.messages.slice(0, editIndex) : c.messages;
-  const m: Msg = { role: 'user', content: text, at: new Date().toISOString(), ...docFields(docs), ...imageFields(images) };
+  const m: Msg = { role: 'user', content: text, at: new Date().toISOString(), ...docFields(docs), ...imageFields(images), ...(longer ? { longer: true } : {}) };
   return { ...c, messages: [...base, m] };
 }
 

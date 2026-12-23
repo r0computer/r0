@@ -20,7 +20,7 @@ export interface ModelInfo {
   webSearch?: number;
   /** U-effort: the least thinking the provider lists for this model (none, else low); absent when it lists neither. */
   quick?: 'none' | 'low';
-  /** U-speed: the app may ask for the low level on short questions (measured faster there). */
+  /** U-speed2: the app asks for `quick` by default on every message (measured faster on this model). */
   quickAuto?: boolean;
   /** Model family for grouping in the picker (the publisher, e.g. "Qwen"). */
   family?: string;
