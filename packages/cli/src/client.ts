@@ -34,9 +34,14 @@ export interface R0Options extends Options {
   /** Base mainnet node for receipt anchors (since 2026-12-21). */ rpcBase?: string;
   /** Called after a credit pack was bought with x402: how many credits, and the Base Sepolia transaction when r0 names it. */
   onBuy?: (credits: number, tx?: string) => void;
+  /** S1-dev: an invite code (r0i-...) for Shielded models. They are used only when a call names one ("shielded/..."); the
+   *  model's provider reads what is sent, so personal data is swapped on this computer first. Verified stays the default. */
+  shieldedInvite?: string;
+  /** Where Shielded tickets are kept (mode 600). Default ~/.r0/sdk-shielded-tickets.json; false: in memory only. */
+  shieldedTicketsFile?: string | false;
 }
 export interface CompletionParams extends Sampling { model?: string; messages: ChatMessage[] | { role: string; content?: unknown }[]; max_tokens?: number; max_completion_tokens?: number; /** The model's least thinking, as the app's Short thinking; only for models that list a level, else ignored. */ reasoning_effort?: 'none' | 'low'; stream?: boolean; stream_options?: { include_usage?: boolean } }
-export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
+export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; /** S1-dev: Shielded models only (not verified, not end-to-end); `swapped` counts what was swapped on this computer */ shielded?: { note: string; swapped: Record<string, number> }; receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
 export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; /** null when the model only called tools */ content: string | null; tool_calls?: ToolCall[]; reasoning_content?: string }; finish_reason: 'stop' | 'length' | 'tool_calls' }[]; usage?: Record<string, number>; r0: R0Extra }
 export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** the model's thinking, when it sends any */ reasoning_content?: string; tool_calls?: ToolCallDelta[] }; finish_reason: null | 'stop' | 'length' | 'tool_calls' }[]; /** in a last chunk without choices, with stream_options.include_usage */ usage?: Record<string, number> | null; r0?: R0Extra }
 
@@ -56,6 +61,7 @@ export class R0 {
   constructor(private o: R0Options) {
     if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true', 'invalid_request_error');
     if (o.free && inPage()) throw new R0Error("the free tier does not work in web pages (a website could use up its visitors' free credits); give a wallet or tokens", 'invalid_request_error');
+    if (o.shieldedInvite !== undefined && (typeof o.shieldedInvite !== 'string' || !/^r0i-/i.test(o.shieldedInvite.trim()))) throw new R0Error('shieldedInvite must be an invite code (r0i-...)', 'invalid_request_error');
     if (typeof o.creditsFile === 'string' && !NODE) throw new R0Error('creditsFile needs a file system; give creditsStore instead', 'invalid_request_error');
     if (o.credits && o.credits !== true && !(Array.isArray(o.credits) && o.credits.length && o.credits.every((x) => typeof x === 'string'))) throw new R0Error('credits must be a list of credits, or true for the ones already saved', 'invalid_request_error');
     if (o.privateKey) {
@@ -79,10 +85,19 @@ export class R0 {
     if (code) return codeCredits({ ...rest, code, pool });
     return x402Credits({ ...rest, privateKey, wallet, pool, onBuy });
   }
+  /** S1-dev: the pool of Shielded program tickets (their own file; whoever has it can spend them). */
+  private async shieldedPool(): Promise<TokenPool> {
+    const f = this.o.shieldedTicketsFile;
+    if (f === false || !NODE || this.o.creditsStore) return new TokenPool();
+    const [fs, path, os] = await Promise.all([import('node:fs'), import('node:path'), import('node:os')]);
+    const file = f ?? path.join(os.homedir(), '.r0', 'sdk-shielded-tickets.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    return new TokenPool(file, fs);
+  }
   private handle(r: Request): Promise<Response> {
-    this.handler ??= this.tokens().then((tokens) => {
-      const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, identityHint: _ih, ...rest } = this.o;
-      return agentHandler({ ...rest, tokens });
+    this.handler ??= Promise.all([this.tokens(), this.o.shieldedInvite ? this.shieldedPool() : undefined]).then(([tokens, shPool]) => {
+      const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, identityHint: _ih, shieldedInvite, shieldedTicketsFile: _stf, ...rest } = this.o;
+      return agentHandler({ ...rest, tokens, ...(shieldedInvite && shPool ? { shielded: { invite: shieldedInvite.trim(), pool: shPool } } : {}) });
     });
     return this.handler.then((h) => h(r));
   }
@@ -92,7 +107,7 @@ export class R0 {
   private async create(p: CompletionParams, o: { signal?: AbortSignal } = {}): Promise<Completion | AsyncIterable<Chunk>> {
     const stop = new AbortController();
     if (o.signal?.aborted) stop.abort(o.signal.reason); else o.signal?.addEventListener('abort', () => stop.abort(o.signal!.reason), { once: true });
-    if (this.o.identityHint && typeof p.model === 'string' && Array.isArray(p.messages)) p = { ...p, messages: withIdentity(p.messages, identityLine({ name: p.model })) };
+    if (this.o.identityHint && typeof p.model === 'string' && !p.model.startsWith('shielded/') && Array.isArray(p.messages)) p = { ...p, messages: withIdentity(p.messages, identityLine({ name: p.model })) };
     const res = await this.handle(new Request('http://localhost/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), signal: stop.signal }));
     if (!p.stream || !res.ok) {
       const j: any = await res.json();
@@ -105,8 +120,9 @@ export class R0 {
 
   readonly models = {
     /** Models whose enclave passed r0's own check. Your calls check again. */
-    list: async (): Promise<{ object: 'list'; data: { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }[] }> => {
-      const res = await wrap(this.handle(new Request('http://localhost/v1/models'))), j: any = await res.json();
+    /** `{ shielded: true }` (S1-dev): the Shielded models instead, whose provider reads the text. Never mixed in. */
+    list: async (p: { shielded?: boolean } = {}): Promise<{ object: 'list'; data: { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }[] }> => {
+      const res = await wrap(this.handle(new Request('http://localhost/v1/models' + (p.shielded ? '?shielded=1' : '')))), j: any = await res.json();
       if (!res.ok) throw new R0Error(j.error?.message ?? 'failed', j.error?.type ?? 'r0_error', res.status);
       return j;
     },

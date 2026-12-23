@@ -24,6 +24,8 @@ export interface R0Options {
   /** Base mainnet node (receipts anchored since 2026-12-21). */ rpcBase?: string;
   api?: string;
   fetchImpl?: typeof fetch;
+  /** An invite code (r0i-...) for Shielded models. Used only when a call names one ("shielded/..."): the model's provider reads what is sent, so personal data is swapped on this computer first. Verified stays the default. */ shieldedInvite?: string;
+  /** Default ~/.r0/sdk-shielded-tickets.json; false: in memory only. */ shieldedTicketsFile?: string | false;
 }
 export interface Check { id: string; label: string; status: 'pass' | 'fail' | 'warn' | 'skip'; detail?: string; by: string; links?: { text: string; href: string }[] }
 export interface Verification { state: 'verified' | 'degraded' | 'failed' | 'demo'; provider: string; model: string; nonce: string; verifiedAt: string; checks: Check[]; summary: string; identity?: { provider: string; model: string; teeType: string; measurement: string; host?: string; freshUntil?: string; gpuCount?: number } }
@@ -34,7 +36,7 @@ export interface Sampling { temperature?: number; top_p?: number; presence_penal
   tools?: Tool[]; tool_choice?: 'none' | 'auto' | 'required' | { type: 'function'; function: { name: string } }; parallel_tool_calls?: boolean;
   response_format?: { type: 'text' | 'json_object' } | { type: 'json_schema'; json_schema: Record<string, unknown> } }
 export interface CompletionParams extends Sampling { /** The cheapest model if left out. */ model?: string; messages: ChatMessage[]; max_tokens?: number; max_completion_tokens?: number; /** The model's least thinking, as the app's Short thinking; only for models that list a level, else ignored. */ reasoning_effort?: 'none' | 'low'; stream?: boolean; stream_options?: { include_usage?: boolean } }
-export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; receipt?: Receipt; receipt_note?: string; /** With response_format json_object or json_schema: whether the answer parses as JSON. */ valid_json?: boolean }
+export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; /** Shielded models only: not verified, not end-to-end. `swapped` counts what was swapped on this computer, by kind. */ shielded?: { note: string; swapped: Record<string, number> }; receipt?: Receipt; receipt_note?: string; /** With response_format json_object or json_schema: whether the answer parses as JSON. */ valid_json?: boolean }
 export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; /** null when the model only called tools. */ content: string | null; tool_calls?: ToolCall[]; reasoning_content?: string }; finish_reason: 'stop' | 'length' | 'tool_calls' }[]; usage?: Record<string, number>; r0: R0Extra }
 export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** The model's thinking, when it sends any. */ reasoning_content?: string; /** Pieces of tool calls; `index` says which call. */ tool_calls?: { index: number; id?: string; type?: 'function'; function?: { name?: string; arguments?: string } }[] }; finish_reason: null | 'stop' | 'length' | 'tool_calls' }[]; /** In a last chunk without choices, with stream_options.include_usage. */ usage?: Record<string, number> | null; r0?: R0Extra }
 export interface Model { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }
@@ -48,6 +50,6 @@ export declare class R0 {
     create(params: CompletionParams & { stream: true }, options?: { signal?: AbortSignal }): Promise<AsyncIterable<Chunk>>;
     create(params: CompletionParams & { stream?: false }, options?: { signal?: AbortSignal }): Promise<Completion>;
   } };
-  readonly models: { list(): Promise<{ object: 'list'; data: Model[] }>; verify(model: string): Promise<Verification> };
+  readonly models: { /** `{ shielded: true }`: the Shielded models instead (never mixed in). */ list(options?: { shielded?: boolean }): Promise<{ object: 'list'; data: Model[] }>; verify(model: string): Promise<Verification> };
   readonly receipts: { verify(receipt: Receipt): Promise<{ checks: Check[]; ok: boolean; explorer?: string }> };
 }

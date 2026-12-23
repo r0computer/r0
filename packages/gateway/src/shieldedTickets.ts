@@ -16,12 +16,16 @@ import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
 
 export const DEFAULT_TICKETS_PER_DAY = 50;
+/** S1-dev: program tickets (SDK, local endpoint, r0 code) per code per UTC day, counted apart from the app's. A program
+ *  message spends one per 64 KiB of request. The per-key limit of S1-dev; `programPerDay` on an invite overrides it
+ *  (0: the code does not work in programs). */
+export const DEFAULT_PROGRAM_TICKETS_PER_DAY = 20;
 /** Demo stacks only (R0_DEMO_SHIELDED=1): the invite code browser tests type. Never valid on r0's server. */
 export const DEMO_INVITE = 'r0i-DEMO-DEMO-DEMO-DEMO-DEMO-DEMO-DE';
 /** Most tickets one call asks for (the app asks for 10). */
 export const MAX_BATCH = 20;
 
-export interface Invite { perDay: number; made: string; revoked?: boolean }
+export interface Invite { perDay: number; made: string; revoked?: boolean; /** S1-dev */ programPerDay?: number }
 type Book = Record<string, Invite>; // sha256(code) hex -> invite
 
 export const codeHash = (code: string) => createHash('sha256').update(normalCode(code)).digest('hex');
@@ -52,11 +56,13 @@ export class InviteBook {
   private usedFile() { return this.file.replace(/\.json$/, '') + '-used.json'; }
   private today() { return new Date(this.now()).toISOString().slice(0, 10); }
   private roll() { const d = this.today(); if (d !== this.used.day) { this.used = { day: d, n: {} }; this.answered.clear(); } }
+  private size_ = -1;
   private load(): Book {
     try {
+      // size too: two writes within one file-time tick keep the same mtime (S1-dev test found a code missing)
       const st = fs.statSync(this.file);
-      if (st.mtimeMs !== this.mtime) { this.book = JSON.parse(fs.readFileSync(this.file, 'utf8')); this.mtime = st.mtimeMs; }
-    } catch { this.book = {}; this.mtime = -1; }
+      if (st.mtimeMs !== this.mtime || st.size !== this.size_) { this.book = JSON.parse(fs.readFileSync(this.file, 'utf8')); this.mtime = st.mtimeMs; this.size_ = st.size; }
+    } catch { this.book = {}; this.mtime = -1; this.size_ = -1; }
     return this.book;
   }
   private saveUsed() { try { fs.writeFileSync(this.usedFile() + '.tmp', JSON.stringify(this.used), { mode: 0o600 }); fs.renameSync(this.usedFile() + '.tmp', this.usedFile()); } catch { /* the in-memory count still holds */ } }
@@ -84,23 +90,25 @@ export class InviteBook {
   size(): number { return Object.values(this.load()).filter((v) => !v.revoked).length; }
 
   /** Counts `n` tickets for this code. Undefined: unknown or revoked code. Negative: over today's limit (nothing counted). */
-  take(code: string, n: number, claim: string): { left: number; again: boolean } | undefined {
+  /** `program` (S1-dev): program tickets, counted apart, with the code's program limit. */
+  take(code: string, n: number, claim: string, program = false): { left: number; again: boolean } | undefined {
     const h = codeHash(code), inv = this.load()[h];
     if (!inv || inv.revoked) return undefined;
     this.roll();
-    const key = h + ':' + claim;
-    const have = this.used.n[h] ?? 0;
-    if (this.answered.has(key)) return { left: inv.perDay - have, again: true };
-    if (have + n > inv.perDay) return { left: -1, again: false };
-    this.used.n[h] = have + n; this.saveUsed();
-    return { left: inv.perDay - have - n, again: false };
+    const c = program ? h + ':p' : h, limit = program ? (Number.isSafeInteger(inv.programPerDay) && inv.programPerDay! >= 0 ? inv.programPerDay! : DEFAULT_PROGRAM_TICKETS_PER_DAY) : inv.perDay;
+    const key = c + ':' + claim;
+    const have = this.used.n[c] ?? 0;
+    if (this.answered.has(key)) return { left: limit - have, again: true };
+    if (have + n > limit) return { left: -1, again: false };
+    this.used.n[c] = have + n; this.saveUsed();
+    return { left: limit - have - n, again: false };
   }
   /** Gives the count back when signing failed. */
-  undo(code: string, n: number) { const h = codeHash(code); this.roll(); this.used.n[h] = Math.max(0, (this.used.n[h] ?? 0) - n); this.saveUsed(); }
-  answeredOk(code: string, claim: string) { this.answered.add(codeHash(code) + ':' + claim); }
+  undo(code: string, n: number, program = false) { const c = codeHash(code) + (program ? ':p' : ''); this.roll(); this.used.n[c] = Math.max(0, (this.used.n[c] ?? 0) - n); this.saveUsed(); }
+  answeredOk(code: string, claim: string, program = false) { this.answered.add(codeHash(code) + (program ? ':p' : '') + ':' + claim); }
 }
 
-export interface Tickets { issuer: CreditIssuer; invites: InviteBook }
+export interface Tickets { issuer: CreditIssuer; invites: InviteBook; /** S1-dev: the program ticket issuer while Shielded for programs is open */ program?: () => CreditIssuer | undefined }
 
 /** POST /v1/shielded/tickets { code, requests: [blinded, ...] } through the relay. */
 export async function handleTickets(r: Req, t: Tickets): Promise<Res> {
@@ -109,20 +117,24 @@ export async function handleTickets(r: Req, t: Tickets): Promise<Res> {
   let b: any;
   try { b = JSON.parse(new TextDecoder().decode(r.body)); } catch { return json(400, { error: 'bad json' }); }
   const code = typeof b?.code === 'string' ? b.code.slice(0, 100) : '';
+  // S1-dev: { program: true } asks for program tickets (their own key and count); refused while programs are closed
+  const program = b?.program === true;
+  const signer = program ? t.program?.() : t.issuer;
+  if (!signer) return json(404, { error: 'Shielded models are not open to programs right now. Verified models are not affected.', program: 'closed' });
   const reqs: unknown = b?.requests;
   if (!Array.isArray(reqs) || reqs.length < 1 || reqs.length > MAX_BATCH || !reqs.every((x) => typeof x === 'string' && x.length < 1000)) return json(400, { error: 'bad request count' });
   if (normalCode(code).length < 20) return json(403, { error: 'This invite code is not known.', invite: 'unknown' });
   const claim = createHash('sha256').update(JSON.stringify(reqs)).digest('hex');
-  const got = t.invites.take(code, reqs.length, claim);
+  const got = t.invites.take(code, reqs.length, claim, program);
   if (!got) { log({ event: 'shielded_tickets', ok: false }); return json(403, { error: 'This invite code is not known or no longer valid.', invite: 'unknown' }); }
-  if (got.left < 0) return json(429, { error: 'This invite code has used its tickets for today. More are given from midnight UTC.', invite: 'limit' });
+  if (got.left < 0) return json(429, { error: program ? 'This invite code has used its program tickets for today. More are given from midnight UTC.' : 'This invite code has used its tickets for today. More are given from midnight UTC.', invite: 'limit' });
   try {
-    const resps = await t.issuer.issue((reqs as string[]).map(b64urlDecode));
-    t.invites.answeredOk(code, claim);
-    log({ event: 'shielded_tickets', ok: true, count: reqs.length });
+    const resps = await signer.issue((reqs as string[]).map(b64urlDecode));
+    t.invites.answeredOk(code, claim, program);
+    log({ event: 'shielded_tickets', ok: true, count: reqs.length, ...(program ? { program: true } : {}) });
     return json(200, { responses: resps.map(b64url), left: got.left });
   } catch {
-    if (!got.again) t.invites.undo(code, reqs.length);
+    if (!got.again) t.invites.undo(code, reqs.length, program);
     return json(400, { error: 'invalid ticket request' });
   }
 }

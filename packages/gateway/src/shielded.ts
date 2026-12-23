@@ -212,7 +212,7 @@ const MAX_OUT = 4096;
 /** Prompt tokens the price of one message is set for (longer requests pay per 64 KiB on top, as everywhere). */
 const TYPICAL_IN = 4000, TYPICAL_OUT = 1000;
 
-export interface ShieldedModel extends ModelInfo { upstream: string; tags: string[]; inPerTok: number; outPerTok: number; /** S1-more: every strict-ZDR endpoint takes a reasoning setting */ reasoning?: boolean; code?: boolean; recommended?: boolean; /** S1-all: shown under "Older models" */ older?: boolean }
+export interface ShieldedModel extends ModelInfo { upstream: string; tags: string[]; inPerTok: number; outPerTok: number; /** S1-more: every strict-ZDR endpoint takes a reasoning setting */ reasoning?: boolean; /** S1-dev: every strict-ZDR endpoint takes tools (programs only) */ tools?: boolean; code?: boolean; recommended?: boolean; /** S1-all: shown under "Older models" */ older?: boolean }
 
 /** The strict-ZDR endpoints of each starting model, from the public list. A model without one is not offered. */
 export function fromZdrList(list: unknown, creditUsd: number, start = SHIELDED_START): ShieldedModel[] {
@@ -232,7 +232,8 @@ export function fromZdrList(list: unknown, creditUsd: number, start = SHIELDED_S
     const per64k = Math.max(1, Math.ceil((16_000 * inPerTok) / creditUsd));
     out.push({ id: SHIELDED_PREFIX + s.id, name: s.name, provider: 'shielded', family: s.family, credits, creditsPer64k: per64k, context: Number.isFinite(ctx) ? ctx : 32_768, maxOutput: maxOut,
       upstream: s.id, tags: [...new Set(eps.map((e) => e.tag as string))], inPerTok, outPerTok,
-      ...(eps.every((e) => Array.isArray(e.supported_parameters) && e.supported_parameters.includes('reasoning')) ? { reasoning: true } : {}), ...(s.code ? { code: true } : {}), ...(s.rec ? { recommended: true } : {}), ...(s.old ? { older: true } : {}) });
+      ...(eps.every((e) => Array.isArray(e.supported_parameters) && e.supported_parameters.includes('reasoning')) ? { reasoning: true } : {}),
+      ...(eps.every((e) => Array.isArray(e.supported_parameters) && e.supported_parameters.includes('tools')) ? { tools: true } : {}), ...(s.code ? { code: true } : {}), ...(s.rec ? { recommended: true } : {}), ...(s.old ? { older: true } : {}) });
   }
   return out;
 }
@@ -295,16 +296,25 @@ export function appendDayLine(file: string, t: DayTotals) {
 export interface ShieldedOpts { key: () => string | undefined; /** S1f: the issuer of bought Shielded credits (SHIELDED_CREDIT_ORIGIN); without it every request is refused */ credits?: CreditIssuer; /** S1d part 2: invite tickets; without them every request is refused */ tickets?: Tickets; /** S1-trial: public free trial (off unless R0_SHIELDED_TRIAL=1) */ trial?: ShieldedTrial; /** S1-open: true while the owner's stop file exists (tools/trial-off.sh): the trial is closed at once */ trialOff?: () => boolean; /** the owner's daily line goes here (OWNER_TODO.md) */ dailyFile?: string; /** tests and demo stacks: another starting list */ start?: typeof SHIELDED_START; creditUsd: number; capUsd?: number; dataDir?: string; fetchImpl?: typeof fetch; now?: () => number; refreshMs?: number;
   /** S1-seal (prepared, off): the forwarder in a CPU enclave. With it, a request marked x-r0-sealed is passed on still
    *  sealed, so the gateway never reads it (forwarder.ts). The gateway keeps credits, tickets, trial and the cap. */
-  seal?: SealTarget }
+  seal?: SealTarget;
+  /** S1-dev: Shielded for programs (SDK, local endpoint, r0 code). Off unless given; `off` is the owner's stop file. */
+  programs?: ProgramsOpts }
+export interface ProgramsOpts { tickets: CreditIssuer; /** their own daily cap, inside the total one (default 2 USD) */ capUsd?: number; off?: () => boolean }
+/** S1-dev: the most program tickets one request may carry (one per 64 KiB, so 1 MiB). */
+export const PROGRAM_MAX_TICKETS = 16;
+export const PROGRAM_PIECE = 64 * 1024;
 export interface SealTarget { url: string; token: () => string | undefined }
 
 export class ShieldedService {
   private list: ShieldedModel[] = [];
   private at = 0;
   readonly cap: SpendCap;
+  /** S1-dev: programs' own daily cap; a program message reserves on both */
+  readonly programCap: SpendCap;
   private f: typeof fetch;
   constructor(private o: ShieldedOpts) {
     this.cap = new SpendCap(o.dataDir ? path.join(o.dataDir, 'shielded-spend.json') : undefined, o.capUsd ?? 5, o.now, o.dailyFile ? (t) => appendDayLine(o.dailyFile!, t) : undefined);
+    this.programCap = new SpendCap(o.dataDir ? path.join(o.dataDir, 'shielded-program-spend.json') : undefined, o.programs?.capUsd ?? 2, o.now);
     this.f = o.fetchImpl ?? fetch;
   }
   models(): ShieldedModel[] { return this.list; }
@@ -313,6 +323,8 @@ export class ShieldedService {
   trial(): ShieldedTrial | undefined { return this.o.trial; }
   /** The trial when it is open now: built, switched on, and not stopped by the owner's stop file. */
   trialOpen(): ShieldedTrial | undefined { return this.o.trial && !this.o.trialOff?.() ? this.o.trial : undefined; }
+  /** S1-dev: the program ticket issuer when Shielded for programs is open now (built, and not stopped by the owner). */
+  programsOpen(): CreditIssuer | undefined { return this.o.programs && !this.o.programs.off?.() ? this.o.programs.tickets : undefined; }
   /** Re-reads the strict-ZDR list. A failed read keeps the last list for up to 3 hours, then offers nothing. */
   async refresh(): Promise<void> {
     const now = (this.o.now ?? Date.now)();
@@ -341,6 +353,7 @@ export class ShieldedService {
     const m = this.list.find((x) => x.id === (sealed ? r.headers['x-r0-model'] : b?.model));
     if (!m) return json(404, { error: 'unknown model' });
     // S1-seal: the gateway cannot read a sealed body; the forwarder checks the messages and that the model inside matches
+    if (r.headers['x-r0-program'] !== undefined) return sealed ? json(400, { error: 'programs do not use the sealed path' }) : this.programMessage(r, m, b);
     const msgs = sealed ? undefined : cleanMessages(b.messages);
     if (!sealed && !msgs) return json(400, { error: 'messages must be text with roles system, user and assistant' });
     if (r.headers['x-r0-trial'] !== undefined) return this.trialMessage(r, m, msgs, b.max_tokens);
@@ -383,6 +396,30 @@ export class ShieldedService {
     return this.send(m, msgs, maxTokens, est, () => trial.issuer.release(red.ids!), true, r);
   }
 
+  /** S1-dev: a program message (SDK, local endpoint, r0 code). Pays with program tickets only (one per 64 KiB; they come
+   *  from an invite code, so test USDC never pays for Shielded here); counts on the program cap and the total cap. The
+   *  request is rebuilt from fixed fields: text messages, and for models that take them, function tools and their
+   *  calls and results. Nothing else of the body reaches the provider. */
+  private async programMessage(r: Req, m: ShieldedModel, b: any): Promise<Res> {
+    const issuer = this.programsOpen();
+    if (!issuer) return json(404, { error: 'Shielded models are not open to programs right now. Verified models are not affected.', program: 'closed' });
+    const toks = (r.headers['x-r0-program'] ?? '').split(',').filter(Boolean);
+    if (r.headers['x-r0-credits'] || r.headers['x-r0-ticket'] || r.headers['x-r0-trial']) return json(400, { error: 'a program message carries program tickets and nothing else' });
+    const need = Math.max(1, Math.ceil(r.body.length / PROGRAM_PIECE));
+    if (need > PROGRAM_MAX_TICKETS) return json(413, { error: `this request is too large for Shielded (at most ${PROGRAM_MAX_TICKETS * 64} KB)` });
+    if (toks.length !== need) return json(402, { error: `this request needs ${need} program ticket(s)`, tickets: need });
+    const req = programRequest(b, m);
+    if (typeof req === 'string') return json(400, { error: req });
+    const key = this.o.key();
+    if (!key) return json(503, { error: 'Shielded models are not available right now, your tickets were not used' });
+    const est = estimateUsd(m, r.body.length, req.maxTokens);
+    if (!this.programCap.reserve(est)) { log({ event: 'shielded_cap', program: true }); return json(503, { error: 'Shielded models have reached their limit for programs today, your tickets were not used. Verified models are not affected.' }); }
+    if (!this.cap.reserve(est)) { this.programCap.settle(est, 0); log({ event: 'shielded_cap' }); return json(503, { error: 'Shielded models have reached their limit for today, your tickets were not used. Verified models are not affected.' }); }
+    const red = await issuer.redeem(toks);
+    if (!red.ok) { this.cap.settle(est, 0); this.programCap.settle(est, 0); return json(402, { error: `The program tickets were refused (${red.reason}).`, program: 'refused' }); }
+    return this.send(m, req.messages as any, req.maxTokens, est, () => issuer.release(red.ids!), false, r, { tools: req.tools, toolChoice: req.toolChoice, cap2: this.programCap });
+  }
+
   private sendSealed(m: ShieldedModel, r: Req, maxTokens: number, est: number, back: () => void, trial: boolean): Promise<Res> {
     return sendSealedTo({ cap: this.cap, seal: this.o.seal! }, m, r, maxTokens, est, back, trial);
   }
@@ -397,8 +434,10 @@ export class ShieldedService {
     } catch { return json(502, { error: 'forwarder unavailable' }); }
   }
   sealOpen(): boolean { return !!this.o.seal; }
-  private async send(m: ShieldedModel, msgs: { role: string; content: string }[] | undefined, maxTokens: number, est: number, back: () => void, trial: boolean, r: Req): Promise<Res> {
-    if (!msgs) return this.sendSealed(m, r, maxTokens, est, back, trial);
+  private async send(m: ShieldedModel, msgs: { role: string; content: string }[] | undefined, maxTokens: number, est: number, back0: () => void, trial: boolean, r: Req, prog?: { tools?: unknown[]; toolChoice?: string; cap2: SpendCap }): Promise<Res> {
+    if (!msgs) return this.sendSealed(m, r, maxTokens, est, back0, trial);
+    // S1-dev: a program message is booked on the program cap too (released on failure, the actual cost after the answer)
+    const back = prog ? () => { back0(); prog.cap2.settle(est, 0); } : back0;
     const key = this.o.key()!;
     const t0 = Date.now();
     let up: Response;
@@ -409,6 +448,7 @@ export class ShieldedService {
         // No `user`; referer and title are the same fixed values for everyone (S1-terms): nothing that tells requests
         // apart. zdr + pinned strict endpoints, no fallbacks.
         body: JSON.stringify({ model: m.upstream, messages: msgs, stream: true, max_tokens: maxTokens, usage: { include: true },
+          ...(prog?.tools ? { tools: prog.tools, tool_choice: prog.toolChoice ?? 'auto' } : {}),
           provider: { zdr: true, data_collection: 'deny', only: m.tags, allow_fallbacks: false } }),
         signal: AbortSignal.timeout(300_000),
       });
@@ -422,7 +462,7 @@ export class ShieldedService {
       log({ event: 'shielded_status', status: up.status });
       return json(up.status === 429 ? 503 : 502, { error: trial ? 'provider unavailable, your trial message was not used' : 'provider unavailable, your credits and ticket were not used' });
     }
-    const cap = this.cap;
+    const cap = this.cap, cap2 = prog?.cap2;
     const body = up.body;
     // The answer is passed on as minimal OpenAI-style chunks: text deltas and the end. Provider names, ids and the cost
     // stay here (the cost is booked against the cap).
@@ -448,13 +488,17 @@ export class ShieldedService {
             // U-shieldthink: the reasoning goes on as text only (no provider fields), so the device can show that the model thinks
             if (typeof rs === 'string' && rs) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { reasoning: rs } }] })}\n\n`);
             if (typeof delta === 'string' && delta) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`);
-            if (typeof fin === 'string' && fin) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: fin === 'length' ? 'length' : 'stop' }] })}\n\n`);
+            // S1-dev: pieces of tool calls (programs with tools only), rebuilt from their fixed fields
+            const tcs = cap2 ? toolCallDeltas(j?.choices?.[0]?.delta?.tool_calls) : undefined;
+            if (tcs) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: tcs } }] })}\n\n`);
+            if (typeof fin === 'string' && fin) yield enc.encode(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: fin === 'length' ? 'length' : cap2 && fin === 'tool_calls' ? 'tool_calls' : 'stop' }] })}\n\n`);
           }
         }
         yield enc.encode('data: [DONE]\n\n');
       } finally {
         reader.cancel().catch(() => {});
         cap.settle(est, cost ?? est, { trial });
+        cap2?.settle(est, cost ?? est);
         log({ event: 'shielded_done', ms: Date.now() - t0, bytes, ...(trial ? { trial: true } : {}) });
       }
     })();
@@ -515,6 +559,71 @@ export function cleanMessages(x: unknown): { role: 'system' | 'user' | 'assistan
     out.push({ role: m.role, content: m.content });
   }
   return out[out.length - 1].role === 'user' ? out : undefined;
+}
+
+/** S1-dev: a program request rebuilt from fixed fields, or the reason it is refused. Tools only as functions with a
+ *  plain name, a description and a JSON schema; their calls and results only as the OpenAI shape. No other option of
+ *  the body (provider, route, models, transforms, plugins, user, temperature, ...) is read. */
+export function programRequest(b: any, m: ShieldedModel): { messages: unknown[]; maxTokens: number; tools?: unknown[]; toolChoice?: 'auto' | 'none' | 'required' } | string {
+  const maxTokens = Number.isSafeInteger(b?.max_tokens) && b.max_tokens > 0 ? Math.min(b.max_tokens, m.maxOutput) : m.maxOutput;
+  let tools: unknown[] | undefined;
+  if (b?.tools !== undefined) {
+    if (!m.tools) return `${m.name} does not take tools in Shielded mode`;
+    tools = cleanTools(b.tools);
+    if (!tools) return 'tools must be up to 64 functions with a name (letters, digits, _ and -), a description and a JSON schema';
+  }
+  const tc = b?.tool_choice;
+  if (tc !== undefined && !(tools && ['auto', 'none', 'required'].includes(tc))) return 'tool_choice must be auto, none or required, with tools';
+  const messages = cleanProgramMessages(b?.messages, !!tools);
+  if (!messages) return tools ? 'messages must be text with roles system, user, assistant and tool (tool calls as functions)' : 'messages must be text with roles system, user and assistant';
+  return { messages, maxTokens, ...(tools ? { tools, toolChoice: tc ?? 'auto' } : {}) };
+}
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+export function cleanTools(x: unknown): unknown[] | undefined {
+  if (!Array.isArray(x) || !x.length || x.length > 64) return undefined;
+  const out: unknown[] = [];
+  for (const t of x) {
+    const f = t?.type === 'function' ? t.function : undefined;
+    if (!f || typeof f.name !== 'string' || !TOOL_NAME.test(f.name)) return undefined;
+    if (f.description !== undefined && (typeof f.description !== 'string' || f.description.length > 4000)) return undefined;
+    if (f.parameters !== undefined && (!f.parameters || typeof f.parameters !== 'object' || Array.isArray(f.parameters) || JSON.stringify(f.parameters).length > 16_000)) return undefined;
+    out.push({ type: 'function', function: { name: f.name, ...(f.description !== undefined ? { description: f.description } : {}), ...(f.parameters !== undefined ? { parameters: JSON.parse(JSON.stringify(f.parameters)) } : {}) } });
+  }
+  return out;
+}
+/** Text messages; with tools also assistant tool calls and tool results. At most one leading system message. */
+export function cleanProgramMessages(x: unknown, tools: boolean): unknown[] | undefined {
+  if (!tools) return cleanMessages(x);
+  if (!Array.isArray(x) || !x.length || x.length > 2000) return undefined;
+  const out: unknown[] = [];
+  for (const [i, m] of x.entries()) {
+    if (!m || typeof m !== 'object') return undefined;
+    if (m.role === 'system' && i > 0) return undefined;
+    if (m.role === 'tool') {
+      if (typeof m.tool_call_id !== 'string' || m.tool_call_id.length > 128 || typeof m.content !== 'string') return undefined;
+      out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: m.content }); continue;
+    }
+    if (m.role === 'assistant' && m.tool_calls !== undefined) {
+      if (!Array.isArray(m.tool_calls) || !m.tool_calls.length || m.tool_calls.length > 64 || !(m.content === null || m.content === undefined || typeof m.content === 'string')) return undefined;
+      const calls = [];
+      for (const c of m.tool_calls) {
+        if (typeof c?.id !== 'string' || c.id.length > 128 || c.type !== 'function' || typeof c.function?.name !== 'string' || !TOOL_NAME.test(c.function.name) || typeof c.function.arguments !== 'string') return undefined;
+        calls.push({ id: c.id, type: 'function', function: { name: c.function.name, arguments: c.function.arguments } });
+      }
+      out.push({ role: 'assistant', content: typeof m.content === 'string' ? m.content : null, tool_calls: calls }); continue;
+    }
+    if (typeof m.content !== 'string' || !['system', 'user', 'assistant'].includes(m.role)) return undefined;
+    out.push({ role: m.role, content: m.content });
+  }
+  const last: any = out[out.length - 1];
+  return last.role === 'user' || last.role === 'tool' ? out : undefined;
+}
+/** Pieces of streamed tool calls, only index, id, type and the function's name and arguments. */
+export function toolCallDeltas(x: unknown): unknown[] | undefined {
+  if (!Array.isArray(x) || !x.length) return undefined;
+  const out = x.filter((c) => c && Number.isSafeInteger(c.index)).map((c) => ({ index: c.index, ...(typeof c.id === 'string' ? { id: c.id } : {}), ...(c.type === 'function' ? { type: 'function' } : {}),
+    ...(c.function && typeof c.function === 'object' ? { function: { ...(typeof c.function.name === 'string' ? { name: c.function.name } : {}), ...(typeof c.function.arguments === 'string' ? { arguments: c.function.arguments } : {}) } } : {}) }));
+  return out.length ? out : undefined;
 }
 
 /** Created only when switched on (key file + R0_SHIELDED=1). */

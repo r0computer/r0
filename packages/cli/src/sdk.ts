@@ -212,7 +212,7 @@ function keylogOrigin(o: Options, c: { checkpointKey?: string }): string | undef
   return c.checkpointKey ? parseVkey(c.checkpointKey)?.name : undefined;
 }
 
-export async function verifyKeyLog(o: Options & { seen?: SeenHead; root?: string; witnesses?: Witness[]; config?: any; retry?: boolean } = {}) {
+export async function verifyKeyLog(o: Options & { seen?: SeenHead; root?: string; witnesses?: Witness[]; config?: any; retry?: boolean; /** S1-dev: more keys this caller is about to use */ extraUses?: KeyLogUse[] } = {}) {
   // Check the very configuration the caller will use (item 75): a second /config fetch could get different keys.
   const c = o.config ?? await config(o);
   const ro = relayOpts(o, c, o.retry ?? true);
@@ -235,6 +235,7 @@ export async function verifyKeyLog(o: Options & { seen?: SeenHead; root?: string
     ...(c.earKey ? [{ kind: 'ear-key' as const, value: c.earKey, label: 'attestation result key', required: true }] : []),
     ...(c.checkpointKey ? [{ kind: 'checkpoint-key' as const, value: c.checkpointKey, label: 'checkpoint key', required: true }] : []),
     ...(o.root ? [{ kind: 'app-build' as const, value: o.root, label: 'web app build ' + o.root.slice(0, 12), required: true }] : []),
+    ...(o.extraUses ?? []),
   ];
   const { verifyMessage } = await import('viem');
   const result = await checkKeyLog({

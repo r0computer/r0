@@ -14,7 +14,7 @@ import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
 import { ShieldedTrial } from './shieldedTrial.ts';
 import { SHIELDED_TRIAL_ORIGIN } from '../../attest/src/shieldedTrial.ts';
 import { remoteMcp } from './remoteMcp.ts';
-import { TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN } from '../../attest/src/credits.ts';
+import { TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN, PROGRAM_TICKET_ORIGIN } from '../../attest/src/credits.ts';
 import { chainReadRoutes } from './chainRead.ts';
 import { stocksRoutes } from './stocks.ts';
 import { startTlsWatch } from './tlsWatch.ts';
@@ -243,15 +243,20 @@ async function main() {
   // S1-trial: public free trial, off unless R0_SHIELDED_TRIAL=1 (owner: "S1 PUBLIC" in TASK.md)
   const trial = shieldedOn && process.env.R0_SHIELDED_TRIAL === '1' ? new ShieldedTrial(await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-trial-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-trial-spent.txt')), origin: SHIELDED_TRIAL_ORIGIN })) : undefined;
   const dailyFile = process.env.R0_SHIELDED_DAILY_FILE || undefined;
+  // S1-dev: Shielded for programs (SDK, local endpoint, r0 code), off unless R0_SHIELDED_PROGRAMS=1; a fifth blind key;
+  // tools/shielded-programs-off.sh closes it at once (stop file), without a restart
+  const programs = shieldedOn && process.env.R0_SHIELDED_PROGRAMS === '1' ? { tickets: await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-program-ticket-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-program-tickets-spent.txt')), origin: PROGRAM_TICKET_ORIGIN }),
+    capUsd: Number(process.env.R0_SHIELDED_PROGRAM_CAP_USD ?? 2), off: () => fs.existsSync(path.join(DATA, 'shielded-programs-off')) } : undefined;
   const shielded = demoShielded
-    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: process.env.R0_DEMO_MANY === '1' ? DEMO_SHIELDED_MANY : DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { seal: sealFromEnv(), creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile }); // off unless key file + R0_SHIELDED=1
+    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: process.env.R0_DEMO_MANY === '1' ? DEMO_SHIELDED_MANY : DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile, programs }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { seal: sealFromEnv(), creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile, programs }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
   // S1f: both Shielded blind keys are in the public key log, so a device can see it got the same keys as everyone else
   // (a key made for one user would link that user's messages).
   if (shielded && tickets) keylog.add('shielded-ticket-key', tickets.issuer.publicKeyB64);
   if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
   if (shielded && trial) keylog.add('shielded-trial-key', trial.issuer.publicKeyB64);
+  if (shielded && programs) keylog.add('shielded-program-ticket-key', programs.tickets.publicKeyB64);
   if (mainIssuer) keylog.add('main2-credit-key', mainIssuer.publicKeyB64); // MAIN2-b: users can check the mainnet key like the others
   // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the
   // owner adds its nginx block (OWNER_TODO.md). Its tools reach r0 through the public API, as any client does.

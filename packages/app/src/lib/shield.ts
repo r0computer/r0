@@ -27,7 +27,7 @@ export const KIND_WORD: Record<ShieldKind, string> = {
 };
 
 // A capitalised word that is a name part (not "I", not a sentence word that happens to start a line).
-const CAP = String.raw`\p{Lu}[\p{Ll}'’-]{1,30}`;
+const CAP = String.raw`\p{Lu}[\p{Ll}'’-]{0,29}\p{Ll}`; // S1-dev: never ends in a quote or dash ("name: 'My name is Bob'," in code kept its quote)
 const NAME = String.raw`${CAP}(?:[ ](?:\p{Lu}\.[ ])?(?:(?:van|von|de|der|den|da|di|du|le|la|al|bin|ibn)[ ])?${CAP}){0,3}`; // U-shieldcues: "Rufus T. Firefly"
 const NOT_NAMES = new Set(['I', 'The', 'A', 'An', 'This', 'That', 'It', 'We', 'You', 'He', 'She', 'They', 'Here', 'There', 'Not', 'Just', 'So', 'Very',
   'Happy', 'Sorry', 'Glad', 'Fine', 'Good', 'Going', 'Looking', 'Trying', 'Working', 'Writing', 'Using', 'Sure', 'All', 'Team', 'Sir', 'Madam', 'Everyone', 'Friends',
@@ -90,7 +90,7 @@ function handles(text: string): Span[] {
 // below are written in ASCII and match "Ay\u015fe" as "Ayse". Folding is only for finding: the original text is hidden.
 const FOLD: Record<string, string> = { '\u0131': 'i', '\u0130': 'I', '\u015f': 's', '\u015e': 'S', '\u011f': 'g', '\u011e': 'G', '\u00e7': 'c', '\u00c7': 'C', '\u00f6': 'o', '\u00d6': 'O', '\u00fc': 'u', '\u00dc': 'U', '\u00e2': 'a', '\u00ee': 'i', '\u00fb': 'u' };
 export function foldText(t: string): string { return t.replace(/[\u0131\u0130\u015f\u015e\u011f\u011e\u00e7\u00c7\u00f6\u00d6\u00fc\u00dc\u00e2\u00ee\u00fb]/g, (c) => FOLD[c]); }
-const ANY = String.raw`\p{L}[\p{L}'’-]{1,30}`;
+const ANY = String.raw`\p{L}[\p{L}'’-]{0,29}\p{L}`; // S1-dev: never ends in a quote or dash
 const ANY_NAME = String.raw`${ANY}(?:[ ]${ANY}){0,3}`;
 // cues after which a name may be written in lower case (the words after the name are cut at the first common word)
 const ANYCASE_CUES: RegExp[] = [
@@ -98,7 +98,7 @@ const ANYCASE_CUES: RegExp[] = [
   new RegExp(String.raw`\b(?:my|our|his|her|their)\s+(?:wife|husband|partner|son|daughter|mother|mom|mum|father|dad|brother|sister|friend|boss|manager|colleague|client|patient|doctor|lawyer|landlord|landlady|tenant|neighbou?r|teacher|girlfriend|boyfriend|fianc\u00e9e?|fiancee?|cousin|uncle|aunt|grandmother|grandfather)(?:,)?\s+(?=(${ANY_NAME}))`, 'giu'),
   new RegExp(String.raw`\b(?:ev sahibim|ev sahibimiz|patronum|mudurum|annem|babam|esim|kocam|karim|oglum|kizim|kardesim|abim|ablam|arkadasim|komsum|doktorum|avukatim|musterim|hocam|ogretmenim|sevgilim|nisanlim|kiracim|sayin|sevgili)\s+(?=(${ANY_NAME}))`, 'giu'),
 ];
-const ANY_NAME_CAP = String.raw`\p{Lu}[\p{Ll}'’-]{1,30}`;
+const ANY_NAME_CAP = String.raw`\p{Lu}[\p{Ll}'’-]{0,29}\p{Ll}`;
 // "Ahmet Bey", "Ayse Hanim": the name before a Turkish title
 const TITLE_AFTER = new RegExp(String.raw`(${ANY_NAME_CAP}(?:[ ]${ANY_NAME_CAP}){0,2})\s+(?:Bey|Hanim|Hoca)\b`, 'gu');
 // words that end a name read after a cue (English and Turkish, folded, lower case)
@@ -148,7 +148,7 @@ const SURNAMES = new Set(('yilmaz kaya demir sahin celik yildiz yildirim ozturk 
 // after a first name)
 const BEFORE_NAME = new Set('ask meet thank thanks hi hello hey dear cc mr mrs ms dr prof sayin merhaba selam sor tesekkurler'.split(' '));
 const SURNAME_WORDS = new Set('white young long green king wood cook price gray hill baker ward reed brooks long james martin lee kelly scott'.split(' '));
-const WORD = /\p{L}[\p{L}'’-]*/gu;
+const WORD = /\p{L}(?:[\p{L}'’-]*\p{L})?/gu; // S1-dev: a word never ends in a quote or dash
 /** "Demir'e" -> "Demir" (a Turkish case ending after an apostrophe); "O'Brien" stays. */
 function baseWord(w: string): string { return w.replace(/(?<=\p{L}{2})['’]\p{Ll}{1,5}$/u, ''); }
 function cutAtStop(words: string[]): string[] {

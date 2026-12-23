@@ -161,7 +161,7 @@ export function createApp(d: AppDeps) {
       gatewayKeyConfigs: bytesToHex(serializeKeyConfigList(offered().map((k) => k.config))), // RFC 9458 list, X-Wing first
       ...(d.keyRing ? { gatewayKeys: d.keyRing.info(), gatewayKeysExt: bytesToHex(extKeys()) } : {}), // ids and validity (not before / offered until / accepted until); item 85: the same in the standard binary form
       freeCreditsPerDay: d.freeCreditsPerDay,
-      ...(d.shielded?.models().length ? { shielded: { models: d.shielded.models().map(({ id, name, provider, family, credits, creditsPer64k, context, maxOutput, reasoning, code, recommended, older }) => ({ id, name, provider, family, credits, creditsPer64k, context, maxOutput, ...(reasoning ? { reasoning } : {}), ...(code ? { code } : {}), ...(recommended ? { recommended } : {}), ...(older ? { older } : {}) })), invite: true, ...(d.shielded.tickets() ? { ticketKey: d.shielded.tickets()!.issuer.publicKeyB64 } : {}), ...(d.shielded.credits() ? { creditKey: d.shielded.credits()!.publicKeyB64 } : {}), ...(d.shielded.trialOpen() ? { trial: { key: d.shielded.trialOpen()!.issuer.publicKeyB64, perDay: d.shielded.trialOpen()!.perDay, maxOutput: TRIAL_MAX_OUTPUT, models: d.shielded.models().filter((m) => d.shielded!.trialOpen()!.allows(m)).map((m) => m.id) } } : {}) } } : {}),
+      ...(d.shielded?.models().length ? { shielded: { models: d.shielded.models().map(({ id, name, provider, family, credits, creditsPer64k, context, maxOutput, reasoning, code, recommended, older }) => ({ id, name, provider, family, credits, creditsPer64k, context, maxOutput, ...(reasoning ? { reasoning } : {}), ...(code ? { code } : {}), ...(recommended ? { recommended } : {}), ...(older ? { older } : {}) })), invite: true, ...(d.shielded.tickets() ? { ticketKey: d.shielded.tickets()!.issuer.publicKeyB64 } : {}), ...(d.shielded.credits() ? { creditKey: d.shielded.credits()!.publicKeyB64 } : {}), ...(d.shielded.programsOpen() ? { programs: { ticketKey: d.shielded.programsOpen()!.publicKeyB64, tools: d.shielded.models().filter((m) => m.tools).map((m) => m.id) } } : {}), ...(d.shielded.trialOpen() ? { trial: { key: d.shielded.trialOpen()!.issuer.publicKeyB64, perDay: d.shielded.trialOpen()!.perDay, maxOutput: TRIAL_MAX_OUTPUT, models: d.shielded.models().filter((m) => d.shielded!.trialOpen()!.allows(m)).map((m) => m.id) } } : {}) } } : {}),
       ...(d.publicConfig?.() ?? {}),
     }, { 'cache-control': 'no-store' }),
 
@@ -389,7 +389,7 @@ export function createApp(d: AppDeps) {
     // S1-trial: free trial tokens, direct only (IP counter), 404 unless the trial is switched on (shieldedTrial.ts).
     'POST /credits/shielded-trial': async (r) => (d.shielded?.trialOpen() ? d.shielded.trialOpen()!.issue(r) : json(404, { error: 'The free Shielded trial is not open.' })),
     'POST /credits/code': async (r) => (redeemCode ? redeemCode(r) : json(404, { error: 'codes are not used on this server' })),
-    'POST /v1/shielded/tickets': async (r) => (d.shielded?.tickets() ? handleTickets(r, d.shielded.tickets()!) : json(404, { error: 'Shielded models are not switched on' })),
+    'POST /v1/shielded/tickets': async (r) => (d.shielded?.tickets() ? handleTickets(r, { ...d.shielded.tickets()!, program: () => d.shielded!.programsOpen() }) : json(404, { error: 'Shielded models are not switched on' })),
     // P6f: speech to text. The body is a multipart form sealed (EHBP) to the router key the browser just checked; r0
     // sees only its size and the random multipart boundary. Flat credits per request.
     'POST /v1/audio': async (r) => {

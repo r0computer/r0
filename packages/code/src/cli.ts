@@ -7,9 +7,9 @@ import path from 'node:path';
 import { Workspace, runShell, type Ask } from './tools.ts';
 import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice } from './mcp.ts';
-import { CODING_MODELS, DEFAULT_MODEL } from './r0client.ts';
+import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING } from './r0client.ts';
 
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 const tty = process.stdout.isTTY;
 const col = (c: number, s: string) => (tty ? `\x1b[${c}m${s}\x1b[0m` : s);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
@@ -31,7 +31,7 @@ export const HELP = `Type what you want done in this folder. r0 code asks before
   /act           act mode (default): changes and commands, each after your yes
   /undo          put back the files of the last change (commands cannot be undone)
   /format        run this project's formatter on the files changed in this session (asks first)
-  /model [id]    show or pick the model (Verified models that passed a live tool test)
+  /model [id]    show or pick the model (Verified models that passed a live tool test; Shielded ones with an invite)
   /mcp add NAME COMMAND [ARGS...]   start an MCP server (says what it can see first)
   /mcp list | /mcp remove NAME
   /status        enclave check, model, credits used
@@ -50,7 +50,8 @@ export function findFormatter(root: string): { cmd: (files: string[]) => string;
   return undefined;
 }
 
-export interface CliOptions { root: string; client: ModelClient; model?: string; plan?: boolean; input?: NodeJS.ReadableStream; output?: NodeJS.WritableStream; banner?: string }
+export interface CliOptions { root: string; client: ModelClient; model?: string; plan?: boolean; input?: NodeJS.ReadableStream; output?: NodeJS.WritableStream; banner?: string;
+  /** S1-dev: Shielded models this invite may use (with tools); empty without R0_SHIELDED_INVITE */ shielded?: string[] }
 
 export async function runCli(o: CliOptions): Promise<void> {
   const out = o.output ?? process.stdout;
@@ -73,10 +74,21 @@ export async function runCli(o: CliOptions): Promise<void> {
   const mcp = new McpHub();
   const agent = new Agent(ws, o.client, o.model ?? DEFAULT_MODEL, mcp);
   if (o.plan) agent.mode = 'plan';
-  const status = () => `${agent.verification ? (agent.verification.state === 'verified' ? green(`enclave verified (${agent.verification.provider})`) : yellow(`enclave ${agent.verification.state === 'degraded' ? 'partly verified' : agent.verification.state} (${agent.verification.provider})`)) : dim('enclave not checked yet')} · ${agent.model} · ${agent.spent} credit${agent.spent === 1 ? '' : 's'} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode`;
+  const shieldedOk = o.shielded ?? [];
+  let consented = false;
+  /** S1-dev: before the first Shielded request, say plainly what the provider sees, and ask */
+  const consent = async (): Promise<boolean> => {
+    if (consented || !isShielded(agent.model)) return true;
+    say(''); say(yellow(SHIELDED_WARNING));
+    const a = (await next(bold(`Send to ${agent.model}? [y/N] `))) ?? '';
+    consented = /^(y|yes)$/i.test(a.trim());
+    if (!consented) say('Nothing was sent. /model picks a Verified model.');
+    return consented;
+  };
+  const status = () => isShielded(agent.model) ? `${yellow("Shielded: the model's provider reads this")} · ${agent.model} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode` : `${agent.verification ? (agent.verification.state === 'verified' ? green(`enclave verified (${agent.verification.provider})`) : yellow(`enclave ${agent.verification.state === 'degraded' ? 'partly verified' : agent.verification.state} (${agent.verification.provider})`)) : dim('enclave not checked yet')} · ${agent.model} · ${agent.spent} credit${agent.spent === 1 ? '' : 's'} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode`;
 
   say(o.banner ?? `${bold('r0 code')} ${VERSION} (early) in ${ws.root}`);
-  say(dim('Verified models only: each request is checked against the enclave and encrypted on this computer. /help for commands.'));
+  say(dim(isShielded(agent.model) ? "Shielded model: its provider reads what is sent (you are asked once before the first request). /help for commands." : 'Verified model: each request is checked against the enclave and encrypted on this computer. /help for commands.'));
   let ctrl: AbortController | undefined;
   const onSig = () => { if (ctrl) { ctrl.abort(); say(dim('\n(stopping)')); } else { say(''); rl.close(); } };
   process.on('SIGINT', onSig);
@@ -96,9 +108,10 @@ export async function runCli(o: CliOptions): Promise<void> {
         else if (cmd === '/status') say(status());
         else if (cmd === '/clear') { agent.messages = []; say('New conversation.'); }
         else if (cmd === '/model') {
-          if (!rest[0]) { say(`Model: ${agent.model}\nAvailable:\n` + CODING_MODELS.map((m) => '  ' + m).join('\n')); continue; }
-          if (!CODING_MODELS.includes(rest[0])) { say(`Not offered: ${rest[0]}. r0 code offers only Verified models that passed a live tool test (/model lists them).`); continue; }
+          if (!rest[0]) { say(`Model: ${agent.model}\nVerified (checked in hardware, encrypted on this computer):\n` + CODING_MODELS.map((m) => '  ' + m).join('\n') + (shieldedOk.length ? `\nShielded (the model's provider reads what is sent; your invite):\n` + shieldedOk.map((m) => '  ' + m).join('\n') : '')); continue; }
+          if (!CODING_MODELS.includes(rest[0]) && !shieldedOk.includes(rest[0])) { say(`Not offered: ${rest[0]}. ${isShielded(rest[0]) ? 'Shielded models need an invite code in R0_SHIELDED_INVITE and must take tools' : 'r0 code offers only Verified models that passed a live tool test'} (/model lists them).`); continue; }
           agent.model = rest[0]; say(`Model: ${agent.model}`);
+          if (isShielded(agent.model)) say(yellow("Shielded: the model's provider reads this. You are asked before the first request."));
         } else if (cmd === '/format') {
           const f = findFormatter(ws.root);
           const files = [...new Set(ws.history.flatMap((h) => h.files.map((x) => ws.rel(x.file))))].filter((x) => fs.existsSync(path.join(ws.root, x)));
@@ -119,6 +132,7 @@ export async function runCli(o: CliOptions): Promise<void> {
         } else say(`Unknown command ${cmd}. /help lists them.`);
         continue;
       }
+      if (!(await consent())) continue;
       ctrl = new AbortController();
       try {
         await agent.turn(t, (e) => {

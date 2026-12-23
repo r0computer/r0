@@ -13,6 +13,7 @@ import { readTools, readToolChoice, readToolCalls } from '../../attest/src/toolC
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
 import { buyCall } from '../../attest/src/buyCall.ts';
 import { decodeToken, spentId, tokenKeyId, issuerKeyId, type SavedPending } from '../../attest/src/credits.ts';
+import { SHIELDED_PREFIX, SHIELDED_LABEL, programTickets, shieldedCompletion, type ShieldedSetup } from './shieldedClient.ts';
 
 export const MAX_BODY = 2_000_000;
 export const MAX_MESSAGES = 200;
@@ -368,12 +369,18 @@ function cleanMessages(x: unknown): ChatMessage[] | string {
 
 export interface ServeOptions extends Options { /** paid credits; without, the public free tier is used (for trying it out) */ tokens?: TokenSource; /** if set, callers must send Authorization: Bearer <token> */ token?: string; strict?: boolean; log?: (line: string) => void;
   /** OC1: each receipt as it arrives, to keep on this computer (r0 endpoint writes them to ~/.r0/receipts.jsonl) */
-  onReceipt?: (receipt: unknown, model: string) => void }
+  onReceipt?: (receipt: unknown, model: string) => void;
+  /** S1-dev: Shielded models ("shielded/..."), only when named, with an invite code; tickets kept in `pool` */
+  shielded?: ShieldedSetup }
+
+/** S1-dev: the only fields a Shielded request may carry; anything else is refused rather than silently dropped. */
+const SHIELDED_FIELDS = new Set(['model', 'messages', 'max_tokens', 'max_completion_tokens', 'stream', 'stream_options', 'tools', 'tool_choice', 'n']);
 
 /** The request handler (fetch-style), so it runs under node:http and in tests. */
 export function agentHandler(o: ServeOptions) {
   const log = o.log ?? (() => {});
-  const { tokens: pool, token: _bearer, log: _log, strict: _strict, onReceipt: _onReceipt, ...base } = o;
+  const { tokens: pool, token: _bearer, log: _log, strict: _strict, onReceipt: _onReceipt, shielded: sh, ...base } = o;
+  const shTickets = sh ? programTickets({ ...base, ...sh }) : undefined;
   const keep = (res: { sent: boolean; receipt?: unknown; model: string }) => { if (res.sent && res.receipt) try { o.onReceipt?.(res.receipt, res.model); } catch { /* a full disk must not lose the answer */ } };
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
@@ -383,6 +390,8 @@ export function agentHandler(o: ServeOptions) {
       try { const r = await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config'); cfg = r.ok ? await r.json() : undefined; } catch { /* no network, or not JSON */ }
       if (!Array.isArray(cfg?.models)) return err(502, 'r0 could not be reached: the model list did not load', 'r0_error');
       const now = Math.floor(Date.now() / 1000);
+      // S1-dev: Shielded models only when asked for by name (?shielded=1), never mixed into the default list
+      if (url.searchParams.get('shielded') === '1') return Response.json({ object: 'list', data: (cfg.shielded?.programs ? cfg.shielded.models ?? [] : []).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: 'shielded', r0: { shielded: true, note: SHIELDED_LABEL, name: m.name, family: m.family, context: m.context, tools: (cfg.shielded.programs.tools ?? []).includes(m.id) } })) });
       return Response.json({ object: 'list', data: cfg.models.filter(sendable).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: m.provider, r0: { credits: m.credits, context: m.context, images: !!m.images, note: 'listed only after r0\'s attestation check; checked again on every call' } })) });
     }
     if (req.method !== 'POST' || !(url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) return err(404, 'unknown route: use POST /v1/chat/completions or GET /v1/models', 'not_found');
@@ -393,6 +402,7 @@ export function agentHandler(o: ServeOptions) {
     const messages = cleanMessages(b.messages);
     if (typeof messages === 'string') return err(400, messages);
     if (b.n !== undefined && b.n !== 1) return err(400, 'n must be 1');
+    if (typeof b.model === 'string' && b.model.startsWith(SHIELDED_PREFIX)) return shieldedRoute(b, messages, req.signal);
     const how = sampling(b);
     if (typeof how === 'string') return err(400, how);
     if (b.reasoning_effort !== undefined && b.reasoning_effort !== null && b.reasoning_effort !== 'none' && b.reasoning_effort !== 'low') return err(400, "reasoning_effort must be 'none' or 'low' (leave it out for the model's own)");
@@ -453,6 +463,47 @@ export function agentHandler(o: ServeOptions) {
     });
     return new Response(body, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
   };
+
+  /** S1-dev: a Shielded request. The provider reads it: personal data is swapped on this computer first (shieldedClient.ts). */
+  async function shieldedRoute(b: Json, messages: ChatMessage[], signal: AbortSignal): Promise<Response> {
+    if (!sh || !shTickets) return err(400, 'Shielded models need an invite code (the shielded option, or R0_SHIELDED_INVITE). Verified models are the default and need none.');
+    const extra = Object.keys(b).filter((k) => !SHIELDED_FIELDS.has(k) && b[k] !== undefined && b[k] !== null);
+    if (extra.length) return err(400, `Shielded models take only model, messages, max_tokens, tools and tool_choice here (not ${extra.join(', ')})`);
+    let tools: unknown[] | undefined, toolChoice: string | undefined;
+    if (b.tools !== undefined && b.tools !== null && !(Array.isArray(b.tools) && !b.tools.length)) {
+      const t = readTools(b.tools); if (typeof t === 'string') return err(400, t);
+      tools = t.map((x: any) => ({ type: 'function', function: { name: x.function.name, ...(x.function.description !== undefined ? { description: x.function.description } : {}), ...(x.function.parameters !== undefined ? { parameters: x.function.parameters } : {}) } }));
+      if (b.tool_choice !== undefined && b.tool_choice !== null) { if (!['auto', 'none', 'required'].includes(b.tool_choice as string)) return err(400, 'tool_choice must be auto, none or required for Shielded models'); toolChoice = b.tool_choice as string; }
+    } else if (b.tool_choice !== undefined && b.tool_choice !== null && b.tool_choice !== 'auto' && b.tool_choice !== 'none') return err(400, 'tool_choice needs tools');
+    const model = b.model as string, stream = b.stream === true, id = 'chatcmpl-r0-' + crypto.randomUUID().replace(/-/g, '').slice(0, 24), created = Math.floor(Date.now() / 1000), t0 = Date.now();
+    const maxTokens = typeof b.max_tokens === 'number' ? b.max_tokens : typeof b.max_completion_tokens === 'number' ? b.max_completion_tokens : undefined;
+    const r0 = (swapped: object) => ({ verification: { state: 'shielded', provider: 'shielded' }, shielded: { note: SHIELDED_LABEL, swapped } });
+    const go = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void, onToolCalls?: (d: unknown[]) => void) => shieldedCompletion({ ...base, ...sh!, tickets: shTickets! }, { model, messages: messages as any, maxTokens, tools, toolChoice, onDelta, onReasoning, onToolCalls, signal });
+    const fail = (e: any) => { const m = plainError(e); log(`shielded error ${m}`); return err([400, 403, 404, 413, 429].includes(e?.status) ? e.status : e?.status === 503 ? 503 : 502, m, [400, 404, 413].includes(e?.status) ? 'invalid_request_error' : 'r0_error'); };
+    if (!stream) {
+      try {
+        const res = await go();
+        log(`answered shielded model=${model} ms=${Date.now() - t0}`);
+        return Response.json({ id, object: 'chat.completion', created, model, choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: res.finish }], r0: r0(res.swapped) }, { headers: { 'x-r0-shielded': '1' } });
+      } catch (e) { return fail(e); }
+    }
+    const enc = new TextEncoder();
+    return new Response(new ReadableStream<Uint8Array>({
+      async start(ctl) {
+        const send = (x: unknown) => ctl.enqueue(enc.encode(`data: ${JSON.stringify(x)}\n\n`));
+        let first = true;
+        const part = (d: object) => { send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: first ? { role: 'assistant', ...d } : d, finish_reason: null }] }); first = false; };
+        try {
+          const res = await go((t) => part({ content: t }), (t) => part({ reasoning_content: t }), (d) => part({ tool_calls: d }));
+          send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: res.finish }], r0: r0(res.swapped) });
+          if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: null });
+          log(`answered shielded model=${model} ms=${Date.now() - t0} stream`);
+        } catch (e: any) { send({ error: { message: plainError(e), type: 'r0_error' } }); log(`shielded error ${plainError(e)}`); }
+        ctl.enqueue(enc.encode('data: [DONE]\n\n'));
+        ctl.close();
+      },
+    }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-r0-shielded': '1' } });
+  }
 }
 
 /** Serves the handler on 127.0.0.1 only (an agent on the same machine calls it). Returns the server. */

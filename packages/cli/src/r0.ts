@@ -61,7 +61,7 @@ const USAGE = `usage:
   r0 verify-enclave ... --save-evidence FILE
   r0 status
   r0 models
-  r0 serve [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1)
+  r0 serve [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1; R0_SHIELDED_INVITE=r0i-... adds Shielded models, used only when named)
   r0 endpoint [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--strict]   (r0 serve for coding tools: a local key, receipts kept on this computer)
   r0 mcp (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
   r0 advisories
@@ -234,7 +234,16 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         onReceipt = (r, model) => fs.appendFileSync(rf, JSON.stringify({ at: new Date().toISOString(), model, receipt: r }) + '\n', { mode: 0o600 });
       }
       const strict = flags.strict === true; // a failed check always refuses; --strict refuses on a warning too
-      const s = await serve({ ...net, port, tokens, token, strict, onReceipt, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
+      // S1-dev: Shielded models (the provider reads what is sent) only with an invite code, from the environment
+      const invite = process.env.R0_SHIELDED_INVITE?.trim();
+      let shielded;
+      if (invite) {
+        fs.mkdirSync(r0dir, { recursive: true, mode: 0o700 });
+        const tf = path.join(r0dir, 'agent-shielded-tickets.json');
+        shielded = { invite, pool: new TokenPool(tf, fs) };
+        out(`Shielded models on (R0_SHIELDED_INVITE): only when a request names one ("shielded/..."; list them with GET /v1/models?shielded=1). Their provider reads what is sent; personal data is swapped on this computer first. Tickets are kept in ${tf}`);
+      }
+      const s = await serve({ ...net, port, tokens, token, strict, onReceipt, shielded, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
       const a = s.address() as { port: number };
       out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models)${token ? '; send Authorization: Bearer <token>' : ''}`);
       out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : havePool && !process.env.R0_CODE ? 'paying with the blind credits in the pool file' : tokens ? 'paying with the blind credits from your code' : 'using the public free tier (limited per day)');

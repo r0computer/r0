@@ -196,6 +196,28 @@ describe('cli', () => {
     expect(text).toContain('Not offered: gpt-4o');
     expect(text).toMatch(/enclave verified \(tinfoil\) · tinfoil\/gpt-oss-120b · 1 credit · 2 requests · plan mode/);
   });
+  it('S1-dev: a Shielded model only from the invite list, a plain warning and a yes before the first request; a no sends nothing', async () => {
+    const d = tmp();
+    let asked = 0;
+    const m = { complete: async () => { asked++; return { content: 'Answer.', verification: { state: 'shielded', provider: 'shielded' } }; } };
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: d, client: m as any, input, output, shielded: ['shielded/anthropic/claude-haiku-5.5'] });
+    input.write('/model shielded/openai/gpt-6.1-sol\n/model shielded/anthropic/claude-haiku-5.5\nhello\nn\n');
+    await new Promise((ok) => setTimeout(ok, 100));
+    expect(asked).toBe(0);
+    expect(text).toContain('Not offered: shielded/openai/gpt-6.1-sol');
+    expect(text).toMatch(/provider of that model reads everything r0 code\nsends/);
+    expect(text).toMatch(/Not swapped: names without such a word, identifiers in code/);
+    expect(text).toContain('Nothing was sent.');
+    input.write('hello again\ny\nand more\n/status\n/model\n/quit\n');
+    await run;
+    expect(asked).toBe(2); // asked once, then not again
+    expect(text.match(/Send to shielded\/anthropic\/claude-haiku-5\.5\?/g)).toHaveLength(2);
+    expect(text).toMatch(/Shielded: the model's provider reads this · shielded\/anthropic\/claude-haiku-5\.5 · 2 requests/);
+    expect(text).toMatch(/Shielded \(the model's provider reads what is sent; your invite\):\n  shielded\/anthropic\/claude-haiku-5\.5/);
+    expect(text).not.toMatch(/enclave verified/);
+  });
   it('control characters cannot hide what a prompt asks', async () => {
     expect(shown('rm -rf ~\x1b[2K\recho hi')).toBe('rm -rf ~\\x1b[2K\\x0decho hi');
     expect(shown('a\u202eb\u2066c')).toBe('a\\u202eb\\u2066c');
