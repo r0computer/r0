@@ -219,8 +219,8 @@ async function main() {
       facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }) });
     mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
     startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m) });
-    console.log(`r0 gateway: MAIN2 mainnet purchases ON, paying to ${gate.payTo}`);
-  } else console.log(`r0 gateway: MAIN2 mainnet purchases off (${gate.why})`);
+    console.warn(`r0 gateway: MAIN2 mainnet purchases ON, paying to ${gate.payTo}`);
+  } else console.warn(`r0 gateway: MAIN2 mainnet purchases off (${gate.why})`);
 
   const sync = new SyncStore(path.join(DATA, 'sync'));
   // Review 110: R0_SYNC_HOLD_MS (0 to 1 hour) shortens the delete hold for the demo stack's browser tests.
