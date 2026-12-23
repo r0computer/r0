@@ -172,9 +172,9 @@ export function VerifySheet({ v, cfg, onReverify, busy, same = 1, pick }: { v?: 
   return (
     <div>
       <h2>{busy && !v ? 'Checking…' : sheetTitle(v)}</h2>
-      <p class={`plain-summary ${v?.state === 'failed' ? 'callout bad' : v?.state === 'demo' || (v?.state === 'degraded' && !onlyNotes(v)) ? 'callout' : ''}`} role="status">{busy && !v ? 'Your browser is checking this model now. The result appears here.' : plainSummary(v)}</p>
+      <p class={`plain-summary ${v?.state === 'failed' ? 'callout bad' : v?.state === 'demo' || (v?.state === 'degraded' && !onlyNotes(v)) ? 'callout' : ''}`} role="status">{busy && !v ? 'Your device is checking this model now. The result appears here.' : plainSummary(v)}</p>
       {v?.state === 'demo' && <p class="small">r0 has no confidential-inference provider connected yet. A <b>simulated</b> enclave on the r0 server answers. Messages are still encrypted end to end to that simulated enclave, but r0 runs it.</p>}
-      {(v?.state === 'verified' || v?.state === 'degraded') && <p class="small muted">Before anything is sent, your browser checks that the model runs inside sealed hardware and encrypts your message to a key only that enclave holds. r0's servers only pass along ciphertext.</p>}
+      {(v?.state === 'verified' || v?.state === 'degraded') && <p class="small muted">Before anything is sent, your device checks that the model runs inside sealed hardware and encrypts your message to a key only that enclave holds. r0's servers only pass along ciphertext.</p>}
       {v?.provider && <p class="small operator"><b>Hardware operator:</b> {providerName(cfg, v.provider)}{v.state === 'demo' ? ' (simulated by r0, not sealed hardware).' : '.'} {same > 1 ? 'Several providers run this model; r0 picked this one because it has the best check result here, then the fastest answers on this device. If it cannot answer, the same model at another checked provider answers and the checks say so.' : v.state === 'demo' ? null : 'The company running the sealed server. It cannot read your messages; these checks are how you know.'}</p>}
       {v && <PlainChecks checks={v.checks} />}
       {v && v.state !== 'failed' && <SinceLastChat v={v} />}
@@ -190,7 +190,7 @@ export function VerifySheet({ v, cfg, onReverify, busy, same = 1, pick }: { v?: 
           {id.e2eeKey && <><dt>Encryption key</dt><dd class="mono">{id.e2eeKey}</dd></>}
           {id.quoteHash && <><dt>Quote hash</dt><dd class="mono">{id.quoteHash}</dd></>}
           {id.codeRefs?.length ? <><dt>Deployed code (latest)</dt><dd class="mono small">{id.codeRefs.map((c) => `${c.commit.slice(0, 10)} ${c.file} [${c.services.join(',')}]`).join('\n')}</dd></> : null}
-          <dt>Verified</dt><dd>{new Date(v!.verifiedAt).toLocaleString()} by your browser, fresh nonce {v!.nonce.slice(0, 12)}…</dd>
+          <dt>Verified</dt><dd>{new Date(v!.verifiedAt).toLocaleString()} by your device, fresh nonce {v!.nonce.slice(0, 12)}…</dd>
           <dt>Onchain record</dt>
           <dd>
             {v!.registry?.explorer ? <a href={v!.registry.explorer} target="_blank" rel="noopener noreferrer">Registry record #{v!.registry.recordId} on {v!.registry.network === 'base' ? 'Base' : 'Base Sepolia (testnet)'}</a>

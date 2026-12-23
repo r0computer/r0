@@ -66,7 +66,7 @@ const box2 = p2.getByLabel(/^Off: no padding/);
 await box2.waitFor({ timeout: 10000 });
 if (!(await box2.isChecked())) fail('save-data: pace should be off by default');
 const why = p2.locator('.pace-savedata');
-if ((await why.innerText()) !== 'Off by default here because your browser asks to save data. Choose Standard to hide answer timing anyway.') fail('save-data note');
+if ((await why.innerText()) !== 'Off by default here because your device asks to save data. Choose Standard to hide answer timing anyway.') fail('save-data note');
 await why.scrollIntoViewIfNeeded();
 await p2.screenshot({ path: `${out}/pace-savedata.png` });
 await p2.getByLabel(/^Standard \(default\)/).check();

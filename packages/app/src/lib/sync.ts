@@ -228,7 +228,7 @@ export function run(cfg: Config): Promise<SyncResult | undefined> {
     kept = [];
     try {
       const r = await syncOnce(syncKeys(s.code), s.state, store, async (path, body) => {
-        if (halted) throw new Error('sync stopped: this browser was erased');
+        if (halted) throw new Error('sync stopped: this device was erased');
         if (stopping || (await info())?.code !== s.code) throw new Stopped();
         return ohttpJson(ohttp(cfg), 'POST', path, body);
       });

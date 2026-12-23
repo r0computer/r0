@@ -43,7 +43,7 @@ function HeadCompare({ cfg, head, entries }: { cfg: Config; head: KeyLogHead; en
   return (
     <div class="head-compare">
       <h3>Compare with someone else</h3>
-      <p>Witnesses are not running yet, but people can compare directly. Send your head code to someone (or copy it to your other device), and paste theirs below. Your browser checks that both are states of one log that only grows. If r0 signed two different logs, the two codes together prove it.</p>
+      <p>Witnesses are not running yet, but people can compare directly. Send your head code to someone (or copy it to your other device), and paste theirs below. Your device checks that both are states of one log that only grows. If r0 signed two different logs, the two codes together prove it.</p>
       <p class="small">Your head code:</p>
       <p class="mono wrap small head-code">{mine}</p>
       <button class="btn ghost" onClick={async () => { if (await copyText(mine)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } }}>{copied ? 'Copied' : 'Copy your head code'}</button>
@@ -78,7 +78,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
     <div class="page">
       <a href="#/" class="back"><Icon name="back" size={14} /><Mark size={16} />r0</a>
       <h1>Verify this app</h1>
-      <p>Your browser checks the AI provider's enclave before it sends anything. This screen checks the other side: the code of this app. Each build lists the SHA-256 of every file it serves and one root hash over that list. Building the same source commit twice gives the same files, byte for byte (checked on every deploy), and each deploy publishes its root hash in the docs.</p>
+      <p>Your device checks the AI provider's enclave before it sends anything. This screen checks the other side: the code of this app. Each build lists the SHA-256 of every file it serves and one root hash over that list. Building the same source commit twice gives the same files, byte for byte (checked on every deploy), and each deploy publishes its root hash in the docs.</p>
       {busy && <p role="status">Hashing files…</p>}
       {res && <>
         <h2>{ok ? 'This app matches its build manifest' : 'Something does not match'}</h2>
@@ -92,7 +92,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
         <p class="small">Compare the root hash with the list published at <a href="https://docs.r0.computer/verify-app.html" target="_blank" rel="noopener noreferrer">docs.r0.computer/verify-app.html</a>.</p>
       </>}
       <h2>Public key log</h2>
-      <p>Every key r0 gives your device (the relay encryption key, the key that signs credits, the receipt keys) and every app build r0 deploys is first written to an append-only public log. Your browser checks that the keys it was given are in the log, that the log is signed by r0's receipt key, and that it only grew since this device last looked. If r0 gave you a key it does not show everyone, or rewrote the log, sending stops.</p>
+      <p>Every key r0 gives your device (the relay encryption key, the key that signs credits, the receipt keys) and every app build r0 deploys is first written to an append-only public log. Your device checks that the keys it was given are in the log, that the log is signed by r0's receipt key, and that it only grew since this device last looked. If r0 gave you a key it does not show everyone, or rewrote the log, sending stops.</p>
       {!kl && <p role="status">{cfg ? 'Checking the key log…' : 'Loading…'}</p>}
       {kl && <Checks checks={[kl, ...(log?.witness ? [log.witness] : []), ...(log?.devices ? [log.devices] : [])]} />}
       {log?.head && <>
@@ -107,7 +107,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
         </details>
       </>}
       <h3>Witnesses</h3>
-      <p>A signed log alone cannot show whether r0 gives everyone the same log. Witnesses close that gap: people outside r0 run <span class="mono">r0 witness</span> on their own computer, which checks that the log only grew and then signs its head. Your browser accepts the log only if the witnesses built into this app signed the same log. If a witness signed a log that contradicts yours, sending stops. No independent witness runs yet (soon): until then this check is skipped and says so.</p>
+      <p>A signed log alone cannot show whether r0 gives everyone the same log. Witnesses close that gap: people outside r0 run <span class="mono">r0 witness</span> on their own computer, which checks that the log only grew and then signs its head. Your device accepts the log only if the witnesses built into this app signed the same log. If a witness signed a log that contradicts yours, sending stops. No independent witness runs yet (soon): until then this check is skipped and says so.</p>
       <h3>Relay keys rotate</h3>
       <p>The key your device uses to reach r0 through the relay is replaced every day. The old key still works for one more hour, then r0 deletes it. Someone who later stole r0's servers could not decrypt relay traffic recorded before that. Each new key enters the log above before it is used.</p>
       {cfg?.gatewayKeys?.length ? <ul class="small">{cfg.gatewayKeys.map((k) => <li key={k.id}>
@@ -117,7 +117,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
       <p class="small">Anyone can run the same check from a computer, and keep the head to compare next time: <span class="mono">r0 keylog --state head.json</span>. Comparing heads with other people (above, or with <span class="mono">r0 keylog --compare CODE</span>), or with the root anchored on Base Sepolia, shows whether everyone sees the same log.</p>
 
       <h2 id="advisories">Hardware advisories r0 checks</h2>
-      <p>Hardware enclaves get security fixes. Where a fix shows in the signed hardware report, r0 checks for it before your message is sent, and a machine without it is shown as partly verified with a warning that names the advisory (strict mode then refuses it). This table is built into the app, so this page shows exactly what your browser applies. The same table: <span class="mono">r0 advisories</span>.</p>
+      <p>Hardware enclaves get security fixes. Where a fix shows in the signed hardware report, r0 checks for it before your message is sent, and a machine without it is shown as partly verified with a warning that names the advisory (strict mode then refuses it). This table is built into the app, so this page shows exactly what your device applies. The same table: <span class="mono">r0 advisories</span>.</p>
       <div class="table-wrap"><table class="small advisories">
         <thead><tr><th scope="col">Advisory</th><th scope="col">How r0 checks it</th></tr></thead>
         <tbody>{advisoryTable().map((r) => <tr key={r.id}>
@@ -129,7 +129,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
       </table></div>
 
       <h2 id="engine-advisories">Inference engine advisories</h2>
-      <p>The inference engine reads every message in clear inside the enclave, and the hardware report proves which build runs, not that the build is safe. When the attested data states the engine's version, your browser compares it with the published advisories below and shows a warning naming them. A version tag is a label the operator chose, so this check is never shown as passed. Today r0's providers name their engines in the attested deploy log without a version, so this check says it cannot rule these out; it does not block. Builds known to be exploited are blocked by digest or deploy commit instead (r0's block list, also in the public key log).</p>
+      <p>The inference engine reads every message in clear inside the enclave, and the hardware report proves which build runs, not that the build is safe. When the attested data states the engine's version, your device compares it with the published advisories below and shows a warning naming them. A version tag is a label the operator chose, so this check is never shown as passed. Today r0's providers name their engines in the attested deploy log without a version, so this check says it cannot rule these out; it does not block. Builds known to be exploited are blocked by digest or deploy commit instead (r0's block list, also in the public key log).</p>
       <details class="small"><summary>Advisories r0 tracks ({ENGINE_ADVISORIES.length}, read {ENGINE_REVIEWED})</summary>
         <ul>{ENGINE_ADVISORIES.map((a) => <li key={a.id}><a href={advisoryUrl(a)} target="_blank" rel="noopener noreferrer">{a.kind} {a.cve ?? a.id}</a>: {a.what}; {a.fixed ? `fixed in ${a.fixed}` : `no fix listed (affected up to ${a.lastAffected} at least)`}</li>)}</ul>
       </details>

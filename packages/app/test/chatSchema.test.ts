@@ -38,7 +38,7 @@ describe('strict chat reader (review 97e)', () => {
     expect(c.messages[0].restored).toBeUndefined(); // a question has no checks
     expect(c.messages[1].restored).toEqual({ kind: 'export', at: '2026-12-20T11:00:00Z' });
     const row = messageRows(c.messages[1]).find((r) => r.id === 'restored')!;
-    expect(row.sentence).toMatch(/a readable export restored on 2026-12-20\. The checks shown here were run by the browser that made the file, not by this one/);
+    expect(row.sentence).toMatch(/a readable export restored on 2026-12-20\. The checks shown here were run by the device that made the file, not by this one/);
     // an older mark is kept when the chat is backed up and restored again
     expect(cleanChat(c, now, { kind: 'backup', at: '2026-12-20T11:30:00Z' })!.messages[1].restored!.kind).toBe('export');
   });

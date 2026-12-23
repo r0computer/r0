@@ -33,7 +33,7 @@ export interface Step { title: string; body: string; focus: Hop[]; note?: string
 export const STEPS: Step[] = [
   {
     title: 'It starts on your device',
-    body: 'Before anything is sent, your browser asks the enclave for a fresh hardware report and checks it. Then it encrypts your message to a key that only that enclave holds.',
+    body: 'Before anything is sent, your device asks the enclave for a fresh hardware report and checks it. Then it encrypts your message to a key that only that enclave holds.',
     focus: ['device'],
     note: 'The model does not run on your device: it runs on a remote server, inside that enclave. Only your chat history stays on your device, encrypted.',
   },

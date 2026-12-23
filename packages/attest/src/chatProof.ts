@@ -30,7 +30,7 @@ export function isChatProof(x: any): x is ChatProof {
 export interface AnswerResult { index: number; model: string; answeredAt: string; receipt: Check[]; bind?: Check; attestation?: VerificationResult; ok: boolean; receiptOnly: boolean }
 
 /** Checks every answer. `checkReceipt` is the caller's receipt check (browser or CLI, with or without network). */
-export async function checkChatProof(cp: ChatProof, checkReceipt: (r: Receipt) => Promise<Check[]>, by = 'your browser'): Promise<{ ok: boolean; answers: AnswerResult[] }> {
+export async function checkChatProof(cp: ChatProof, checkReceipt: (r: Receipt) => Promise<Check[]>, by = 'your device'): Promise<{ ok: boolean; answers: AnswerResult[] }> {
   const replays = new Map<string, Promise<VerificationResult>>();
   const out: AnswerResult[] = [];
   for (const [index, a] of cp.answers.entries()) {

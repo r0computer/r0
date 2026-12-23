@@ -69,8 +69,8 @@ export async function verifyNrasResponse(resp: any, jwks: { keys: Jwk[] }, nonce
   }
   const distinct = devices.size === gpus.length ? ` (${gpus.length} distinct devices)` : '';
   const detail = `${gpus.length} GPUs${distinct}: measurements match NVIDIA reference values, secure boot on, debug off${firmwareSummary(firmware)}${driverAdvisoryNote(firmware)}`;
-  if (warnings.length) return { ok: true, warn: true, by: 'NVIDIA NRAS (signature checked in your browser)', detail: `NVIDIA flagged a certificate on hold for ${warnings.join(', ')}; ${detail}`, firmware };
-  return { ok: true, by: 'NVIDIA NRAS (signature checked in your browser)', detail, firmware };
+  if (warnings.length) return { ok: true, warn: true, by: 'NVIDIA NRAS (signature checked on your device)', detail: `NVIDIA flagged a certificate on hold for ${warnings.join(', ')}; ${detail}`, firmware };
+  return { ok: true, by: 'NVIDIA NRAS (signature checked on your device)', detail, firmware };
 }
 
 /** U-nras: NVIDIA mints a new short-lived signing key every 20-30 minutes, so a cached key set can lag behind the

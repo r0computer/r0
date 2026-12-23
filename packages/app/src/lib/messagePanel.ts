@@ -61,7 +61,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
   }
 
   // 2. Enclave measurement
-  if (v?.measurement) rows.push({ id: 'measurement', title: 'Enclave measurement', status: demo ? 'warn' : 'pass', sentence: demo ? 'Measurement of the simulated enclave. It identifies r0 demo code, not sealed hardware.' : 'This hash identifies the exact software the enclave started. Your browser checked it before sending.', detail: v.measurement });
+  if (v?.measurement) rows.push({ id: 'measurement', title: 'Enclave measurement', status: demo ? 'warn' : 'pass', sentence: demo ? 'Measurement of the simulated enclave. It identifies r0 demo code, not sealed hardware.' : 'This hash identifies the exact software the enclave started. Your device checked it before sending.', detail: v.measurement });
   else rows.push({ id: 'measurement', title: 'Enclave measurement', status: v?.state === 'failed' ? 'fail' : 'skip', sentence: 'No enclave measurement was recorded, so nothing was sent to an unverified enclave.' });
 
   if (v?.kem) {
@@ -141,7 +141,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     const shown = typeof m.reasoning === 'string' && m.reasoning ? m.reasoning : undefined;
     const hashed = !!m.receipt.core.reasoningHash;
     const mismatch: Check | undefined = hashed && shown !== m.receipt.content?.reasoning
-      ? { id: 'reasoning', label: "The model's reasoning shown here matches the receipt", status: 'fail', by: 'your browser' } : undefined;
+      ? { id: 'reasoning', label: "The model's reasoning shown here matches the receipt", status: 'fail', by: 'your device' } : undefined;
     const parts = [rc('hash'), rc('r0sig'), rc('content'), rc('reasoning')?.status === 'fail' ? rc('reasoning') : mismatch, rc('checked')?.status === 'fail' ? rc('checked') : undefined].filter(Boolean) as Check[];
     const bad = parts.find((c) => c.status === 'fail') ?? parts.find((c) => c.status === 'warn');
     const covers = hashed ? ' and of the reasoning shown above' : '';
@@ -165,7 +165,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     sentence: `${m.memory.length === 1 ? 'One note' : `${m.memory.length} notes`} from your memory went with this request, encrypted like your message. Picked on this device; they are part of what the receipt's hash covers.`,
     detail: m.memory.map((t) => `- ${t}`).join('\n') });
   // 8. Later re-check of the kept evidence with fresh Intel data (lib/revocation.ts)
-  if (m.restored) rows.push({ id: 'restored', title: 'Restored from a file', status: 'skip', sentence: `This answer came from ${m.restored.kind === 'backup' ? 'an encrypted backup' : m.restored.kind === 'export' ? 'a readable export' : 'another app'} restored on ${m.restored.at.slice(0, 10)}. The checks shown here were run by the browser that made the file, not by this one; anyone who could edit the file could have changed them. A receipt is checked again by this browser.` });
+  if (m.restored) rows.push({ id: 'restored', title: 'Restored from a file', status: 'skip', sentence: `This answer came from ${m.restored.kind === 'backup' ? 'an encrypted backup' : m.restored.kind === 'export' ? 'a readable export' : 'another app'} restored on ${m.restored.at.slice(0, 10)}. The checks shown here were run by the device that made the file, not by this one; anyone who could edit the file could have changed them. A receipt is checked again by this device.` });
   if (later) {
     const day = later.at.slice(0, 10);
     rows.push(later.state === 'revoked'

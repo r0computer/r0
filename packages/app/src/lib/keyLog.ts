@@ -111,7 +111,7 @@ async function run(c: Config, retry = true, useCache = true): Promise<Check> {
     };
     await traced(`keylog fetch ${head.size - entries.length} of ${head.size}`, fetch());
   } catch (e: any) {
-    const check: Check = { id: 'keylog', label: KEYLOG_LABEL, status: 'warn', detail: `the key log could not be loaded (${e?.message ?? e})`, by: 'your browser' };
+    const check: Check = { id: 'keylog', label: KEYLOG_LABEL, status: 'warn', detail: `the key log could not be loaded (${e?.message ?? e})`, by: 'your device' };
     cache = { at: Date.now(), check };
     return check;
   }

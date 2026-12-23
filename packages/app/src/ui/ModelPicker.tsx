@@ -23,8 +23,8 @@ const agoShort = (at: string, now = Date.now()) => {
  *  check) goes in `why`, shown as the chip's tooltip and spoken by screen readers. The sheet explains each state. */
 export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partly?: boolean): { cls: string; text: string; why?: string } {
   if (!v && last) return { cls: 'prev', text: 'Checking…', why: `${last.state === 'verified' ? 'Verified' : 'Partly verified'} on this device ${agoShort(last.at)}, checking again` };
-  if (!v && serverAt) return { cls: 'idle', text: 'Checking…', why: partly ? "Partly passed r0's server check, now checking in your browser" : "Passed r0's server check, now checking in your browser" };
-  if (!v) return { cls: 'idle', text: 'Checking…', why: 'Your browser is checking the hardware' };
+  if (!v && serverAt) return { cls: 'idle', text: 'Checking…', why: partly ? "Partly passed r0's server check, now checking on your device" : "Passed r0's server check, now checking on your device" };
+  if (!v) return { cls: 'idle', text: 'Checking…', why: 'Your device is checking the hardware' };
   // U-notecount: the count is the one the sheet gives, on every verified row, so rows can be compared.
   if (v.state === 'verified' || (v.state === 'degraded' && onlyNotes(v))) { const n = notes(v).length; return { cls: 'ok', text: n ? `Verified · ${n} note${n === 1 ? '' : 's'}` : 'Verified' }; }
   if (v.state === 'degraded') return { cls: 'warn', text: 'Partly verified' };
@@ -39,7 +39,7 @@ export const ShBadge = () => <span class="hw shielded"><Icon name="shield" size=
 /** The chip text with what is known while checking, for screen readers and tooltips. */
 export const badgeSpoken = (b: { text: string; why?: string }) => b.why ? `${b.text.replace('…', '')}: ${b.why}` : b.text;
 
-/** A model can be picked once it passed this browser's check, or while that check is still running if it passed before
+/** A model can be picked once it passed this device's check, or while that check is still running if it passed before
  *  on this device or on r0's server. Picking never sends anything: a message waits for this browser's own check and is
  *  blocked if it fails. A model that failed here cannot be picked. */
 export function canPick(v: Verified | undefined, last?: LastCheck, serverAt?: string): boolean {
@@ -256,9 +256,9 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
             {shown.some((m) => vmap[m.id]?.state === 'demo')
               ? "Demo mode: these models are simulated on r0's server, not in sealed hardware."
               : shielded.length
-                ? `${rows.length} open models run in sealed hardware, and your device checks each one before it sends. The ${shielded.length} Shielded models below them do not: closed and other models whose provider reads the text, after your device swaps the personal details it finds. They are never counted as checked.${checking ? ' Your browser is still checking some of the open models.' : ''}`
+                ? `${rows.length} open models run in sealed hardware, and your device checks each one before it sends. The ${shielded.length} Shielded models below them do not: closed and other models whose provider reads the text, after your device swaps the personal details it finds. They are never counted as checked.${checking ? ' Your device is still checking some of the open models.' : ''}`
               : checking
-                ? "Only open models in sealed hardware are listed. Your browser is still checking some of them. A message is sent only after its model passes this browser's check."
+                ? "Only open models in sealed hardware are listed. Your device is still checking some of them. A message is sent only after its model passes this device's check."
                 : "Only open models in sealed hardware are listed. Your device checked each one's attestation."}
             {shown.some((m) => vmap[m.id]?.unreached && !notCheckedWhy(vmap[m.id])) && ' Some checks could not run just now (busy or offline); they are tried again.'}
             {shown.some((m) => notCheckedWhy(vmap[m.id])) && " NVIDIA's check service refused r0, so models on NVIDIA GPUs are not checked yet and nothing is sent to them; they are tried again."}

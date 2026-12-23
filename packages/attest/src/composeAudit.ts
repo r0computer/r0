@@ -309,7 +309,7 @@ export const COMPOSE_LABEL = 'Containers next to the model: pinned at boot, and 
 
 /** pass: every boot container pinned and nothing can change them later; warn: a concrete gap at boot; skip (not
  *  verifiable): pinned at boot, but a container or the boot script can change what runs, which r0 cannot see. */
-export function composeAuditCheck(a: ReturnType<typeof auditAppConfig> | ComposeService[] | undefined, by = 'your browser'): Check {
+export function composeAuditCheck(a: ReturnType<typeof auditAppConfig> | ComposeService[] | undefined, by = 'your device'): Check {
   const base = { id: 'containers', label: COMPOSE_LABEL, by };
   const cfg = Array.isArray(a) ? { services: a as ReturnType<typeof auditCompose>, runner: undefined, initScript: false, bootScriptVars: [], bootScriptHosts: [] } : a;
   if (!cfg) return { ...base, status: 'skip', detail: 'the attested configuration could not be read' };

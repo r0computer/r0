@@ -108,7 +108,7 @@ export function parseWitnesses(s: string): Witness[] {
 export const WITNESS_SKEW_S = 300;
 
 export function witnessCheck(p: { head: KeyLogHead; entries: KeyLogEntry[]; cosigs: unknown[]; trusted: Witness[]; quorum?: number; maxAgeS?: number; now?: number; by?: string; origin?: string }): Check {
-  const by = p.by ?? 'your browser', quorum = p.quorum ?? WITNESS_QUORUM, maxAge = p.maxAgeS ?? WITNESS_MAX_AGE_S;
+  const by = p.by ?? 'your device', quorum = p.quorum ?? WITNESS_QUORUM, maxAge = p.maxAgeS ?? WITNESS_MAX_AGE_S;
   const now = Math.floor((p.now ?? Date.now()) / 1000);
   const mk = (status: Check['status'], detail: string): Check => ({ id: 'witness', label: WITNESS_LABEL, status, detail, by });
   if (!p.trusted.length) return mk('skip', 'no independent witness yet (soon); the log is signed by r0 only');

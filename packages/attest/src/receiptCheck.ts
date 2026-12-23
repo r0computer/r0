@@ -45,7 +45,7 @@ export const isReceipt = (r: any): r is Receipt => !!r && typeof r === 'object' 
 
 /** Checks that need no network: receipt hash, r0 signature, enclave signature, conversation hash, demo flag.
  *  receiptSigner: the current r0 receipt key, if known (undefined = cannot compare). */
-export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, receiptPqKeyId?: string, me = 'your browser'): Promise<Check[]> {
+export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, receiptPqKeyId?: string, me = 'your device'): Promise<Check[]> {
   const checks: Check[] = [];
   const add = (id: string, label: string, status: Check['status'], detail?: string, by = me) => checks.push({ id, label, status, detail, by });
   const { verifyMessage } = await import('viem');
@@ -101,7 +101,7 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
 }
 
 export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; fetchImpl?: typeof fetch; /** Base Sepolia node */ rpc?: string; /** Base mainnet node */ rpcBase?: string; /** W3: a chain read (the app reads through r0's relay) */ read?: (method: string, params: unknown[], chainId: number) => Promise<unknown> }): Promise<{ checks: Check[]; ok: boolean; explorer?: string; anchor?: AnchorOutcome }> {
-  const me = o.me ?? 'your browser', f = o.fetchImpl ?? fetch, API = o.api;
+  const me = o.me ?? 'your device', f = o.fetchImpl ?? fetch, API = o.api;
   let cfg: any;
   try { cfg = await (await f(API + '/config', { credentials: 'omit' })).json(); } catch { /* offline */ }
   const checks = await verifyReceiptLocal(r, cfg?.receiptSigner, cfg?.receiptPqKeyId, me);

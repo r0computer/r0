@@ -98,7 +98,7 @@ export function weightsIn(yaml: string, name: string): Weights | undefined {
  *  named by the operator. A LoRA under the requested name is a warning.
  *  `boot`: the docker compose measured at boot (enclaves without a deploy manager serve from it directly).
  *  `log`: the attested deploy log (actions), the deploy repository from the measured compose, and a fetcher. */
-export async function checkWeights(model: string, src: { boot?: string; repo?: string; actions?: unknown[]; fetchFile?: FetchComposeFile }, by = 'your browser'): Promise<Check & { weights?: Weights }> {
+export async function checkWeights(model: string, src: { boot?: string; repo?: string; actions?: unknown[]; fetchFile?: FetchComposeFile }, by = 'your device'): Promise<Check & { weights?: Weights }> {
   const label = 'Model weights named in measured or signed configuration';
   const note = (detail: string): Check => ({ id: 'weights', label, by, status: 'skip', detail: `Named by the operator, not proven: ${detail}` });
   const found = (w: Weights, where: string): Check & { weights: Weights } => w.kind === 'lora'

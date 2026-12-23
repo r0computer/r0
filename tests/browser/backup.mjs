@@ -115,7 +115,7 @@ await B.p.getByRole('button', { name: 'Receipt' }).first().waitFor();
 await B.p.locator('.vtoggle').first().click();
 const restoredRow = B.p.locator('.vpanel li').filter({ hasText: 'Restored from a file' }).first();
 await restoredRow.waitFor({ timeout: 10000 });
-assert.match(await restoredRow.innerText(), /an encrypted backup restored on \d{4}-\d{2}-\d{2}\. The checks shown here were run by the browser that made the file/);
+assert.match(await restoredRow.innerText(), /an encrypted backup restored on \d{4}-\d{2}-\d{2}\. The checks shown here were run by the device that made the file/);
 await restoredRow.scrollIntoViewIfNeeded();
 await B.p.screenshot({ path: `${out}/restored-checks-mobile.png` });
 r.restoredMark = true;

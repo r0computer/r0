@@ -59,7 +59,7 @@ function cleanMsg(m: any, now: number, depth = 0): Msg | undefined {
 }
 
 /** A chat from outside the vault, or undefined when it is not a well-formed chat. With `restored`, every answer is
- *  marked as coming from a file (its checks were run by the browser that made the file, not by this one). */
+ *  marked as coming from a file (its checks were run by the device that made the file, not by this one). */
 export function cleanChat(c: any, now = Date.now(), restored?: { kind: 'backup' | 'export'; at: string }): Chat | undefined {
   if (!isObj(c) || !isStr(c.id, 64) || !/^[0-9a-f]{1,64}$/.test(c.id) || !okDate(c.updatedAt, now)) return undefined;
   const ttl: Ttl = c.ttl === undefined || c.ttl === null ? null : TTLS.has(c.ttl) ? c.ttl : (undefined as any);

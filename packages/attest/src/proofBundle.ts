@@ -16,7 +16,7 @@ export function makeBundle(receipt: Receipt, evidence: Evidence): ProofBundle { 
 export function isBundle(x: any): x is ProofBundle { return x?.kind === 'r0-answer-proof' && x.v === 1 && !!x.receipt?.core && validEvidence(x.evidence); }
 
 /** Compares the receipt with what the evidence proves (pure; `v` is the evidence replayed). */
-export function bindCheck(r: Receipt, e: Evidence, v: VerificationResult, by = 'your browser'): Check {
+export function bindCheck(r: Receipt, e: Evidence, v: VerificationResult, by = 'your device'): Check {
   const c = r.core, id = v.identity;
   const bad: string[] = [];
   if (c.model !== e.model) bad.push(`model ${c.model} vs ${e.model}`);
@@ -34,7 +34,7 @@ export function bindCheck(r: Receipt, e: Evidence, v: VerificationResult, by = '
 
 /** Replays the evidence (offline unless opts fetch fresh collateral) and binds it to the receipt. Receipt signature
  *  checks are run separately by the caller (verifyReceipt), so this works with or without network. */
-export async function checkBundleEvidence(b: ProofBundle, opts: ReplayOptions = {}, by = 'your browser'): Promise<{ attestation: VerificationResult; bind: Check }> {
+export async function checkBundleEvidence(b: ProofBundle, opts: ReplayOptions = {}, by = 'your device'): Promise<{ attestation: VerificationResult; bind: Check }> {
   const attestation = await replayEvidence(b.evidence, opts);
   return { attestation, bind: bindCheck(b.receipt, b.evidence, attestation, by) };
 }

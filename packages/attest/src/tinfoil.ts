@@ -17,7 +17,7 @@ export const TINFOIL_ROUTER_REPO = 'tinfoilsh/confidential-model-router';
 /** Hosts the gateway may forward to (the header naming the router comes from the page). */
 export const TINFOIL_HOST_RE = /^(inference|router-[0-9]{1,3})\.tinfoil\.sh$/;
 
-const BY = 'your browser';
+const BY = 'your device';
 const LABELS: Record<string, string> = {
   envelope: 'The attestation document is well formed and answers your fresh nonce',
   provenance: 'The router code release is signed and logged in the public Sigstore transparency log',

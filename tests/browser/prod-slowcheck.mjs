@@ -30,7 +30,7 @@ await p.locator('.picker-list').waitFor();
 const labels = await p.locator('.picker-opt .hw').evaluateAll((es) => es.map((e) => `${e.textContent} ${e.getAttribute('title') ?? ''}`.trim()));
 await p.screenshot({ path: `${out}/picker-second-visit-mobile.png`, caret: 'initial' });
 slow = false;
-const ok = labels.some((l) => /Verified on this device|^Verified|Partly verified|Passed r0|Partly passed r0/.test(l)) && labels.filter((l) => /Your browser is checking the hardware/.test(l)).length === 0 /* P3c: every offered model carries a server check time */ && !errors.length;
+const ok = labels.some((l) => /Verified on this device|^Verified|Partly verified|Passed r0|Partly passed r0/.test(l)) && labels.filter((l) => /Your device is checking the hardware/.test(l)).length === 0 /* P3c: every offered model carries a server check time */ && !errors.length;
 console.log(JSON.stringify({ ok, firstVisitMs: firstVisit, labels, errors }));
 await b.close();
 process.exit(ok ? 0 : 1);

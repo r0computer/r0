@@ -18,7 +18,7 @@ export async function manifestRoot(files: Record<string, string>): Promise<strin
 
 /** Pure comparison (tested): the manifest's own root, each fetched file, and files loaded but not listed. */
 export async function compare(m: BuildManifest, fetched: Record<string, string>, importMap?: Record<string, string>): Promise<IntegrityCheck[]> {
-  const by = 'your browser';
+  const by = 'your device';
   const out: IntegrityCheck[] = [];
   const root = await manifestRoot(m.files ?? {});
   out.push({ id: 'root', label: 'The file list adds up to the root hash in the manifest', status: root === m.root ? 'pass' : 'fail', detail: root, by });
@@ -58,7 +58,7 @@ export async function verifyApp(paths: string[]): Promise<{ manifest?: BuildMani
     if (!r.ok) throw new Error(`status ${r.status}`);
     m = await r.json();
   } catch (e: any) {
-    return { checks: [{ id: 'manifest', label: 'Fetch the build manifest', status: 'fail', detail: plainNetError(e), by: 'your browser' }] };
+    return { checks: [{ id: 'manifest', label: 'Fetch the build manifest', status: 'fail', detail: plainNetError(e), by: 'your device' }] };
   }
   const fetched: Record<string, string> = {};
   await Promise.all(paths.map(async (p) => {

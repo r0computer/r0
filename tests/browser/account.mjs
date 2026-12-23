@@ -47,7 +47,7 @@ await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ ti
 const r = {};
 const openAccount = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Payment wallet' }).waitFor(); };
 await openAccount();
-await p.getByText('Locked with a key kept in this browser').waitFor({ timeout: 10000 });
+await p.getByText('Locked with a key kept on this device').waitFor({ timeout: 10000 });
 if (!(await p.getByRole('button', { name: 'Connect browser wallet' }).isDisabled())) await fail('connect enabled without a browser wallet');
 await p.screenshot({ path: `${out}/account-empty-mobile.png`, caret: 'initial' });
 // P4c: the servers line links to the docs section

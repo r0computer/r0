@@ -99,7 +99,7 @@ export function VoicePanel({ v }: { v: VoiceState }) {
   if (v.phase === 'consent') return (
     <div class="voice-panel" role="region" aria-label="Voice input" aria-describedby="voice-desc">
       <p class="guard-h"><Icon name="mic" size={14} />Voice input on this device</p>
-      <p id="voice-desc">A small speech model runs in your browser and turns your voice into text in the message box. Your audio never leaves this device.</p>
+      <p id="voice-desc">A small speech model runs on your device and turns your voice into text in the message box. Your audio never leaves this device.</p>
       <p class="small muted">First use downloads the model once from r0 (about {MB} MB). Each file is checked against a fixed fingerprint and kept on this device. English only, up to {MAX_SECONDS} seconds per recording. You can remove it in Settings.</p>
       <div class="guard-actions">
         <button class="btn" onClick={v.consent}>Download and start</button>
@@ -135,7 +135,7 @@ export function VoiceSettings() {
   useEffect(() => { whisper().then((w) => w.isDownloaded()).then((d) => setState(d ? 'yes' : 'no')); }, []);
   return (
     <div>
-      <p class="small muted">Speech is turned into text in your browser. Audio never leaves this device.
+      <p class="small muted">Speech is turned into text on your device. Audio never leaves this device.
         {state === 'yes' ? ' The voice model is stored on this device.' : state === 'no' ? ' The voice model is not downloaded; it is fetched the first time you use the microphone button.' : ''}</p>
       {state === 'yes' && <button class="btn ghost" onClick={async () => { await (await whisper()).removeDownload(); setState('no'); }}>Remove voice model</button>}
     </div>

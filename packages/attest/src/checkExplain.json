@@ -7,7 +7,7 @@
     {
      "id": "reach",
      "title": "The report could be fetched",
-     "why": "Your browser asks the enclave for its report through r0's relay, so the provider never sees your IP address. If the report cannot be fetched, nothing is sent.",
+     "why": "Your device asks the enclave for its report through r0's relay, so the provider never sees your IP address. If the report cannot be fetched, nothing is sent.",
      "anchor": "check-report-fetched"
     },
     {
@@ -31,13 +31,13 @@
     {
      "id": "intel",
      "title": "Signed by the Intel chip",
-     "why": "The hardware report carries a signature that chains up to Intel's root key, checked in your browser. Only a genuine Intel processor in a sealed mode can make it, so software cannot fake it.",
+     "why": "The hardware report carries a signature that chains up to Intel's root key, checked on your device. Only a genuine Intel processor in a sealed mode can make it, so software cannot fake it.",
      "anchor": "check-intel-signature"
     },
     {
      "id": "amd",
      "title": "Signed by the AMD chip",
-     "why": "The hardware report carries a signature that chains up to AMD's root key, checked in your browser, and the chip's security patch level is compared with r0's minimum. Only a genuine, up-to-date AMD processor can make it.",
+     "why": "The hardware report carries a signature that chains up to AMD's root key, checked on your device, and the chip's security patch level is compared with r0's minimum. Only a genuine, up-to-date AMD processor can make it.",
      "anchor": "check-amd-signature"
     },
     {
@@ -49,7 +49,7 @@
     {
      "id": "fresh",
      "title": "Made just now, for you",
-     "why": "Your browser sends a random number with each request and the report must contain it. This proves the report was made now, for you, and is not an old one being replayed.",
+     "why": "Your device sends a random number with each request and the report must contain it. This proves the report was made now, for you, and is not an old one being replayed.",
      "anchor": "check-fresh-report"
     },
     {
@@ -61,7 +61,7 @@
     {
      "id": "e2ee",
      "title": "Your message is encrypted to the enclave",
-     "why": "Your browser encrypts the message to the key the enclave proved it holds, before it leaves your device. r0 and the provider only pass along ciphertext.",
+     "why": "Your device encrypts the message to the key the enclave proved it holds, before it leaves your device. r0 and the provider only pass along ciphertext.",
      "anchor": "check-encryption"
     },
     {
@@ -163,7 +163,7 @@
     {
      "id": "gpu-nonce",
      "title": "GPU report made for you",
-     "why": "The GPU evidence contains the same fresh random number your browser sent. So the GPU report is new and belongs to this request.",
+     "why": "The GPU evidence contains the same fresh random number your device sent. So the GPU report is new and belongs to this request.",
      "anchor": "check-gpu-fresh-report"
     },
     {
@@ -228,7 +228,7 @@
     {
      "id": "enclave",
      "title": "The enclave in the receipt is the verified one",
-     "why": "The enclave identity in the receipt matches the one your browser verified before sending. The answer came from the enclave you checked.",
+     "why": "The enclave identity in the receipt matches the one your device verified before sending. The answer came from the enclave you checked.",
      "anchor": "check-enclave"
     },
     {

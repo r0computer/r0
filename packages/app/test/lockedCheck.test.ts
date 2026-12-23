@@ -2,7 +2,7 @@
 // vault). verifyModel must apply that comparison once the vault is open, before the result can be used to send.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const state = { unlocked: false, devices: { id: 'devices', label: 'Your other devices saw the same key log', status: 'pass', by: 'your browser' } as any, deviceRuns: 0 };
+const state = { unlocked: false, devices: { id: 'devices', label: 'Your other devices saw the same key log', status: 'pass', by: 'your device' } as any, deviceRuns: 0 };
 vi.mock('../src/lib/vault.ts', () => ({ isUnlocked: () => state.unlocked }));
 vi.mock('../src/lib/deviceHeads.ts', () => ({
   devicesCheck: async () => { if (!state.unlocked) return undefined; state.deviceRuns++; return state.devices; },
@@ -12,7 +12,7 @@ vi.mock('../src/lib/api.ts', () => ({ API: '/api', ohttp: () => ({}) }));
 vi.mock('../../attest/src/ohttp.ts', () => ({ serializeKeyConfig: () => new Uint8Array(1) }));
 vi.mock('../../attest/src/keyLogCheck.ts', () => ({
   KEYLOG_LABEL: 'Key log',
-  checkKeyLog: async () => ({ ok: true, check: { id: 'keylog', label: 'Key log', status: 'pass', by: 'your browser' } }),
+  checkKeyLog: async () => ({ ok: true, check: { id: 'keylog', label: 'Key log', status: 'pass', by: 'your device' } }),
 }));
 vi.mock('../../attest/src/witness.ts', () => ({ TRUSTED_WITNESSES: [], KEYLOG_ORIGIN: 'x', witnessCheck: () => undefined }));
 vi.mock('../../attest/src/mock.ts', () => ({
@@ -50,7 +50,7 @@ describe('lock-screen model check (U4)', () => {
     // still locked: the cached result is returned as it is (labels only; sending needs an open vault anyway)
     expect(await verifyModel(cfg, 'm1')).toBe(early);
     state.unlocked = true;
-    state.devices = { id: 'devices', label: 'Your other devices saw the same key log', status: 'fail', detail: 'split', by: 'your browser' };
+    state.devices = { id: 'devices', label: 'Your other devices saw the same key log', status: 'fail', detail: 'split', by: 'your device' };
     const after = await verifyModel(cfg, 'm1');
     expect(state.deviceRuns).toBe(1);
     expect(after.state).toBe('failed');
@@ -62,7 +62,7 @@ describe('lock-screen model check (U4)', () => {
     const { verifyModel } = await import('../src/lib/verify.ts');
     await verifyModel(cfg, 'm2', true);
     state.unlocked = true;
-    state.devices = { id: 'devices', label: 'Your other devices saw the same key log', status: 'pass', by: 'your browser' };
+    state.devices = { id: 'devices', label: 'Your other devices saw the same key log', status: 'pass', by: 'your device' };
     const [a, b] = await Promise.all([verifyModel(cfg, 'm2'), verifyModel(cfg, 'm2')]);
     expect(a).toBe(b);
     expect(a.state).toBe('verified');

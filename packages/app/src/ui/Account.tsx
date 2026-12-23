@@ -53,8 +53,8 @@ function PhraseBackup({ phrase, onDone, onSkip }: { phrase: string; onDone: () =
 export function lockText(m?: { method: string; address?: string }): { title: string; detail: string } {
   if (!m) return { title: 'No vault on this device', detail: '' };
   if (m.method === 'passkey') return { title: 'Locked with a passkey', detail: 'Your passkey (fingerprint, face or device PIN) unlocks the history. The key is derived on this device each time and never stored.' };
-  if (m.method === 'wallet') return { title: 'Locked with a wallet signature', detail: `Your wallet ${m.address ? short(m.address) + ' ' : ''}signs a fixed message to unlock the history; the signature never leaves this browser.` };
-  return { title: 'Locked with a key kept in this browser', detail: 'Protects your history from r0 and anyone who copies the stored data, but not from someone using this unlocked device or browser profile. A passkey is stronger.' };
+  if (m.method === 'wallet') return { title: 'Locked with a wallet signature', detail: `Your wallet ${m.address ? short(m.address) + ' ' : ''}signs a fixed message to unlock the history; the signature never leaves this device.` };
+  return { title: 'Locked with a key kept on this device', detail: 'Protects your history from r0 and anyone who copies the stored data, but not from someone using this unlocked device or browser profile. A passkey is stronger.' };
 }
 
 export function Account({ onCredits }: { onCredits: () => void }) {
@@ -138,7 +138,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
             : 'A browser wallet you connected. r0 keeps only its address; your wallet signs each payment.'
             : w.kind === 'smart'
             ? `A smart account on Base Sepolia, created ${w.createdAt.slice(0, 10)}, owned by a passkey on this device. The passkey is its key: it stays in your device's authenticator (and in your passkey sync, if you use one). The contract is deployed with its first transaction.`
-            : `${w.imported ? 'Imported' : 'Created'} in this browser ${w.createdAt.slice(0, 10)}. Its private key is kept only in this device's encrypted vault, locked like your chats. It is not in backups or sync.`}</p>
+            : `${w.imported ? 'Imported' : 'Created'} on this device ${w.createdAt.slice(0, 10)}. Its private key is kept only in this device's encrypted vault, locked like your chats. It is not in backups or sync.`}</p>
           {w.kind === 'local' && phrase && <PhraseBackup phrase={phrase}
             onDone={async () => { await wallet.markExported('phrase'); setPhrase(undefined); setW(await wallet.getWallet()); setMsg('Backup checked. Keep the paper somewhere safe: those words restore this wallet under Advanced > Import.'); }}
             onSkip={() => { setPhrase(undefined); setMsg(''); }} />}

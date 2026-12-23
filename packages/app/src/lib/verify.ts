@@ -113,7 +113,7 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
   const verifierP = traced(model + ' load verifier', loadVerifier()); verifierP.catch(() => {}); // started with the report; awaited below
   try { rep = { data: await traced(model + ' report', fetchReport(o, model, nonce)) }; }
   catch (e: any) {
-    const f: Verified = { state: 'failed', provider: c.provider, model, nonce, verifiedAt: new Date().toISOString(), summary: 'Could not reach the enclave: nothing was sent', checks: [{ id: 'reach', label: 'Fetch the enclave report through the r0 relay', status: 'fail', detail: plainNetError(e), by: 'your browser' }], unreached: true };
+    const f: Verified = { state: 'failed', provider: c.provider, model, nonce, verifiedAt: new Date().toISOString(), summary: 'Could not reach the enclave: nothing was sent', checks: [{ id: 'reach', label: 'Fetch the enclave report through the r0 relay', status: 'fail', detail: plainNetError(e), by: 'your device' }], unreached: true };
     cache.set(model, f); return f; // the last passing check stays remembered: this one says nothing about the enclave
   }
   let v: Verified;
@@ -281,7 +281,7 @@ export async function verifyProvider(c: Config, provider: string): Promise<Verif
     if (rep.data?.provider === 'chutes' && rep.data?.evidence) return await verifyChutesProvider(c, rep.data, nonce);
     return await verifyTinfoil(rep.data, nonce, 'router');
   } catch (e: any) {
-    return { state: 'failed', provider, model: '', nonce, verifiedAt: new Date().toISOString(), summary: 'Could not check this provider right now', checks: [{ id: 'reach', label: 'Fetch the attestation through the r0 relay', status: 'fail', detail: String(e?.message ?? e).slice(0, 200), by: 'your browser' }] };
+    return { state: 'failed', provider, model: '', nonce, verifiedAt: new Date().toISOString(), summary: 'Could not check this provider right now', checks: [{ id: 'reach', label: 'Fetch the attestation through the r0 relay', status: 'fail', detail: String(e?.message ?? e).slice(0, 200), by: 'your device' }] };
   }
 }
 

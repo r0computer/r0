@@ -1,5 +1,5 @@
 // E2E: public status page (#/status), no unlock needed. Lists each model and the attest-only provider with a
-// 24-hour strip (colour + bar height + words), 24 h / 7 d summaries, a table view, and a "Check now in this browser"
+// 24-hour strip (colour + bar height + words), 24 h / 7 d summaries, a table view, and a "Check now on this device"
 // button that runs the browser's own attestation check. Usage: node tests/browser/status.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -47,10 +47,10 @@ assert.match(await demo.locator('table').innerText(), /Time \(your clock\)\s+Res
 r.table = 'ok';
 
 // own check in this browser
-await tin.getByRole('button', { name: 'Check now in this browser' }).click();
+await tin.getByRole('button', { name: 'Check now on this device' }).click();
 await tin.locator('.hw').waitFor({ timeout: 60000 });
 assert.match(await tin.innerText(), /(Verified|Partly verified)[\s\S]*Sigstore[\s\S]*(AMD-SB-3059|Intel TDX)/);
-await demo.getByRole('button', { name: 'Check now in this browser' }).click();
+await demo.getByRole('button', { name: 'Check now on this device' }).click();
 await demo.locator('.hw').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });
 r.ownCheck = 'Tinfoil verified in hardware; demo labelled demo';
 await p.screenshot({ path: `${out}/53-status-desktop.png`, fullPage: true });
@@ -85,7 +85,7 @@ r.mobile = 'ok';
   const q = await open({ width: 1280, height: 900 }, false);
   await q.route('**/api/relay', (rt) => rt.abort('internetdisconnected'));
   const d = q.locator('.scard').filter({ hasText: 'Demo model (simulated)' }).first();
-  await d.getByRole('button', { name: 'Check now in this browser' }).click();
+  await d.getByRole('button', { name: 'Check now on this device' }).click();
   await d.locator('.hw').waitFor({ timeout: 60000 });
   const t = await d.innerText();
   assert.match(t, /Not checked yet[\s\S]*r0 could not be reached\. Check your connection and try again\./);

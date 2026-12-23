@@ -72,7 +72,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
       <div class="prow">
         <button class="link small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide table' : 'Show as table'}</button>
         {t.ear && <a class="small ear" href={`${API}/status/ear?target=${encodeURIComponent(t.id)}`} download={`r0-ear-${t.id.replace(/[^a-z0-9-]/gi, '-')}.jwt`}>Signed result (EAR)</a>}
-        {offered && <button class="btn small" disabled={mine === 'busy'} onClick={check}>{mine === 'busy' ? 'Checking…' : v ? 'Check again in this browser' : 'Check now in this browser'}</button>}
+        {offered && <button class="btn small" disabled={mine === 'busy'} onClick={check}>{mine === 'busy' ? 'Checking…' : v ? 'Check again on this device' : 'Check now on this device'}</button>}
         {hb && <span class={`hw ${hb.cls}`} role="status">{hb.text}</span>}
       </div>
       {v && <><p class="small">{v.summary}</p><Checks checks={v.checks} /></>}
@@ -109,7 +109,7 @@ export function StatusPage() {
     <div class="page">
       <a href="#/" class="back"><Icon name="back" size={14} /><Mark size={16} />r0</a>
       <h1>Status</h1>
-      <p>Every 30 minutes r0 asks each enclave for a fresh attestation and checks it with the same code your browser runs before every chat. This page shows those results for the last 7 days. They are r0's own observations: use <b>Check now in this browser</b> to run the check yourself. Each card also lists when the provider's measured software changed (enclave measurement, container configuration, deployed code, inference engine, GPU driver and VBIOS, TDX module, AMD SEV-SNP firmware) and when Intel's verdict on the platform, or r0's verdict on an AMD platform, changed, so you can see when the code you trust was replaced, not only that it verifies.</p>
+      <p>Every 30 minutes r0 asks each enclave for a fresh attestation and checks it with the same code your device runs before every chat. This page shows those results for the last 7 days. They are r0's own observations: use <b>Check now on this device</b> to run the check yourself. Each card also lists when the provider's measured software changed (enclave measurement, container configuration, deployed code, inference engine, GPU driver and VBIOS, TDX module, AMD SEV-SNP firmware) and when Intel's verdict on the platform, or r0's verdict on an AMD platform, changed, so you can see when the code you trust was replaced, not only that it verifies.</p>
       <p class="small">Each card's latest result is also available signed, in the standard IETF attestation result format (EAR, a JWT signed with EdDSA), for other tools to read. The signing key is in r0's public key log; <span class="mono">r0 ear</span> checks them all from a computer.</p>
       <p class="small">Follow changes without visiting: <a href={`${API}/status/feed.xml`} type="application/atom+xml">status feed (Atom)</a>, with every change of a result and of the measured software.</p>
       {err && <p class="error" role="alert">Could not load the status: {err}</p>}

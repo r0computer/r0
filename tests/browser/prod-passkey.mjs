@@ -20,7 +20,7 @@ await p.getByText('Device key only').click();
 await p.locator('.model-btn').waitFor({ timeout: 30000 });
 await p.getByRole('button', { name: 'Menu', exact: true }).click();
 await acctItem(p, 'Account');
-await p.getByText('Locked with a key kept in this browser').waitFor({ timeout: 10000 });
+await p.getByText('Locked with a key kept on this device').waitFor({ timeout: 10000 });
 await p.getByRole('button', { name: 'Lock with a passkey instead' }).click();
 await p.getByText('Done: your history is now locked with the passkey.').waitFor({ timeout: 60000 });
 await p.screenshot({ path: `${out}/account-passkey-mobile.png`, caret: 'initial' });

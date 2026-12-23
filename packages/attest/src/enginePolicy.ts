@@ -179,7 +179,7 @@ export function describeEngine(e: Engine): string {
 export const ENGINE_LABEL = "Inference software is not on r0's list of known-vulnerable builds";
 
 /** The policy check. Blocked => fail (the model is hidden). Nothing identifiable => skip, said plainly. */
-export function engineCheck(engines: Engine[], served: EngineBlock[] | undefined, by = 'your browser'): Check {
+export function engineCheck(engines: Engine[], served: EngineBlock[] | undefined, by = 'your device'): Check {
   const blocks = [...BUILTIN_BLOCKS, ...(served ?? [])];
   const hits = engines.flatMap((e) => blocks.filter((b) => blockMatches(b, e)).map((b) => ({ e, b })));
   if (hits.length) {
@@ -197,6 +197,6 @@ export const OPERATOR_LABEL = 'Who operates the machine';
 /** Hardware attestation does not cover someone with physical access to the server (memory-bus interposers can forge
  *  quotes). No provider r0 uses attests its operator or data centre yet, so this is stated, not checked. Prose goes in
  *  the label: details are shown as code. */
-export function operatorCheck(provider: string, by = 'your browser'): Check {
+export function operatorCheck(provider: string, by = 'your device'): Check {
   return { id: 'operator', label: `${OPERATOR_LABEL}: ${provider}. Its data centre is not attested, and hardware reports do not cover physical attacks on the server.`, status: 'skip', by };
 }

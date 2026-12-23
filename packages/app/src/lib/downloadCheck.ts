@@ -17,7 +17,7 @@ export async function checkDownload(name: string, bytes: Uint8Array): Promise<{ 
   const split = [last?.devices, last?.witness].find((c) => c?.status === 'fail');
   const hit = log.status !== 'fail' && !split && entries ? entries.find((e) => e.kind === 'download' && e.value === sha256) : undefined;
   const check: Check = {
-    id: 'download', label: DOWNLOAD_LABEL, by: 'your browser', status: hit ? 'pass' : 'fail',
+    id: 'download', label: DOWNLOAD_LABEL, by: 'your device', status: hit ? 'pass' : 'fail',
     detail: split ? `${split.label}: ${split.detail ?? 'failed'}; a file cannot be checked against a log that was contradicted`
       : log.status === 'fail' || !entries ? `the key log could not be checked (${log.detail ?? 'unavailable'}), so ${name} cannot be checked against it`
       : hit ? `SHA-256 ${sha256} logged ${hit.at}${hit.note ? ` as ${hit.note}` : ''}` : `SHA-256 ${sha256} is not in r0's public key log: do not run this file`,

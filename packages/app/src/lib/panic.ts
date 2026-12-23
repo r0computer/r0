@@ -1,4 +1,4 @@
-// Panic wipe: removes everything r0 keeps in this browser, at once. Chats, credits, receipts, the vault key, folders,
+// Panic wipe: removes everything r0 keeps on this device, at once. Chats, credits, receipts, the vault key, folders,
 // the offline app cache, the service worker and r0's local settings. r0's servers keep no readable chats; if sync is on,
 // panic also asks r0 to delete the encrypted synced copy (review 97c). The local wipe does not wait for that request
 // (review 98a): it starts at once, and the screen afterwards says whether r0 confirmed the deletion within a few seconds.

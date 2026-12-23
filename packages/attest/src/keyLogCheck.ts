@@ -54,7 +54,7 @@ export async function checkKeyLog(p: {
   /** Milliseconds since the epoch on this device (tests). */
   now?: number;
 }): Promise<KeyLogResult> {
-  const by = p.by ?? 'your browser';
+  const by = p.by ?? 'your device';
   const fail = (detail: string): KeyLogResult => ({ ok: false, check: { id: 'keylog', label: KEYLOG_LABEL, status: 'fail', detail, by } });
   const h = p.head;
   // Review 96c: every field is type-checked here, so a malformed head or entry list fails the check instead of throwing.

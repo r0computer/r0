@@ -28,7 +28,7 @@ export function reportDataFor(nonceHex: string, ehbpKeyHex: string, composeHex: 
 }
 
 export async function verifyOwnEnclave(doc: OwnEnclaveDoc, nonce: string, model: string, o: { fetchCollateral: CollateralFetcher; published: Published; me?: string; now?: number }): Promise<VerificationResult> {
-  const by = o.me ?? 'your browser';
+  const by = o.me ?? 'your device';
   const checks: Check[] = [];
   const add = (id: string, label: string, status: Check['status'], detail?: string, who = by) => checks.push({ id, label, status, detail, by: who });
   const base = { provider: OWN_PROVIDER, model, nonce, verifiedAt: new Date().toISOString() };

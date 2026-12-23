@@ -74,7 +74,7 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
             ))}
           </ul>
           {relaySeen(m.relay) && <p class="small relay-seen">{relaySeen(m.relay)}</p>}
-          <p class="small muted">Attestation checked by your browser {m.verify ? new Date(m.verify.verifiedAt).toLocaleString() : ''}. Receipt checked just now on this device, with no network request.</p>
+          <p class="small muted">Attestation checked by your device {m.verify ? new Date(m.verify.verifiedAt).toLocaleString() : ''}. Receipt checked just now on this device, with no network request.</p>
           {ev ? <p class="small evidence"><button class="link" onClick={saveEv}>Download attestation evidence</button> <span class="muted">The enclave report and the Intel and NVIDIA material this check used, so anyone can redo it later, offline. It contains no chat text.</span></p>
             : ev === null && m.verify?.nonce ? <p class="small muted evidence">The raw evidence for this check is no longer kept on this device (the newest 20 are kept; incognito chats keep none).</p> : null}
         </section>

@@ -63,7 +63,7 @@ export function nearReportUrl(model: string, nonce: string, base = NEAR_API): st
   return `${base}/v1/attestation/report?model=${encodeURIComponent(model)}&signing_algo=ed25519&nonce=${nonce}`;
 }
 
-const BY = 'your browser';
+const BY = 'your device';
 
 export function identityMeasurement(mrTd: string, rtmr: string[], composeHash: string): string {
   return bytesToHex(sha256(enc.encode([mrTd, rtmr[0], rtmr[1], rtmr[2], composeHash].join(':'))));

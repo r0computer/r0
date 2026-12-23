@@ -11,7 +11,7 @@ import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 const check = vi.hoisted(() => ({ calls: 0, state: 'degraded' as string }));
 vi.mock('../../attest/src/near.ts', async (orig) => ({ ...(await orig<any>()), verifyNearReport: async (data: any, o: any) => {
   check.calls++;
-  return { state: check.state, provider: 'chutes', model: o.model, nonce: o.nonce, verifiedAt: new Date().toISOString(), summary: '', checks: [{ id: 'binding', label: 'key', status: check.state === 'failed' ? 'fail' : 'pass', by: 'your browser' }],
+  return { state: check.state, provider: 'chutes', model: o.model, nonce: o.nonce, verifiedAt: new Date().toISOString(), summary: '', checks: [{ id: 'binding', label: 'key', status: check.state === 'failed' ? 'fail' : 'pass', by: 'your device' }],
     identity: { measurement: 'm', e2eeKey: data.instance?.e2e_pubkey, instanceId: data.instance?.instance_id } };
 } }));
 

@@ -9,7 +9,7 @@ type Explained = { id: string; title: string; why: string; anchor: string };
 const EXPLAINED: Record<string, Explained> = Object.fromEntries(EXPLAIN.groups.flatMap((g) => g.checks).map((c) => [c.id, c as Explained]));
 export const checkWhy = (id: string): string | undefined => (Object.hasOwn(EXPLAINED, id) ? EXPLAINED[id].why : undefined);
 
-const V = 'verify.html#what-the-browser-checks';
+const V = 'verify.html#what-the-device-checks';
 const R = 'receipts.html#receipts';
 const APP = 'verify-app.html#';
 
@@ -53,7 +53,7 @@ const ERROR_DOC: [RegExp, string][] = [
   [/NVIDIA's (attestation|check) service/, 'security.html#what-you-still-trust'],
   [/^Strict mode: something outside r0 changed this page/, 'security.html#browser-extensions'],
   [/^Strict mode:/, 'verify.html#the-badge'],
-  [/^Enclave verification failed/, 'verify.html#what-the-browser-checks'],
+  [/^Enclave verification failed/, 'verify.html#what-the-device-checks'],
   [/out of credits/i, 'credits.html#limits'],
   [/^This model is not offered/, 'how-it-works.html#models'],
   [/cut off|ended without|incomplete/i, 'how-it-works.html#5-answer'],

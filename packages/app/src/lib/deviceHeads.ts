@@ -30,7 +30,7 @@ export const validDeviceHead = (x: any): boolean => typeof x?.id === 'string' &&
 
 /** Pure (tested): one check from the comparisons with each other device. */
 export const STALE_DAYS = 14, DROP_DAYS = 60;
-export function summarizeDevices(results: { id: string; at: string; r: CompareResult }[], by = 'your browser', now = Date.now()): Check | undefined {
+export function summarizeDevices(results: { id: string; at: string; r: CompareResult }[], by = 'your device', now = Date.now()): Check | undefined {
   results = results.filter((x) => !(now - Date.parse(x.at) > DROP_DAYS * 86400_000));
   if (!results.length) return undefined;
   const name = (x: { id: string; at: string }) => `device ${x.id.slice(0, 4)} (head of ${x.at.slice(0, 16).replace('T', ' ')})`;

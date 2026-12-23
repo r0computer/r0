@@ -16,8 +16,8 @@ export function HowKnowCard({ v, modelName, incognito, onVerify, onReceipt, onCl
       <h3 id="howknow-h">How r0 knows which model answered</h3>
       <p class="small muted">Answered by the app. Nothing was sent to the model and no credits were used.</p>
       <ol class="small">
-        <li>Before anything is sent, your browser asks the enclave serving <b>{modelName}</b> for a hardware report that includes a fresh random number from your browser, so the report cannot be an old copy.</li>
-        <li>The chip maker (Intel or AMD) signs that report, and NVIDIA signs the report of the GPUs. Your browser checks those signatures, the enclave's measurements, and that the encryption key in the report belongs to that enclave.</li>
+        <li>Before anything is sent, your device asks the enclave serving <b>{modelName}</b> for a hardware report that includes a fresh random number from your device, so the report cannot be an old copy.</li>
+        <li>The chip maker (Intel or AMD) signs that report, and NVIDIA signs the report of the GPUs. Your device checks those signatures, the enclave's measurements, and that the encryption key in the report belongs to that enclave.</li>
         <li>Your message is encrypted on this device to that key, so only that enclave can read it. If a check fails, nothing is sent.</li>
         <li>Each answer comes with a receipt signed by r0 and by the enclave. Its hash is anchored on Base, so anyone can check it later.</li>
       </ol>

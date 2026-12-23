@@ -43,7 +43,7 @@ export function makeMockReport(rootSecret: Uint8Array, enclaveSecret: Uint8Array
 
 export function verifyMockReport(r: MockReport, nonce: string, model: string): VerificationResult {
   const checks: Check[] = [];
-  const by = 'your browser';
+  const by = 'your device';
   const add = (id: string, label: string, ok: boolean, detail?: string) => checks.push({ id, label, status: ok ? 'pass' : 'fail', detail, by });
   checks.push({ id: 'demo', label: 'DEMO MODE: no real enclave. A simulated enclave run by r0 answers with canned text.', status: 'warn', by: 'r0', detail: 'r0 has no provider key configured yet' });
   let ok = false;
@@ -95,7 +95,7 @@ export function makeMockEhbpReport(rootSecret: Uint8Array, model: string, nonce:
 
 export function verifyMockEhbpReport(r: MockEhbpReport, nonce: string, model: string): VerificationResult {
   const checks: Check[] = [];
-  const by = 'your browser';
+  const by = 'your device';
   const add = (id: string, label: string, ok: boolean, detail?: string) => checks.push({ id, label, status: ok ? 'pass' : 'fail', detail, by });
   checks.push({ id: 'demo', label: 'DEMO MODE: no real enclave. A simulated second provider run by r0 answers with canned text.', status: 'warn', by: 'r0', detail: 'r0 has no provider key configured yet' });
   let ok = false;

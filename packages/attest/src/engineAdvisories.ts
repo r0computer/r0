@@ -99,7 +99,7 @@ export const ENGINE_ADVISORY_LABEL = 'Inference engine version against published
  *  it to the code. So this check never passes: an affected stated version is a warning, anything else is shown as
  *  skipped with what was and was not judged. It never fails either (whether the vulnerable feature is on is not
  *  visible in the attested data). */
-export function engineAdvisoryCheck(engines: Engine[], by = 'your browser', table: readonly EngineAdvisory[] = ENGINE_ADVISORIES): Check {
+export function engineAdvisoryCheck(engines: Engine[], by = 'your device', table: readonly EngineAdvisory[] = ENGINE_ADVISORIES): Check {
   const base = { id: 'engine-advisory', label: ENGINE_ADVISORY_LABEL, by };
   if (!engines.length) return { ...base, status: 'skip', detail: 'the attested data does not name the inference engine' };
   const groups = new Map<string, { kind: EngineKind; v: string; affected: EngineAdvisory[]; maybe: EngineAdvisory[] }>();

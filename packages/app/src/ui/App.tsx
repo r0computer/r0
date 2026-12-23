@@ -305,10 +305,10 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
       )}
       {pk !== false && <p class="small muted choice-note">Your fingerprint, face or device PIN unlocks it. The key is derived on this device each time and never stored.</p>}
       <button class={`btn block ${pk === false ? '' : 'ghost'}`} disabled={!!busy} onClick={() => go('device')}>Device key only{pk === false ? '' : ' (no extra lock)'}</button>
-      <p class="small muted choice-note">Starts at once. The key stays in this browser; you can switch to a passkey later in Account.{pk === false ? ' This browser offers no passkey with the needed extension.' : ''}</p>
+      <p class="small muted choice-note">Starts at once. The key stays on this device; you can switch to a passkey later in Account.{pk === false ? ' This browser offers no passkey with the needed extension.' : ''}</p>
       {!more ? <button class="link muted" onClick={() => setMore(true)}>Other options</button>
         : <><button class="btn block ghost" disabled={!!busy} onClick={() => go('wallet')}>{busy === 'wallet' ? 'Waiting for wallet…' : 'Use a wallet signature'}</button>
-            <p class="small muted choice-note">Your Ethereum wallet signs a fixed message; the signature never leaves this browser.</p></>}
+            <p class="small muted choice-note">Your Ethereum wallet signs a fixed message; the signature never leaves this device.</p></>}
       {e && <p class="error">{e}</p>}
       <p class="small muted">If you lose the key, your history cannot be recovered, by you or by us. <a href="#/intro">Replay intro</a> · <a href="#/how">How it works</a> · <a href="#/verify">Verify a receipt</a></p>
     </div>
@@ -1247,7 +1247,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {chat.messages.length === 0 && (
             <div class="empty">
               <h2>What's on your mind?</h2>
-              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted in your browser to that enclave, so r0 can't read them. Only your chat history stays here."}</p>
+              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted on your device to that enclave, so r0 can't read them. Only your chat history stays here."}</p>
               <p class="small muted">Model: {model?.name} · {model?.credits} credit{model?.credits === 1 ? '' : 's'} per message · balance {booted ? bal : '…'}</p>
               <div class="persona-pick small">
                 <label for="persona-sel">Persona</label>
@@ -1379,7 +1379,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             </div>); })()}
           <DocChips docs={docs} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
           <div class="row">
-            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word, Excel or PowerPoint files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read in your browser, sent only encrypted.`}>
+            <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word, Excel or PowerPoint files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read on your device, sent only encrypted.`}>
               <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
@@ -1481,7 +1481,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       {msg && <p class="small">{msg}</p>}
       {shieldedModels(cfg).length > 0 && cfg.shielded?.creditKey && <ShieldCredits cfg={cfg} busy={busy} setBusy={setBusy} />}
       <h3>Why your payments can't be linked to your chats</h3>
-      <p class="small">Credits are blind-signed tokens (Privacy Pass). Your browser hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
+      <p class="small">Credits are blind-signed tokens (Privacy Pass). Your device hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
     </div>
   );
 }
@@ -1497,7 +1497,7 @@ function CodeCredits({ cfg, busy, setBusy, onChange }: { cfg: Config; busy: bool
   return (
     <section class="code-credits" aria-label="Credits from a code">
       <h3>Have a code?</h3>
-      <p class="small muted">A code from r0 gives ordinary blind credits, the same as bought ones. Your browser hides them before r0 signs them, so r0 cannot link them to the code.</p>
+      <p class="small muted">A code from r0 gives ordinary blind credits, the same as bought ones. Your device hides them before r0 signs them, so r0 cannot link them to the code.</p>
       <div class="code-row"><input id="credit-code" class="mono" autocomplete="off" spellcheck={false} placeholder="r0c-…" aria-label="Credit code" value={code} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
         <button class="btn ghost" disabled={busy || !code.trim()} onClick={go}>Use code</button></div>
       {msg && <p class="small" role="status">{msg}</p>}
@@ -1572,7 +1572,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
       <button class="btn ghost danger" onClick={async () => { if (confirm(`Delete all chats on this device? This cannot be undone.${(await sync.info()) ? ` ${sync.DELETES_TRAVEL} To keep them there, turn sync off first.` : ''}`)) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
       <h3>Panic wipe</h3>
-      <p class="small muted">Erases everything r0 keeps in this browser right away: chats, folders, credits, receipts, the vault key, the offline copy of the app and r0's settings, plus the synced copy on r0's server if sync is on. Unspent credits are lost. Shortcut: {display('Mod+Shift+X')} twice.</p>
+      <p class="small muted">Erases everything r0 keeps on this device right away: chats, folders, credits, receipts, the vault key, the offline copy of the app and r0's settings, plus the synced copy on r0's server if sync is on. Unspent credits are lost. Shortcut: {display('Mod+Shift+X')} twice.</p>
       <PanicButton onPanic={onPanic} armed={armed} setArmed={setArmed} big />
       <p class="small muted">r0 keeps no readable copy of your chats. If sync is on, panic wipe also deletes the encrypted synced copy on r0's server (your other devices keep their own chats).</p>
     </div>
@@ -1620,7 +1620,7 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
       <p class="small muted">Once its batch is stored on Base (about every hour), a downloaded file also carries the proof, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>
       {ev && <div class="proof">
         <h3>Full proof</h3>
-        <p class="small">One file with this receipt and the attestation evidence your browser checked before sending. Anyone can check all of it later, offline, and that the two belong together.</p>
+        <p class="small">One file with this receipt and the attestation evidence your device checked before sending. Anyone can check all of it later, offline, and that the two belong together.</p>
         <button class="btn" onClick={() => save(`${name}.json`, (x) => makeBundle(x, ev))}>Download proof with conversation (private)</button>
         <button class="btn ghost" onClick={() => save(`${name}-hashes.json`, (x) => makeBundle(share(x), ev))}>Download shareable proof (no chat text)</button>
       </div>}
@@ -1704,7 +1704,7 @@ function AutoLock() {
       <div class="row" role="group" aria-labelledby="autolock">
         {LOCK_CHOICES.map((x) => <button key={x} class={`seg ${n === x ? 'on' : ''}`} aria-pressed={n === x} onClick={() => { setLockAfter(x); setN(x); }}>{lockLabel(x)}</button>)}
       </div>
-      <p class="small muted">For this browser. An answer being written is finished first. An open incognito chat and files you attached but did not send are gone when r0 locks.</p>
+      <p class="small muted">For this device. An answer being written is finished first. An open incognito chat and files you attached but did not send are gone when r0 locks.</p>
     </div>
   );
 }
@@ -1833,7 +1833,7 @@ function KeepStorage() {
   const old = deletesUnused(navigator.userAgent, matchMedia('(display-mode: standalone)').matches || !!(navigator as any).standalone);
   if (!k) return null;
   return (<div class="keep-storage">
-    <p class="small muted">{k === 'kept' ? 'This browser has agreed not to delete your history on its own when the device runs low on space.' : 'Your history exists only in this browser, and the browser may delete it when the device runs low on space.'}
+    <p class="small muted">{k === 'kept' ? 'This browser has agreed not to delete your history on its own when the device runs low on space.' : 'Your history exists only on this device, and the browser may delete it when the device runs low on space.'}
       {old && ' Safari can also delete it when you use Safari for seven days without opening r0; adding r0 to your Home Screen avoids that.'}{(k !== 'kept' || old) && ' Keep a backup of chats you need.'}</p>
     {k === 'may-go' && <button class="btn ghost" onClick={async () => { setK(await askToKeep()); setAsked(true); }}>Ask the browser to keep it</button>}
     {asked && k === 'may-go' && <p class="small" role="status">The browser did not agree. Some browsers agree only after you have used or installed r0 for a while.</p>}
@@ -1960,7 +1960,7 @@ function PaceToggle() {
       ))}
     </div>
     <p class="small muted">Standard and Strict use more data: about 160 KB per second while the model is quiet, more for fast answers (4 MB of padding at that rate, then about 20 KB per second, at most 16 MB per answer; a longer answer goes on without padding and its panel says so). Applies to models at NEAR AI; other providers' answers are padded in size only.</p>
-    {saved && <p class="small muted pace-savedata">Off by default here because your browser asks to save data. Choose Standard to hide answer timing anyway.</p>}
+    {saved && <p class="small muted pace-savedata">Off by default here because your device asks to save data. Choose Standard to hide answer timing anyway.</p>}
     {padUsed !== undefined && <p class="small muted pad-used">Padding used {formatBytes(padUsed)} of data on this device in the last 30 days (counted here, never sent).</p>}
   </>
   );
@@ -2025,7 +2025,7 @@ function Wiped({ w }: { w?: { removed: string[]; syncLeft?: boolean; elsewhere?:
     <div class="onboard">
       <Brand as="h1" size={28} />
       <p class="lead">Erased.</p>
-      <p>Chats, folders, credits, receipts, the vault key, the offline app copy and r0's settings are gone from this browser. {server}</p>
+      <p>Chats, folders, credits, receipts, the vault key, the offline app copy and r0's settings are gone from this device. {server}</p>
       {w?.dbBlocked && <p class="small">The vault's records were cleared, but another open r0 tab kept the empty database from being deleted. Close the other r0 tabs so it can be deleted too.</p>}
       <p class="small muted">Your browser's own history may still list this site. Close this tab when you are done.</p>
       <button class="btn" onClick={() => location.replace('/')}>Start again</button>

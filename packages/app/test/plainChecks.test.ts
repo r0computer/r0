@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { plainSummary, degradedLabel, onlyNotes, notes, plainTitle, plainNote } from '../src/lib/plainChecks.ts';
 
-const c = (id: string, status: string, detail?: string, label = id) => ({ id, label, status: status as any, detail, by: 'your browser' });
+const c = (id: string, status: string, detail?: string, label = id) => ({ id, label, status: status as any, detail, by: 'your device' });
 // Shape of the live check list on 2026-12-20 (DeepSeek-V4.1-Flash on NEAR AI).
 const live = [c('report', 'pass'), c('intel', 'pass', 'TCB status UpToDate'), c('debug', 'pass'), c('fresh', 'pass'), c('binding', 'pass'),
   c('ohttp-key', 'pass'), c('eventlog', 'pass'), c('compose', 'pass'), c('code', 'pass'), c('engine', 'skip'), c('engine-advisory', 'skip'),

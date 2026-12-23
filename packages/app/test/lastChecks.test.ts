@@ -48,8 +48,8 @@ describe('picker while checking', () => {
     // U-picker: the chip is always the short "Checking…"; what is known goes in the tooltip and the spoken label.
     expect(hwBadge(undefined, last)).toEqual({ cls: 'prev', text: 'Checking…', why: 'Verified on this device 5 min ago, checking again' });
     expect(hwBadge(undefined, { ...last, state: 'degraded' }).why).toMatch(/^Partly verified/);
-    expect(hwBadge(undefined, undefined, '2026-12-20T00:00:00Z')).toEqual({ cls: 'idle', text: 'Checking…', why: "Passed r0's server check, now checking in your browser" });
-    expect(hwBadge(undefined, undefined, '2026-12-20T00:00:00Z', true).why).toBe("Partly passed r0's server check, now checking in your browser");
+    expect(hwBadge(undefined, undefined, '2026-12-20T00:00:00Z')).toEqual({ cls: 'idle', text: 'Checking…', why: "Passed r0's server check, now checking on your device" });
+    expect(hwBadge(undefined, undefined, '2026-12-20T00:00:00Z', true).why).toBe("Partly passed r0's server check, now checking on your device");
     expect(hwBadge(undefined).text).toBe('Checking…');
     expect(badgeSpoken(hwBadge(undefined, last))).toBe('Checking: Verified on this device 5 min ago, checking again');
     expect(hwBadge(v('verified')).text).toBe('Verified');
