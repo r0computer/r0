@@ -28,6 +28,8 @@ await p.getByText('Skip intro').click(); await p.getByText('Device key only').cl
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 const settings = async () => { await acctItem(p, 'Settings'); await p.getByRole('button', { name: 'Import from ChatGPT or Claude' }).click(); };
 await settings();
+// the app's own free-credit claim at start is not part of the import: wait for it before counting requests
+await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
 const posted = []; p.on('request', (r) => { if (r.method() === 'POST') posted.push(r.url()); });
 const pick = (f) => p.getByLabel('Choose export file').setInputFiles(f);
 fs.writeFileSync(`${out}/wrong.json`, '{"a":1}');

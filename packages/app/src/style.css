@@ -900,3 +900,37 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
   .badge .dot, .pill::before { background: CanvasText; }
   .bar { border: var(--bw) solid CanvasText; } .bar > span, .ubar { background: Highlight; } .ubar.zero { background: GrayText; }
 }
+
+/* Printing a chat (Ctrl+P, Print or save as PDF in a chat's menu; U-print). Only the conversation is printed, on
+   white paper with dark text, across as many pages as it needs: the message list is a scroll box on screen, which
+   printed only the part in view. Buttons, the side list, the model bar and the message box are left out; each
+   answer's check result stays as plain text. Long code lines wrap and wide tables shrink instead of being cut off. */
+.print-head { display: none; }
+@media print {
+  @page { margin: 14mm 12mm; }
+  html, body { height: auto; overflow: visible; background: var(--bg); color: var(--fg); }
+  body { padding: 0; }
+  #app, .app, .main { display: block; height: auto; min-height: 0; }
+  .drawer, .scrim, .top, .composer, .toast, .sheet-bg, .row-menu, .menu-backdrop, .pin-bar, .banner.offline, .to-end, .empty .starters,
+  .msgs button:not(.vtoggle), .msgs .code-head button, .vtoggle .muted, .msgs .msg-actions { display: none !important; }
+  .msgs { display: block; overflow: visible; height: auto; padding: 0; }
+  .msgs > * + * { margin-top: 14px; }
+  .msg, .msg:has(> .compare) { max-width: none; }
+  .msg.found { outline: none; }
+  .print-head { display: block; margin: 0 0 18px; padding-bottom: 8px; border-bottom: var(--bw) solid var(--line); }
+  .print-title::before { content: attr(data-title); display: block; margin: 0 0 2px; font-size: var(--fs-lg); font-weight: 600; color: var(--fg-strong); unicode-bidi: plaintext; }
+  .print-head p { margin: 0; }
+  .banner { padding: 0 0 8px; }
+  .vtoggle { padding: 0; }
+  .md pre, .reasoning-text { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; max-height: none; }
+  .table-wrap { overflow: visible; }
+  .table-wrap table { width: 100%; table-layout: auto; font-size: var(--fs-xs); }
+  .table-wrap td, .table-wrap th { overflow-wrap: break-word; }
+  .table-wrap td code, .table-wrap td a { overflow-wrap: anywhere; }
+  .user-text { max-width: 85%; }
+  .user-text, .codeblock, figure, tr, img, .katex-display, .mverify .meta { break-inside: avoid; }
+  .mdh { break-after: avoid; }
+  .compare { display: block; }
+  .compare .cmp-col + .cmp-col { margin-top: 14px; }
+  a { color: inherit; }
+}

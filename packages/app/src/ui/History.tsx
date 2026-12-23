@@ -27,9 +27,9 @@ async function saveText(id: string, modelName: (id?: string) => string) {
   saveFile(chatFileName(c.title), new Blob([chatText(c, modelName)], { type: 'text/markdown;charset=utf-8' }));
 }
 
-export function History({ modelName, list, current, onOpen, onHit, onChanged, onDeleted, onRenamed, onNewIn, onInstructions, timeLeft, searchRef }: {
+export function History({ modelName, list, current, onOpen, onHit, onChanged, onDeleted, onRenamed, onNewIn, onInstructions, onPrint, timeLeft, searchRef }: {
   modelName: (id?: string) => string; list: chats.ChatIndexItem[]; current: string; onOpen: (id: string) => void; onHit: (h: Hit, q: string) => void; onChanged: () => Promise<void> | void;
-  onNewIn: (f: Folder) => void; onInstructions: (f: Folder) => void; onDeleted: (id: string) => void; onRenamed: (id: string, title: string) => void; timeLeft: (iso: string) => string; searchRef: { current: HTMLInputElement | null };
+  onNewIn: (f: Folder) => void; onInstructions: (f: Folder) => void; onPrint: (id: string) => void; onDeleted: (id: string) => void; onRenamed: (id: string, title: string) => void; timeLeft: (iso: string) => string; searchRef: { current: HTMLInputElement | null };
 }) {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [q, setQ] = useState('');
@@ -145,6 +145,7 @@ export function History({ modelName, list, current, onOpen, onHit, onChanged, on
                             <button role="menuitem" onClick={() => setMoveFor(i.id)}><Icon name="folder" size={13} />Move to folder</button>
                             <button role="menuitem" onClick={() => { setMenu(undefined); setRenaming(i.id); }}><Icon name="edit" size={13} />Rename</button>
                             <button role="menuitem" title="A Markdown file made on this device. It is not encrypted." onClick={async () => { setMenu(undefined); await saveText(i.id, modelName); }}><Icon name="doc" size={13} />Save as text (not encrypted)</button>
+                            <button role="menuitem" title="Opens the browser's print window, where you can also save a PDF. The printed or saved copy is not encrypted." onClick={() => { setMenu(undefined); onPrint(i.id); }}><Icon name="doc" size={13} />Print or save as PDF (not encrypted)</button>
                             <button role="menuitem" onClick={async () => { setMenu(undefined); await downloadAudit(i.id, i.title); }}><Icon name="check" size={13} />Download audit file</button>
                             <button role="menuitem" class="danger" onClick={async () => { if (confirm(`Delete "${i.title}" from this device? This cannot be undone.${!i.ttl && (await syncInfo()) ? ' Sync is on, so it is deleted on your other devices too.' : ''}`)) { await chats.remove(i.id); onDeleted(i.id); await done(); } }}><Icon name="cross" size={13} />Delete</button>
                           </>

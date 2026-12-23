@@ -15,7 +15,9 @@ for (const viewport of [{ width: 1280, height: 820 }, { width: 390, height: 844 
   const ctx = await b.newContext({ viewport, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   const p = await ctx.newPage(); p.setDefaultTimeout(10000);
   p.on('pageerror', (e) => errors.push(`${tag}: ${e}`));
-  p.on('console', (m) => { if (m.type() === 'error') errors.push(`${tag}: ${m.text()}`); });
+  // a fresh profile on production may find this address's free credits already claimed today (429): not a fault here
+  const claim429 = []; p.on('response', (r) => { if (r.status() === 429 && r.url().includes('/credits/free')) claim429.push(r.url()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !(m.text().includes('status of 429') && claim429.length)) errors.push(`${tag}: ${m.text()}`); });
   await p.emulateMedia({ forcedColors: 'active' });
   const shot = (loc) => loc.screenshot({ caret: 'initial', animations: 'disabled' });
   const differ = async (name, loc, a, bb) => { await a(); await p.waitForTimeout(150); const x = await shot(loc); await bb(); await p.waitForTimeout(150); const y = await shot(loc); if (x.equals(y)) fails.push(`${tag}: ${name} looks the same in both states`); };
@@ -39,7 +41,7 @@ for (const viewport of [{ width: 1280, height: 820 }, { width: 390, height: 844 
   // model picker: the current model and the keyboard-highlighted one must be marked
   await p.locator('.model-btn').click();
   await p.locator('.picker-opt').nth(1).waitFor();
-  const st = await p.evaluate(() => [...document.querySelectorAll('.picker-opt')].slice(0, 2).map((e) => ({ sel: e.classList.contains('sel'), hi: e.classList.contains('hi'), border: getComputedStyle(e).borderTopColor, outline: getComputedStyle(e).outlineStyle })));
+  const st = await p.evaluate(() => [...document.querySelectorAll('.picker-opt')].map((e) => ({ sel: e.classList.contains('sel'), hi: e.classList.contains('hi'), border: getComputedStyle(e).borderTopColor, outline: getComputedStyle(e).outlineStyle })));
   const sel = st.find((x) => x.sel), other = st.find((x) => !x.sel);
   if (!sel || !other) fails.push(`${tag}: picker has no current model to compare (${JSON.stringify(st)})`);
   else if (sel.border === other.border) fails.push(`${tag}: current model in the picker has the same border as the others (${sel.border})`);

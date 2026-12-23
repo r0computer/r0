@@ -65,3 +65,14 @@
 @media (prefers-reduced-motion: reduce) {
   :root { --t-fast: 0ms; --t-med: 0ms; }
 }
+
+/* Paper (U-print): printing a chat uses dark text on white; every colour still comes from here. */
+@media print {
+  :root {
+    color-scheme: light;
+    --bg: #fff; --surface: #fff; --surface-2: #f2f2f2; --line: #c4c4c4; --line-strong: #8a8a8a;
+    --fg: #111; --fg-strong: #000; --mut: #555; --accent: #17703f; --accent-dim: #e3f1e8; --accent-fg: #fff;
+    --warn: #765a00; --bad: #b3261e; --shield: #1f5fbf;
+    --code-kw: #17703f; --code-fn: #111; --code-str: #6b4f00; --code-num: #1f4e8c; --code-com: #5c5c5c;
+  }
+}

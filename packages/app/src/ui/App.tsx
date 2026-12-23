@@ -1,3 +1,4 @@
+import { dirOf } from '../lib/bidi.ts';
 import { paced } from '../lib/paced.ts';
 import { Brand } from './Brand.tsx';
 import { isPhone, useBackClose, useSwipeClose } from './dismiss.ts';
@@ -1019,6 +1020,14 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setChat(next); setDrawer(false);
     return next;
   }
+  /** U-print: open the chat if it is not the one shown, let it render, then the browser's print window (which also
+   *  saves a PDF). Only the conversation is printed (see @media print in style.css). */
+  async function printChat(id: string) {
+    if (id !== chat.id && !(await open(id))) return;
+    setDrawer(false);
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    print();
+  }
   /** A new chat keeps the persona choice, with the persona's current text (or none if it was deleted). */
   const carryPersona = () => personas.forChat(chat.persona && plist.find((x) => x.id === chat.persona!.id));
   /** U-newfocus: type on at once after New chat or Stop. Not on a phone, where it would open the keyboard. */
@@ -1145,7 +1154,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         <div class="drawer-head"><Brand size={22} /><button class="x mobile" onClick={() => setDrawer(false)} aria-label="Close menu"><Icon name="close" /></button></div>
         <button class="btn block" onClick={fresh}><Icon name="plus" />New chat</button>
         <History onNewIn={(f) => { if (!leaveOk()) return; setChat(chats.newChatIn(f, chat.model)); setDrawer(false); toBox(); }}
-          onInstructions={(f) => { setFolderEdit(f); setDrawer(false); setSheet('folder'); }} modelName={modelName} list={list} current={chat.id} onOpen={open} onHit={openHit} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
+          onInstructions={(f) => { setFolderEdit(f); setDrawer(false); setSheet('folder'); }} onPrint={(id) => void printChat(id)} modelName={modelName} list={list} current={chat.id} onOpen={open} onHit={openHit} onChanged={refresh} timeLeft={timeLeft} searchRef={searchBox}
           onDeleted={(id) => { setUnsaved((l) => l.filter((u) => u.chat.id !== id)); if (id === live.current?.id) abort.current?.abort(); if (id === chat.id) setChat(chats.newChat(chat.model)); }}
           onRenamed={(id, title) => setChat((c) => (c.id === id ? { ...c, title: title.replace(/\s+/g, ' ').trim().slice(0, 80) } : c))} />
         <div class="drawer-foot">
@@ -1168,6 +1177,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         {offline ? <div class="banner offline" role="status">{OFFLINE}</div> : offlineMsg && offlineMsg !== OFFLINE && <div class="banner">{offlineMsg}</div>}
         {chat.incognito && <div class="banner incog" role="status"><Icon name="incognito" size={14} />Incognito: this chat is not saved on this device. It is gone when you leave it.</div>}
         <section class="msgs" ref={follow.ref} onScroll={follow.onScroll}>
+          {chat.messages.length > 0 && <PrintHead title={chat.title} createdAt={chat.createdAt} incognito={!!chat.incognito} />}
           {chat.messages.length === 0 && (
             <div class="empty">
               <h2>What's on your mind?</h2>
@@ -1755,6 +1765,16 @@ function GuardToggle() {
     <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setGuardEnabled(v); setOn(v); }} />
       Warn before sending keys, recovery phrases, passwords, card numbers, email addresses, phone numbers, bank account numbers, wallet addresses and similar personal data (checked on this device only)</label>
   );
+}
+
+/** U-print: shown only on paper (and in a saved PDF): which chat this is. The rest of the page is the chat itself. */
+function PrintHead({ title, createdAt, incognito }: { title: string; createdAt: string; incognito: boolean }) {
+  const day = /^\d{4}-\d{2}-\d{2}/.test(createdAt) ? createdAt.slice(0, 10) : '';
+  // the title is drawn from data-title by CSS, so the chat's name is not in the page text twice (find, tests)
+  return <header class="print-head">
+    <div class="print-title" data-title={title} dir={dirOf(title) ?? 'ltr'} />
+    <p class="small muted">Printed from r0{day ? `, chat started ${day}` : ''}{incognito ? ', incognito (not saved on the device)' : ''}. Each answer shows the result of r0's checks as saved on that device. This copy is not encrypted.</p>
+  </header>;
 }
 
 function answerCopiedNote(what = 'Answer'): string {
