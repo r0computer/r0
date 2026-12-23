@@ -433,11 +433,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const cmpAny = cmpOpts.length > 0 || compareOptions(models, () => true, chat.model).length > 0; // P3e: checked on click
   const cmpModel = compare ? compareTarget(cmpOpts, compareWith) : undefined;
   // Compare is on but no second model has passed its check yet: the message is held, not sent to one model only.
-  const [held, setHeld] = useState<{ go: 'send'; force: boolean } | { go: 'again' }>();
+  const [held, setHeld] = useState<{ go: 'send'; force: boolean } | { go: 'again' } | { go: 'longer' }>();
   useEffect(() => {
     if (!held) return;
     if (!compare) setHeld(undefined); // turned off while waiting: the text stays in the box, nothing is sent
-    else if (cmpModel) { setHeld(undefined); if (held.go === 'send') void send(held.force); else void regenerate(); }
+    else if (cmpModel) { setHeld(undefined); if (held.go === 'send') void send(held.force); else if (held.go === 'longer') void thinkLonger(); else void regenerate(); }
     else if (!restBusy) { setHeld(undefined); setAnnounce('No other verified model right now, so nothing was sent. Turn Compare off to ask one model.'); }
   }, [held, compare, cmpModel, restBusy]);
   /** True when a send has to wait for the second model (and is now held). */
@@ -451,6 +451,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   // U-speed2: short thinking is this model's default; "Think longer" asks for the model's own thinking for one message.
   const shortHere = shortByDefault(curModel); // read on every draw: the Settings sheet may have changed it
   const [longer, setLonger] = useState(false);
+  useEffect(() => setLonger(false), [chat.id]); // for one message in this chat, not the next chat opened
   const webAny = models.some((m) => m.webSearch);
   const webOn = web && !compare && !!curModel?.webSearch;
   // The same open weights at a provider with web search come first, then the cheapest model that has it. Its enclave is
@@ -888,7 +889,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
     const c = forRegenerate(chat);
     const q = c?.messages.at(-1);
-    if (!c || !q || q.role !== 'user' || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
+    if (!c || !q || q.role !== 'user' || holdForCompare({ go: 'longer' }) || starting.current || !(await begin())) return;
     const asked = { ...c, messages: [...c.messages.slice(0, -1), { ...q, longer: true }] };
     await turn(asked, cmpModel, false, { messages: chat.messages });
   }

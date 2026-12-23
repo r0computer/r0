@@ -3,50 +3,14 @@
 // no horizontal overflow, focus trapped inside dialogs. Usage: node tests/browser/a11y.mjs <appUrl>
 import { chromium } from './_browser.mjs';
 import { acctItem } from './_acct.mjs';
+import { audit as sharedAudit, focusStaysIn as sharedFocus } from './_audit.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const b = await chromium.launch();
 const problems = [];
 let screens = 0;
 
-async function audit(p, where) {
-  screens++;
-  const r = await p.evaluate(() => {
-    const out = [];
-    const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
-    const name = (el) => {
-      if (el.getAttribute('aria-label')) return el.getAttribute('aria-label');
-      const lb = el.getAttribute('aria-labelledby'); if (lb) return lb.split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
-      if (el.id) { const l = document.querySelector(`label[for="${el.id}"]`); if (l) return l.textContent; }
-      const wrap = el.closest('label'); if (wrap && wrap !== el && wrap.textContent.trim()) return wrap.textContent;
-      if (wrap && wrap.getAttribute('aria-label')) return wrap.getAttribute('aria-label');
-      return (el.innerText || el.textContent || '').trim() || el.getAttribute('title') || el.getAttribute('placeholder') || '';
-    };
-    for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), textarea, select, [role=option], [role=row], [role=button]')) {
-      if (!visible(el) && !(el.tagName === 'INPUT' && el.type === 'file')) continue;
-      if (!name(el).trim()) out.push(`no accessible name: <${el.tagName.toLowerCase()} class="${el.className}">`);
-    }
-    if (!document.documentElement.lang) out.push('html has no lang');
-    const h1 = [...document.querySelectorAll('h1')].filter((x) => !x.closest('[hidden]')); // the chat waits, hidden, behind an info page
-    if (h1.length !== 1) out.push(`expected one h1, found ${h1.length}`);
-    for (const d of document.querySelectorAll('[role=dialog]')) {
-      if (d.getAttribute('aria-modal') !== 'true') out.push('dialog without aria-modal');
-      if (!d.getAttribute('aria-label') && !d.getAttribute('aria-labelledby')) out.push('dialog without label');
-    }
-    const ids = [...document.querySelectorAll('[id]')].map((e) => e.id); const dup = ids.filter((x, i) => ids.indexOf(x) !== i);
-    if (dup.length) out.push('duplicate ids: ' + [...new Set(dup)].join(','));
-    if (document.querySelector('[tabindex]:not([tabindex="0"]):not([tabindex="-1"])')) out.push('positive tabindex');
-    for (const img of document.querySelectorAll('img')) if (!img.hasAttribute('alt')) out.push('img without alt');
-    if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`horizontal overflow ${document.documentElement.scrollWidth} > ${innerWidth}`);
-    return out;
-  });
-  for (const x of r) problems.push(`${where}: ${x}`);
-}
-
-async function focusStaysIn(p, where, sel) {
-  for (let i = 0; i < 25; i++) await p.keyboard.press('Tab');
-  const inside = await p.evaluate((s) => !!document.activeElement?.closest(s), sel);
-  if (!inside) problems.push(`${where}: focus escaped ${sel}`);
-}
+async function audit(p, where) { screens++; await sharedAudit(p, where, problems); }
+const focusStaysIn = (p, where, sel) => sharedFocus(p, where, sel, problems);
 
 // The three sizes run side by side, each in its own browser profile.
 await Promise.all(Object.entries({ narrow: { width: 360, height: 640 }, mobile: { width: 390, height: 844 }, desktop: { width: 1280, height: 820 } }).map(async ([size, viewport]) => {

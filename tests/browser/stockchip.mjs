@@ -5,6 +5,7 @@
 //   R0_KELDRIN=http://127.0.0.1:18545 bash scripts/demo-stack.sh start   (fresh: the gateway keeps the list 6 hours)
 // Usage: node tests/browser/stockchip.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -64,6 +65,7 @@ try {
   assert.deepEqual(asked.map((a) => a.url), ['/v1/assets'], 'only the list, before any tap');
   assert.equal(asked[0].client, 'r0'); assert.equal(asked[0].xff, undefined);
   await p.screenshot({ path: `${out}/k1-chat-chip-390.png`, caret: 'initial' });
+  await auditOrThrow(p, 'stock chips 390');
   await chip.first().click();
   await p.locator('.doc-chip').getByText('stock NVDAc').waitFor({ timeout: 30000 });
   assert.equal(checks().length, 1);
@@ -73,6 +75,7 @@ try {
   assert.deepEqual(await chip.allInnerTexts(), ['Check AAPLc with keldrin'], 'an attached stock has no chip');
   assert.equal(await box.inputValue(), 'Is NVDA a good buy today, compared with Apple?', 'the question is kept');
   await p.screenshot({ path: `${out}/k1-chat-attached-390.png`, caret: 'initial' });
+  await auditOrThrow(p, 'stock attached 390');
   await p.locator('.send').click();
   await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
   const a1 = await p.locator('.msg.assistant').last().innerText();

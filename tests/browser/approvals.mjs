@@ -5,6 +5,7 @@
 //   R0_RPC_BASE=http://127.0.0.1:18545 R0_RPC_ETHEREUM=http://127.0.0.1:18545/eth R0_SOURCE_REGISTRY=http://127.0.0.1:18545/src bash scripts/demo-stack.sh start
 // Usage: node tests/browser/approvals.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -91,9 +92,11 @@ try {
     assert.match(t, /Check[\s\S]*0xbbbb/);
     assert.equal(await p.getByText('Something outside r0 changed').count(), 0, 'page watch warning');
     await p.screenshot({ path: `${out}/a4-approvals-${name}.png`, caret: 'initial' });
+    await auditOrThrow(p, `approvals result ${name}`, { dialog: '[role=dialog]' });
     await p.getByRole('button', { name: 'Attach and ask the model' }).click();
     await sheet.waitFor({ state: 'detached', timeout: 10000 });
     await p.locator('.doc-chip').getByText(/approvals 0xd8dA/).waitFor();
+    await auditOrThrow(p, `approvals attached ${name}`);
     assert.match(await p.locator('textarea').inputValue(), /^Explain these approvals/);
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
     await p.keyboard.press('Enter');

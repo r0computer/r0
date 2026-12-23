@@ -6,6 +6,7 @@
 //   R0_RPC_BASE=http://127.0.0.1:18545 R0_RPC_ETHEREUM=http://127.0.0.1:18545/eth R0_SOURCE_REGISTRY=http://127.0.0.1:18545/src bash scripts/demo-stack.sh start
 // Usage: node tests/browser/tokencheck.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -106,11 +107,13 @@ try {
     assert.match(t, /Holders: unknown/);
     assert.equal(await p.getByText('Something outside r0 changed').count(), 0, 'page watch warning');
     await p.screenshot({ path: `${out}/a2-token-${name}.png`, caret: 'initial' });
+    await auditOrThrow(p, `token result ${name}`, { dialog: '[role=dialog]' });
 
     await p.getByRole('button', { name: 'Attach and ask the model' }).click();
     await sheet.waitFor({ state: 'detached', timeout: 10000 });
     const chip = p.locator('.doc-chip');
     await chip.getByText('token "MOON"').waitFor();
+    await auditOrThrow(p, `token attached ${name}`);
     assert.match(await p.locator('textarea').inputValue(), /^Explain these facts about the token/);
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
     await p.keyboard.press('Enter');

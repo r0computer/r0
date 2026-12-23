@@ -3,7 +3,8 @@
 // 2. touching the page while the check is fresh starts no new check; once it is due (a test margin that only renews
 //    earlier) a touch renews it in the background, with a new nonce, and the badge stays passing;
 // 3. U-speed2: every message to a model marked quickAuto goes with its least thinking level; Think longer (under the
-//    box, one message; or on an answer, asked again) sends none; the Settings switch turns the default off. 390 px.
+//    box, one message; or on an answer, asked again, also when Compare holds it) sends none; the switch under the box
+//    does not follow into a new chat; the Settings switch turns the default off. 390 px.
 // Usage: node tests/browser/warm.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -77,6 +78,28 @@ await again.click();
 await p.waitForFunction(() => { const a = [...document.querySelectorAll('.msg.assistant')].pop(); return a && !/thinking:/.test(a.textContent) && /demo mode/i.test(a.textContent); }, null, { timeout: 60000 });
 await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
 assert.equal(await p.locator('.user-text').count(), 4, 'asked again, not a new question');
+// Compare on, second model still being checked: Think longer on an answer waits for it and then still asks with no
+// level (it used to resume as a plain "ask again", short thinking).
+const a6 = await ask('Why is snow white?');
+assert.match(a6, /thinking: low/);
+await p.route('**/relay', async (x) => { await new Promise((ok) => setTimeout(ok, 2500)); await x.continue().catch(() => {}); });
+await p.getByRole('button', { name: 'Compare', exact: true }).click();
+await p.locator('.msg.assistant').last().locator('.think-longer').click();
+await p.getByText('checking the second model, then both answer').waitFor({ timeout: 2000 });
+await p.locator('.cmp-col').nth(1).waitFor({ timeout: 60000 });
+await p.unroute('**/relay');
+await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
+await p.waitForFunction(() => [...document.querySelectorAll('.cmp-col')].every((c) => /demo mode/i.test(c.textContent)), null, { timeout: 60000 });
+for (const i of [0, 1]) assert.doesNotMatch(await p.locator('.cmp-col').nth(i).innerText(), /thinking:/, `held Think longer, column ${i}: no level`);
+assert.equal(await p.locator('.user-text').count(), 5, 'asked again, not a new question');
+await p.getByRole('button', { name: 'Compare', exact: true }).click();
+// The switch under the box is for one message in this chat: opening another chat turns it off.
+await longer.click();
+assert.equal(await longer.getAttribute('aria-pressed'), 'true');
+await p.getByRole('button', { name: 'Menu', exact: true }).click();
+await p.getByRole('button', { name: 'New chat', exact: true }).click();
+await p.waitForFunction(() => !document.querySelector('.user-text'));
+await p.waitForFunction(() => document.querySelector('.longer-toggle')?.getAttribute('aria-pressed') === 'false', null, { timeout: 3000 }).catch(() => assert.fail('Think longer does not follow into another chat'));
 await acctItem(p, 'Settings');
 const sw = p.getByLabel(/Ask for short thinking by default/);
 assert.equal(await sw.isChecked(), true, 'on by default');

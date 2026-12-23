@@ -6,6 +6,7 @@
 //   R0_RPC_BASE=http://127.0.0.1:18545 R0_RPC_ETHEREUM=http://127.0.0.1:18545/eth R0_SOURCE_REGISTRY=http://127.0.0.1:18545/src bash scripts/demo-stack.sh start
 // Usage: node tests/browser/txcheck.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -105,6 +106,7 @@ try {
     assert.doesNotMatch(t, /leaving your account/); // an approval moves nothing yet
     assert.match(t, /Run as 0x[0-9a-fA-F]{40}, the sender the request names/); // U-simlogs: which account it ran as
     await p.screenshot({ path: `${out}/w2-txcheck-${name}.png`, caret: 'initial' });
+    await auditOrThrow(p, `txcheck result ${name}`, { dialog: '[role=dialog]' });
 
     await p.getByRole('button', { name: 'Attach and ask the model' }).click();
     await sheet.waitFor({ state: 'detached', timeout: 10000 });
@@ -113,6 +115,7 @@ try {
     assert.match(await chip.innerText(), /1 danger/);
     assert.match(await p.locator('textarea').inputValue(), /^What does this do if I sign it/);
     await p.screenshot({ path: `${out}/w2-txcheck-attached-${name}.png`, caret: 'initial' });
+    await auditOrThrow(p, `txcheck attached ${name}`);
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
     await p.keyboard.press('Enter');
     await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });

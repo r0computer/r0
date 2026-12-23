@@ -4,6 +4,7 @@
 // shows how many free messages are left. No credits are bought or spent.
 // Usage: node tests/browser/shieldtrial.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { acctItem, acctCredits } from './_acct.mjs';
@@ -34,6 +35,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await row.waitFor();
   await row.locator('.sh-trial', { hasText: 'Free trial' }).waitFor();
   await shot(p, `trial-picker-${w}`);
+  await auditOrThrow(p, `trial picker ${w}`);
   await row.click();
   await p.locator('.sh-badge').waitFor();
 
@@ -44,12 +46,14 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await pv.waitFor();
   const t = await pv.locator('.sh-text').innerText();
   assert.ok(t.includes('[PERSON_1]') && t.includes('[EMAIL_1]') && !t.includes('Anna Keller'), `preview: ${t}`);
+  await auditOrThrow(p, `trial preview ${w}`);
   await pv.getByRole('button', { name: 'Send as shown' }).click();
   const ans = p.locator('.msg.assistant').last();
   await ans.getByText(/I see no e-mail address/).waitFor({ timeout: 30000 });
   assert.match(await ans.innerText(), /Reply to Anna Keller/);
   assert.equal(await acctCredits(p), verifiedBefore, 'a trial message spent Verified credits');
   await shot(p, `trial-answer-${w}`);
+  await auditOrThrow(p, `trial answer ${w}`);
 
   // U-shieldthink: a thinking model shows its reasoning (values restored on the device) before the answer
   await p.locator('textarea').fill('#reasoning please greet my colleague Anna Keller');
@@ -70,6 +74,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await inv.locator('.sh-trial-n', { hasText: /Free trial: 3 free Shielded messages left on this device today/ }).waitFor();
   await inv.scrollIntoViewIfNeeded();
   await shot(p, `trial-settings-${w}`);
+  await auditOrThrow(p, `trial settings ${w}`, { dialog: '[role=dialog]' });
   const over = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(over <= 0, `page wider than the screen by ${over}px`);
   await ctx.close();
