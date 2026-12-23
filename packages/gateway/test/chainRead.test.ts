@@ -66,7 +66,13 @@ describe('chain reads (W1/W3)', () => {
     expect(checkCall(sim({ validation: true }))).toBeTypeOf('string');
     expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A }], stateOverrides: { [A]: { balance: '0x1' } } }] }))).toBeTypeOf('string');
     expect(checkCall(sim({ blockStateCalls: [{ calls: Array(5).fill({ from: A, to: A }) }] }))).toBeTypeOf('string');
-    expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A, gas: '0x1' }] }] }))).toBeTypeOf('string');
+    // U-simfee: a base fee override and per-call gas and fees only; nothing else in the block, gas at most 30 M
+    expect(checkCall(sim({ blockStateCalls: [{ blockOverrides: { baseFeePerGas: '0x4c4b40' }, calls: [{ from: A, to: A, gas: '0x989680', maxFeePerGas: '0x4c4b41', maxPriorityFeePerGas: '0x1' }] }] }))).toBeUndefined();
+    expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A, gas: '0x1c9c381' }] }] }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A, gasPrice: '0x1' }] }] }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ calls: [{ from: A, to: A, maxFeePerGas: 'x' }] }] }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ blockOverrides: { baseFeePerGas: '0x1', time: '0x1' }, calls: [{ from: A, to: A }] }] }))).toBeTypeOf('string');
+    expect(checkCall(sim({ blockStateCalls: [{ blockOverrides: { feeRecipient: A }, calls: [{ from: A, to: A }] }] }))).toBeTypeOf('string');
     for (const params of [['0x10', true], ['latest', false], ['0x10'], [A, false]]) expect(checkCall({ method: 'eth_getBlockByNumber', params })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_gasPrice', params: [1] })).toBeTypeOf('string');
     expect(checkCall({ method: 'eth_getLogs', params: [{ fromBlock: '0x1', toBlock: '0xc350', address: [A, A], topics: [['0x' + 'ab'.repeat(32), '0x' + 'cd'.repeat(32)], T] }] })).toBeUndefined();

@@ -24,6 +24,7 @@ const BATCH = 10;
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const QTY = /^0x(0|[1-9a-fA-F][0-9a-fA-F]{0,15})$/;
 const DATA = /^0x([0-9a-fA-F]{2}){0,4096}$/;
+const MAX_SIM_GAS = 30_000_000n;
 const TOPIC = /^0x[0-9a-fA-F]{64}$/;
 const isTag = (t: unknown) => t === 'latest' || (typeof t === 'string' && QTY.test(t));
 
@@ -68,16 +69,22 @@ export function checkCall(c: unknown): string | undefined {
     case 'eth_simulateV1': {
       // W-suite A1/A2: run up to 4 calls on a copy of the latest state and report token and ETH moves. Nothing is
       // sent or signed; validation stays off (no signatures exist) and state overrides are not allowed.
+      // U-simfee: the only override is the block's base fee, and each call may carry a gas limit (at most 30 M) and
+      // EIP-1559 fees, so the simulated block does not show the base fee and gas price of 0 a contract could look for.
       const [o, tag] = params as [any, unknown];
       if (params.length !== 2 || !isTag(tag) || !keys(o, ['blockStateCalls', 'traceTransfers', 'validation']) || o.traceTransfers !== true || o.validation !== false) return 'expected [{blockStateCalls, traceTransfers: true, validation: false}, block]';
       const b = o.blockStateCalls;
-      if (!Array.isArray(b) || b.length !== 1 || !keys(b[0], ['calls'])) return 'one block with calls only';
+      if (!Array.isArray(b) || b.length !== 1 || !keys(b[0], ['calls', 'blockOverrides'])) return 'one block with calls only';
+      const bo = b[0].blockOverrides;
+      if (bo !== undefined && (!keys(bo, ['baseFeePerGas']) || !QTY.test(String(bo.baseFeePerGas)))) return 'only the base fee may be set';
       const calls = b[0].calls;
       if (!Array.isArray(calls) || !calls.length || calls.length > 4) return '1 to 4 calls';
       for (const c of calls) {
-        if (!keys(c, ['from', 'to', 'data', 'value']) || !ADDR.test(String(c.from)) || !ADDR.test(String(c.to))) return 'each call needs from and to';
+        if (!keys(c, ['from', 'to', 'data', 'value', 'gas', 'maxFeePerGas', 'maxPriorityFeePerGas']) || !ADDR.test(String(c.from)) || !ADDR.test(String(c.to))) return 'each call needs from and to';
         if (c.data !== undefined && !DATA.test(String(c.data))) return 'bad call data';
         if (c.value !== undefined && !QTY.test(String(c.value))) return 'bad value';
+        for (const k of ['gas', 'maxFeePerGas', 'maxPriorityFeePerGas']) if (c[k] !== undefined && !QTY.test(String(c[k]))) return `bad ${k}`;
+        if (c.gas !== undefined && BigInt(c.gas) > MAX_SIM_GAS) return `gas above ${MAX_SIM_GAS}`;
       }
       return undefined;
     }

@@ -7,7 +7,6 @@ import type { Reader } from '../src/lib/txExplain.ts';
 const TOKEN = '0x1111111111111111111111111111111111111111';
 const POOL = '0x2222222222222222222222222222222222222222';
 const WETH = '0x4200000000000000000000000000000000000006';
-const FRESH = '0x00000000000000000000000000000000000b0b0b';
 const IMPL = '0x3333333333333333333333333333333333333333';
 const TRANSFER = toEventSelector('Transfer(address,address,uint256)');
 const sel = (sig: string) => toFunctionSelector(sig);
@@ -16,9 +15,9 @@ const str = (s: string) => encodeAbiParameters([{ type: 'string' }], [s]);
 const implSlot = '0x' + (BigInt(keccak256(toBytes('eip1967.proxy.implementation'))) - 1n).toString(16).padStart(64, '0');
 const log = (token: string, to: string, v: bigint) => ({ address: token, topics: [TRANSFER, word(POOL), word(to)], data: word(v) });
 
-interface Opts { code?: string; owner?: string; proxy?: boolean; young?: boolean; pool?: boolean; tax?: number; sellFails?: boolean }
-function fake(o: Opts = {}): { read: Reader; methods: string[] } {
-  const methods: string[] = [];
+interface Opts { code?: string; owner?: string; proxy?: boolean; young?: boolean; pool?: boolean; tax?: number; sellFails?: boolean; poorNode?: boolean }
+function fake(o: Opts = {}): { read: Reader; methods: string[]; sims: any[] } {
+  const methods: string[] = [], sims: any[] = [];
   const read: Reader = async (_c, calls) => calls.map(({ method, params }) => {
     methods.push(method);
     const p = params as any[];
@@ -39,14 +38,17 @@ function fake(o: Opts = {}): { read: Reader; methods: string[] } {
       if (s === sel('balanceOf(address)')) return { result: word(to.toLowerCase() === WETH.toLowerCase() ? 5n * 10n ** 18n : 10n ** 21n) };
     }
     if (method === 'eth_simulateV1') {
-      const cs = p[0].blockStateCalls[0].calls; const amt = 10n ** 18n; const got = amt - (amt * BigInt(o.tax ?? 0)) / 100n;
+      const blk = p[0].blockStateCalls[0], cs = blk.calls; sims.push(blk);
+      if (o.poorNode && blk.blockOverrides) return { error: 'err: insufficient funds for gas * price + value: have 0 want 1' };
+      const FRESH = '0x' + cs[0].data.slice(34, 74); // the recipient of the first transfer
+      const amt = 10n ** 18n; const got = amt - (amt * BigInt(o.tax ?? 0)) / 100n;
       const first = { status: '0x1', logs: [log(TOKEN, FRESH, got)] };
       if (cs.length === 1) return { result: [first] };
       return { result: [first, { status: '0x1', logs: [] }, o.sellFails ? { status: '0x0', error: 'TRANSFER_FROM_FAILED', logs: [] } : { status: '0x1', logs: [log(WETH, FRESH, 4n * 10n ** 15n)] }] };
     }
     return { error: 'not allowed' };
   });
-  return { read, methods };
+  return { read, methods, sims };
 }
 
 describe('token check', () => {
@@ -77,6 +79,24 @@ describe('token check', () => {
     expect(t).toContain(IMPL);
     expect(r.flags.filter((f) => f.level === 'danger').length).toBe(2); // tax >= 10% and failed sell
     expect(t).toContain('NOT published');
+  });
+  it('U-simfee: each check simulates with a new random buyer and a random non-zero fee; a node that wants ETH gets a zero-fee run, said plainly', async () => {
+    const a = fake(), b = fake();
+    const ra = await checkToken('base', TOKEN, a.read), rb = await checkToken('base', TOKEN, b.read);
+    const buyer = (f: ReturnType<typeof fake>) => f.sims[0].calls[0].data.slice(34, 74);
+    expect(buyer(a)).not.toBe(buyer(b));
+    expect(buyer(a)).not.toBe('00000000000000000000000000000000000b0b0b');
+    for (const blk of [...a.sims, ...b.sims]) {
+      expect(BigInt(blk.blockOverrides.baseFeePerGas)).toBeGreaterThan(0n);
+      for (const c of blk.calls) { expect(BigInt(c.maxFeePerGas)).toBeGreaterThan(BigInt(c.maxPriorityFeePerGas)); expect(BigInt(c.gas)).toBe(10_000_000n); }
+    }
+    expect(a.sims[0].blockOverrides.baseFeePerGas).not.toBe(b.sims[0].blockOverrides.baseFeePerGas);
+    expect(tokenText(ra)).not.toContain('fee of 0'); expect(tokenText(rb)).toMatch(/returned 0.004 WETH/);
+    const poor = fake({ poorNode: true });
+    const rp = await checkToken('base', TOKEN, poor.read); // as Ethereum's node answers a sender without ETH
+    expect(tokenText(rp)).toMatch(/Simulation fee: ran with a fee of 0/);
+    expect(rp.flags.some((f) => f.level === 'warn' && /fee of 0.*someone really sells/.test(f.text))).toBe(true);
+    expect(tokenText(rp)).toContain('Transfer tax (simulated): none');
   });
   it('says so when there is no pool or no contract', async () => {
     const r = await checkToken('base', TOKEN, fake({ pool: false }).read);

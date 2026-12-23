@@ -14,9 +14,9 @@ for (const [size, viewport] of Object.entries({ mobile: { width: 390, height: 84
   await p.getByText('Device key only').click();
   await p.locator('.badge').filter({ hasText: /Verified|Partly|Demo mode|Not verified:/ }).waitFor({ timeout: 60000 });
   result[size] = { badge: await p.locator('.badge').innerText(), font: await p.evaluate(() => getComputedStyle(document.body).fontFamily), fontsLoaded: await p.evaluate(async () => { await document.fonts.ready; return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => `${f.family} ${f.weight}`); }) };
-  await p.screenshot({ path: `${out}-${size}-chat.png` });
+  await p.screenshot({ path: `${out}-${size}-chat.png`, caret: 'initial' });
   await p.locator('.badge').click(); await p.getByText('Re-verify now').waitFor();
-  await p.screenshot({ path: `${out}-${size}-verify.png` });
+  await p.screenshot({ path: `${out}-${size}-verify.png`, caret: 'initial' });
 }
 await b.close();
 console.log(JSON.stringify({ result, errors }, null, 1));

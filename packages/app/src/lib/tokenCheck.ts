@@ -2,17 +2,16 @@
 // (Oblivious HTTP to /chain/read) and attaches a plain report, so the model only puts facts into words. Facts come
 // with where they were read; anything not read is "unknown", never guessed. It never says "safe" or "buy".
 // Read-only: the sell check is a simulation (eth_simulateV1, validation off) on a copy of the latest state. It moves a
-// small amount of the token out of its own pool to a fresh address that no one holds, then sells it back through the
-// Uniswap v3 router. Nothing is signed or sent. Text from the token (name, symbol) is quoted and marked unchecked: a
+// small amount of the token out of its own pool to a fresh address that no one holds (new and random for each check, so
+// a token cannot let one known test address sell), then sells it back through the Uniswap v3 router. The simulated block
+// has a random, plausible fee (U-simfee), not the 0 a token could look for. Nothing is signed or sent. Text from the token (name, symbol) is quoted and marked unchecked: a
 // token can put instructions for the model into its own name.
 import { decodeFunctionResult, encodeFunctionData, keccak256, parseAbi, toBytes, toEventSelector, type Hex } from 'viem';
 import { formatUnits } from './walletInsight.ts';
-import { quote, type Flag, type Reader, type SourceChecker } from './txExplain.ts';
+import { freshAddress, quote, simulateCalls, ZERO_FEE_NOTE, type Flag, type Reader, type SourceChecker } from './txExplain.ts';
 
 export type TokenChain = 'base' | 'ethereum';
 const ZERO = '0x0000000000000000000000000000000000000000';
-/** A fresh address with no key: the simulated buyer and seller. */
-const FRESH = '0x00000000000000000000000000000000000b0b0b';
 const SPEC: Record<TokenChain, { name: string; blockSecs: number; factory: string; router: string; quotes: { symbol: string; address: string; decimals: number }[] }> = {
   base: { name: 'Base', blockSecs: 2, factory: '0x33128a8fC17869897dcE68Ed026d694621f6FDfD', router: '0x2626664c2603336E57B271c5C0b26F421741e481',
     quotes: [{ symbol: 'WETH', address: '0x4200000000000000000000000000000000000006', decimals: 18 }, { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 }] },
@@ -124,9 +123,10 @@ export async function checkToken(chain: TokenChain, token: string, read: Reader,
   fact('Liquidity lock', 'unknown (not read)', 'not read');
   // Sell simulation
   if (best && best.tBal > 1000n) {
-    const amt = best.tBal / 1000n;
+    const amt = best.tBal / 1000n, FRESH = freshAddress();
     const move = { from: best.pool, to: token, data: enc('transfer', [FRESH, amt]) };
-    const sim = async (calls: any[]) => { const [r] = await read(chain, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls }], traceTransfers: true, validation: false }, 'latest'] }]); if (!Array.isArray(r?.result)) throw new Error(String(r?.error ?? 'no simulation result')); return r.result as any[]; };
+    let zeroFee = false;
+    const sim = async (calls: any[]) => { const r = await simulateCalls(read, chain, calls); if (!Array.isArray(r?.result)) throw new Error(String(r?.error ?? 'no simulation result')); zeroFee ||= r.zeroFee; return r.result as any[]; };
     const inTo = (logs: any[], tokenAddr: string) => (logs ?? []).filter((l) => lc(l.topics?.[0]) === TRANSFER && lc(l.address) === lc(tokenAddr) && lc('0x' + String(l.topics?.[2]).slice(26)) === lc(FRESH)).reduce((a, l) => a + BigInt(l.data && l.data !== '0x' ? l.data : 0), 0n);
     try {
       const [c1] = await sim([move]);
@@ -146,6 +146,7 @@ export async function checkToken(chain: TokenChain, token: string, read: Reader,
         rep.flags.push({ level: 'danger', text: 'Selling this token failed in the simulation. Tokens that can be bought but not sold are a common scam.' });
       }
     } catch (x) { fact('Sell (simulated)', `unknown (${quote((x as Error).message, 80)})`, 'eth_simulateV1 via r0'); }
+    if (zeroFee) { fact('Simulation fee', 'ran with a fee of 0 (the node asked for ETH the simulated addresses do not hold)', 'eth_simulateV1 via r0'); rep.flags.push({ level: 'warn', text: ZERO_FEE_NOTE.replace('The sender has', 'The simulated seller has').replace('the transaction is really sent', 'someone really sells') }); }
   } else if (best) fact('Sell (simulated)', 'not run: the pool holds almost none of the token');
   return rep;
 }

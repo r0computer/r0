@@ -607,6 +607,44 @@ const word = (d: unknown, i = 0): bigint | undefined => {
   return h.length === 64 || (i === 0 && d.length <= 66) ? BigInt('0x' + (h || '0')) : undefined;
 };
 
+/** U-simfee: a simulation with validation off runs in a block whose base fee is 0, with a gas price of 0 and the whole
+ *  block's gas: no real block looks like that, so a contract can read block.basefee or tx.gasprice, act harmless in
+ *  the check and drain when sent. Each run picks a random, plausible base fee, tip and a realistic gas limit, so
+ *  there is no fixed value to allow either. Base's node needs no ETH for this; Ethereum's needs the sender to hold
+ *  the fee: if it does not, the run is repeated with a fee of 0 and `zeroFee` says so. */
+export const SIM_GAS = 10_000_000n;
+const FEE_RANGE: Record<Chain, [bigint, bigint]> = { base: [2_000_000n, 40_000_000n], 'base-sepolia': [1_000_000n, 20_000_000n], ethereum: [200_000_000n, 3_000_000_000n] };
+function rand(lo: bigint, hi: bigint): bigint {
+  const b = new Uint32Array(2); globalThis.crypto.getRandomValues(b);
+  return lo + ((BigInt(b[0]) << 32n) | BigInt(b[1])) % (hi - lo + 1n);
+}
+export function simFees(chain: Chain): { baseFee: bigint; tip: bigint } {
+  const [lo, hi] = FEE_RANGE[chain] ?? FEE_RANGE.base;
+  const baseFee = rand(lo, hi);
+  return { baseFee, tip: rand(1n, baseFee / 10n + 1n) };
+}
+/** A fresh random address with no key and no code (used as a simulated buyer: a fixed one could be allowed by a token). */
+export function freshAddress(): string {
+  const b = new Uint8Array(20); globalThis.crypto.getRandomValues(b);
+  return '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+type SimCall = { from: string; to: string; data?: string; value?: string };
+export async function simulateCalls(read: Reader, chain: Chain, calls: SimCall[]): Promise<{ result?: unknown; error?: string; zeroFee: boolean }> {
+  const hex = (v: bigint) => '0x' + v.toString(16);
+  const { baseFee, tip } = simFees(chain);
+  const run = async (fee: boolean) => {
+    const block = fee
+      ? { blockOverrides: { baseFeePerGas: hex(baseFee) }, calls: calls.map((c) => ({ ...c, gas: hex(SIM_GAS), maxFeePerGas: hex(baseFee + tip), maxPriorityFeePerGas: hex(tip) })) }
+      : { calls };
+    const [r] = await read(chain, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [block], traceTransfers: true, validation: false }, 'latest'] }]);
+    return r ?? {};
+  };
+  const r = await run(true);
+  if (r.error && /insufficient funds/i.test(String(r.error))) return { ...(await run(false)), zeroFee: true };
+  return { ...r, zeroFee: false };
+}
+export const ZERO_FEE_NOTE = 'The sender has too little ETH to pay a real fee in the simulation, so it ran with a fee of 0. A contract can notice that and act differently than when the transaction is really sent.';
+
 export async function simulate(e: Explained, read?: Reader, labels: Record<string, string> = {}): Promise<void> {
   const cant = (why: string) => { e.moves = [`I can't tell what would move: ${why}.`]; };
   if (!read || !e.chain) return cant('no chain read');
@@ -617,6 +655,7 @@ export async function simulate(e: Explained, read?: Reader, labels: Record<strin
   if (!e.mined && calls.length > SIM_MAX_CALLS) return cant(`this batch has ${calls.length} calls and r0 simulates at most ${SIM_MAX_CALLS} together`);
   if (calls.some((c) => !c.to)) return cant('it creates a contract');
   let results: { status?: string; error?: string; logs: any[]; total?: number }[];
+  let zeroFee = false;
   try {
     if (e.mined) {
       const [r] = await read(e.chain, [{ method: 'eth_getTransactionReceipt', params: [e.mined.hash] }]);
@@ -625,8 +664,9 @@ export async function simulate(e: Explained, read?: Reader, labels: Record<strin
       results = [{ status: rc.status, logs: Array.isArray(rc.logs) ? rc.logs : [] }];
     } else {
       if (!e.from) return cant('the request does not say which account sends it');
-      const sc = calls.map((c) => ({ from: e.from, to: c.to, data: c.data, value: '0x' + c.value.toString(16) }));
-      const [r] = await read(e.chain, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: sc }], traceTransfers: true, validation: false }, 'latest'] }]);
+      const sc = calls.map((c) => ({ from: e.from!, to: c.to!, data: c.data, value: '0x' + c.value.toString(16) }));
+      const r = await simulateCalls(read, e.chain, sc);
+      zeroFee = r.zeroFee;
       if (r?.error || !Array.isArray(r?.result) || r.result.length !== sc.length) return cant(`the simulation did not run (${quote(r?.error ?? 'no answer', 80)})`);
       results = (r.result as any[]).map((c) => ({ status: c?.status, error: c?.error, logs: Array.isArray(c?.logs) ? c.logs : [], total: typeof c?.logsTotal === 'number' ? c.logsTotal : undefined }));
     }
@@ -634,10 +674,12 @@ export async function simulate(e: Explained, read?: Reader, labels: Record<strin
   const me = lc(e.from), many = results.length > 1;
   const who = (a: string) => (a && a === me ? 'your account' : a || 'an unreadable address');
   const asLine = e.from ? `${e.mined ? 'Sent by' : 'Run as'} ${e.from}${labels[me] ? ` (${quote(labels[me], 40)})` : ''}${e.mined ? '.' : ', the sender the request names. Your wallet sends from the account you pick: for another account this result does not apply.'}` : undefined;
+  if (zeroFee) e.flags.push({ level: 'warn', text: ZERO_FEE_NOTE });
+  const feeLine = zeroFee ? [`(${ZERO_FEE_NOTE})`] : [];
   const bad = results.findIndex((c) => c.status !== '0x1');
   if (bad >= 0) {
     const why = results[bad].error ? ` (${quote(results[bad].error, 100)})` : '';
-    e.moves = [...(asLine ? [asLine] : []), e.mined ? 'The transaction failed onchain (reverted): nothing it tried moved, but the fee was paid.' : `The simulation reverted${many ? ` at call ${bad + 1} of ${results.length}` : ''}${why}: sent now, this ${many ? 'batch' : 'transaction'} would fail and only cost the fee.`];
+    e.moves = [...(asLine ? [asLine] : []), e.mined ? 'The transaction failed onchain (reverted): nothing it tried moved, but the fee was paid.' : `The simulation reverted${many ? ` at call ${bad + 1} of ${results.length}` : ''}${why}: sent now, this ${many ? 'batch' : 'transaction'} would fail and only cost the fee.`, ...feeLine];
     if (!e.mined) e.flags.push({ level: 'warn', text: `The simulation of this ${many ? 'batch' : 'transaction'} failed. A wallet would still let you send it and pay the fee.` });
     return;
   }
@@ -684,7 +726,7 @@ export async function simulate(e: Explained, read?: Reader, labels: Record<strin
     out.push(`(${unread} more token events were not passed on to this device.)`);
     e.flags.push({ level: 'warn', text: `The simulation produced more token events than r0 reads (${unread} left out), so some moves are not shown. Do not sign unless your wallet's own preview shows every one.` });
   }
-  e.moves = [...(asLine ? [asLine] : []), ...(out.length ? out : [e.mined ? 'It moved no tokens and no ETH that this check can see.' : 'The simulation succeeded and moves no tokens and no ETH that this check can see.'])];
+  e.moves = [...(asLine ? [asLine] : []), ...(out.length ? out : [e.mined ? 'It moved no tokens and no ETH that this check can see.' : 'The simulation succeeded and moves no tokens and no ETH that this check can see.']), ...feeLine];
   if (!e.mined && leaves) e.flags.push({ level: 'info', text: 'The simulation shows tokens or ETH leaving your account: compare the amounts with what the site told you.' });
 }
 

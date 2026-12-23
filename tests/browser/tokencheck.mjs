@@ -16,7 +16,7 @@ fs.mkdirSync(out, { recursive: true });
 const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
 const TOKEN = '0x' + 'a7'.repeat(20), POOL = '0x' + 'b8'.repeat(20), OWNER = '0x' + 'c9'.repeat(20);
 const WETH = '0x4200000000000000000000000000000000000006';
-const FRESH = '0x00000000000000000000000000000000000b0b0b';
+const buyers = new Set(), fees = [];
 const word = (v) => '0x' + BigInt(v).toString(16).padStart(64, '0');
 const TRANSFER = toEventSelector('Transfer(address,address,uint256)');
 const sel = (s) => toFunctionSelector(s);
@@ -50,7 +50,9 @@ const node = http.createServer((req, res) => {
       if (c.method === 'eth_getStorageAt') return ok(word(0));
       if (c.method === 'eth_call') return ok(call(c.params[0].to, c.params[0].data));
       if (c.method === 'eth_simulateV1') {
-        const n = c.params[0].blockStateCalls[0].calls.length;
+        const blk = c.params[0].blockStateCalls[0], n = blk.calls.length;
+        const FRESH = '0x' + blk.calls[0].data.slice(34, 74); buyers.add(FRESH); // U-simfee: a new random buyer each check
+        fees.push(blk.blockOverrides?.baseFeePerGas, blk.calls[0].maxFeePerGas);
         const moved = { status: '0x1', returnData: word(1), logs: [{ address: TOKEN, topics: [TRANSFER, word(POOL), word(FRESH)], data: word(10n ** 21n) }] };
         return ok([{ calls: n === 1 ? [moved] : [moved, { status: '0x1', returnData: word(1), logs: [] }, { status: '0x0', returnData: '0x', error: { message: 'execution reverted: STF' }, logs: [] }] }]);
       }
@@ -120,6 +122,9 @@ try {
   }
   assert.deepEqual([...methods].sort(), ['eth_blockNumber', 'eth_call', 'eth_getCode', 'eth_getStorageAt', 'eth_simulateV1']);
   assert.ok(sourceAsked.length >= 1 && sourceAsked.every((u) => u.startsWith('/src/v2/contract/8453/')), JSON.stringify(sourceAsked));
+  // U-simfee: each check simulated from its own random buyer, in a block with a non-zero fee
+  assert.ok(buyers.size >= 2 && !buyers.has('0x00000000000000000000000000000000000b0b0b'), [...buyers].join());
+  assert.ok(fees.length && fees.every((f) => typeof f === 'string' && BigInt(f) > 0n), JSON.stringify(fees));
   assert.deepEqual(direct, [], 'the browser called a node, the registry or the chain routes directly');
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);
   console.log(JSON.stringify({ ok: true, ...r }));

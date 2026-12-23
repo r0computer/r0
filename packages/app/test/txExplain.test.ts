@@ -256,6 +256,12 @@ describe('W-suite A1: hashes, simulation, ownership changes', () => {
     await simulate(e, ok);
     expect(sent[0].method).toBe('eth_simulateV1');
     expect(sent[0].params[0]).toMatchObject({ traceTransfers: true, validation: false });
+    // U-simfee: a random non-zero base fee and gas price and a realistic gas limit, never the 0 a drainer looks for
+    const blk = sent[0].params[0].blockStateCalls[0];
+    expect(BigInt(blk.blockOverrides.baseFeePerGas)).toBeGreaterThan(0n);
+    expect(blk.calls[0]).toMatchObject({ from: ME, gas: '0x989680' });
+    expect(BigInt(blk.calls[0].maxFeePerGas)).toBe(BigInt(blk.blockOverrides.baseFeePerGas) + BigInt(blk.calls[0].maxPriorityFeePerGas));
+    expect(sortedFlags(e).some((f) => /fee of 0/.test(f.text))).toBe(false);
     expect(e.moves).toEqual([`Run as ${ME}, the sender the request names. Your wallet sends from the account you pick: for another account this result does not apply.`, `0.1 ETH: from your account to ${DRAIN.toLowerCase()}`, `5 USDC: from your account to ${DRAIN.toLowerCase()}`]);
     const rev: Reader = async () => [{ result: [{ status: '0x0', error: 'execution reverted', logs: [] }] }];
     const e2 = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
@@ -265,6 +271,16 @@ describe('W-suite A1: hashes, simulation, ownership changes', () => {
     const e3 = parseInput(JSON.stringify({ to: DRAIN, data: '0x12345678', chainId: 8453 }));
     await simulate(e3, ok);
     expect(e3.moves?.[0]).toBe("I can't tell what would move: the request does not say which account sends it.");
+    // Ethereum's node asks the sender for the fee: without the ETH, a zero-fee run, said plainly
+    const tries: any[] = [];
+    const poor: Reader = async (_c, cs) => { const blk = (cs[0].params as any)[0].blockStateCalls[0]; tries.push(blk); return blk.blockOverrides ? [{ error: 'err: insufficient funds for gas * price + value: have 0 want 1' }] : [{ result: [{ status: '0x1', logs: [] }] }]; };
+    const e5 = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 1 }));
+    await simulate(e5, poor);
+    expect(tries.length).toBe(2);
+    expect(tries[1].blockOverrides).toBeUndefined();
+    expect(e5.moves?.[1]).toMatch(/moves no tokens/);
+    expect(e5.moves?.at(-1)).toMatch(/ran with a fee of 0\. A contract can notice that/);
+    expect(sortedFlags(e5).some((f) => f.level === 'warn' && /fee of 0/.test(f.text))).toBe(true);
     const e4 = parseInput('Sign in to example.com');
     await simulate(e4, ok);
     expect(e4.moves?.[0]).toMatch(/^I can't tell/);
