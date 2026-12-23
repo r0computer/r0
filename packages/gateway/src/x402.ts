@@ -64,9 +64,6 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       if (kind !== 'verified' && kind !== 'shielded') return json(400, { error: 'unknown kind' });
       const signer = kind === 'shielded' ? o.shielded?.() : issuer;
       if (!signer) return json(404, { error: 'Shielded credits are not on sale: Shielded models are not switched on' });
-      let reqs: string[];
-      try { reqs = JSON.parse(new TextDecoder().decode(r.body)).requests; } catch { return json(400, { error: 'bad json' }); }
-      if (!Array.isArray(reqs) || reqs.length !== pack.credits) return json(400, { error: `send exactly ${pack.credits} blinded token requests` });
       try { await init(); } catch { return json(503, { error: 'payment facilitator unreachable, try later' }); }
       const requirements = await server.buildPaymentRequirements({ scheme: 'exact', payTo: o.payTo, price: pack.price, network: o.network as any, maxTimeoutSeconds: 300 });
       const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
@@ -74,6 +71,11 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api/credits/buy?pack=${pack.id}${kind === 'shielded' ? '&kind=shielded' : ''}`, description: `${pack.credits} r0 ${kind === 'shielded' ? 'Shielded ' : ''}credits`, mimeType: 'application/json' });
         return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required' }, body: pr };
       }
+      // X-402first: without a payment the 402 comes first, whatever the body (directories probe with an empty POST);
+      // the blinded requests are checked only with a payment, before anything is verified or settled.
+      let reqs: string[];
+      try { reqs = JSON.parse(new TextDecoder().decode(r.body)).requests; } catch { return json(400, { error: 'bad json' }); }
+      if (!Array.isArray(reqs) || reqs.length !== pack.credits) return json(400, { error: `send exactly ${pack.credits} blinded token requests` });
       // The kind is part of the id: one payment answered again must never be signed by the other key.
       const id = purchaseId(sigHeader, r.body, kind);
       const again = running.get(id);

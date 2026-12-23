@@ -43,6 +43,23 @@ describe('x402 credit purchase', () => {
     expect(no.status).toBe(402);
     expect(no.body.responses).toBeUndefined();
   });
+  it('X-402first: no payment header -> 402 whatever the body (directory probes); with a payment the body is checked first', async () => {
+    const issuer = await CreditIssuer.create();
+    const fac = fakeFacilitator();
+    const { routes } = createPayments(issuer, { payTo: '0x' + '11'.repeat(20), network: 'eip155:84532', facilitator: fac as any });
+    const empty = { ...req('pack=p100', {}), body: new Uint8Array() };
+    const probe: any = await routes['POST /credits/buy'](empty);
+    expect(probe.status).toBe(402);
+    const pr = decodePaymentRequiredHeader(probe.headers['payment-required']);
+    expect(pr.accepts[0].amount).toBe('100000');
+    for (const b of [{}, { requests: ['x'] }]) expect(((await routes['POST /credits/buy'](req('pack=p500', b))) as any).status).toBe(402);
+    expect(((await routes['POST /credits/buy'](req('pack=nope', {}))) as any).status).toBe(400); // unknown pack stays 400
+    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} }, resource: pr.resource } as any;
+    const h = { 'payment-signature': encodePaymentSignatureHeader(payload) };
+    expect(((await routes['POST /credits/buy']({ ...req('pack=p100', {}, h), body: new TextEncoder().encode('not json') })) as any).status).toBe(400);
+    expect(((await routes['POST /credits/buy'](req('pack=p100', { requests: ['x'] }, h))) as any).status).toBe(400);
+    expect(fac.calls).toEqual([]); // nothing verified or settled for a bad body
+  });
   it('S1f: kind=shielded signs with the Shielded credit key; off without it; one payment never gets both keys', async () => {
     const issuer = await CreditIssuer.create(), sIssuer = await CreditIssuer.create({ origin: SHIELDED_CREDIT_ORIGIN });
     let on = false;
