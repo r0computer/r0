@@ -218,7 +218,8 @@ async function main() {
     const mp = createPayments(mainIssuer!, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
       facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }) });
     mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
-    startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m) });
+    startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m),
+      alert: (line) => fs.appendFileSync(process.env.R0_SHIELDED_DAILY_FILE || path.join(os.homedir(), 'work', 'OWNER_TODO.md'), line) });
     console.warn(`r0 gateway: MAIN2 mainnet purchases ON, paying to ${gate.payTo}`);
   } else console.warn(`r0 gateway: MAIN2 mainnet purchases off (${gate.why})`);
 

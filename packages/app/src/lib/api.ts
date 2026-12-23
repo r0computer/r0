@@ -23,7 +23,7 @@ export interface Config {
   /** S1c: models at providers that read the text (no enclave). Absent until a provider key exists and the owner has
    *  confirmed Shielded mode; never mixed into `models`, which holds only models in attested hardware. */
   shielded?: { models: Model[]; invite?: boolean; /** S1-trial: the free trial, only when open */ trial?: { key: string; perDay: number; maxOutput: number; models: string[] }; /** S1d part 2: the invite-ticket issuer key (base64url SPKI) */ ticketKey?: string; /** S1f: the key of bought Shielded credits (base64url SPKI); Shielded accepts no other credits */ creditKey?: string };
-  /** MAIN2 (off): present only while real USDC purchases on Base are open */ main2?: { key: string; network: string; payTo: string; packs: { id: string; credits: number; price: string; usd: number }[]; buy: string; limits: { walletUsdPerDay: number; totalUsdPerDay: number } };
+  /** MAIN2 (off): present only while real USDC purchases on Base are open */ main2?: { key: string; network: string; payTo: string; packs: { id: string; credits: number; price: string; usd: number }[]; buy: string; limits: { purchaseUsdMax?: number; walletUsdPerDay: number; totalUsdPerDay: number } };
 }
 
 // Web: same-origin '/api'. Capacitor build sets VITE_R0_API=https://app.r0.computer/api (bundled assets, remote gateway).

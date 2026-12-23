@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { generateKeyPairSync, verify as cverify } from 'node:crypto';
-import { main2Gate, cdpJwt, cdpAuthHeaders, Main2Guard, reconcile, runReconcile, MAIN2_ORIGIN, USDC_BASE, BASE_MAINNET, GO_LINE } from '../src/main2.ts';
+import { main2Gate, cdpJwt, cdpAuthHeaders, Main2Guard, reconcile, runReconcile, MAIN2_ORIGIN, USDC_BASE, BASE_MAINNET, GO_LINE, LIMITS } from '../src/main2.ts';
 import { createPayments, PACKS } from '../src/x402.ts';
 import { CreditIssuer } from '../src/credits.ts';
 import { prepareToken } from '../../attest/src/credits.ts';
@@ -63,9 +63,18 @@ describe('CDP facilitator auth', () => {
 
 describe('MAIN2 limits, stop and ledger', () => {
   const A = '0x' + 'aa'.repeat(20), B = '0x' + 'bb'.repeat(20);
+  it('MAIN-all: the default launch limits are the owner\'s: 10 USD per purchase and per wallet a day, 100 USD a day in total', () => {
+    expect(LIMITS).toEqual({ purchaseUsdMax: 10, walletUsdPerDay: 10, totalUsdPerDay: 100 });
+    const d = tmp(), g = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'));
+    expect(g.reserve(A, 10.5)).toMatch(/One purchase can be at most 10 USD/);
+    g.commit(g.reserve(A, 10) as any, '0xa', 10_000);
+    expect(g.reserve(A, 0.1)).toMatch(/at most 10 USD/);
+    for (let i = 0; i < 9; i++) g.commit(g.reserve('0x' + (i + 16).toString(16).padStart(40, '0'), 10) as any, '0xb' + i, 10_000);
+    expect(g.reserve(B, 0.1)).toMatch(/limit for credit sales is reached/);
+  });
   it('1 USD per wallet and 25 USD in total per UTC day, reservations count, a new day starts fresh', () => {
     const d = tmp(); let now = Date.parse('2027-01-05T10:00:00Z');
-    const g = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), () => now);
+    const g = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), () => now, { walletUsdPerDay: 1, totalUsdPerDay: 25 });
     const r1 = g.reserve(A, 0.5) as any, r2 = g.reserve(A, 0.5) as any;
     expect(typeof r1).toBe('object'); expect(typeof r2).toBe('object');
     expect(g.reserve(A, 0.1)).toMatch(/at most 1 USD/); // two held reservations already fill the wallet's day
@@ -77,7 +86,7 @@ describe('MAIN2 limits, stop and ledger', () => {
     now += 24 * 3600_000;
     expect(typeof g.reserve(B, 1)).toBe('object');
     // a restart reads today's bookings back from the ledger
-    const again = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), () => Date.parse('2027-01-05T23:00:00Z'));
+    const again = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'), () => Date.parse('2027-01-05T23:00:00Z'), { walletUsdPerDay: 1, totalUsdPerDay: 25 });
     expect(again.reserve(A, 0.6)).toMatch(/at most 1 USD/);
   });
   it('the stop file refuses everything; a broken ledger line stops sales', () => {
@@ -102,6 +111,14 @@ describe('MAIN2 limits, stop and ledger', () => {
     runReconcile(g, [{ tx: '0x1', from: A, usd: 0.1 }, { tx: '0x9', from: B, usd: 0.5 }], rf);
     expect(fs.readFileSync(rf, 'utf8')).toBe(`0x9 ${B} 0.5\n`); // once
     expect(g.stopped()).toMatch(/1 received not booked/);
+    // MAIN-all: the owner is told once, when the mismatch stops sales
+    const d2 = tmp(), g2 = new Main2Guard(path.join(d2, 'l'), path.join(d2, 'off')), lines: string[] = [];
+    g2.paidLate(A, 0.1, '0x1', 100);
+    for (let i = 0; i < 3; i++) runReconcile(g2, [], path.join(d2, 'rf'), undefined, (l) => lines.push(l));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/ALERT .* mainnet credit sales STOPPED by reconciliation: booked 0.1 USD, received 0 USD; 1 booked not onchain/);
+    runReconcile(new Main2Guard(path.join(d2, 'x'), path.join(d2, 'off2')), [], path.join(d2, 'rf'), undefined, (l) => lines.push(l));
+    expect(lines).toHaveLength(1); // nothing booked, nothing received: no alert
   });
 });
 
@@ -135,6 +152,30 @@ describe('a mainnet purchase through the guard (fake facilitator, nothing onchai
     expect(((await routes['POST /credits/buy'](req(body2, { 'payment-signature': h2 }))) as any).status).toBe(402);
     expect(typeof guard.reserve(W2, 0.1)).toBe('object'); // released: nothing was paid
     expect(guard.ledger()).toEqual([]);
+  }, 60_000);
+  it('MAIN-all: a facilitator\'s "settled" is checked on the chain first; not seen means no credits, and asking again finds the payment', async () => {
+    const d = tmp(), issuer = await CreditIssuer.create({ origin: MAIN2_ORIGIN });
+    const guard = new Main2Guard(path.join(d, 'l'), path.join(d, 'off'), Date.now, { walletUsdPerDay: 1, totalUsdPerDay: 5 });
+    let onchain = false; const asked: any[] = [];
+    const lookup = { height: async () => 100n, paid: async () => (onchain ? '0x' + 'f'.repeat(64) : undefined), confirm: async (tx: string, q: any) => { asked.push({ tx, ...q }); return onchain; } };
+    const f = fac();
+    const { routes } = createPayments(issuer, { payTo: PAYTO, network: BASE_MAINNET, allowMainnet: true, facilitator: f as any, guard, lookup, confirmTries: 2, confirmWaitMs: 1 });
+    const pend = await Promise.all(Array.from({ length: PACKS[0].credits }, () => prepareToken(issuer.publicKeyBytes, MAIN2_ORIGIN)));
+    const body = { requests: pend.map((p) => b64url(p.request)) };
+    const pr = decodePaymentRequiredHeader(((await routes['POST /credits/buy'](req(body))) as any).headers['payment-required']);
+    const W = '0x' + 'c3'.repeat(20);
+    const h = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from: W, nonce: '0x' + '0c'.repeat(32) } }, resource: pr.resource } as any);
+    const r1: any = await routes['POST /credits/buy'](req(body, { 'payment-signature': h }));
+    expect(r1.status).toBe(503); expect(r1.body.responses).toBeUndefined();
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toMatchObject({ from: W, payTo: PAYTO, amount: '100000' });
+    expect(asked[0].asset.toLowerCase()).toBe(USDC_BASE.toLowerCase());
+    expect(guard.ledger()).toEqual([]);
+    onchain = true; // the payment shows on the chain now: the same request gets its credits, booked once, not settled twice
+    const r2: any = await routes['POST /credits/buy'](req(body, { 'payment-signature': h }));
+    expect(r2.status).toBe(200); expect(r2.body.responses).toHaveLength(PACKS[0].credits);
+    expect(f.calls.filter((c) => c === 'settle')).toHaveLength(1);
+    expect(guard.ledger()).toHaveLength(1);
   }, 60_000);
   it('refuses to start on mainnet without the guard', async () => {
     expect(() => createPayments({} as any, { payTo: PAYTO, network: BASE_MAINNET, allowMainnet: true })).toThrow(/MAIN2 guard/);

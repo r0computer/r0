@@ -5,7 +5,9 @@ import { createPublicClient, http, parseAbi, parseAbiItem, parseEventLogs, type 
 import { base, baseSepolia } from 'viem/chains';
 
 export interface PaidQuery { from: string; nonce: string; asset: string; payTo: string; amount: string; /** chain height when settlement was tried */ block: bigint }
-export interface PaidLookup { height(): Promise<bigint>; paid(q: PaidQuery): Promise<string | undefined> }
+export interface PaidLookup { height(): Promise<bigint>; paid(q: PaidQuery): Promise<string | undefined>;
+  /** MAIN-all: true when transaction `tx` succeeded and moved at least `amount` of `asset` from the payer to the payee */
+  confirm?(tx: string, q: Omit<PaidQuery, 'block' | 'nonce'>): Promise<boolean> }
 
 const USED = parseAbiItem('event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)');
 const TRANSFER = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
@@ -37,6 +39,13 @@ export function paidLookup(rpc = process.env.R0_BASE_RPC ?? 'https://sepolia.bas
         if (moved) return l.transactionHash as string;
       }
       return undefined;
+    },
+    async confirm(tx, q) {
+      if (!/^0x[0-9a-fA-F]{64}$/.test(tx)) return false;
+      const r = await client.getTransactionReceipt({ hash: tx as Hex });
+      if (r.status !== 'success') return false;
+      const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+      return parseEventLogs({ abi: TRANSFER, logs: r.logs }).some((t: any) => same(t.address, q.asset) && same(t.args.from, q.from) && same(t.args.to, q.payTo) && t.args.value >= BigInt(q.amount));
     },
   };
 }

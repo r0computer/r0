@@ -8,8 +8,11 @@
 //   is ever on this server; the gate refuses r0's own hot addresses), plus CDP API keys for Coinbase's facilitator;
 // - a separate blind issuer (own key, own origin, own spent list): a test credit is never a mainnet credit and the
 //   reverse, because a token only verifies under the key and origin it was made for;
-// - launch limits checked BEFORE settlement and booked after: 1 USD per paying wallet per UTC day, 25 USD per UTC day
-//   in total; a reservation is taken atomically, so parallel purchases cannot pass a limit together;
+// - launch limits checked BEFORE settlement and booked after (owner, MAIN-all 2026-12-23, for the first two weeks): at
+//   most 10 USD per purchase and per paying wallet per UTC day, 100 USD per UTC day in total; a reservation is taken
+//   atomically, so parallel purchases cannot pass a limit together;
+// - on mainnet a facilitator's "settled" is not taken on its word: the transaction is read from the chain (status,
+//   USDC moved from the payer to the payee, at least the price) before any credit is signed;
 // - an automatic stop (a file next to the ledger) on any accounting mismatch, a broken ledger, or by hand
 //   (tools/main2-off.sh); while the file exists every mainnet purchase is refused before anything is signed or settled;
 // - hourly reconciliation: USDC received by the payee onchain must equal what the ledger booked as paid.
@@ -23,7 +26,9 @@ export const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 export const CDP_FACILITATOR = 'https://api.cdp.coinbase.com/platform/v2/x402';
 /** Origin of mainnet credits: tokens made for app.r0.computer (test credits) do not verify here, and the reverse. */
 export const MAIN2_ORIGIN = ['credits-base.r0.computer'];
-export const LIMITS = { walletUsdPerDay: 1, totalUsdPerDay: 25 } as const;
+/** Launch limits (MAIN-all): the owner reviews them two weeks after MAIN2 GO. */
+export const LIMITS = { purchaseUsdMax: 10, walletUsdPerDay: 10, totalUsdPerDay: 100 } as const;
+export interface Limits { purchaseUsdMax?: number; walletUsdPerDay: number; totalUsdPerDay: number }
 export const GO_LINE = 'MAIN2 GO';
 
 export interface CdpKey { id: string; secret: string }
@@ -94,7 +99,7 @@ export interface Reservation { id: string; from: string; usd: number }
 export class Main2Guard {
   private d: Day;
   private held = new Map<string, Reservation>();
-  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: { walletUsdPerDay: number; totalUsdPerDay: number } = LIMITS) {
+  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: Limits = LIMITS) {
     this.d = { day: this.today(), wallets: {}, total: 0 };
     for (const b of this.ledger()) if (b.at.slice(0, 10) === this.d.day) this.add(b.from, b.usd);
   }
@@ -114,6 +119,7 @@ export class Main2Guard {
     this.roll();
     const f = from.toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(f) || !(usd > 0)) return 'bad purchase';
+    if (this.limits.purchaseUsdMax !== undefined && usd > this.limits.purchaseUsdMax + 1e-9) return `One purchase can be at most ${this.limits.purchaseUsdMax} USD for now. Nothing was charged.`;
     if ((this.d.wallets[f] ?? 0) + this.heldBy(f) + usd > this.limits.walletUsdPerDay + 1e-9) return `This wallet can buy at most ${this.limits.walletUsdPerDay} USD of credits per UTC day for now. Nothing was charged.`;
     if (this.d.total + this.heldBy() + usd > this.limits.totalUsdPerDay + 1e-9) return 'Today\'s limit for credit sales is reached. Try again after 00:00 UTC. Nothing was charged.';
     const r = { id: randomBytes(12).toString('hex'), from: f, usd };
@@ -174,7 +180,7 @@ export function reconcile(booked: Booked[], received: Received[]): Recon {
 }
 
 /** One reconciliation run: stops sales on any mismatch and writes the refund list (paid, not delivered). */
-export function runReconcile(g: Main2Guard, received: Received[], refundFile: string, since?: string): Recon {
+export function runReconcile(g: Main2Guard, received: Received[], refundFile: string, since?: string, alert?: (line: string) => void): Recon {
   const booked = g.ledger().filter((b) => !since || b.at >= since);
   const r = reconcile(booked, received);
   if (r.unbooked.length) {
@@ -183,7 +189,12 @@ export function runReconcile(g: Main2Guard, received: Received[], refundFile: st
     const add = lines.filter((l) => !cur.includes(l.split(' ')[0]));
     if (add.length) fs.appendFileSync(refundFile, add.join('\n') + '\n', { mode: 0o600 });
   }
-  if (!r.ok) g.stop(`reconciliation: ${r.missing.length} booked not onchain, ${r.unbooked.length} received not booked, ${r.mismatched.length} amounts differ`);
+  if (!r.ok) {
+    const was = g.stopped();
+    g.stop(`reconciliation: ${r.missing.length} booked not onchain, ${r.unbooked.length} received not booked, ${r.mismatched.length} amounts differ`);
+    // MAIN-all: tell the owner once, when this mismatch stops sales (not every hour after)
+    if (!was) try { alert?.(`- ALERT ${new Date().toISOString().slice(0, 16)} UTC: mainnet credit sales STOPPED by reconciliation: booked ${r.booked} USD, received ${r.received} USD; ${r.missing.length} booked not onchain, ${r.unbooked.length} received not booked (refund list), ${r.mismatched.length} amounts differ. Reopen only after checking: tools/main2-off.sh --reopen\n`); } catch { /* the stop holds anyway */ }
+  }
   return r;
 }
 
@@ -204,14 +215,14 @@ export async function receivedBetween(client: any, payTo: string, fromBlock: big
 }
 
 /** Hourly: everything since the first booking day's start must match. The start block is kept in a small state file. */
-export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; stateFile: string; refundFile: string; everyMs?: number; log?: (m: string) => void }) {
+export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; stateFile: string; refundFile: string; everyMs?: number; log?: (m: string) => void; /** MAIN-all: one line to the owner when a mismatch stops sales */ alert?: (line: string) => void }) {
   const run = async () => {
     try {
       let st: { from: string; at: string } | undefined;
       try { st = JSON.parse(fs.readFileSync(o.stateFile, 'utf8')); } catch { /* first run */ }
       const head: bigint = await o.client.getBlockNumber();
       if (!st) { st = { from: String(head), at: new Date().toISOString() }; fs.writeFileSync(o.stateFile, JSON.stringify(st), { mode: 0o600 }); }
-      const r = runReconcile(g, await receivedBetween(o.client, o.payTo, BigInt(st.from), head), o.refundFile, st.at);
+      const r = runReconcile(g, await receivedBetween(o.client, o.payTo, BigInt(st.from), head), o.refundFile, st.at, o.alert);
       o.log?.(`main2 reconcile: ${r.ok ? 'ok' : 'MISMATCH, sales stopped'} (booked ${r.booked} USD, received ${r.received} USD)`);
     } catch (e: any) { o.log?.(`main2 reconcile: chain not readable (${String(e?.message ?? e).slice(0, 80)}); tried again next hour`); }
   };

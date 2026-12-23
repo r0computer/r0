@@ -27,7 +27,8 @@ export interface X402Opts { payTo: string; network: string; facilitatorUrl?: str
   /** U-payresume: file that remembers settled purchases (a hash of payment and token requests, and the transaction) */ settledFile?: string;
   /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup;
   /** MAIN2 (switched off): launch limits, stop switch and ledger for Base mainnet purchases */ guard?: Main2Guard;
-  /** S1f: the issuer of bought Shielded credits (POST /credits/buy?pack=..&kind=shielded); absent while Shielded is off */ shielded?: () => CreditIssuer | undefined }
+  /** S1f: the issuer of bought Shielded credits (POST /credits/buy?pack=..&kind=shielded); absent while Shielded is off */ shielded?: () => CreditIssuer | undefined;
+  /** MAIN-all: how often and how long to wait for a settlement to show on the chain (mainnet) */ confirmTries?: number; confirmWaitMs?: number }
 
 export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   if (o.network !== 'eip155:84532' && !o.allowMainnet) throw new Error('x402: only Base Sepolia (eip155:84532) is enabled');
@@ -145,6 +146,17 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         if (held) { o.guard!.release(held); held = undefined; }
         log({ event: 'x402_settle_fail', reason: String(s.errorReason ?? '').slice(0, 80) });
         return json(402, { error: 'payment settlement failed' });
+      }
+      // MAIN-all: on mainnet the settlement is read from the chain before a credit is signed (a facilitator's word is not
+      // enough). Not seen yet: the reservation stays held and the device asks again; that asks the chain (onchain()).
+      if (o.guard && o.lookup?.confirm) {
+        const q = { from: String(auth.from), asset: req.asset, payTo: req.payTo, amount: String(req.amount) };
+        let seen = false;
+        for (let i = 0; i < (o.confirmTries ?? 5) && !seen; i++) {
+          if (i) await new Promise((ok) => setTimeout(ok, o.confirmWaitMs ?? 2000));
+          try { seen = await o.lookup.confirm(String(s.transaction ?? ''), q); } catch { /* not readable yet */ }
+        }
+        if (!seen) { log({ event: 'x402_settle_unconfirmed' }); return json(503, { error: 'the payment is not visible on Base yet; ask again in a minute (nothing is charged twice)' }); }
       }
       return issued(String(s.transaction ?? ''), encodePaymentResponseHeader(s));
   }
