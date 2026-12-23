@@ -258,7 +258,7 @@
     {
      "id": "anchor",
      "title": "Anchored onchain",
-     "why": "A hash of many receipts is written to Base Sepolia (testnet). Once anchored, r0 cannot quietly change or back-date a receipt.",
+     "why": "A hash of many receipts is written to Base, a public chain, so r0 cannot quietly change or back-date a receipt once it is anchored. Receipts anchored before r0 moved to Base on 21 December 2026 are on Base Sepolia (testnet).",
      "anchor": "check-anchor"
     },
     {
