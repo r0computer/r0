@@ -209,6 +209,19 @@ export async function setMemory(id: string, memory: ChatMemory[] | undefined, of
   await updateIndex((l) => (l.some((x) => x.id === id) ? upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }) : l));
   dropSearchCache();
 }
+/** U-r0guide: change (or remove) the persona of a stored chat; it applies from the next message on. */
+export async function setPersona(id: string, persona: ChatPersona | undefined): Promise<void> {
+  let out: Chat | undefined;
+  await vault.update<Chat>('chat:' + id, (old) => {
+    if (!old) return undefined;
+    const { persona: _p, ...rest } = old;
+    return (out = { ...rest, ...(persona ? { persona } : {}), updatedAt: new Date().toISOString() });
+  });
+  const c = out;
+  if (!c) return;
+  await updateIndex((l) => (l.some((x) => x.id === id) ? upsertIndex(l, { id, title: c.title, updatedAt: c.updatedAt, expiresAt: c.expiresAt, ttl: c.ttl }) : l));
+  dropSearchCache();
+}
 export const expiryOf = (createdAt: string, ttl: Exclude<Ttl, null>) => new Date(Date.parse(createdAt) + TTL_MS[ttl]).toISOString();
 export async function exists(id: string): Promise<boolean> { return !!(await vault.get('chat:' + id)); }
 

@@ -4,15 +4,20 @@
 import * as vault from './vault.ts';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
 import { cleanName } from './organize.ts';
+import { guidePersona } from './r0guide.ts';
 
 export interface Persona { id: string; name: string; prompt: string; builtin?: boolean; updatedAt?: string }
 /** What a chat stores. */
-export type ChatPersona = Pick<Persona, 'id' | 'name' | 'prompt'>;
+export type ChatPersona = Pick<Persona, 'id' | 'name' | 'prompt'> & { /** U-r0guide: chosen by r0 for this chat, not by the user */ auto?: true };
 
 export const MAX_PERSONA_PROMPT = 4000;
 export const MAX_PERSONAS = 100;
 const KEY = 'personas';
 
+// U-r0guide: first in the list; its text names the number of models the app lists (setLiveModels)
+let liveModels = 0;
+export function setLiveModels(n: number): void { liveModels = n; }
+export function builtins(): Persona[] { return [guidePersona(liveModels), ...BUILTIN]; }
 export const BUILTIN: Persona[] = [
   { id: 'b-concise', name: 'Concise', builtin: true, prompt: 'Answer briefly and directly. Use short sentences. Skip preambles and summaries unless asked.' },
   { id: 'b-explain', name: 'Plain language', builtin: true, prompt: 'Explain things in plain language for a smart reader who is new to the topic. Define any technical term the first time you use it. Prefer examples over jargon.' },
@@ -30,7 +35,7 @@ export function validate(name: string, prompt: string): string | undefined {
 export async function mine(): Promise<Persona[]> {
   return ((await vault.get<Persona[]>(KEY)) ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
 }
-export async function all(): Promise<Persona[]> { return [...BUILTIN, ...(await mine())]; }
+export async function all(): Promise<Persona[]> { return [...builtins(), ...(await mine())]; }
 
 /** Create (no id) or update. Built-in personas cannot be changed; saving one creates an editable copy. */
 export async function save(p: { id?: string; name: string; prompt: string }): Promise<Persona> {

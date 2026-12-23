@@ -77,6 +77,7 @@ import { roughTokens } from '../lib/limits.ts';
 import { plainEnter, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
+import { GUIDE_ID, autoGuide } from '../lib/r0guide.ts';
 import { PersonasSheet, FolderSheet } from './Personas.tsx';
 import { MemorySheet, type Draft as MemoryDraft } from './Memory.tsx';
 import { ConnectPage, ConnectionsSheet } from './Connect.tsx';
@@ -375,8 +376,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   useEffect(() => { const f = () => { if (vault.isUnlocked()) void loadMemCount(); }; addEventListener('focus', f); return () => removeEventListener('focus', f); }, []);
   const [folderEdit, setFolderEdit] = useState<Folder>();
   const [swapIntent, setSwapIntent] = useState<import('../lib/swap.ts').Intent>();
-  const [plist, setPlist] = useState<personas.Persona[]>(personas.BUILTIN);
+  // U-r0guide: the guide's text names how many models the app lists now (one per model, not per provider)
+  const liveModels = cfg && cfg.mode !== 'demo' ? new Set(openModelsOnly(cfg.models).map((m) => sameModelKey(m))).size : 0;
+  personas.setLiveModels(liveModels);
+  const [plist, setPlist] = useState<personas.Persona[]>(personas.builtins());
   const loadPersonas = async () => setPlist(await personas.all());
+  useEffect(() => { setPlist((l) => l.map((p) => (p.id === GUIDE_ID ? personas.builtins()[0] : p))); }, [liveModels]);
   const [receipt, setReceipt] = useState<Receipt>();
   const [receiptNonce, setReceiptNonce] = useState<string>();
   const [drawer, setDrawer] = useState(false);
@@ -794,7 +799,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     }
     if (!shielded && holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
-    let c = withUserMessage(chat, text, sendDocs, editing, imgs, longer && shortHere);
+    // U-r0guide: the first message asks about $R0 and no persona was chosen: the r0 guide answers (decided here)
+    const guide = shielded ? undefined : autoGuide(text, chat.persona, !chat.messages.some((m) => m.role === 'user'), liveModels);
+    if (guide) { setChat((x) => (x.id === chat.id ? { ...x, persona: guide } : x)); setAnnounce('The r0 guide persona answers this chat. You can turn it off above the answer.'); }
+    let c = withUserMessage(guide ? { ...chat, persona: guide } : chat, text, sendDocs, editing, imgs, longer && shortHere);
     setLonger(false); // for one message only
     // U-memory: a chat's notes are picked on this device from its first question (again when that one is edited)
     if (c.messages.filter((m) => m.role === 'user').length === 1 && !c.memoryOff && memory.usable(c) && !shielded) { // U-shieldmemory: none for Shielded models
@@ -895,6 +903,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     setTimeout(() => loadSpeeds().then(setSpeeds).catch(() => {}), 500); // the sample is written just after the answer
   }
 
+  /** U-r0guide: the persona r0 chose for this chat is left out from the next message on (one tap). */
+  async function personaOff() {
+    const id = chat.id, name = chat.persona?.name ?? 'The persona';
+    if (!chat.incognito) { try { await chats.setPersona(id, undefined); } catch (e: any) { setNote(`Could not change this chat: ${e?.message ?? e}`); return; } }
+    setChat((x) => (x.id === id ? { ...x, persona: undefined } : x));
+    setNote(`${name} is off for this chat. Press Regenerate to answer the last question without it.`);
+  }
   /** U-memory: this chat's notes are not sent from the next message on. */
   async function leaveOutMemory() {
     const id = chat.id;
@@ -1080,7 +1095,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     print();
   }
   /** A new chat keeps the persona choice, with the persona's current text (or none if it was deleted). */
-  const carryPersona = () => personas.forChat(chat.persona && plist.find((x) => x.id === chat.persona!.id));
+  const carryPersona = () => personas.forChat(chat.persona && !chat.persona.auto ? plist.find((x) => x.id === chat.persona!.id) : undefined); // U-r0guide: r0's own choice is not carried on
   /** U-newfocus: type on at once after New chat or Stop. Not on a phone, where it would open the keyboard. */
   const toBox = () => { if (!isPhone()) requestAnimationFrame(() => box.current?.focus()); };
   function fresh() { if (!leaveOk()) return; const c = chats.newChat(chat.model, chat.messages.length === 0 && !chat.incognito ? chat.ttl : undefined); if (chat.incognito) c.incognito = true; c.persona = carryPersona(); setChat(c); setDrawer(false); toBox(); }
@@ -1253,7 +1268,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             </div>
           )}
           {chat.persona && chat.messages.length > 0 && (
-            <details class="persona-chip small"><summary>{chat.persona.id.startsWith('f-') ? 'Instructions of the folder' : 'Persona:'} <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
+            <div class="persona-row"><details class="persona-chip small"><summary>{chat.persona.id.startsWith('f-') ? 'Instructions of the folder' : 'Persona:'} <b>{chat.persona.name}</b></summary><p class="muted">{chat.persona.prompt}</p></details>
+              {chat.persona.auto && <button class="link small guide-off" disabled={streaming} onClick={() => void personaOff()}>Turn off</button>}</div>
           )}
           {chat.memory?.length && chat.messages.length > 0 && memory.usable(chat) ? (
             <details class="persona-chip memory-chip small"><summary>Memory: <b>{chat.memory.length === 1 ? '1 note' : `${chat.memory.length} notes`}</b> sent with this chat</summary>

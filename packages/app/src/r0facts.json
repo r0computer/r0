@@ -1,0 +1,17 @@
+{
+  "_note": "U-r0guide: the one place for what r0 says about $R0. Read by the app (r0 guide persona) and by the site build (r0.computer/token). No date, price, supply, sale or partner names, no address: test/r0guide.test.ts fails on them.",
+  "token": {
+    "launch": "$R0 will launch on Base.",
+    "postedFirst": "The date and the address will be posted first by @r0computer.",
+    "noDate": "$R0 is coming to Base, but no date is set yet.",
+    "dateFirst": "The date will be posted first by @r0computer.",
+    "noAddress": "No contract address exists yet, so any token using the name today is not from r0."
+  },
+  "guide": {
+    "id": "b-r0guide",
+    "name": "r0 guide",
+    "style": "Answers questions about r0 with one bold line, then three bullets, each a full sentence under 14 words.",
+    "app": "The app is already live: {models} open models in verified hardware, a receipt for every answer.",
+    "appNoCount": "The app is already live: open models in verified hardware, a receipt for every answer."
+  }
+}
