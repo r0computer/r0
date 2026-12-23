@@ -2,6 +2,8 @@
 //   r0 verify <receipt.json | proof.json>          check an answer receipt (signatures, conversation hash, anchoring);
 //                                                  a proof file also redoes the attestation check behind it, offline;
 //                                                  a chat audit file checks every answer of a chat
+//   r0 verify-share <link | file>                   a shared answer, checked as the app's share page does (r0 verify
+//                                                  also takes a shared file); the text is printed only if it passes
 //   r0 verify-enclave [--model ID | --provider ID] [--direct]
 //                                                  fresh attestation of an enclave, checked here (--direct: straight
 //                                                  from the provider, no r0 server involved)
@@ -34,6 +36,7 @@ import { errorDoc } from '../../attest/src/checkDocs.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { verifyShare } from './sdk.ts';
 import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
@@ -50,6 +53,7 @@ const MARK: Record<string, string> = { pass: '[ ok ]', fail: '[FAIL]', warn: '[w
 const USAGE = `usage:
   r0 chat [--model ID] [--receipt FILE] [--state FILE] [--no-pace] [--no-cache-salt] [--reasoning] [--strict] "question" | -   (- reads the question from standard input)
   r0 verify <receipt.json>
+  r0 verify-share <app.r0.computer/#/s/... link | shared file>
   r0 verify-enclave [--model ID | --provider ID] [--direct] [--strict] [--ear [--ear-key FILE]]
   r0 certs [--domain NAME] [--from FILE] [--state FILE]   (certificates in CT logs vs r0's key log)
   r0 ear
@@ -111,6 +115,29 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
   const json = !!flags.json;
   const fail = (checks: Check[]) => (checks.some((c) => c.status === 'fail') ? 1 : 0);
   try {
+    // U-verifyshare: a shared answer, from its link or its file
+    const isLink = (x?: string) => !!x && /^https?:\/\/\S*#\/s\//.test(x);
+    let shareText: string | undefined;
+    if (cmd === 'verify-share') {
+      if (!pos[0]) { out(USAGE); return 2; }
+      shareText = isLink(pos[0]) ? pos[0] : fs.readFileSync(pos[0], 'utf8');
+    } else if (cmd === 'verify' && pos[0] && !isLink(pos[0])) {
+      const t = fs.readFileSync(pos[0], 'utf8');
+      if (/^\s*\{\s*"k"\s*:\s*"r0-share"/.test(t)) shareText = t;
+    } else if (cmd === 'verify' && isLink(pos[0])) shareText = pos[0];
+    if (shareText !== undefined) {
+      const r = await verifyShare(shareText, { ...net });
+      if (json) { out(JSON.stringify(r, null, 1)); return r.ok ? 0 : 1; }
+      const TITLE = { verified: 'Verified answer', partly: 'Partly verified answer', demo: 'Demo answer (test server)', failed: 'Not verified', unchecked: 'Could not check now' } as const;
+      out(`${TITLE[r.verdict]}: ${r.why}`);
+      out(`${r.model} at ${r.provider}, answered ${r.answeredAt}${r.fromEnclave ? '; the answer was opened here from the enclave\'s signed reply' : '; the text is what the sender\'s app recorded'}`);
+      printChecks(r.checks, out);
+      if (r.opened) {
+        if (r.opened.question !== undefined) out(`\nquestion:\n${r.opened.question}`);
+        out(`\nanswer:\n${r.opened.answer}`);
+      } else out('the text is not printed: it could not be checked');
+      return r.ok ? 0 : 1;
+    }
     if (cmd === 'verify') {
       if (!pos[0]) { out(USAGE); return 2; }
       const file = JSON.parse(fs.readFileSync(pos[0], 'utf8'));

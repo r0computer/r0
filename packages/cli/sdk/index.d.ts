@@ -51,5 +51,16 @@ export declare class R0 {
     create(params: CompletionParams & { stream?: false }, options?: { signal?: AbortSignal }): Promise<Completion>;
   } };
   readonly models: { /** `{ shielded: true }`: the Shielded models instead (never mixed in). */ list(options?: { shielded?: boolean }): Promise<{ object: 'list'; data: Model[] }>; verify(model: string): Promise<Verification> };
-  readonly receipts: { verify(receipt: Receipt): Promise<{ checks: Check[]; ok: boolean; explorer?: string }> };
+  readonly receipts: {
+    verify(receipt: Receipt): Promise<{ checks: Check[]; ok: boolean; explorer?: string }>;
+    /** A shared answer (an app.r0.computer/#/s/ link or a shared file's text), checked as the share page does. `opened`
+     *  holds the text only when the verdict allows it; `fromEnclave` is true when the enclave's signed reply opened to it. */
+    verifyShare(input: string): Promise<SharedAnswerCheck>;
+  };
+}
+
+export interface SharedAnswerCheck {
+  verdict: 'verified' | 'partly' | 'demo' | 'failed' | 'unchecked'; why: string; ok: boolean; checks: Check[]; fromEnclave: boolean;
+  mode: 'answer' | 'qa'; model: string; provider: string; answeredAt: string;
+  opened?: { question?: string; answer: string; hidden: { system: number; user: number; assistant: number; tool: number }; uses: string[] };
 }

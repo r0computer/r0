@@ -22,6 +22,8 @@ import { bytesToHex } from '../../attest/src/bytes.ts';
 import { checkedFrom } from '../../attest/src/receipt.ts';
 import { makeBundle } from '../../attest/src/proofBundle.ts';
 import { makeChatProof } from '../../attest/src/chatProof.ts';
+import { makeShare, withReply, encodeShare } from '../../attest/src/share.ts';
+import { chat as sdkChat } from '../src/sdk.ts';
 import { replayEvidence } from '../../attest/src/evidence.ts';
 import { earFromVerification, signEar, earPublicKey, verifyEar } from '../../attest/src/ear.ts';
 
@@ -93,6 +95,34 @@ describe('r0 command line', () => {
     expect(code).toBe(1);
     expect(text).toMatch(/\[FAIL\]/);
     expect(text).toMatch(/Receipt failed a check/);
+  });
+
+  it('verify-share (U-verifyshare): a shared answer with the enclave reply passes from a file and a link; changed text fails, nothing printed', async () => {
+    const wire: Uint8Array[] = []; let key: any;
+    const r: any = await sdkChat({ api: API, fetchImpl: f, question: 'share me', tap: { wire: (c) => wire.push(c.slice()), key: (k) => { key = k; } } });
+    expect(r.sent && r.receipt?.core.enclaveSig).toBeTruthy();
+    const all = new Uint8Array(wire.reduce((a, c) => a + c.length, 0)); let o = 0; for (const c of wire) { all.set(c, o); o += c.length; }
+    const share = await withReply(makeShare(r.receipt, 'qa'), all, key);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-share-'));
+    const file = path.join(dir, 'share.json'); fs.writeFileSync(file, JSON.stringify(share));
+    const res = JSON.parse((await run('verify-share', file, '--json')).text);
+    expect(res.fromEnclave).toBe(true);
+    expect(res.checks.find((c: any) => c.id === 'reply').status).toBe('pass');
+    expect(['verified', 'demo']).toContain(res.verdict);
+    expect(res.opened.question).toBe('share me');
+    // r0 verify takes the same file; a link works too
+    expect((await run('verify', file)).text).toMatch(/opened here from the enclave's signed reply/);
+    const link = 'https://app.r0.computer/' + await encodeShare(makeShare(r.receipt, 'answer'));
+    const viaLink = JSON.parse((await run('verify-share', link, '--json')).text);
+    expect(viaLink.fromEnclave).toBe(false);
+    expect(viaLink.opened.answer).toBe(r.answer);
+    // changed text: Not verified, no text printed
+    const bad = JSON.parse(JSON.stringify(share)); bad.open.at(-1).c = 'made up';
+    const badFile = path.join(dir, 'bad.json'); fs.writeFileSync(badFile, JSON.stringify(bad));
+    const out = await run('verify-share', badFile);
+    expect(out.code).toBe(1);
+    expect(out.text).toMatch(/^Not verified/);
+    expect(out.text).not.toMatch(/made up/);
   });
 
   it('verify-enclave goes through OHTTP and checks the attestation here (demo)', async () => {

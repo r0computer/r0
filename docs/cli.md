@@ -229,6 +229,20 @@ The state file is written before the signature is sent, whatever r0 answers. So 
 reported an error, the next run starts from that head and refuses any log that does not extend it: one witness key
 can never sign two different logs of the same size.
 
+## Check a shared answer
+
+```
+node r0.mjs verify-share 'https://app.r0.computer/#/s/...'
+node r0.mjs verify-share r0-shared-answer-2026-12-23.json
+```
+
+The same checks as the app's share page, on your computer: the shown text against the receipt, r0's two signatures,
+the enclave signature, what the sender's device checked before sending, the key log and the record on Base. When the
+share carries the enclave's reply (NEAR models, see [Shared answers](receipts.html#proof-that-the-enclave-wrote-the-words)),
+the reply is hashed, compared with the hash the enclave signed and opened with the key in the share, and the words must
+match. The text is printed only if every check passes; exit code 1 otherwise. `node r0.mjs verify FILE` also takes a
+shared file. In the SDK: `await r0.receipts.verifyShare(linkOrFileText)`.
+
 ## Redo an attestation check from saved evidence
 
 ```

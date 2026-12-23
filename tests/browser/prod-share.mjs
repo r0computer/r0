@@ -40,7 +40,16 @@ const answer = (await p.locator('.msg.assistant .md').last().innerText()).trim()
 await p.locator('.msg.assistant .share-act').last().click();
 const sheet = p.locator('.sheet[aria-label="Share answer"]');
 await sheet.getByLabel('Question and answer').check();
+// U-share-proof-b: a NEAR answer keeps the enclave's reply, so the proof is offered (turned on here if reasoning left it off)
+const box = sheet.locator('.share-proof input');
+await box.waitFor({ timeout: 15000 }).catch(() => fail('no proof offered for this answer'));
+await box.check();
 await sheet.getByRole('button', { name: /question and answer/ }).click();
+let proofFile;
+if (await sheet.getByRole('button', { name: 'Save file with proof' }).count()) {
+  const [dl] = await Promise.all([p.waitForEvent('download'), sheet.getByRole('button', { name: 'Save file with proof' }).click()]);
+  proofFile = '/tmp/r0-share-prod-proof.json'; await dl.saveAs(proofFile); fs.chmodSync(proofFile, 0o600);
+}
 const link = await sheet.locator('.share-link').inputValue();
 const V = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 const v = await V.newPage();
@@ -51,7 +60,18 @@ const verdict = await v.locator('.share-verdict').innerText();
 const shown = await v.locator('.share-body').count() ? (await v.locator('.share-body').innerText()).includes(answer.slice(0, 30)) : false;
 const checks = await v.locator('.share-page .checks li, .share-page .plain-checks li').allInnerTexts().catch(() => []);
 if (shots) await v.screenshot({ path: `${shots}/share-prod-390.png`, fullPage: true, caret: 'initial' });
-console.log(JSON.stringify({ verdict, shown, linkChars: link.length, answer: answer.slice(0, 200), checks: checks.map((c) => c.split('\n')[0]).slice(0, 12), errors }, null, 1));
+// The proof: from the file when it did not fit in a link, else from the link itself
+const P = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const pv = await P.newPage();
+pv.on('pageerror', (e) => errors.push(String(e)));
+if (proofFile) { await pv.goto(url.replace(/\/?$/, '/') + '#/s', { timeout: 120000 }); await pv.locator('input[type=file]').setInputFiles(proofFile); }
+else await pv.goto(link, { timeout: 120000 });
+await pv.locator('.share-verdict').waitFor({ timeout: 120000 }).catch(() => fail('no verdict for the proof'));
+const proofText = await pv.locator('.share-page').innerText();
+const proof = /opened from the enclave's signed reply/i.test(proofText) && /decrypted on this device from the reply the enclave signed/.test(proofText);
+const proofShown = await pv.locator('.share-body').count() ? (await pv.locator('.share-body').innerText()).includes(answer.slice(0, 30)) : false;
+if (shots) await pv.screenshot({ path: `${shots}/share-proof-prod-390.png`, fullPage: true, caret: 'initial' });
+console.log(JSON.stringify({ verdict, shown, proof, proofShown, proofFileBytes: proofFile ? fs.statSync(proofFile).size : 0, linkChars: link.length, answer: answer.slice(0, 200), checks: checks.map((c) => c.split('\n')[0]).slice(0, 12), errors }, null, 1));
 fs.writeFileSync('/tmp/r0-share-prod-link.txt', link + '\n', { mode: 0o600 });
 await b.close();
-process.exit(/^(Verified answer|Partly verified answer)/.test(verdict) && shown && !errors.length ? 0 : 1);
+process.exit(/^(Verified answer|Partly verified answer)/.test(verdict) && shown && proof && proofShown && !errors.length ? 0 : 1);

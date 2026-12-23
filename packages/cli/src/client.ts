@@ -5,7 +5,7 @@
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
 import { agentHandler, plainError, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
-import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, type Options } from './sdk.ts';
+import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
@@ -135,6 +135,8 @@ export class R0 {
       if (!isReceipt(r)) throw new R0Error('this is not an r0 receipt', 'invalid_request_error');
       return wrap(verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase }));
     },
+    /** A shared answer (link or file text), checked as the share page does; `opened` holds the text only if it passed. */
+    verifyShare: (input: string) => wrap(verifyShare(input, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase })),
   };
   private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe }; }
 }

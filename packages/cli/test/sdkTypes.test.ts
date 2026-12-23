@@ -11,4 +11,5 @@ type Create = src.R0['chat']['completions']['create'];
 const plain = async (c: Create, p: pkg.CompletionParams & { stream?: false }): Promise<pkg.Completion> => c(p);
 const streamed = async (c: Create, p: pkg.CompletionParams & { stream: true }): Promise<AsyncIterable<pkg.Chunk>> => c(p);
 const check = async (r: src.R0, x: pkg.Receipt): ReturnType<pkg.R0['receipts']['verify']> => r.receipts.verify(x as any);
-it('exports what the types say', () => { expect(Object.keys(src).sort()).toEqual(['R0', 'R0Error']); expect([cls, err, opts, plain, streamed, check].every((x) => typeof x === 'function')).toBe(true); });
+const share = async (r: src.R0, x: string): ReturnType<pkg.R0['receipts']['verifyShare']> => r.receipts.verifyShare(x);
+it('exports what the types say', () => { expect(Object.keys(src).sort()).toEqual(['R0', 'R0Error']); expect([cls, err, opts, plain, streamed, check, share].every((x) => typeof x === 'function')).toBe(true); });

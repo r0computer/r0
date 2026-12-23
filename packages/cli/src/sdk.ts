@@ -15,6 +15,7 @@ import { relayedAmdFetcher, directAmdFetcher } from '../../attest/src/dstackSnp.
 import { verifyNrasResponse, nrasAnswer, nrasKeysAnswer, freshNrasKeys, nrasNotChecked, NRAS_REFUSED } from '../../attest/src/nvidia.ts';
 import { verifyReceipt, isReceipt } from '../../attest/src/receiptCheck.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
+import { decodeShare, parseShare, checkParts, checkReply, shareVerdict, type Opened, type Verdict } from '../../attest/src/share.ts';
 import type { Check, VerificationResult } from '../../attest/src/types.ts';
 import { checkKeyLog, type KeyLogUse, type SeenHead } from '../../attest/src/keyLogCheck.ts';
 import { parseVkey } from '../../attest/src/note.ts';
@@ -93,6 +94,24 @@ const relabel = (v: VerificationResult): VerificationResult => ({ ...v, checks: 
 export async function verifyReceiptFile(r: Receipt, o: Options & { rpc?: string; rpcBase?: string } = {}) {
   if (!isReceipt(r)) throw new Error('this is not an r0 receipt');
   return verifyReceipt(r, { api: o.api ?? DEFAULT_API, me: ME, fetchImpl: o.fetchImpl, rpc: o.rpc, rpcBase: o.rpcBase });
+}
+
+/** U-verifyshare: checks a shared answer, a link (".../#/s/...") or a shared file's text, the way the app's share page
+ *  does: the text against the receipt, r0's and the enclave's signatures, the recorded hardware check, and the enclave's
+ *  reply when the share carries it. Only r0's public config (its current receipt keys) and the chain are read. The
+ *  text (`opened`) is returned only when the verdict allows it to be shown. */
+export async function verifyShare(input: string, o: Options & { rpc?: string; rpcBase?: string } = {}): Promise<{ verdict: Verdict; why: string; ok: boolean; checks: Check[]; fromEnclave: boolean; mode: 'answer' | 'qa'; model: string; provider: string; answeredAt: string; opened?: Opened }> {
+  const t = input.trim();
+  const p = /^https?:\/\/[^\s]*#\/s\//.test(t) || t.startsWith('#/s/') ? await decodeShare(t) : parseShare(t);
+  const cfg: any = await fetchConfig(o).catch(() => undefined);
+  const bind = checkParts(p, ME);
+  const reply = await checkReply(p, ME);
+  const res = await verifyReceiptFile(p.receipt as Receipt, o);
+  const checks = [bind.check, ...(reply ? [reply] : []), ...res.checks.filter((c) => c.id !== 'content' && c.id !== 'reasoning')];
+  const v = shareVerdict(p, reply ? [...res.checks, reply] : res.checks, bind.check, cfg);
+  const c = p.receipt.core;
+  return { ...v, ok: v.verdict === 'verified', checks, fromEnclave: reply?.status === 'pass', mode: p.mode, model: c.model, provider: c.provider, answeredAt: c.answeredAt,
+    ...(v.verdict === 'verified' || v.verdict === 'partly' || v.verdict === 'demo' ? { opened: bind.opened } : {}) };
 }
 
 /**

@@ -61,6 +61,7 @@ credit names the key that signed it, and a server is sent only its own. A credit
 - `r0.models.list()`: the models r0 lists now, with their price in credits.
 - `r0.models.verify(id)`: a fresh check of that model's enclave. Sends no text and costs nothing.
 - `r0.receipts.verify(receipt)`: signatures, conversation and the record on Base (receipts anchored until 2026-12-21: Base Sepolia).
+- `r0.receipts.verifyShare(linkOrFileText)`: a shared answer (app.r0.computer/#/s/ link or shared file), checked as the share page does; `opened` holds the text only if it passed, `fromEnclave` when the enclave's signed reply opened to it.
 - `R0Error` with `type`: `r0_verification_failed` (a check failed, **nothing was sent**), `invalid_request_error` or
   `r0_error`.
 
