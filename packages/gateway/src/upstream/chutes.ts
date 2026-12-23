@@ -97,7 +97,7 @@ export function chutesCredits(m: any): number {
   return Math.max(1, Math.ceil(((Number(p.prompt) || 0) * 2000 + (Number(p.completion) || 0) * 1000) / 1e6 / 0.001));
 }
 
-const FAMILY: Record<string, string> = { Qwen: 'Qwen', 'zai-org': 'GLM', moonshotai: 'Kimi', 'deepseek-ai': 'DeepSeek', thinkingmachines: 'Inkling', sn120: 'Affine' };
+const FAMILY: Record<string, string> = { Qwen: 'Qwen', 'zai-org': 'GLM', moonshotai: 'Kimi', 'deepseek-ai': 'DeepSeek', thinkingmachines: 'Inkling', sn120: 'Affine', google: 'Gemma' };
 
 /** Gateway check result usable for listing: nothing failed, fresh, key bound, GPUs checked; notes only on the
  *  provider's own setup (model identity on older images, unmeasured code, out-of-date Intel platform). */

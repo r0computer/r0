@@ -317,8 +317,10 @@ ignores the provider's own `verified`, `tcb_status` and `gpu_verdict` fields:
 - report_data[0:32] = SHA-256(our nonce in hex || the enclave's ML-KEM-768 key in base64): the quote is fresh and
   the post-quantum key is bound to it. report_data[32:64] = SHA-256 of the enclave certificate's public key.
 - VM image: MRTD and RTMR0-3 must equal one entry of the provider's published measurements, pinned in r0's code
-  (`chutesMeasurements.ts`, read 2026-12-20, regenerated for review by `tools/chutes-measurements.py`). That list is
-  not signed, so r0 never fetches it at run time. It covers firmware, kernel, initramfs and the measured file
+  (`chutesMeasurements.ts`, read 2026-12-20, refreshed 2026-12-23 with VM image 1.6.1, regenerated for review by
+  `tools/chutes-measurements.py`). That list is not signed, so r0 never fetches it at run time, and r0 pins only
+  versions that have a public release in the provider's image repository (1.6.2 was listed on 2026-12-23 without
+  one and is left out). It covers firmware, kernel, initramfs and the measured file
   system; GPU count must match the entry.
 - GPUs: each NVIDIA report must carry report_data[0:32] as its nonce (so it commits to our nonce) and pass
   NVIDIA's attestation service, as for NEAR's own models.

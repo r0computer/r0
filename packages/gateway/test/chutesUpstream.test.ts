@@ -30,7 +30,7 @@ const catalog = { data: [
   { id: 'Qwen/Qwen4-35B-A3B-TEE', chute_id: CH, confidential_compute: true, hugging_face_id: 'Qwen/Qwen4-35B-A3B', pricing: { prompt: 0.036, completion: 0.22 }, context_length: 1048576, max_output_length: 65536, input_modalities: ['text', 'image'] },
   { id: 'dealignai/GLM-5.3-Flash-UNCENSORED-TEE', chute_id: CH, confidential_compute: true, hugging_face_id: 'x/y', pricing: {} },
   { id: 'coder3101/gemma-4-31B-it-heretic-TEE', chute_id: CH, confidential_compute: true, hugging_face_id: 'x/y', pricing: {} },
-  { id: 'google/gemma-4-26B-A4B-it-TEE', chute_id: CH, confidential_compute: true, hugging_face_id: 'google/gemma-4-26B-A4B-it', pricing: {} },
+  { id: 'google/gemini-3-flash-TEE', chute_id: CH, confidential_compute: true, hugging_face_id: 'x/y', pricing: {} },
   { id: 'Amazon-FMR/Ergo-TEE', chute_id: CH, confidential_compute: true, pricing: {} },
   { id: 'zai-org/GLM-5.3', chute_id: CH, confidential_compute: false, pricing: {} },
 ] };
@@ -98,7 +98,10 @@ describe('Chutes provider with r0 key (P6c)', () => {
     expect(m).toMatchObject({ provider: 'chutes', e2ee: 'chutes-v1', images: true, family: 'Qwen', credits: 1 });
     expect(chutesCandidate(catalog.data[1])).toMatch(/safety/);
     expect(chutesCandidate(catalog.data[2])).toMatch(/safety/);
+    // U-chutesgemma: open Gemma weights are checked like any other model; a Gemini id stays refused.
     expect(chutesCandidate(catalog.data[3])).toMatch(/closed/);
+    expect(chutesCandidate({ id: 'google/gemma-4-26B-A4B-it-TEE', chute_id: CH, confidential_compute: true, hugging_face_id: 'google/gemma-4-26B-A4B-it' })).toBeUndefined();
+    expect(chutesCandidate({ id: 'google/gemma-4-26B-A4B-it-TEE', chute_id: CH, confidential_compute: false, hugging_face_id: 'google/gemma-4-26B-A4B-it' })).toMatch(/TEE/);
     expect(chutesCandidate(catalog.data[4])).toMatch(/weights/);
     expect(chutesCandidate(catalog.data[5])).toMatch(/TEE/);
     expect(chutesCredits({ pricing: { prompt: 1.85, completion: 9.5 } })).toBe(14);

@@ -103,6 +103,13 @@ catalog, so it can change without a deploy):
 | `chutes/zai-org/GLM-5.2-TEE` | zai-org/GLM-5.2 | chat | 1M | 7 |
 | `chutes/thinkingmachines/Inkling-2-Mini-TEE` | thinkingmachines/Inkling-2-Mini | chat, reads images | 256K | 1 |
 | `chutes/sn120/SN120-I-9B-TEE` | affine-sn120/Affine-I-9B | chat, reads images | 256K | 1 |
+| `chutes/google/gemma-4-26B-A4B-it-TEE` | google/gemma-4-26B-A4B-it | chat, reads images | 256K | 1 |
+
+Gemma 4 26B A4B was added on 2026-12-23: its catalog id starts with `google/`, which r0's model policy refused as a
+closed Google model, although Google publishes the Gemma weights. The policy now lets plain `google/gemma-*` names
+through (never Gemini or another closed name); listing still needs the full check above. The same day r0 pinned the
+provider's VM image 1.6.1 (its instance runs it, and the provider asks every server to move to 1.6.1 by 2026-12-31).
+`google/gemma-4-31B-turbo-TEE` and `Amazon-FMR/Ergo-TEE` are not listed: no published weights.
 
 
 ## Shielded (24 models, invite-only, not verified in hardware)

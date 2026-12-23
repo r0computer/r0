@@ -9,10 +9,15 @@ const CLOSED_PREFIXES = [
 ];
 const CLOSED_NAMES = /(^|\/)(gpt-(?!oss)|o\d(-|$)|chatgpt|claude|gemini|grok|command-r|sonar)/i;
 
+/** U-chutesgemma: Google publishes the Gemma weights, so a provider can run them in its own enclave (the "google/"
+ *  prefix above is for Gemini reached through a proxy). Only the plain Gemma name; listing still needs the full check. */
+const OPEN_GEMMA = /^google\/gemma-[a-z0-9][a-z0-9.\-]*$/;
+
 /** True if the id names a closed or proxied model that must never be listed. */
 export function isClosedModel(id: string): boolean {
   const s = id.trim().toLowerCase();
   if (!s) return true;
+  if (OPEN_GEMMA.test(s) && !/gemini|claude|gpt|grok/.test(s)) return false;
   return CLOSED_PREFIXES.some((p) => s.startsWith(p)) || CLOSED_NAMES.test(s);
 }
 
