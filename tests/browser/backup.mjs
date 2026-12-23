@@ -50,18 +50,28 @@ const balA = Number((await A.p.locator('.acct-row').getAttribute('data-credits')
 
 await settings(A.p);
 await A.p.getByRole('button', { name: 'Back up (encrypted file)' }).click();
-await A.p.getByRole('button', { name: 'Download encrypted backup' }).click();
+await A.p.getByRole('button', { name: 'Encrypt backup' }).click();
 await A.p.getByText(/at least 12/).last().waitFor(); // empty passphrase refused
 await A.p.getByRole('button', { name: 'Generate a passphrase' }).click();
 const pass = await A.p.locator('#bk-pass').inputValue();
 assert.match(pass, /^([a-z2-9]{4}-){5}[a-z2-9]{4}$/);
 await A.p.getByLabel(/Include my \d+ unspent credit/).check();
 await A.p.screenshot({ path: `${out}/57-backup-form-desktop.png` });
+// U-savefile: encrypting takes seconds, so the file is saved by a tap on a link afterwards, never by the first tap.
+let early = false;
+A.p.once('download', () => { early = true; });
+await A.p.getByRole('button', { name: 'Encrypt backup' }).click();
+await A.p.getByText(/Encrypted backup ready: 2 chats, \d+ credits; 1 disappearing chat left out/).waitFor({ timeout: 60000 });
+await A.p.waitForTimeout(6000); // longer than the old link lived (5 s)
+assert.equal(early, false, 'download started before the tap on Save backup file');
 const dl = A.p.waitForEvent('download');
-await A.p.getByRole('button', { name: 'Download encrypted backup' }).click();
+await A.p.getByRole('link', { name: /^Save backup file \(\d+ KB\)$/ }).click();
 const file = `${out}/backup.r0backup.json`;
 await (await dl).saveAs(file);
-await A.p.getByText(/Backup saved: 2 chats, \d+ credits; 1 disappearing chat left out/).waitFor({ timeout: 60000 });
+await A.p.getByText(/Backup file handed to your browser: 2 chats/).waitFor();
+const dl2 = A.p.waitForEvent('download');
+await A.p.getByRole('link', { name: /^Save again/ }).click();
+assert.equal(fs.readFileSync(await (await dl2).path(), 'utf8'), fs.readFileSync(file, 'utf8'), 'Save again gave another file');
 await A.p.screenshot({ path: `${out}/58-backup-saved-desktop.png` });
 const text = fs.readFileSync(file, 'utf8');
 for (const s of ['orchard', 'bicycle', 'lighthouse']) assert.ok(!text.includes(s), 'plaintext in backup: ' + s);

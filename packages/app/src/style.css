@@ -31,7 +31,7 @@ button:disabled { opacity: .45; cursor: default; }
 .back .mark { flex: none; }
 
 /* buttons */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: 10px 16px; border-radius: var(--radius); border: var(--bw) solid var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 500; margin: var(--sp-1) var(--sp-2) var(--sp-1) 0; transition: background var(--t-fast), border-color var(--t-fast); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); padding: 10px 16px; border-radius: var(--radius); border: var(--bw) solid var(--accent); background: var(--accent); color: var(--accent-fg); font-weight: 500; margin: var(--sp-1) var(--sp-2) var(--sp-1) 0; transition: background var(--t-fast), border-color var(--t-fast); text-decoration: none; }
 .btn:hover:not(:disabled) { filter: brightness(1.08); }
 .btn.ghost { background: transparent; color: var(--fg); border-color: var(--line-strong); }
 .btn.ghost:hover:not(:disabled) { border-color: var(--fg); filter: none; }

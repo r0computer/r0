@@ -12,26 +12,19 @@ import { Icon } from './icons.tsx';
 import { chatText, chatFileName } from '../lib/chatText.ts';
 import { chatAudit } from '../lib/chatAudit.ts';
 import { RowMenu } from './RowMenu.tsx';
+import { saveFile } from '../lib/download.ts';
 
 /** Saves the chat's audit file: every answer's receipt (hashes only) and the kept attestation evidence. No chat text. */
 async function downloadAudit(id: string, title: string) {
   const a = await chatAudit(id);
   if (!a || !a.answers) { alert('This chat has no answer receipts yet.'); return; }
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(a.proof)], { type: 'application/json' }));
-  link.download = `r0-audit-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat'}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  saveFile(`r0-audit-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'chat'}.json`, new Blob([JSON.stringify(a.proof)], { type: 'application/json' }));
 }
 
 async function saveText(id: string, modelName: (id?: string) => string) {
   const c = await chats.load(id);
   if (!c?.messages.length) return;
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([chatText(c, modelName)], { type: 'text/markdown;charset=utf-8' }));
-  link.download = chatFileName(c.title);
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  saveFile(chatFileName(c.title), new Blob([chatText(c, modelName)], { type: 'text/markdown;charset=utf-8' }));
 }
 
 export function History({ modelName, list, current, onOpen, onHit, onChanged, onDeleted, onRenamed, onNewIn, onInstructions, timeLeft, searchRef }: {

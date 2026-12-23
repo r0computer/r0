@@ -13,6 +13,7 @@ import { Icon, type IconName } from './icons.tsx';
 import { loadEvidence, evidenceFileName } from '../lib/evidence.ts';
 import { recheckState, type RecheckResult } from '../lib/revocation.ts';
 import type { Evidence } from '../../../attest/src/evidence.ts';
+import { saveFile } from '../lib/download.ts';
 
 const ICON: Record<string, IconName> = { pass: 'check', fail: 'cross', warn: 'alert', skip: 'dash' };
 const WORD: Record<string, string> = { pass: 'passed', fail: 'failed', warn: 'warning', skip: 'not checked' };
@@ -31,10 +32,7 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
   }, [open]);
   const saveEv = () => {
     if (!ev) return;
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(ev)], { type: 'application/json' }));
-    a.download = evidenceFileName(ev); a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    saveFile(evidenceFileName(ev), new Blob([JSON.stringify(ev)], { type: 'application/json' }));
   };
   // C1, X2: on demand only. r0 is asked for the public list of all batches (the same for everyone) and, through the
   // relay, Base (or Base Sepolia for receipts anchored until 2026-12-21) for the root of its batch. r0 can see which batch is asked for, not from whom.
