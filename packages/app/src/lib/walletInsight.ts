@@ -32,6 +32,10 @@ export const CHAIN_NAME: Record<ChainId, string> = { base: 'Base', ethereum: 'Et
 export const LOG_WINDOWS: Record<ChainId, { span: number; windows: number }> = { base: { span: 50_000, windows: 100 }, ethereum: { span: 10_000, windows: 1 } };
 const PER_TRIP = 50; // calls in one relay trip (the gateway takes 60)
 const MAX_APPROVALS = 20;
+/** W-suite A3: recent token transfers are searched in the newest windows only (Base about 11 days, Ethereum about 33 hours). */
+export const ACTIVITY_WINDOWS: Record<ChainId, number> = { base: 10, ethereum: 1 };
+const BLOCK_SECS: Record<ChainId, number> = { base: 2, ethereum: 12 };
+const MAX_ACTIVITY = 12;
 /** Contracts that many people approved long ago. Their allowance is read directly, so an approval older than the
  *  searched period is found too. */
 export const USUAL_SPENDERS: Record<ChainId, { name: string; address: string }[]> = {
@@ -95,7 +99,10 @@ export interface ChainReport {
   approvals: Approval[]; approvalsSearched: number; approvalsPartial: boolean;
   /** Time of the oldest block searched (Unix seconds), when the node said it. */ approvalsSince?: number;
   /** More (token, spender) pairs were found than are listed. */ approvalsCut?: number;
+  /** W-suite A3: newest transfers of the listed tokens in or out, in the last activityBlocks blocks. */
+  activity?: Transfer[]; activityBlocks?: number; activityPartial?: boolean; activityCut?: number;
 }
+export interface Transfer { dir: 'in' | 'out'; tokenName: string; decimals: number; amount: bigint; other: string; block: bigint }
 export interface Insight { address: string; readAt: string; chains: ChainReport[]; risks: string[]; /** W4: verified names, by lower-case address */ names?: Record<string, import('./names.ts').Name>; /** W5: the user's own labels */ labels?: Record<string, string> }
 
 async function readChain(read: Reader, chain: ChainId, owner: string): Promise<ChainReport> {
@@ -139,10 +146,39 @@ async function readChain(read: Reader, chain: ChainId, owner: string): Promise<C
   for (let i = 0; i < logCalls.length; i += PER_TRIP) trips.push(logCalls.slice(i, i + PER_TRIP));
   const none = (n: number) => Array.from({ length: n }, () => ({ error: 'not read' }) as { result?: unknown; error?: string });
   const safe = (calls: Call[]) => read(chain, calls).catch(() => none(calls.length));
-  const [direct, ...found] = await Promise.all([
-    safe([{ method: 'eth_getBlockByNumber', params: ['0x' + oldest.toString(16), false] }, ...usual.map((u) => allowance(u.t.address, u.s.address))]),
-    ...trips.map(safe),
+  // A3: transfers out of and into this address, newest windows only.
+  const TRANSFER_TOPIC = (await import('viem')).toEventSelector('Transfer(address,address,uint256)');
+  const actCalls: Call[] = [];
+  for (let w = 0; w < ACTIVITY_WINDOWS[chain]; w++) {
+    const to = rep.block - BigInt(w * span); let from = to - BigInt(span - 1);
+    if (to < 0n) break;
+    if (from < 0n) from = 0n;
+    const range = { fromBlock: '0x' + from.toString(16), toBlock: '0x' + to.toString(16), address: toks.map((t) => t.address) };
+    actCalls.push({ method: 'eth_getLogs', params: [{ ...range, topics: [TRANSFER_TOPIC, '0x' + pad32(owner)] }] }, { method: 'eth_getLogs', params: [{ ...range, topics: [TRANSFER_TOPIC, null, '0x' + pad32(owner)] }] });
+  }
+  const actTrips: Call[][] = [];
+  for (let i = 0; i < actCalls.length; i += PER_TRIP) actTrips.push(actCalls.slice(i, i + PER_TRIP));
+  const [[direct, ...found], actFound] = await Promise.all([
+    Promise.all([
+      safe([{ method: 'eth_getBlockByNumber', params: ['0x' + oldest.toString(16), false] }, ...usual.map((u) => allowance(u.t.address, u.s.address))]),
+      ...trips.map(safe),
+    ]),
+    Promise.all(actTrips.map(safe)),
   ]);
+  const moves: any[] = [];
+  for (const x of actFound.flat()) { if (Array.isArray(x.result)) moves.push(...x.result); else rep.activityPartial = true; }
+  const me = '0x' + pad32(owner);
+  const tl = moves.filter((l) => l && Array.isArray(l.topics) && l.topics[0] === TRANSFER_TOPIC && l.topics.length === 3)
+    .map((l) => {
+      const known = toks.find((t) => t.address.toLowerCase() === String(l.address).toLowerCase());
+      const out = String(l.topics[1]).toLowerCase() === me;
+      return known && { dir: out ? 'out' : 'in', tokenName: known.symbol, decimals: known.decimals, amount: big(l.data), other: addrFromTopic(out ? l.topics[2] : l.topics[1]), block: big(l.blockNumber), key: `${l.transactionHash}:${l.logIndex}` };
+    }).filter(Boolean) as (Transfer & { key: string })[];
+  const uniq = [...new Map(tl.map((t) => [t.key, t])).values()].sort((a, b) => Number(b.block - a.block));
+  rep.activity = uniq.slice(0, MAX_ACTIVITY).map(({ key: _k, ...t }) => t);
+  if (uniq.length > MAX_ACTIVITY) rep.activityCut = uniq.length - MAX_ACTIVITY;
+  rep.activityBlocks = Math.min(ACTIVITY_WINDOWS[chain] * span, Number(rep.block) + 1);
+  if (rep.activityPartial) rep.unread.push('part of the recent transfers');
   const since = Number(big((direct[0]?.result as any)?.timestamp)); if (since > 0) rep.approvalsSince = since;
   let logs: any[] = [];
   for (const x of found.flat()) { if (Array.isArray(x.result)) { rep.approvalsSearched++; logs.push(...x.result); } else rep.approvalsPartial = true; }
@@ -251,6 +287,16 @@ export function insightText(x: Insight): string {
     const missing = TOKENS[c.chain].map((t) => t.symbol).filter((s) => c.unread.includes(`the ${s} balance`));
     if (missing.length) L.push(`Token balances that could not be read: ${missing.join(', ')}`);
     L.push(c.tokens.length ? `Token balances: ${c.tokens.map((t) => `${formatUnits(t.amount, t.decimals)} ${t.symbol}`).join(', ')}` : `Token balances: none of ${TOKENS[c.chain].map((t) => t.symbol).filter((s) => !missing.includes(s)).join(', ') || '(nothing was read)'}`);
+    if (c.activity) {
+      const days = (c.activityBlocks! * BLOCK_SECS[c.chain]) / 86400;
+      L.push(`Recent transfers of the listed tokens in the last ${c.activityBlocks!.toLocaleString('en')} blocks (about ${days >= 2 ? Math.round(days) + ' days' : Math.round(days * 24) + ' hours'})${c.activityPartial ? ' (incomplete: some blocks could not be read)' : ''}, newest first. ETH sent directly is not in this list (it leaves no log):`);
+      if (!c.activity.length) L.push('- none found');
+      for (const t of c.activity) {
+        const ago = Math.max(1, Math.round((Number(c.block! - t.block) * BLOCK_SECS[c.chain]) / 3600));
+        L.push(`- ${t.dir === 'out' ? 'sent' : 'received'} ${formatUnits(t.amount, t.decimals)} ${t.tokenName} ${t.dir === 'out' ? 'to' : 'from'} ${t.other}${nm(t.other)} (block ${t.block}, about ${ago >= 48 ? Math.round(ago / 24) + ' days' : ago + (ago === 1 ? ' hour' : ' hours')} ago)`);
+      }
+      if (c.activityCut) L.push(`- and ${c.activityCut} older transfers in the same period, not listed`);
+    }
     L.push(`Approvals of the listed tokens given by this address ${searchedPeriod(c, x.readAt)}${c.approvalsPartial ? ' (the search was incomplete: some blocks could not be read)' : ''}. Older approvals were not searched, except those to ${USUAL_SPENDERS[c.chain].map((s) => s.name).join(', ')}, which were read directly:`);
     if (!c.approvals.length) L.push('- none found');
     for (const a of c.approvals) {

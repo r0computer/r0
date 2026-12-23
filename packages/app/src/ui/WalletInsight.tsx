@@ -3,24 +3,25 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { getWallet } from '../lib/wallet.ts';
-import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, type Reader } from '../lib/walletInsight.ts';
+import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, formatUnits, type Reader } from '../lib/walletInsight.ts';
 import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
 
-export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' }
+export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' | 'approvals' }
 
 export function WalletSheet({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
-  const [mode, setMode] = useState<'address' | 'tx' | 'token' | 'book'>('address');
+  const [mode, setMode] = useState<'address' | 'approvals' | 'tx' | 'token' | 'book'>('address');
   const [pre, setPre] = useState<string>();
   const tab = (m: typeof mode, label: string) => <button role="tab" class={`seg ${mode === m ? 'on' : ''}`} aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>;
   return (
     <div class="wallet-sheet">
       <div class="seg-row" role="tablist" aria-label="What to check">
-        {tab('address', 'An address')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('book', 'Address book')}
+        {tab('address', 'An address')}{tab('approvals', 'Approvals')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('book', 'Address book')}
       </div>
       {mode === 'address' ? <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
         : mode === 'tx' ? <TxForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
+        : mode === 'approvals' ? <ApprovalsForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : mode === 'token' ? <TokenForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : <BookTab onCheck={(a) => { setPre(a); setMode('address'); }} />}
     </div>
@@ -153,6 +154,85 @@ function TokenForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (
         <li>The sell is a simulation on a copy of the latest state: a small amount is moved out of the token's own pool to an address no one holds and sold back. Nothing is signed or sent.</li>
         <li>Holders, locked liquidity and other exchanges are not checked and stay "unknown". A clean result does not make a token safe.</li>
         <li>The relay sees your IP but not the token; the node and the source registry see r0's server, not you.</li>
+      </ul>
+    </form>
+  );
+}
+
+// W-suite A4: the approvals an address gave, on screen, each spender checked. Revoking needs a signature in the user's
+// own wallet and is not offered here yet.
+function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
+  const [addr, setAddr] = useState('');
+  const [mine, setMine] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  type Row = { chain: string; a: import('../lib/walletInsight.ts').Approval; label?: string; name?: string; src: string };
+  const [res, setRes] = useState<{ rows: Row[]; report: WalletReport; notes: string[] }>();
+  useEffect(() => { getWallet().then((w) => setMine(w?.address)).catch(() => {}); }, []);
+  const run = useRef(0);
+  useEffect(() => () => { run.current = -1; }, []);
+  const changed = () => { run.current++; setBusy(false); setErr(''); setRes(undefined); };
+  async function check(e?: Event) {
+    e?.preventDefault();
+    const id = ++run.current;
+    setErr(''); setRes(undefined);
+    let a: string;
+    try { a = await parseAddress(addr); } catch (x: any) { setErr(x.message); return; }
+    setBusy(true);
+    try {
+      const [wi, book, tx] = await Promise.all([import('../lib/walletInsight.ts'), import('../lib/addressBook.ts'), import('../lib/txExplain.ts')]);
+      const x = await gatherInsight(reader ?? relayReader(cfg), a);
+      x.labels = await book.labels().catch(() => ({}));
+      await wi.addImitations(x, await book.known());
+      if (id !== run.current) return;
+      if (!x.chains.some((c) => c.ok)) { setErr('No chain could be read right now. Try again in a minute.'); return; }
+      const check = source ?? tx.relaySource(cfg);
+      const src: Record<string, string> = {};
+      for (const c of x.chains) {
+        const contracts = [...new Set(c.approvals.filter((p) => p.spenderKind === 'contract').map((p) => p.spender))];
+        if (!contracts.length) continue;
+        const got = await check(c.chain, contracts).catch(() => contracts.map((address) => ({ address, match: 'unknown' as const })));
+        for (const g of got) src[`${c.chain}:${g.address.toLowerCase()}`] = g.match === 'exact' || g.match === 'match' ? 'source published' : g.match === 'none' ? 'source NOT published' : 'source not checked';
+      }
+      if (id !== run.current) return;
+      const KIND = { contract: 'contract', plain: 'plain address', delegated: 'delegated account' } as const;
+      // Riskiest first: active (or unknown), then unlimited, then spenders that are not contracts.
+      const rank = (p: import('../lib/walletInsight.ts').Approval) => (p.active || p.amount === undefined ? 4 : 0) + (p.unlimited ? 2 : 0) + (p.spenderKind && p.spenderKind !== 'contract' ? 1 : 0);
+      const rows: Row[] = x.chains.flatMap((c) => c.approvals.map((p) => ({ chain: wi.CHAIN_NAME[c.chain], a: p, label: x.labels?.[p.spender.toLowerCase()], name: x.names?.[p.spender.toLowerCase()]?.name,
+        src: p.spenderKind === 'contract' ? src[`${c.chain}:${p.spender.toLowerCase()}`] ?? 'source not checked' : p.spenderKind ? KIND[p.spenderKind] : 'not read' })))
+        
+        .sort((p, q) => rank(q.a) - rank(p.a));
+      const text = insightText(x) + '\n\n## Spender source check (approvals view)\n' + (rows.length ? rows.map((r) => `- ${r.chain} ${r.a.tokenName} -> ${r.a.spender}: ${r.src}`).join('\n') : '- no approvals found');
+      const active = rows.filter((r) => r.a.active).length;
+      setRes({ rows, notes: x.risks, report: { name: `approvals ${short(a)}`, text, summary: `approvals · ${active} active${x.risks.length ? ` · ${x.risks.length} flag${x.risks.length === 1 ? '' : 's'}` : ''}`, kind: 'approvals' } });
+    } catch (x: any) { if (id === run.current) setErr(x.message || 'Reading the chain failed.'); }
+    finally { if (id === run.current) setBusy(false); }
+  }
+  const amount = (a: import('../lib/walletInsight.ts').Approval) => a.amount === undefined ? 'could not be read: may still be active' : !a.active ? 'no longer active' : a.unlimited ? `unlimited ${a.tokenName}` : `${formatUnits(a.amount, a.decimals)} ${a.tokenName}`;
+  return (
+    <form class="tx-form approvals-form" onSubmit={check}>
+      <p class="small">Which contracts and addresses may take tokens from an address, and how much. Read-only; revoking will need your signature in your own wallet and is not offered here yet.</p>
+      <label for="ap-addr">Address (Base and Ethereum)</label>
+      <input id="ap-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x\u2026" value={addr} maxLength={60}
+        onInput={(e) => { setAddr((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'ap-err' : undefined} />
+      {mine && <div class="quick-picks"><button type="button" class="link" disabled={busy} onClick={() => { setAddr(mine); changed(); }}>Use my r0 wallet ({short(mine)})</button></div>}
+      {err && <p id="ap-err" class="error" role="alert">{err}</p>}
+      {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !addr.trim()}><Icon name="shield" size={14} />{busy ? 'Reading\u2026' : 'Check approvals'}</button></div>}
+      {res && (
+        <div class="tx-result" role="status">
+          <p><b>{res.report.summary}</b></p>
+          {res.notes.length > 0 && <ul class="tx-flags">{res.notes.map((n) => <li class="flag-warn"><span class="tx-pill">Check</span> {n}</li>)}</ul>}
+          {res.rows.length ? <ul class="tx-facts small ap-list">{res.rows.map((r) => <li class={r.a.active || r.a.amount === undefined ? 'ap-on' : 'ap-off'}>
+            <b>{amount(r.a)}</b> <span class="muted">on {r.chain} to</span> <span class="mono">{r.a.spender}</span>
+            {r.a.spenderName && <> · <b>{r.a.spenderName}</b></>}{r.label && <> · <b>{r.label}</b> <span class="muted">(your label)</span></>}{r.name && <> · <b>{r.name}</b></>} <span class="muted">· {r.src}</span>
+          </li>)}</ul> : <p class="small muted">No approvals of the listed tokens found in the searched period.</p>}
+          <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>
+        </div>
+      )}
+      <ul class="small muted plain-list">
+        <li>Approvals of a fixed list of common tokens: those found in recent blocks, plus the current allowance of the usual routers and Permit2, whenever it was given. The amount is today's, not the one first approved.</li>
+        <li>Revoke: soon. It will be a transaction you sign in your own wallet; r0 will never sign for you.</li>
+        <li>The relay sees your IP but not the address; the node and the source registry see r0's server, not you.</li>
       </ul>
     </form>
   );

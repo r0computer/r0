@@ -58,6 +58,32 @@ function fakeChain(): { read: Reader; calls: { chain: string; calls: Call[] }[] 
 }
 
 describe('wallet insight (W1)', () => {
+  it('A3: lists recent transfers in and out, newest first, with the period searched', async () => {
+    const { toEventSelector } = await import('viem');
+    const T = toEventSelector('Transfer(address,address,uint256)');
+    const { read } = fakeChain();
+    const seen: any[] = [];
+    const r2: Reader = async (chain, cs) => (await read(chain, cs)).map((o, i) => {
+      const p = cs[i].params as any[];
+      if (cs[i].method !== 'eth_getLogs' || p[0].topics[0] !== T) return o;
+      seen.push(p[0]);
+      if (p[0].toBlock !== '0x' + (30_000_000).toString(16)) return { result: [] };
+      const out = p[0].topics[1] === pad(OWNER);
+      const log = (blk: number, idx: number, from: string, to: string, v: bigint) => ({ address: USDC, blockNumber: '0x' + blk.toString(16), transactionHash: '0x' + 'ab'.repeat(32), logIndex: '0x' + idx.toString(16), topics: [T, pad(from), pad(to)], data: '0x' + v.toString(16) });
+      // A transfer to oneself shows in both searches: it is listed once
+      return { result: out ? [log(29_999_000, 1, OWNER, PHISH, 5_000_000n), log(29_990_000, 3, OWNER, OWNER, 1n)] : [log(29_999_900, 2, ROUTER, OWNER, 7_250_000n), log(29_990_000, 3, OWNER, OWNER, 1n)] };
+    });
+    const x = await gatherInsight(r2, OWNER, ['base']);
+    const base = x.chains[0];
+    expect(base.activity?.map((t) => [t.dir, t.amount])).toEqual([['in', 7_250_000n], ['out', 5_000_000n], ['out', 1n]]);
+    expect(seen).toHaveLength(20); // 10 windows, out and in
+    const t = insightText(x);
+    expect(t).toMatch(/Recent transfers of the listed tokens in the last 500,000 blocks \(about 12 days\)/);
+    expect(t).toMatch(/- received 7\.25 USDC from 0xaaaa[^\n]*about 1 hour ago/);
+    expect(t).toMatch(/- sent 5 USDC to 0xbbbb[^\n]*about 1 hour ago/);
+    expect(t).toContain('ETH sent directly is not in this list');
+  });
+
   it('checks addresses and their checksum', async () => {
     expect(await parseAddress(' ' + OWNER.toLowerCase() + ' ')).toBe(OWNER);
     expect(await parseAddress(OWNER)).toBe(OWNER);

@@ -651,6 +651,7 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 .tx-result { border: var(--bw) solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .tx-result p { margin: 0; }
 .tx-addrs, .tx-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.ap-list .ap-off { opacity: .6; }
 .wallet-name { margin: 4px 0 0; }
 .wallet-sheet .quick-picks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .wallet-sheet .book, .wallet-sheet .book-form { display: flex; flex-direction: column; gap: 8px; }
