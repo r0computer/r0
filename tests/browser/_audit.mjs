@@ -30,6 +30,15 @@ export async function audit(p, where, problems) {
     if (dup.length) out.push('duplicate ids: ' + [...new Set(dup)].join(','));
     if (document.querySelector('[tabindex]:not([tabindex="0"]):not([tabindex="-1"])')) out.push('positive tabindex');
     for (const img of document.querySelectorAll('img')) if (!img.hasAttribute('alt')) out.push('img without alt');
+    // U-fieldbase: no field may show the browser's own look (grey box, system font). Allowed backgrounds are the
+    // tokens --bg, --surface, --surface-2, --accent-dim, or transparent (a field inside its own styled box).
+    const okBg = new Set(['rgba(0, 0, 0, 0)', 'rgb(0, 0, 0)', 'rgb(10, 10, 10)', 'rgb(18, 18, 18)', 'rgb(18, 48, 31)']);
+    for (const el of document.querySelectorAll('input, textarea, select')) {
+      if (!visible(el) || ['checkbox', 'radio', 'range', 'file', 'color', 'hidden'].includes(el.type)) continue;
+      const s = getComputedStyle(el), what = `<${el.tagName.toLowerCase()} ${el.getAttribute('aria-label') || el.id || el.className}>`;
+      if (!okBg.has(s.backgroundColor)) out.push(`field with the browser's look (background ${s.backgroundColor}): ${what}`);
+      if (!/IBM Plex/.test(s.fontFamily)) out.push(`field without the r0 font (${s.fontFamily.split(',')[0]}): ${what}`);
+    }
     if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`horizontal overflow ${document.documentElement.scrollWidth} > ${innerWidth}`);
     return out;
   });

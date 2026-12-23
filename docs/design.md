@@ -12,6 +12,9 @@ One file holds every design decision: `packages/app/src/tokens.css`. Components 
   Fonts are self-hosted from `/fonts` (latin subset, weights 400/500/600 sans, 400/500 mono). No third-party font requests.
 - Borders are 1px (`--bw`). Radius 6px, 10px for large surfaces.
 - No gradients, no box/text/drop shadows, no emojis. Icons are inline SVG in `src/ui/icons.tsx` (16px grid, 1.5px stroke, `currentColor`).
+- Fields: every text field and select starts from one base look in `style.css` (`--surface`, 1px `--line-strong`
+  border, 6px radius, Plex, green focus ring), set with `:where()` so a screen's own rule always wins. The browser
+  audit (`tests/browser/_audit.mjs`) fails on any visible field that still shows the browser's own grey box or font.
 - Motion is short (120/200 ms) and disabled under `prefers-reduced-motion`.
 - Colours appear only in `tokens.css` (the test rejects hex or rgb literals elsewhere).
 
