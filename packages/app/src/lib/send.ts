@@ -232,7 +232,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
       ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, continuousUsage: true })
       : model.e2ee === 'ehbp'
       ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: effortFor(model) })
-      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceOn() });
+      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceOn(), effort: effortFor(model) });
     for await (const ev of stream) {
       if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += ev.reasoning; hooks.onReasoning?.(reasoning); }

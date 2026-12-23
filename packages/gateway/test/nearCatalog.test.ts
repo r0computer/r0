@@ -281,3 +281,11 @@ describe('a list that cannot be refreshed does not stay for ever (self-audit 202
     expect(up.models()).toEqual([]);
   });
 });
+
+describe('U-effort3: Quick only on NEAR models that thought less at "low" in the live test', () => {
+  it('marks Kimi K3.1 Pro, GLM 5.3 Flash and DeepSeek V4.1 Flash, not Qwen', () => {
+    const e = (id: string) => ({ id, name: id, context: 1, maxOutput: 1, inputs: ['text'], outputs: ['text'], inPrice: 0, outPrice: 0, attestationSupported: true, providerType: 'x' });
+    for (const id of ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1017']) expect(toModelInfo(e(id), 'near-ai').quick).toBe('low');
+    for (const id of ['Qwen/Qwen3.8-27B', 'Qwen/Qwen3.6-35B-A3B-FP8']) expect(toModelInfo(e(id), 'near-ai').quick).toBeUndefined();
+  });
+});
