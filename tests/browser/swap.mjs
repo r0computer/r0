@@ -50,6 +50,10 @@ try {
       if (method === 'eth_chainId') return window.__wallet.chain;
       if (method === 'wallet_switchEthereumChain') { window.__wallet.chain = params[0].chainId; return null; }
       if (method === 'eth_sendTransaction') return '0x' + String(window.__wallet.calls.length).padStart(64, '0');
+      // EIP-5792, only once the test turns it on
+      if (method === 'wallet_getCapabilities' && window.__wallet.batch) return { [params[1][0]]: { atomic: { status: 'supported' } } };
+      if (method === 'wallet_sendCalls' && window.__wallet.batch) return { id: 'batch-1' };
+      if (method === 'wallet_getCallsStatus' && window.__wallet.batch) return { version: '2.0.0', id: params[0], status: 200, atomic: true, receipts: [{ status: '0x1', transactionHash: '0x' + 'b'.repeat(64) }] };
       throw new Error('unsupported ' + method);
     } };
   }, ME);
@@ -69,7 +73,7 @@ try {
 
   const box = p.getByRole('textbox', { name: 'Message' });
   await box.fill('buy 100 USDC of PEPE');
-  await p.locator('.swap-chip').getByText(/Only ETH and USDC/).waitFor();
+  await p.locator('.swap-chip').getByText(/"PEPE" is not on r0's list for Base Sepolia/).waitFor();
   await box.fill('buy 100 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   const sheet = p.getByRole('dialog', { name: 'Swap (test network)' });
@@ -90,7 +94,7 @@ try {
   await sheet.getByRole('button', { name: 'Change' }).click();
   await sheet.getByText(/signing will ask it to switch/).waitFor();
   await sheet.locator('button:enabled', { hasText: 'Sign in my wallet' }).waitFor({ timeout: 10000 });
-  await p.screenshot({ path: `${out}/w7-swap-card-mobile.png`, fullPage: true });
+  await p.screenshot({ path: `${out}/w7-swap-card-mobile.png`, fullPage: true, caret: 'initial' });
   const sentBefore = await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length);
   assert.equal(sentBefore, 0, 'something was sent before the user signed');
 
@@ -110,7 +114,7 @@ try {
   assert.ok(receipts >= 2, 'transactions not followed through the relay');
   await sheet.getByText('Done. To swap again').waitFor();
   assert.ok(await signBtn.isDisabled(), 'a finished swap can be signed again');
-  await p.screenshot({ path: `${out}/w7-swap-done-mobile.png`, fullPage: true });
+  await p.screenshot({ path: `${out}/w7-swap-done-mobile.png`, fullPage: true, caret: 'initial' });
 
   await sheet.getByRole('button', { name: 'Ask the model to explain' }).click();
   await sheet.waitFor({ state: 'detached' });
@@ -121,6 +125,64 @@ try {
   await p.locator('.msg.assistant').first().waitFor({ timeout: 60000 });
   await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
   assert.match(await p.locator('.msg.assistant').last().innerText(), /and an attached document/);
+  // W-trade-chat: a typed order opens its filled card on Send and never reaches the model; a half order asks only for
+  // what is missing; questions never show a chip.
+  const watch = async (where) => { const n = await p.locator('.page-watch').count(); if (n) { await p.locator('.page-watch .link').first().click().catch(() => {}); throw new Error(`page watch at ${where}: ${await p.locator('.page-watch').first().innerText()}`); } };
+  await watch('start of W-trade-chat');
+  const users = () => p.locator('.msg.user').count();
+  const box2 = p.getByRole('textbox', { name: 'Message' });
+  await box2.fill('should i buy eth?');
+  await p.waitForTimeout(600);
+  assert.equal(await p.locator('.swap-chip').count(), 0, 'a question showed a trade chip');
+  const before = await users();
+  await box2.fill('100 dolarlik eth al');
+  await p.locator('.swap-chip').getByText(/swap of 100 USDC for ETH/).waitFor();
+  await box2.press('Enter');
+  let s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
+  await s2.locator('.swap-card').waitFor({ timeout: 30000 });
+  assert.match(await s2.locator('.swap-card').innerText(), /You pay\s+100 USDC/);
+  await s2.getByText('Dollars are paid in USDC.').waitFor();
+  await s2.getByText(/Who sees what: .*not your IP address.*the trade is public on the test network/).waitFor();
+  // A wallet that runs calls together: approval and swap in one prompt.
+  await p.evaluate(() => { window.__wallet.batch = true; });
+  await s2.locator('button:enabled', { hasText: 'Sign in my wallet (2 transactions)' }).click();
+  await s2.locator('.swap-steps li.st-done').nth(1).waitFor({ timeout: 30000 });
+  const batch = (await p.evaluate(() => window.__wallet.calls)).filter((c) => c.method === 'wallet_sendCalls');
+  assert.equal(batch.length, 1, 'not one bundled prompt');
+  const bc = batch[0].params[0];
+  assert.equal(bc.atomicRequired, true); assert.equal(bc.chainId, '0x14a34'); assert.equal(bc.from, ME); assert.equal(bc.calls.length, 2);
+  assert.equal(decodeFunctionData({ abi: ERC20, data: bc.calls[0].data }).args[1], 100_000_000n, 'bundled approval is not exact');
+  assert.equal(bc.calls[1].to.toLowerCase(), ROUTER);
+  await p.screenshot({ path: `${out}/wtrade-chat-bundled-mobile.png`, fullPage: true, caret: 'initial' });
+  await p.keyboard.press('Escape'); await s2.waitFor({ state: 'detached' });
+  assert.equal(await users(), before, 'the typed order went to the model');
+  await box2.fill('sell half my usdc');
+  const ask = p.locator('.swap-ask');
+  await ask.getByText('Sell half of your USDC for which token?').waitFor();
+  assert.equal(await ask.getByLabel('Amount you pay').count(), 0, 'asked for an amount the user gave');
+  await box2.press('Enter');
+  await p.getByText(/Answer it above the message box\. Nothing was sent to the model/).waitFor();
+  assert.equal(await users(), before, 'the half order went to the model');
+  await watch('ask chip');
+  await ask.locator('#sw-receive').click();
+  await p.getByRole('option', { name: 'ETH', exact: true }).click();
+  await watch('after the select');
+  await p.screenshot({ path: `${out}/wtrade-chat-ask-mobile.png`, caret: 'initial' });
+  await ask.getByRole('button', { name: 'Get a quote' }).click();
+  s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
+  await s2.locator('.swap-card').waitFor({ timeout: 30000 });
+  assert.match(await s2.locator('.swap-card').innerText(), /You pay\s+500 USDC \(half of your USDC, read from your balance now\)/);
+  await s2.getByText(/above your per-trade limit of 200 USDC/).waitFor();
+  await p.screenshot({ path: `${out}/wtrade-chat-half-card-mobile.png`, fullPage: true, caret: 'initial' });
+  await p.keyboard.press('Escape'); await s2.waitFor({ state: 'detached' });
+  // Pasted orders: never a card.
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await box2.fill('');
+  await p.evaluate(() => navigator.clipboard.writeText('swap 5 usdc to eth'));
+  await box2.focus(); await p.keyboard.press('Control+V');
+  await p.locator('.swap-chip').getByText(/was pasted or transcribed\. Type the swap yourself/).waitFor();
+  assert.equal(await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).count(), 0);
+  await box2.fill('');
   assert.deepEqual([...methods].sort(), ['eth_call', 'eth_gasPrice', 'eth_getTransactionReceipt']);
   assert.deepEqual(direct, [], 'the browser called a node or the chain route directly');
   assert.deepEqual(errors, []);

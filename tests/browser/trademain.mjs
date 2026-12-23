@@ -91,7 +91,7 @@ try {
   assert.equal(await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).count(), 0);
   await box.fill(''); // emptied: typed text is read again
   await box.fill('buy 100 USDC of PEPE');
-  await p.locator('.swap-chip').getByText(/Only ETH, USDC, cbBTC, cbETH and AERO on Base/).waitFor();
+  await p.locator('.swap-chip').getByText(/"PEPE" is not on r0's list for Base \(ETH, USDC, cbBTC, cbETH and AERO\)/).waitFor();
 
   // Price impact above 3%: blocked.
   await box.fill('buy 1000 USDC of ETH');

@@ -44,7 +44,9 @@ export const MAX_SLIPPAGE_BPS = 300;
 const ADDRESS_THIS = '0x0000000000000000000000000000000000000002';
 const DEADLINE_SECS = 20 * 60;
 
-export interface Intent { pay: Sym; receive: Sym; amount: string; amountIn: bigint; /** default Base Sepolia */ net?: Net }
+export interface Intent { pay: Sym; receive: Sym; amount: string; amountIn: bigint; /** default Base Sepolia */ net?: Net;
+  /** W-trade-chat: "half my usdc". amountIn is 0 until resolvePart reads the balance on the device. */ part?: { num: number; den: number; label: string };
+  /** after resolvePart: "half of your USDC" */ partOf?: string }
 export type ParseResult = { intent: Intent } | { error: string } | undefined;
 
 const SYM = (n: Net, s: string): Sym | 'unknown' => Object.keys(NETS[n].tokens).find((k) => k.toUpperCase() === s.toUpperCase()) ?? 'unknown';
@@ -107,6 +109,7 @@ export interface Quote {
 
 /** Best quote over the pool fee tiers, read through r0's relay in one trip (plus the owner's allowance and balance). */
 export async function getQuote(read: Reader, intent: Intent, owner?: string): Promise<Quote> {
+  if (intent.part) throw new Error('Read the balance first (resolvePart).');
   const tin = tok(intent, intent.pay), tout = tok(intent, intent.receive), N = net(intent);
   const calls: Call[] = FEES.map((fee) => ({ method: 'eth_call', params: [{ to: N.quoter, data: encodeFunctionData({ abi: Q, functionName: 'quoteExactInputSingle', args: [{ tokenIn: tin.address, tokenOut: tout.address, amountIn: intent.amountIn, fee, sqrtPriceLimitX96: 0n }] }) }, 'latest'] }));
   calls.push({ method: 'eth_gasPrice', params: [] });
@@ -148,6 +151,24 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
   return q;
 }
 
+/** W-trade-chat: turns "half of your USDC" into an exact amount from the owner's balance, read through the relay. The
+ *  result is a plain exact-amount intent; the card shows which part it came from. */
+export async function resolvePart(read: Reader, intent: Intent, owner?: string): Promise<Intent> {
+  if (!intent.part) return intent;
+  if (!owner) throw new Error(`Connect a wallet in Account first: "${intent.amount}" is read from its balance.`);
+  const t = tok(intent, intent.pay), p = intent.part;
+  if (!(p.num > 0) || p.num > p.den || !Number.isInteger(p.num) || !Number.isInteger(p.den)) throw new Error('The part must be more than 0% and at most 100%.');
+  if (t.native && p.num >= p.den) throw new Error('All of your ETH would leave nothing for the network fee.');
+  const [r] = await read(intent.net ?? 'base-sepolia', [t.native ? { method: 'eth_getBalance', params: [owner, 'latest'] }
+    : { method: 'eth_call', params: [{ to: t.address, data: encodeFunctionData({ abi: ERC20, functionName: 'balanceOf', args: [owner as `0x${string}`] }) }, 'latest'] }]);
+  const x = r?.result;
+  if (typeof x !== 'string' || !/^0x[0-9a-fA-F]*$/.test(x)) throw new Error(`Your ${t.symbol} balance could not be read. Nothing was sent.`);
+  const bal = x === '0x' ? 0n : BigInt(x), amountIn = (bal * BigInt(p.num)) / BigInt(p.den);
+  if (amountIn <= 0n) throw new Error(`This wallet has no ${t.symbol} on ${net(intent).name}. Add some first, or write another amount.`);
+  const { part: _p, ...rest } = intent;
+  return { ...rest, amountIn, amount: fmt(amountIn, t.decimals), partOf: intent.amount };
+}
+
 /** An amount of the token bought, with its symbol. */
 export const formatAmount = (q: Quote, v: bigint) => `${fmt(v, tok(q.intent, q.intent.receive).decimals)} ${q.intent.receive}`;
 
@@ -169,9 +190,11 @@ export async function simulatePlan(read: Reader, q: Quote, plan: Plan, owner: st
   const calls = plan.txs.map((t) => ({ from: owner, to: t.to, data: t.data, ...(t.value ? { value: '0x' + t.value.toString(16) } : {}) }));
   const [r] = await read(n, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls }], traceTransfers: true, validation: false }, 'latest'] }]);
   if (!Array.isArray(r?.result)) return { ok: false, why: `the simulation could not run (${String(r?.error ?? 'no answer').slice(0, 80)})` };
-  const res = r.result as { status?: string; error?: string; logs?: { address: string; topics: string[]; data: string }[] }[];
+  const res = r.result as { status?: string; error?: unknown; logs?: { address: string; topics: string[]; data: string }[] }[];
   const bad = res.findIndex((c) => c?.status !== '0x1');
-  if (bad >= 0) return { ok: false, why: `step ${bad + 1} (${plan.txs[bad]?.what}) would fail${res[bad]?.error ? `: ${String(res[bad].error).slice(0, 80)}` : ''}` };
+  // A node may give the reason as text or as { message } (both seen): never "[object Object]".
+  const reason = (e: unknown) => String(e && typeof e === 'object' ? (e as { message?: unknown }).message ?? JSON.stringify(e) : e ?? '').slice(0, 80);
+  if (bad >= 0) return { ok: false, why: `step ${bad + 1} (${plan.txs[bad]?.what}) would fail${res[bad]?.error ? `: ${reason(res[bad].error)}` : ''}` };
   // ETH moves show as Transfer logs from 0xeeee...eeee when traceTransfers is on.
   const from = tout.native ? '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' : tout.address.toLowerCase(), me = owner.toLowerCase().slice(2);
   const TRANSFER = '0xddf252ad';
@@ -218,7 +241,7 @@ export function blockers(q: Quote, p: { capUsdc?: number; slippageBps: number; w
   else if (u === undefined) out.push('The per-trade limit is in USDC, so one side of the trade must be USDC.');
   else if (v > p.capUsdc) out.push(`This trade is about ${v.toFixed(2)} USDC, above your per-trade limit of ${p.capUsdc} USDC.`);
   if (p.slippageBps > MAX_SLIPPAGE_BPS) out.push(`Slippage above ${MAX_SLIPPAGE_BPS / 100}% is not allowed.`);
-  if (q.balance !== undefined && q.balance < q.intent.amountIn) out.push(`Your wallet has ${fmt(q.balance, tok(q.intent, q.intent.pay).decimals)} ${q.intent.pay}, less than ${q.intent.amount}.`);
+  if (q.balance !== undefined && q.balance < q.intent.amountIn) out.push(`Your wallet has ${fmt(q.balance, tok(q.intent, q.intent.pay).decimals)} ${q.intent.pay}, less than ${q.intent.amount}. Add ${q.intent.pay} to it or write a smaller amount.`);
   if (p.walletChainId !== undefined && p.walletChainId !== net(q.intent).chainId) out.push(`Your wallet is not on ${net(q.intent).name}; switch it first.`);
   if (N.test && (p.ageMs ?? 0) > 60_000) out.push('The quote is more than a minute old; get a new one.');
   if (!N.test) {
@@ -241,7 +264,7 @@ export function cardLines(q: Quote, plan: Plan, slippageBps: number) {
   const price = tout.symbol === 'USDC' ? `1 ${tin.symbol} = ${(outF / inF).toFixed(2)} USDC` : tin.symbol === 'USDC' ? `1 ${tout.symbol} = ${(inF / outF).toFixed(2)} USDC` : `1 ${tin.symbol} = ${(outF / inF).toPrecision(6)} ${tout.symbol}`;
   const gasEth = q.gasPrice ? fmt(q.gasPrice * (q.gasUnits + (plan.txs.length > 1 ? 50_000n : 0n)), 18) : undefined;
   return [
-    ['You pay', `${q.intent.amount} ${tin.symbol}`],
+    ['You pay', `${q.intent.amount} ${tin.symbol}${q.intent.partOf ? ` (${q.intent.partOf}, read from your balance now)` : ''}`],
     ['You receive (quoted)', `${fmt(q.amountOut, tout.decimals)} ${tout.symbol}`],
     ['At least (after slippage)', `${fmt(plan.minOut, tout.decimals)} ${tout.symbol}`],
     ['Price', `${price}${N.test ? ' (test network pool, not a market price)' : ' (this pool, quoted now)'}`],

@@ -11,30 +11,92 @@ const CAP_KEY = 'swap-cap';
 const SLIPS = [10, 50, 100, 300];
 const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'https://basescan.org/tx/' } as const;
 
-/** Under the message box: appears when the draft reads as a swap ("buy 100 USDC of ETH"). Nothing happens until the
- *  user taps it. */
-export function SwapChip({ draft, onOpen, mainnet, untyped }: { draft: string; onOpen: (i: Intent) => void; /** W-trade: only when the gateway offers it (TRADE GO) */ mainnet?: boolean; /** the draft holds pasted or transcribed text */ untyped?: boolean }) {
-  const [r, setR] = useState<import('../lib/swap.ts').ParseResult>();
+export { mayBeOrder } from '../lib/orderCheck.ts';
+import { mayBeOrder } from '../lib/orderCheck.ts';
+
+/** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
+ *  and by Send, which opens the filled card at once instead of sending an order to the model. */
+export async function readOrder(draft: string, mainnet: boolean): Promise<import('../lib/tradeOrder.ts').Order | undefined> {
+  if (!mayBeOrder(draft)) return undefined;
+  const [o, m] = await Promise.all([import('../lib/tradeOrder.ts'), import('../lib/stockMatch.ts')]);
+  return o.parseOrder(draft, mainnet ? 'base' : 'base-sepolia', o.stockFinder(m.keptStockList()));
+}
+
+/** Under the message box: appears when the draft reads as an order ("buy 100 usd of eth", "sell half my usdc"). Asks
+ *  only for what is missing; nothing is fetched until the user taps "Get a quote" or sends. */
+export function SwapChip({ draft, onOpen, mainnet, untyped }: { draft: string; onOpen: (i: Intent, note?: string) => void; /** W-trade: only when the gateway offers it (TRADE GO) */ mainnet?: boolean; /** the draft holds pasted or transcribed text */ untyped?: boolean }) {
+  // The order with the text it was read from: a chip for an older text is never shown, so a quick tap cannot open the
+  // previous order after the user changed the words.
+  const [got, setGot] = useState<{ text: string; r?: import('../lib/tradeOrder.ts').Order }>();
+  const r = got?.text === draft ? got.r : undefined;
+  const setR = (x: import('../lib/tradeOrder.ts').Order | undefined) => setGot({ text: draft, r: x });
+  const [fill, setFill] = useState<{ amount?: string; pay?: string; receive?: string }>({});
+  const [O, setO] = useState<typeof import('../lib/tradeOrder.ts')>();
   useEffect(() => {
-    if (!/^\s*(please\s+)?(buy|swap|sell|convert|exchange|trade)\b/i.test(draft)) { setR(undefined); return; }
     let live = true;
-    import('../lib/swap.ts').then((s) => { if (live) setR(s.parseIntent(draft, mainnet ? 'base' : 'base-sepolia')); });
-    return () => { live = false; };
+    setFill({});
+    const t = setTimeout(() => { readOrder(draft, !!mainnet).then((x) => { if (live) setGot({ text: draft, r: x }); }); import('../lib/tradeOrder.ts').then((m) => live && setO(() => m)); }, 150);
+    return () => { live = false; clearTimeout(t); };
   }, [draft, mainnet]);
   if (!r) return null;
-  if (!('error' in r) && r.intent.net === 'base' && untyped) return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />This swap text was pasted or transcribed. On Base, type the swap yourself, so an answer, a page or a file cannot word a trade for you.</span></div>;
-  if ('error' in r) return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />{r.error}</span></div>;
-  return (
-    <div class="chip notice swap-chip" role="status">
-      <span><Icon name="wallet" size={14} />This reads as a swap of {r.intent.amount} {r.intent.pay} for {r.intent.receive}{r.intent.net === 'base' ? ' on Base. Real funds' : '. Test network only'}; you sign in your own wallet.</span>
-      <button class="link" onClick={() => onOpen(r.intent)}>Get a quote</button>
+  const base = mainnet;
+  // An order must be typed: a pasted answer, page or file, or a voice transcript, cannot word a trade.
+  if (untyped && r.kind !== 'stock') return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />This swap text was pasted or transcribed. {base ? 'On Base, t' : 'T'}ype the swap yourself, so an answer, a page or a file cannot word a trade for you.</span></div>;
+  if (r.kind === 'stock' || r.kind === 'refuse') return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />{r.text}</span></div>;
+  if (r.kind === 'order') {
+    const i = r.intent;
+    return (
+      <div class="chip notice swap-chip" role="status">
+        <span><Icon name="wallet" size={14} />This reads as a swap of {i.amount} {i.part ? '' : i.pay + ' '}for {i.receive}{i.net === 'base' ? ' on Base. Real funds' : '. Test network only'}; you sign in your own wallet.{r.note ? ` ${r.note}` : ''} Send or tap to see the quote.</span>
+        <button class="link" onClick={() => onOpen(i, r.note)}>Get a quote</button>
+      </div>
+    );
+  }
+  const go = (x: import('../lib/tradeOrder.ts').Order) => { if (x.kind === 'order') onOpen(x.intent, x.note); else setR(x); };
+  if (r.kind === 'pick') return (
+    <div class="chip notice swap-chip swap-ask" role="group" aria-label="Which token?">
+      <span><Icon name="wallet" size={14} />{r.question} r0 does not guess.</span>
+      <span class="row">{r.options.map((o) => <button class="link" onClick={() => O && go(O.finish({ ...r.draft, [r.slot]: o.symbol }))}>Use {o.symbol}</button>)}</span>
     </div>
   );
+  const need = (m: 'amount' | 'pay' | 'receive') => r.missing.includes(m);
+  const ready = (!need('amount') || !!fill.amount?.trim()) && (!need('pay') || !!fill.pay) && (!need('receive') || !!fill.receive);
+  return (
+    <form class="chip notice swap-chip swap-ask" aria-label="Complete the order" onSubmit={(e) => { e.preventDefault(); if (O && ready) go(O.finish({ ...r.draft, ...(fill.amount ? { amount: fill.amount.trim() } : {}), ...(fill.pay ? { pay: fill.pay } : {}), ...(fill.receive ? { receive: fill.receive } : {}) })); }}>
+      <span><Icon name="wallet" size={14} />{r.question}</span>
+      <span class="row">
+        {need('amount') && <input aria-label="Amount you pay" inputMode="decimal" placeholder="amount" size={8} value={fill.amount ?? ''} onInput={(e) => setFill({ ...fill, amount: (e.target as HTMLInputElement).value })} />}
+        {(['pay', 'receive'] as const).filter(need).map((slot) => O && <Select id={`sw-${slot}`} label={slot === 'pay' ? 'Token you pay' : 'Token you receive'} value={fill[slot] ?? ''} onChange={(v) => setFill({ ...fill, [slot]: String(v) })}
+          options={[{ value: '', label: slot === 'pay' ? 'pay with' : 'receive' }, ...O.choices({ ...r.draft, ...fill }, slot).map((x) => ({ value: x, label: x }))]} />)}
+        <button class="link" type="submit" disabled={!ready}>Get a quote</button>
+      </span>
+    </form>
+  );
+}
+
+/** The wallet says it runs several calls as one, all or nothing, on this chain (EIP-5792 capabilities). */
+async function atomicOk(eth: any, owner: string, chainId: number): Promise<boolean> {
+  try {
+    const caps = await eth.request({ method: 'wallet_getCapabilities', params: [owner, ['0x' + chainId.toString(16)]] });
+    const c = caps?.['0x' + chainId.toString(16)] ?? caps?.[String(chainId)];
+    return c?.atomic?.status === 'supported' || c?.atomic?.status === 'ready' || c?.atomicBatch?.supported === true;
+  } catch { return false; }
+}
+/** Follows a batch until the wallet reports it mined (status 200) or failed (400+), for at most 3 minutes. */
+async function waitCalls(eth: any, id: string): Promise<{ ok: boolean; hashes: string[] }> {
+  for (let i = 0; i < 90; i++) {
+    const r = await eth.request({ method: 'wallet_getCallsStatus', params: [id] }).catch(() => undefined);
+    const hashes = (r?.receipts ?? []).map((x: any) => x?.transactionHash).filter((h: unknown) => typeof h === 'string');
+    if (r?.status === 200 || r?.status === 'CONFIRMED') return { ok: (r.receipts ?? []).every((x: any) => x?.status === '0x1' || x?.status === 1 || x?.status === 'success'), hashes };
+    if (typeof r?.status === 'number' && r.status >= 400) return { ok: false, hashes };
+    await new Promise((ok) => setTimeout(ok, 2000));
+  }
+  throw new Error('No confirmation after 3 minutes. Check the transactions in your wallet.');
 }
 
 type Step = { what: string; state: 'wait' | 'sign' | 'mining' | 'done' | 'failed'; hash?: string; note?: string };
 
-export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Intent; onExplain: (r: { name: string; text: string; summary: string }) => void }) {
+export function SwapSheet({ cfg, intent, note, onExplain }: { cfg: Config; intent: Intent; /** W-trade-chat: e.g. 'Dollars are paid in USDC.' */ note?: string; onExplain: (r: { name: string; text: string; summary: string }) => void }) {
   const [S, setS] = useState<typeof import('../lib/swap.ts')>();
   const [owner, setOwner] = useState<string>();
   const [walletKind, setWalletKind] = useState<string>();
@@ -58,6 +120,8 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   // The refs change at once, the state only with the next render: a double click must not start two swaps, and a
   // closed card must not open another wallet prompt.
   const running = useRef(false), open = useRef(true);
+  // W-trade-chat: "half my usdc" becomes an exact amount once, from the balance read when the first quote is made.
+  const cur = useRef<Intent | undefined>(intent.part ? undefined : intent), auto = useRef(0);
   const eth = (globalThis as any).ethereum;
   const NET = intent.net ?? 'base-sepolia';
   const N = S?.NETS[NET] ?? { chainId: NET === 'base' ? 8453 : 84532, name: NET === 'base' ? 'Base' : 'Base Sepolia (test network)', test: NET !== 'base', tokens: {} as Record<string, { decimals: number }> };
@@ -68,7 +132,8 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
     setErr(''); setBusy(true);
     try {
       const s = S ?? (await import('../lib/swap.ts'));
-      const x = await s.getQuote(await reader(), intent, o);
+      if (!cur.current) cur.current = await s.resolvePart(await reader(), intent, o);
+      const x = await s.getQuote(await reader(), cur.current, o);
       setQ(x); setQAt(Date.now()); setNow(Date.now()); setSim(undefined);
       // The device's own checks of what will be signed (W2), shown on the card.
       if (o) {
@@ -95,6 +160,12 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
     return () => { open.current = false; clearInterval(t); };
   }, []);
   useEffect(() => { if (q && owner) quote(); }, [slip, builder]);
+  // Quotes expire (30 s on Base, a minute on the test network) and refresh by themselves while the card is open and
+  // nothing is being signed; after 10 refreshes the card waits for "New quote", so an open tab does not keep asking.
+  useEffect(() => {
+    if (!q || busy || signing || steps?.length || now - qAt < (N.test ? 60_000 : 30_000) || auto.current >= 10) return;
+    auto.current++; quote();
+  }, [now]);
 
   async function saveCap() {
     if (S?.thousands(capDraft)) { setErr('Write the limit without a comma, for example 1000.'); return; }
@@ -133,7 +204,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       setChainId(cid);
       if (cid !== N.chainId) throw new Error(`Your wallet is not on ${N.name}. Nothing was sent.`);
       // A fresh quote right before signing, so the minimum amount out matches the pool now.
-      const fresh = await S.getQuote(await reader(), intent, owner);
+      const fresh = await S.getQuote(await reader(), cur.current ?? intent, owner);
       const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
       // The user agreed to the card they saw: if the pool now gives less than that card's minimum, stop and show the new
       // card instead of signing a lower minimum than the one on screen.
@@ -150,6 +221,20 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       setQ(fresh); setQAt(Date.now());
       const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait' }));
       setSteps([...st]);
+      // W-trade-chat: approval and swap in one wallet prompt when the wallet can run them together (EIP-5792, all or
+      // nothing); otherwise one prompt per transaction, as before.
+      if (plan.txs.length > 1 && await atomicOk(eth, owner, N.chainId)) {
+        for (const x of st) { x.state = 'sign'; x.note = 'Confirm both in one wallet prompt.'; }
+        setSteps([...st]);
+        const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] });
+        for (const x of st) { x.state = 'mining'; x.note = 'Waiting for the network.'; }
+        setSteps([...st]);
+        const res = await waitCalls(eth, typeof id === 'string' ? id : id?.id);
+        res.hashes.forEach((h, i) => { if (st[i]) st[i].hash = h; });
+        for (const x of st) { x.state = res.ok ? 'done' : 'failed'; x.note = res.ok ? 'Sent together.' : 'Reverted onchain: nothing was swapped.'; }
+        setSteps([...st]);
+        return;
+      }
       for (let i = 0; i < plan.txs.length; i++) {
         if (!open.current) return; // the card was closed: nothing more is asked of the wallet
         const t = plan.txs[i];
@@ -191,7 +276,8 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
   const canSign = !!q && !!plan && walletKind === 'browser' && stop.length === 0 && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
   return (
     <div class="swap-sheet">
-      {N.test ? <p class="small">Test network only ({N.name}). Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
+      {note && <p class="small">{note}</p>}
+      {N.test ? <p class="small">Test network only: {N.name}. Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
         : <p class="small warn-text"><b>Base mainnet: real funds.</b> Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice. Only ETH, USDC, cbBTC, cbETH and AERO, by fixed address.</p>}
       {walletKind !== 'browser' && <p class="small warn-text">{walletKind ? 'Swaps are signed in a browser wallet; signing with the wallet connected or created in r0: soon.' : 'No wallet connected.'} Connect a browser wallet in Account to sign. You can still see the quote.</p>}
       {q && plan && <dl class="swap-card">{S.cardLines(q, plan, slip).map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>}
@@ -217,6 +303,7 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
         <button class="btn ghost" disabled={busy} onClick={() => quote()}>{busy ? 'Getting a quote…' : 'New quote'}</button>
         {plan && <button class="btn ghost" onClick={explain}>Ask the model to explain</button>}
       </div>
+      <p class="small muted">Who sees what: the quote is read through r0's relay, so r0's server and its node provider see this quote request{owner ? ' and your wallet address (for the balance)' : ''}, but not your IP address; your message stays on this device and the model does not see the order. Once you sign, the trade is public on {N.test ? 'the test network' : 'Base'}: anyone can see your address, the tokens and the amounts.</p>
       <p class="small muted">Quotes come from Uniswap v3 on {N.name}, read through r0's relay.{N.test ? ' Test tokens have no value; the pool price is not a market price.' : ' The price is this pool\u2019s, now; it can move before your transaction lands, down to the minimum shown.'}</p>
     </div>
   );

@@ -86,7 +86,7 @@ import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
 import { WalletSheet } from './WalletInsight.tsx';
 import { StockChips } from './StockChip.tsx';
-import { SwapChip, SwapSheet } from './Swap.tsx';
+import { SwapChip, SwapSheet, readOrder, mayBeOrder } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
 const STOCK_QUESTION = 'Explain this record in plain words: what is verified, what needs review, what is unknown. No buy or sell advice.';
@@ -378,6 +378,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   useEffect(() => { const f = () => { if (vault.isUnlocked()) void loadMemCount(); }; addEventListener('focus', f); return () => removeEventListener('focus', f); }, []);
   const [folderEdit, setFolderEdit] = useState<Folder>();
   const [swapIntent, setSwapIntent] = useState<import('../lib/swap.ts').Intent>();
+  const [swapNote, setSwapNote] = useState<string>();
   // U-r0guide: the guide's text names how many models the app lists now (one per model, not per provider)
   const liveModels = cfg && cfg.mode !== 'demo' ? new Set(openModelsOnly(cfg.models).map((m) => sameModelKey(m))).size : 0;
   personas.setLiveModels(liveModels);
@@ -760,6 +761,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     const text = draft.trim();
     if ((!text && !docs.length && !imgs.length) || streaming || stockBusy) return;
     if (reading.length) { setNote(`Still reading ${nameList(reading)}. Send the message when it is attached.`); return; }
+    // W-trade-chat: a typed order opens its filled quote card instead of going to the model; a half order waits for
+    // the one missing part in the chip above the box. Pasted or spoken text and messages with files never do.
+    if (!force && !untyped && !docs.length && !imgs.length && cfg && mayBeOrder(text)) {
+      const o = await readOrder(text, !!cfg.tradeMainnet).catch(() => undefined);
+      if (o?.kind === 'order') { setSwapIntent(o.intent); setSwapNote(o.note); setSheet('swap'); setAnnounce('Quote card opened. Nothing was sent to the model.'); return; }
+      if (o?.kind === 'ask' || o?.kind === 'pick') { setAnnounce(o.question); setNote(`${o.question} Answer it above the message box. Nothing was sent to the model.`); return; }
+    }
     if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
     if (isShielded(cfg, chat.model)) {
       if (imgs.length) { setNote('Shielded models do not take pictures, so nothing was sent. Remove the pictures or pick a Verified model.'); return; }
@@ -1334,7 +1342,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           <VoicePanel v={voice} />
           {!streaming && <StockChips cfg={cfg} draft={draft} attached={docs.filter((d) => d.wallet && d.name.startsWith('stock ')).map((d) => d.name.slice(6))} disabled={isShielded(cfg, chat.model)}
             onAttach={(r) => { const ok = attachReport(r); if (ok) setAnnounce(`keldrin's record for ${r.name.slice(6)} is attached to your message.`); return ok; }} onNote={setNote} />}
-          {!streaming && <SwapChip draft={draft} untyped={untyped} mainnet={!!cfg?.tradeMainnet} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
+          {!streaming && <SwapChip draft={draft} untyped={untyped} mainnet={!!cfg?.tradeMainnet} onOpen={(i, n) => { setSwapIntent(i); setSwapNote(n); setSheet('swap'); }} />}
           <PageWarning />
           {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}
           {webElse && !curModel?.webSearch && <SearchElsewhere cfg={cfg} to={webCand} same={!!webCand && !!curModel && sameModelKey(webCand) === sameModelKey(curModel)} v={webCand && vmap[webCand.id]} busy={webBusy} name={curModel?.name ?? 'This model'}
@@ -1428,7 +1436,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : r.kind === 'token' ? 'Token check attached.' : r.kind === 'approvals' ? 'Approvals attached.' : r.kind === 'stock' ? 'Stock data attached.' : 'Wallet report attached.');
         requestAnimationFrame(() => box.current?.focus()); // after the sheet gave focus back to the Wallet button
       }} /></Sheet>}
-      {sheet === 'swap' && swapIntent && <Sheet title={swapIntent.net === 'base' ? 'Swap on Base' : 'Swap (test network)'} onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} onExplain={(r) => {
+      {sheet === 'swap' && swapIntent && <Sheet title={swapIntent.net === 'base' ? 'Swap on Base' : 'Swap (test network)'} onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} note={swapNote} onExplain={(r) => {
         if (!attachReport(r)) { setSheet(''); return; }
         setDraft(TX_QUESTION); setSheet(''); setAnnounce('Swap check attached.');
         requestAnimationFrame(() => box.current?.focus());
