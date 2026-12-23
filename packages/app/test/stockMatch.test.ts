@@ -1,6 +1,7 @@
 // K1-chat: stocks named in a message, matched on the device against keldrin's list.
 import { describe, it, expect } from 'vitest';
-import { matchStocks, nameCore, stockRule } from '../src/lib/stockMatch.ts';
+import { readFileSync } from 'node:fs';
+import { matchStocks, nameCore, stockRule, type StockToken } from '../src/lib/stockMatch.ts';
 
 const L = [
   { s: 'NVDAc', c: '0xb20000000000000000000078ee7ce2fE4908108C', n: 'NVIDIA Corporation' },
@@ -83,5 +84,39 @@ describe('K1-chat: stock names in a message', () => {
     const s = stockRule(matchStocks('nvidia stock price', L))!;
     expect(s).toMatch(/share of NVIDIA \(a tokenized version, NVDAc, trades on Base\)/);
     expect(s).not.toMatch(/names NVDAc, a tokenized/);
+  });
+
+  // K1-wen: keldrin's real list (569 verified tickers on Base, 2026-12-23). "wen token" offered Wendy's stock.
+  const REAL: StockToken[] = JSON.parse(readFileSync(new URL('./fixtures/keldrin-list-2026-12-23.json', import.meta.url), 'utf8')).tokens;
+  const real = (t: string) => matchStocks(t, REAL, 3).map((h) => h.symbol);
+  it('K1-wen: crypto talk offers no stock check, against the real list', () => {
+    expect(REAL.length).toBeGreaterThan(500);
+    for (const t of ['wen token', 'wen token?', 'WEN TOKEN', 'Wen token on base', 'wen moon', 'wen lambo ser', 'when token', '$WEN', '$wen pump',
+      'gm', 'gm ser, wen airdrop', 'buy now', 'BUY NOW', 'all in', 'ALL IN on it', 'it is so low', 'big pump soon', 'to the moon', 'Moon soon',
+      'on base', 'ON BASE', 'is it safe', 'so what', 'low cap gems', 'BIG news', 'open the app', 'wen stock', 'WEN stock',
+      'tron price', 'Tron token', '$TRON', 'qnt token', '$QNT', 'usde yield', '$USDE', 'purr on hyperliquid', 'vvv token', 'comp token', 'cake token', 'eth price', 'sol price',
+      'Target price for ETH?', 'Strategy for 2027?', 'Block time on Base', 'Toast to that', 'Snap a photo', 'Root cause', 'Visa for Japan', 'Oracle price feed', 'Celsius degrees',
+      'game token', 'echo chamber', 'real yield', 'play to earn', 'run it', 'fun token', 'love it', 'path to 1m', 'next week', 'you up?', 'path token', 'pump it'])
+      expect(real(t), t).toEqual([]);
+  });
+  it('K1-wen: stocks still found in the real list: capitals, $, share words, symbols, names', () => {
+    expect(real('is AMD up today?')).toEqual(['AMDc']);
+    expect(real('NVDA vs AAPL')).toEqual(['NVDAc', 'AAPLc']);
+    expect(real('amd hissesi')).toEqual(['AMDc']);
+    expect(real('nvda stock')).toEqual(['NVDAc']);
+    expect(real('shares of tsla')).toEqual(['TSLAc']);
+    expect(real('$NOW earnings')).toEqual(['NOWc']); // a cashtag of an ordinary word still counts
+    expect(real('WENc')).toEqual(['WENc']);
+    expect(real('is wenc real?')).toEqual(['WENc']);
+    expect(real("Wendy's results")).toEqual(['WENc']);
+    expect(real('Target stock')).toEqual(['TGTc']);
+    expect(real('Tron hissesi')).toEqual(['TRONc']);
+    expect(real('ServiceNow and Nvidia')).toEqual(['NOWc', 'NVDAc']);
+  });
+  it('K1-wen: a bare lower-case ticker needs a share word, not "token" or "price"', () => {
+    expect(real('amd token')).toEqual([]);
+    expect(real('nvda price')).toEqual([]);
+    expect(real('AMD token')).toEqual(['AMDc']); // in capitals it is a ticker
+    expect(real('nvidia price')).toEqual(['NVDAc']); // a company name keeps the wider list
   });
 });

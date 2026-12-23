@@ -58,7 +58,9 @@ describe('design rules', () => {
     }
   });
   it('no emojis or pictographs in UI text', () => {
-    const re = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2190}-\u{21FF}]/u;
+    // K1-wen (owner): the trade card uses the arrow sign → (U+2192, a text arrow in IBM Plex, no emoji form); every
+    // other arrow stays out.
+    const re = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{25A0}-\u{25FF}\u{2190}-\u{2191}\u{2193}-\u{21FF}]/u;
     for (const f of UI_TEXT) expect(read(f).match(re)?.[0], f).toBeUndefined();
   });
   it('no banned product phrases in display copy', () => {

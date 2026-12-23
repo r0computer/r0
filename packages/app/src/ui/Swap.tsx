@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import type { Intent, Quote, Plan } from '../lib/swap.ts';
-import { CREATE_LINES } from '../lib/baseAccount.ts';
+import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
 import { Select } from './Select.tsx';
 import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
@@ -348,7 +348,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       const e = tx.parseInput(JSON.stringify({ to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: N.chainId }), NET);
       parts.push(tx.explainText(e, { code: {}, source: {} }));
     }
-    onExplain({ name: 'swap check', summary: `${q.intent.amount} ${q.intent.pay} -> ${q.intent.receive} · ${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'} · ${N.test ? 'Base Sepolia' : 'Base'}`,
+    onExplain({ name: 'swap check', summary: `${q.intent.amount} ${q.intent.pay} → ${q.intent.receive} · ${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'} · ${N.test ? 'Base Sepolia' : 'Base'}`,
       text: `Swap prepared on the user's device (${N.name}). The user chose the amount; nothing has been signed. The user asks what these transactions do and what could go wrong. Do not give buy or sell advice.\n\n` + S.cardLines(q, plan, slip).map(([k, v]) => `- ${k}: ${v}`).join('\n') + '\n\n' + parts.join('\n\n') });
   }
 
@@ -379,7 +379,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         <p class="small">To trade, you need a wallet. The quote below works without one.</p>
         <div class="row"><button class="btn" onClick={createWallet}><Icon name="wallet" size={14} />Create wallet</button>{onAccount && <button class="btn ghost" onClick={onAccount}>I already have a wallet</button>}</div>
         {showWalletApps() && <p class="small">{WALLET_APPS.map((w) => <a class="link" href={w.href} rel="noopener noreferrer">{`Open in the ${w.name} app`}</a>)} <span class="muted">{WALLET_APP_NOTE}</span></p>}
-        <p class="small muted">{CREATE_LINES}</p>
+        <CreateWalletLines />
       </div>}
       {created && <p class="small" role="status">Wallet ready: <span class="mono">{created.slice(0, 6)}…{created.slice(-4)}</span>. Your order is unchanged.</p>}
       {(walletKind === 'local' || walletKind === 'smart') && <p class="small warn-text">The wallet on this device pays for credits only; it does not sign trades. To trade, use Coinbase Wallet or a browser wallet: change it in Account (a wallet kept on this device is only removed when you choose). You can still see the quote.</p>}
@@ -389,7 +389,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         <p class="small swap-sub"><span>{sum.bound}</span><span>{sum.fee}</span><span>{sum.net}</span></p>
       </div>}
       {q && !plan && <div class="swap-short">
-        <p class="swap-big">{S.sig(q.intent.amountIn, (N.tokens[q.intent.pay] as import('../lib/swap.ts').Tok).decimals)} {q.intent.pay} {'->'} about {S.sig(q.amountOut, (N.tokens[q.intent.receive] as import('../lib/swap.ts').Tok).decimals)} {q.intent.receive}</p>
+        <p class="swap-big">{S.sig(q.intent.amountIn, (N.tokens[q.intent.pay] as import('../lib/swap.ts').Tok).decimals)} {q.intent.pay} {'→'} about {S.sig(q.amountOut, (N.tokens[q.intent.receive] as import('../lib/swap.ts').Tok).decimals)} {q.intent.receive}</p>
         <p class="small swap-sub"><span>{N.test ? 'Base Sepolia test' : 'Base'}</span></p>
       </div>}
       {/* Warnings stay here, never inside Details. */}

@@ -8,8 +8,16 @@
 import { drop, keep } from './unfinished.ts';
 
 export const WALLET_ORIGIN = 'https://keys.coinbase.com';
-/** W-wallet-create (5): said plainly where the wallet is made (trade card, Account), never only in Details. */
-export const CREATE_LINES = 'Coinbase Wallet opens and makes a Base Account with a passkey (Face ID, Touch ID or Windows Hello). On a new phone you get back in with the same passkey, synced by your iCloud or Google account; if you lose that, r0 cannot help. Base Account is run by Coinbase: Coinbase sees this wallet, and its window sees your IP address. r0 never has the key.';
+/** W-wallet-create (5), K1-wen (2): said plainly where the wallet is made (trade card, Account), never only in Details:
+ *  two short lines, the rest under "How this works". `apple`: Face ID on Apple devices, a passkey elsewhere. */
+export const createShort = (apple: boolean): [string, string] => [
+  `${apple ? 'Face ID' : 'A passkey'} opens a Base Account.`, 'Coinbase runs it, r0 never has the key.'];
+export const CREATE_HOW = [
+  'Coinbase Wallet\'s window opens and makes a Base Account with a passkey (Face ID, Touch ID, Windows Hello or your phone\'s screen lock). You confirm every payment and trade there.',
+  'On a new phone you get back in with the same passkey, synced by your iCloud or Google account.',
+  'If you lose the passkey and its sync, you lose access to this wallet and what is in it. r0 cannot restore it, because r0 never has the key; only a recovery option you set up with Coinbase can help.',
+  'Coinbase sees this wallet, and its window sees your IP address. r0 keeps only the address.',
+];
 const CONNECT_URL = `${WALLET_ORIGIN}/connect`;
 const SDK = { name: '@base-org/account', version: '2.6.0' }; // the protocol version the wallet expects to hear
 const CHAIN_ID = 84532; // Base Sepolia, the only network r0 pays on

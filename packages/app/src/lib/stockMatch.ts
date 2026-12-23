@@ -13,6 +13,18 @@ const DAY = 24 * 3600_000;
 
 /** Upper-case words that are far more often something else than a ticker: these match only as $AI, AIc or an address. */
 const COMMON = new Set(('AI A I AM AN ARE AS AT BE BY CEO CFO CTO CPU GPU TEE TPU API APP ETH BTC USD USDC EUR GBP DO GO HE IF IN IS IT ME MY NO OF OK ON OR SO TO UP US WE UK EU TV PC IP ID PR HR IQ PDF FAQ CEO UTC GMT NYSE SEC IPO ETF ALL ANY NEW NOW ONE TWO BIG CAN FOR HAS HOW OUT SEE TOP WAY WHO WHY YES YOU LOL OMG FYI ASAP DM PM AM RE MA PS DIY AR VR UX UI OS SQL CSS HTML JSON XML HTTP URL SDK CLI LLM GPT RAM SSD USB EV NFT DAO DEX CEX L2 OP ZK').split(' '));
+/** K1-wen: keldrin tickers that are ordinary words (in English or in the languages people write to r0) or crypto
+ *  words, so people type them for something else ("wen token", "buy now", "to the moon"). As a bare ticker these never
+ *  count, in any case, even next to "stock": only the keldrin symbol (WENc), its address or the company name does.
+ *  Picked by hand from keldrin's 569 verified tickers on Base (2026-12-23), plus words that may join the list. */
+const WORDS = new Set(('ALL ANT APP ARM BALL BE BILL BIRD BOOT BOX BROS BUD CAKE CAN CAT CC DASH DAVE DELL DIS DNA DOCS EAT ECHO ES EVER FIG FIGS FLY FOUR FUN GAME GAP GLUE HALO HE HOG IRON IT JACK LI LITE LOVE LUV MANE MED MU NET NEXT NN NOK NOW ON ONTO OPEN OWL PATH PEP PHAT PLAY PLUG PR PS PUMP QUIT REAL ROOT RUM RUN SAIL SAM SAN SAP SE SERV SIRI SNAP SNOW SO TAP TEAM TRIP UI VALE VERA WAY WING WOLF WOOF YELP YOU ' +
+  'LOW BIG MOON HIGH TOP GOOD BEST HOT COOL SAFE SURE NICE WIN WOW YES HUGE KEY').split(' '));
+/** Crypto symbols and slang among (or near) keldrin's tickers: like WORDS, and not even as $WEN, which names a coin. */
+const CRYPTO = new Set(('WEN MOON PUMP DUMP TRON QNT USDE PURR VVV COMP CAKE ELF MIR PI FUN GT ANT GAME BIRD ECHO PENG ETHB OPEN REAL S W ' +
+  'GM GN WAGMI NGMI HODL FOMO FUD APE DEGEN REKT LFG BULL BEAR WHALE GAS MINT BURN STAKE PEPE DOGE SHIB BONK WIF SOL BASE USDT ARB OP UNI LINK AAVE CRV LDO MKR SNX TRX HYPE SUI TAO JUP ENA ONDO AERO').split(' '));
+/** K1-wen: company names (as people type them) that are also ordinary or crypto words ("Target price", "Strategy
+ *  for 2027", "Tron"): these count only next to a share word, as a lower-case ticker does. Same source as WORDS. */
+const NAMEWORDS = new Set('ball block booking celsius coherent compass dave harrow lucid opera oracle people root snap southern strategy stride strive target toast tron vale visa affirm'.split(' '));
 const SUFFIX = /[\s,]+(incorporated|inc\.?|corporation|corp\.?|company|co\.?|limited|ltd\.?|plc|holdings?|group|n\.v\.|s\.a\.|ag|se|pbc|class [a-c]|common stock|ordinary shares?|\(the\)|& co\.?)$/i;
 
 /** The part of a company name people type: "NVIDIA Corporation" -> "NVIDIA", "Alphabet Inc. Class A" -> "Alphabet". */
@@ -29,6 +41,10 @@ const WORDC = new Set(['disc', 'func', 'runc', 'mirc', 'sync', 'spec', 'epic', '
  *  languages people write to r0 in most. A lower-case ticker or name counts only next to one of them. */
 const STOCKWORD = String.raw`(?:stocks?|shares?|share price|price|prices|ticker|equity|token|tokens|hisse\p{L}*|fiyat\p{L}*|borsa\p{L}*|aktie\p{L}*|kurs\p{L}*|preis|acci[oó]n(?:es)?|cotizaci[oó]n|actions?|cours|prix|azion\p{L}*|prezzo|a[cç][aã]o|a[cç][oõ]es|pre[cç]o|aandeel|aandelen|akcj\p{L}*|cena|акци\p{L}*|цен\p{L}*|株\p{L}*|股\p{L}*|주식|주가)`;
 const AFTER = new RegExp(String.raw`^(?:['’ʼ]\p{L}{0,4})?\s*${STOCKWORD}(?![\p{Script=Latin}\p{N}])`, 'iu');
+/** K1-wen: a bare lower-case ticker needs a word that means the share itself: not "token" or "price", which people
+ *  write about coins ("wen token", "sol price"). */
+const SHAREWORD = String.raw`(?:stocks?|shares?|equity|hisse\p{L}*|borsa\p{L}*|aktie\p{L}*|acci[oó]n(?:es)?|azion\p{L}*|a[cç][aã]o|a[cç][oõ]es|aandeel|aandelen|akcj\p{L}*|акци\p{L}*|株\p{L}*|股\p{L}*|주식|주가)`;
+const AFTER_SHARE = new RegExp(String.raw`^(?:['’ʼ]\p{L}{0,4})?\s*${SHAREWORD}(?![\p{Script=Latin}\p{N}])`, 'iu');
 const BEFORE = new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:stock|stocks|shares? of|hisse|aktie|action|acci[oó]n|azioni)\s+$`, 'iu');
 /** Turkish case endings written onto a name without the apostrophe ("amdcnin", "amdcye"); with it they need nothing. */
 const TR_END = /^(?:n[iıuü]n|[iıuü]n|y?[eaiıuü]|[dt][ea]n?|l[ea]r|s[iı])(?![\p{L}\p{N}])/u;
@@ -66,6 +82,7 @@ export function matchStocks(text: string, list: StockToken[], max = 2): StockHit
   const { byAddr, bySym, byLower, byBase, names } = prepared(list);
   for (const m of text.matchAll(/0x[0-9a-fA-F]{40}/g)) { const t = byAddr.get(m[0].toLowerCase()); if (t) add(m.index!, t, 'token'); }
   const stockNear = (at: number, end: number) => AFTER.test(text.slice(end, end + 40)) || BEFORE.test(text.slice(Math.max(0, at - 20), at));
+  const shareNear = (at: number, end: number) => AFTER_SHARE.test(text.slice(end, end + 40)) || BEFORE.test(text.slice(Math.max(0, at - 20), at));
   const word = new RegExp(String.raw`${L_BEFORE}(\$?)(\p{Script=Latin}[\p{Script=Latin}\p{N}.]{0,10})(?![\p{Script=Latin}\p{N}_])`, 'gu');
   for (const m of text.matchAll(word)) {
     const dollar = !!m[1], w = m[2].replace(/\.$/, ''), at = m.index! + (dollar ? 1 : 0), end = at + w.length;
@@ -79,9 +96,11 @@ export function matchStocks(text: string, list: StockToken[], max = 2): StockHit
     if (glued) { add(at, glued, 'token'); continue; }
     const t = byBase.get(w.toUpperCase());
     if (!t) continue;
-    if (dollar) { add(at, t, 'stock'); continue; } // $nvda
-    if (w === w.toUpperCase() && w.length >= 2 && !COMMON.has(w)) { add(at, t, 'stock'); continue; } // NVDA, not "AI"
-    if (w.length >= 3 && !COMMON.has(w.toUpperCase()) && stockNear(at, end)) add(at, t, 'stock'); // "amd hissesi"
+    const up = w.toUpperCase();
+    if (dollar) { if (!CRYPTO.has(up)) add(at, t, 'stock'); continue; } // $nvda, $NOW; not $WEN
+    if (COMMON.has(up) || WORDS.has(up) || CRYPTO.has(up)) continue; // "wen token", "buy NOW", "AI"
+    if (w === up && w.length >= 2) { add(at, t, 'stock'); continue; } // NVDA
+    if (w.length >= 3 && shareNear(at, end)) add(at, t, 'stock'); // "amd hissesi", "nvda stock"; not "amd token"
   }
   const low = text.toLowerCase();
   for (const { t, core, re } of names) {
@@ -90,7 +109,7 @@ export function matchStocks(text: string, list: StockToken[], max = 2): StockHit
     for (const m of text.matchAll(re)) {
       const w = m[1], at = m.index!;
       // "Apple", "NVIDIA" anywhere; "nvidia", "apple" only as a share ("nvidia stock price", "apple hissesi")
-      if ((w[0] !== w[0].toUpperCase() || w[0] === w[0].toLowerCase()) && !stockNear(at, at + w.length)) continue;
+      if (NAMEWORDS.has(core) ? !shareNear(at, at + w.length) : (w[0] !== w[0].toUpperCase() || w[0] === w[0].toLowerCase()) && !stockNear(at, at + w.length)) continue;
       add(at, t, 'stock'); break;
     }
   }

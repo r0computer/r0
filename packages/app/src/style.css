@@ -714,6 +714,9 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 .swap-details { border-top: var(--bw) solid var(--line); padding-top: var(--sp-2); }
 .swap-details summary { cursor: pointer; color: var(--mut); font-size: var(--fs-sm); }
 .swap-details[open] { display: flex; flex-direction: column; gap: 10px; }
+.wallet-lines p { margin: 0; }
+.wallet-how summary { cursor: pointer; color: var(--mut); padding: 6px 0; min-height: 24px; }
+.wallet-how[open] { display: flex; flex-direction: column; gap: 6px; }
 .trade-limit .row { gap: var(--sp-2); margin-top: var(--sp-1); }
 .trade-limit input { background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); padding: 8px 10px; min-width: 0; width: 8rem; }
 @media (max-width: 480px) { .swap-card { grid-template-columns: 1fr; } .swap-card dd { margin-bottom: 4px; } }

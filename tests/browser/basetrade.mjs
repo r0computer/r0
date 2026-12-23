@@ -71,8 +71,19 @@ try {
   const text = await sheet.innerText();
   assert.doesNotMatch(text, /\bsoon\b/i);
   assert.match(text, /To trade, you need a wallet/);
-  assert.match(text, /On a new phone you get back in with the same passkey, synced by your iCloud or Google account; if you lose that, r0 cannot help\./);
-  assert.match(text, /Base Account is run by Coinbase: Coinbase sees this wallet, and its window sees your IP address\./);
+  // K1-wen (2): two short lines; the rest, with what happens when the passkey is lost, under "How this works"
+  assert.match(text, /(Face ID|A passkey) opens a Base Account\.\nCoinbase runs it, r0 never has the key\./);
+  assert.doesNotMatch(text, /->/);
+  const how = sheet.locator('details.wallet-how');
+  assert.equal(await how.getAttribute('open'), null);
+  assert.ok(!(await sheet.getByText(/If you lose the passkey and its sync/).isVisible()));
+  await how.locator('summary').click();
+  await sheet.getByText(/If you lose the passkey and its sync, you lose access to this wallet and what is in it\. r0 cannot restore it, because r0 never has the key/).waitFor();
+  await sheet.getByText(/On a new phone you get back in with the same passkey, synced by your iCloud or Google account\./).waitFor();
+  await sheet.getByText(/Coinbase sees this wallet, and its window sees your IP address\./).waitFor();
+  { const b = await how.boundingBox(); const vw = p.viewportSize().width; assert.ok(b && b.x >= 0 && b.x + b.width <= vw + 1, `How this works fits ${vw} px`); }
+  await sheet.screenshot({ path: `${out}/k1wen-card-how-390.png`, caret: 'initial' });
+  await how.locator('summary').click();
   await sheet.getByRole('button', { name: 'I already have a wallet' }).waitFor();
   // W-trade-wallets: on a touch device with no wallet in the page, the documented MetaMask link (bare host, no order)
   if (await p.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
@@ -99,7 +110,7 @@ try {
   await p.screenshot({ path: `${out}/basetrade-nofunds-390.png`, fullPage: true, caret: 'initial' });
   empty = false;
   await sheet.getByRole('button', { name: 'New quote' }).click();
-  assert.match(await sheet.locator('.swap-short').innerText(), /100 USDC -> about 0\.04 ETH/);
+  assert.match(await sheet.locator('.swap-short').innerText(), /100 USDC → about 0\.04 ETH/);
   const sign = sheet.getByRole('button', { name: 'Buy', exact: true });
   await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 15000 });
   await sheet.getByText(/You confirm it once in the Coinbase Wallet window with your passkey \(the exact approval and the trade together\)/).waitFor();
@@ -136,7 +147,9 @@ try {
   await card.getByText(ME).waitFor();
   await card.getByRole('button', { name: 'Copy wallet address' }).waitFor();
   assert.equal(await card.locator('a', { hasText: "Circle's test faucet" }).getAttribute('href'), 'https://faucet.circle.com/');
-  assert.match(await card.innerText(), /r0 cannot help/);
+  assert.match(await card.innerText(), /(Face ID|A passkey) opens a Base Account\.\nCoinbase runs it, r0 never has the key\./); // K1-wen
+  await card.locator('details.wallet-how summary').click();
+  await card.getByText(/r0 cannot restore it, because r0 never has the key/).waitFor();
   assert.equal(await p.evaluate((a) => JSON.stringify({ ...localStorage, ...sessionStorage }).toLowerCase().includes(a), ME.toLowerCase()), false);
   await p.screenshot({ path: `${out}/basetrade-account-390.png`, fullPage: true, caret: 'initial' });
   // 7. a second device: Account > Create wallet signs in to the same Base Account

@@ -22,6 +22,7 @@ const node = http.createServer((req, res) => {
       { chain_id: 8453, contract_address: NVDA, symbol: 'NVDAc', name: 'NVIDIA Corporation', identity_state: 'verified' },
       { chain_id: 8453, contract_address: AAPL, symbol: 'AAPLc', name: 'Apple Inc.', identity_state: 'verified' },
       { chain_id: 8453, contract_address: '0xb200000000000000000000000000000000000a11', symbol: 'AIc', name: 'C3.ai, Inc.', identity_state: 'verified' },
+      { chain_id: 8453, contract_address: '0xb200000000000000000000000000000000000e11', symbol: 'WENc', name: "Wendy's Company (The)", identity_state: 'verified' },
     ], meta: {} }));
     return;
   }
@@ -58,6 +59,17 @@ try {
   await box.fill('how is AI changing chips');
   await p.waitForTimeout(1500);
   assert.equal(await chip.count(), 0, 'AI is not a ticker here');
+  // K1-wen: the most common crypto word here is not Wendy's stock, in any case, also next to "token"
+  for (const t of ['wen token', 'WEN TOKEN?', 'gm, wen moon', '$WEN']) {
+    await box.fill(t);
+    await p.waitForTimeout(1200);
+    assert.equal(await chip.count(), 0, `no chip for "${t}"`);
+  }
+  await box.fill('is WENc real?');
+  await chip.first().waitFor({ timeout: 20000 });
+  assert.deepEqual(await chip.allInnerTexts(), ['Check WENc with keldrin']); // the keldrin symbol still counts
+  await box.fill('');
+  await chip.first().waitFor({ state: 'detached', timeout: 20000 });
   await box.fill('Is NVDA a good buy today, compared with Apple?');
   await chip.first().waitFor({ timeout: 20000 });
   assert.deepEqual(await chip.allInnerTexts(), ['Check NVDAc (tokenized NVIDIA) with keldrin', 'Check AAPLc (tokenized Apple) with keldrin']); // K1-fix: a ticker is the share, the chip says which token

@@ -28,7 +28,7 @@ describe('W-trade-easy short card', () => {
   it('big line, at least, fee in dollars, network', () => {
     const q = usdcToEth(), plan = buildPlan(q, OWNER, 50);
     const c = cardSummary(q, plan, 3000);
-    expect(c.big).toBe('100 USDC -> about 0.0051346 ETH');
+    expect(c.big).toBe('100 USDC → about 0.0051346 ETH');
     expect(c.bound).toBe('at least 0.0051088 ETH'); // 0.005108896... rounded down
     expect(c.fee).toBe('fee under $0.01'); // 170,000 gas x 0.001 gwei x 3000 USD
     expect(c.net).toBe('Base Sepolia test');
@@ -41,7 +41,7 @@ describe('W-trade-easy short card', () => {
   it('exact output: about what you pay, exactly what you get, at most', () => {
     const q: Quote = { intent: { pay: 'USDC', receive: 'ETH', amount: '386.123456', amountIn: 386_123_456n, out: 10n ** 17n }, fee: 500, amountOut: 10n ** 17n, gasUnits: 130_000n, gasPrice: 1_000_000n, allowance: 0n, at: 'now' };
     const plan = buildPlan(q, OWNER, 50), c = cardSummary(q, plan, 3000);
-    expect(c.big).toBe('about 386.12 USDC -> 0.1 ETH');
+    expect(c.big).toBe('about 386.12 USDC → 0.1 ETH');
     expect(c.bound).toBe('at most 388.06 USDC'); // 388.054073... rounded up
   });
   it('mainnet card names Base', () => {

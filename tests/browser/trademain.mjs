@@ -133,7 +133,7 @@ try {
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   sheet = p.getByRole('dialog', { name: 'Swap on Base' });
   await sheet.locator('.swap-short').waitFor({ timeout: 30000 });
-  assert.match(await sheet.locator('.swap-short').innerText(), /100 USDC -> about 0\.04 ETH[\s\S]*at least 0\.0398 ETH[\s\S]*Base/);
+  assert.match(await sheet.locator('.swap-short').innerText(), /100 USDC → about 0\.04 ETH[\s\S]*at least 0\.0398 ETH[\s\S]*Base/);
   await sheet.locator('.swap-details summary').click();
   const card = await sheet.locator('.swap-card').innerText();
   assert.match(card, /You receive \(quoted\)\s+0\.04 ETH/);

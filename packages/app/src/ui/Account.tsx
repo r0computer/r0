@@ -7,7 +7,7 @@ import * as vault from '../lib/vault.ts';
 import * as wallet from '../lib/wallet.ts';
 import type { PayWallet } from '../lib/wallet.ts';
 import { copyText } from './md.tsx';
-import { CREATE_LINES } from '../lib/baseAccount.ts';
+import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
 import { WalletQr } from './WalletQr.tsx';
 import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
@@ -128,7 +128,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
             tap); it pays for credits and signs trades. Connecting a wallet comes second; device-only wallets last. */}
         <div class="account-actions">
           {!inCb && <button class="btn" disabled={busy} onClick={() => act(wallet.connectBase, 'Wallet ready. It pays for credits and signs trades; you confirm each one in Coinbase Wallet with your passkey.')}>Create wallet</button>}
-          {!inCb && <p class="small muted">{CREATE_LINES}</p>}
+          {!inCb && <CreateWalletLines />}
         </div>
         <p class="small acct-sub"><b>I already have a wallet</b></p>
         <div class="account-actions">
@@ -162,7 +162,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
           {w.kind === 'smart' && <p class="small muted">Your passkey confirms each payment. The account needs test USDC only, no ETH: r0 sets it up on Base Sepolia with your first payment.</p>}
           {w.kind === 'browser' && w.via === 'base' && <div class="add-funds">
             <p class="small"><b>Add funds</b> (test network): send test USDC to this address from <a href="https://faucet.circle.com/" target="_blank" rel="noopener noreferrer">Circle's test faucet</a> (pick Base Sepolia), and a little test ETH for the network fee from a <a href="https://docs.base.org/base-chain/tools/network-faucets" target="_blank" rel="noopener noreferrer">Base Sepolia faucet</a>. Test money has no value. Adding real funds stays off until trading on Base mainnet is switched on.</p>
-            <p class="small muted">{CREATE_LINES}</p>
+            <CreateWalletLines />
           </div>}
           <div class="account-actions">
             <button class="btn ghost" disabled={busy} onClick={() => act(async () => setBal(await wallet.usdcBalance(w.address)))}>Check test USDC balance</button>

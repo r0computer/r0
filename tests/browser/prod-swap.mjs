@@ -19,7 +19,7 @@ try {
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   const sheet = p.getByRole('dialog', { name: 'Swap (test network)' });
   // W-trade-easy: the short card, a real quote, no wallet: Create wallet offered, Buy disabled, Details closed.
-  await sheet.locator('.swap-short').getByText(/^1 USDC -> about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
+  await sheet.locator('.swap-short').getByText(/^1 USDC → about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
   const t = await sheet.innerText();
   assert.match(t, /To trade, you need a wallet/);
   assert.match(t, /Trades are public on Base\./);
@@ -43,7 +43,7 @@ try {
   await box.fill('2 dolarlik eth al');
   await p.locator('.swap-chip').getByText(/swap of 2 USDC for ETH/).waitFor();
   await box.press('Enter');
-  await sheet.locator('.swap-short').getByText(/^2 USDC -> about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
+  await sheet.locator('.swap-short').getByText(/^2 USDC → about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
   await sheet.getByText('Dollars are paid in USDC.').waitFor();
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
   await box.fill('sell half my usdc');

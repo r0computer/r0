@@ -349,8 +349,8 @@ export function sig(v: bigint, decimals: number, mode: 'down' | 'near' | 'up' = 
  *  cardLines (Details). `ethUsdPrice`: ETH's USD price for the fee (Chainlink on Base), when known. */
 export function cardSummary(q: Quote, plan: Plan, ethUsdPrice?: number): { big: string; bound: string; fee: string; net: string } {
   const tin = tok(q.intent, q.intent.pay), tout = tok(q.intent, q.intent.receive), N = net(q.intent), exOut = q.intent.out !== undefined;
-  const big = exOut ? `about ${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} -> ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`
-    : `${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} -> about ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`;
+  const big = exOut ? `about ${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} → ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`
+    : `${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} → about ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`;
   const bound = exOut ? `at most ${sig(plan.maxIn, tin.decimals, 'up')} ${tin.symbol}` : `at least ${sig(plan.minOut, tout.decimals, 'down')} ${tout.symbol}`;
   const gas = feeWei(q, plan);
   let fee = 'fee unknown';
@@ -388,7 +388,7 @@ export function cardLines(q: Quote, plan: Plan, slippageBps: number) {
     ...(N.test ? [] : [['Price impact', (() => { const i = impactBps(q); return i === undefined ? 'unknown' : q.ref?.self ? 'too small to measure (this trade is only a few USD)' : `about ${(i / 100).toFixed(2)}%`; })()] as [string, string]]),
     ...(N.test ? [] : [['Tokens', `${tin.symbol} ${tin.native ? '(native ETH)' : tin.address}, ${tout.symbol} ${tout.native ? '(native ETH)' : tout.address}: both on r0's fixed list`] as [string, string]]),
     ['Network fee (estimate)', gasEth ? `about ${Number(gasEth).toPrecision(2)} ${N.test ? 'test ' : ''}ETH` : 'unknown'],
-    ['Route', `${tin.symbol} -> ${tout.symbol}, one Uniswap v3 pool, router ${N.router}`],
+    ['Route', `${tin.symbol} → ${tout.symbol}, one Uniswap v3 pool, router ${N.router}`],
     ['Network', N.name],
     ['Transactions to sign', plan.txs.map((t, i) => `${i + 1}. ${t.what}`).join('; ')],
   ] as [string, string][];

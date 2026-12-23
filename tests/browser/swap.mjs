@@ -96,7 +96,7 @@ try {
   // W-trade-easy (3)(4): the short card first; full numbers only in Details, which starts closed.
   await sheet.locator('.swap-short').waitFor({ timeout: 30000 });
   const short = await sheet.locator('.swap-short').innerText();
-  assert.match(short, /100 USDC -> about 0\.04 ETH/);
+  assert.match(short, /100 USDC → about 0\.04 ETH/);
   assert.match(short, /at least 0\.0398 ETH/);
   assert.match(short, /fee (under \$0\.01|about [0-9.]+ \$?|about [0-9.]+ test ETH)/);
   assert.match(short, /Base Sepolia test/);
@@ -173,7 +173,7 @@ try {
   await box2.press('Enter');
   let s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
   await s2.locator('.swap-short').waitFor({ timeout: 30000 });
-  assert.match(await s2.locator('.swap-short').innerText(), /100 USDC -> about 0\.04 ETH/);
+  assert.match(await s2.locator('.swap-short').innerText(), /100 USDC → about 0\.04 ETH/);
   await s2.getByText('Dollars are paid in USDC.').waitFor();
   await s2.getByText(/One prompt in your wallet: the exact approval and the trade together/).waitFor();
   await s2.locator('.swap-details summary').click();
@@ -205,7 +205,7 @@ try {
   await ask.getByRole('button', { name: 'Get a quote' }).click();
   s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
   await s2.locator('.swap-short').waitFor({ timeout: 30000 });
-  assert.match(await s2.locator('.swap-short').innerText(), /500 USDC -> about 0\.2 ETH/);
+  assert.match(await s2.locator('.swap-short').innerText(), /500 USDC → about 0\.2 ETH/);
   await s2.getByText(/above your per-trade limit of 50 USDC/).waitFor();
   await s2.locator('.swap-details summary').click();
   assert.match(await s2.locator('.swap-card').innerText(), /You pay\s+500 USDC \(half of your USDC, read from your balance now\)/);
@@ -232,7 +232,7 @@ try {
   s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
   await s2.locator('.swap-short').waitFor({ timeout: 30000 });
   const short3 = await s2.locator('.swap-short').innerText();
-  assert.match(short3, /about 25 USDC -> 0\.01 ETH/);
+  assert.match(short3, /about 25 USDC → 0\.01 ETH/);
   assert.match(short3, /at most 25\.125 USDC/);
   await s2.locator('.swap-details summary').click();
   const card3 = await s2.locator('.swap-card').innerText();
