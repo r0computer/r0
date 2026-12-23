@@ -10,8 +10,8 @@
 // servers, r0's gateway) could drop or reorder whole chunks without this client noticing; a cut is noticed, and no one
 // on the path can read or forge a chunk. This client refuses chunks before the init, a second init, a repeated chunk
 // nonce and any chunk that does not open, refuses a running token count (usage.completion_tokens inside sealed chunks,
-// asked for with stream_options.continuous_usage_stats) that goes backwards, refuses a chunk without the count once
-// one had it (U-chutesorder2: so a moved chunk is caught), and calls an answer complete only after the sealed [DONE]
+// asked for with stream_options.continuous_usage_stats) that goes backwards (U-chutesorder2: a moved chunk is caught
+// when every chunk carries the count; allCounted says whether it did), and calls an answer complete only after the sealed [DONE]
 // and a finish reason for every choice. A chunk dropped in the middle is still not caught: chunks hold different
 // numbers of tokens, so a gap in the count does not show that one is missing.
 import { ml_kem768 } from '@r0computer/post-quantum/ml-kem.js';
@@ -84,7 +84,8 @@ export class ChutesStreamOpener {
    *  one on the path can strip it to hide a moved chunk). */
   private counted = false;
   /** Every sealed data chunk so far carried the running count. */
-  get allCounted(): boolean { return this.counted; }
+  get allCounted(): boolean { return this.counted && this.uncounted === 0; }
+  private uncounted = 0;
 
   constructor(private responseSk: Uint8Array) {}
 
@@ -141,7 +142,7 @@ export class ChutesStreamOpener {
         if (t < this.tokens) throw new Error('sealed chunks arrived out of order');
         this.tokens = t;
         this.counted = true;
-      } else if (this.counted) throw new Error('a sealed chunk came without its running token count');
+      } else if (this.counted) this.uncounted++; // not refused: some instances leave the count out of some chunks (Kimi K3, 2026-12-23)
       if (j?.usage) this.usage = j.usage;
       out.push({ kind: 'data', json: j });
     }
