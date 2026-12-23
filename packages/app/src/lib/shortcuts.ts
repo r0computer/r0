@@ -22,6 +22,25 @@ export const SHORTCUTS: Shortcut[] = [
  *  key press after the word is finished (isComposing false) and marks it only with key code 229. */
 export const plainEnter = (e: { key: string; shiftKey?: boolean; isComposing?: boolean; keyCode?: number }): boolean => e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
 
+/** A key press that belongs to a word still being written in a Japanese, Chinese or Korean input method (or, in Safari,
+ *  the Enter that just finished it). */
+export const composing = (e: { isComposing?: boolean; keyCode?: number }): boolean => !!e.isComposing || e.keyCode === 229;
+
+/** Keys that r0's own handlers act on and that an input method also uses: Enter and Space pick a word, the arrows move
+ *  through the word list, Escape drops it. */
+const IME_KEYS = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ']);
+
+/** U-ime: before any other key handler, hide those keys from the app while a word is being composed, so Escape cancels
+ *  the word instead of stopping the answer, closing a sheet or cancelling an edit, and Enter or an arrow in a search
+ *  field picks the word instead of a model or a chat. Capture phase on the window runs before every element handler;
+ *  the browser and the input method still get the key (nothing is prevented). */
+export function installImeGuard(w: Pick<EventTarget, 'addEventListener'>): void {
+  w.addEventListener('keydown', (e) => {
+    const k = e as KeyboardEvent;
+    if (IME_KEYS.has(k.key) && composing(k)) k.stopImmediatePropagation();
+  }, true);
+}
+
 export const isApple = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 export function display(keys: string, apple = isApple()): string {
