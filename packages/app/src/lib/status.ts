@@ -33,6 +33,20 @@ export function stateWord(s: StatusPoint['state']): { word: string; cls: 'ok' | 
   return { word: 'Unreachable', cls: 'bad', icon: 'cross' };
 }
 
+/** DOM id of a target's card on the status page (ids hold slashes and dots). */
+export const cardId = (id: string) => `st-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+
+/** "At a glance": targets grouped by their latest result, best first, so a phone user sees every model without
+ *  scrolling through all cards. Each group keeps the page's order. */
+export function overview(targets: StatusTarget[]): { word: string; cls: 'ok' | 'warn' | 'bad' | 'none'; icon: 'check' | 'alert' | 'cross' | 'dash'; items: { id: string; name: string }[] }[] {
+  const order: (StatusPoint['state'] | 'none')[] = ['verified', 'degraded', 'demo', 'failed', 'unreachable', 'none'];
+  return order.map((st) => {
+    const items = targets.filter((t) => (t.points.at(-1)?.state ?? 'none') === st).map((t) => ({ id: t.id, name: t.name }));
+    const w = st === 'none' ? { word: 'No data', cls: 'none' as const, icon: 'dash' as const } : stateWord(st);
+    return { ...w, items };
+  }).filter((g) => g.items.length);
+}
+
 /** 48 buckets of 30 minutes ending at `now`, oldest first; each shows the worst result inside it. */
 export function buckets(points: StatusPoint[], now: number, n = 48, size = 30 * 60_000): { cls: string; title: string }[] {
   const out: { worst?: StatusPoint; count: number }[] = Array.from({ length: n }, () => ({ count: 0 }));

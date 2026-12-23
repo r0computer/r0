@@ -502,6 +502,11 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 .strip .cell.bad { height: 32%; background: var(--bad); }
 .strip .cell.none { height: 2px; background: var(--line-strong); }
 .strip-axis { display: flex; justify-content: space-between; }
+.glance { margin-top: var(--sp-4); }
+.glance-group { display: grid; gap: var(--sp-1); margin-top: var(--sp-3); justify-items: start; }
+.glance-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.glance-list button { min-height: 32px; text-align: left; }
+.scard:focus { outline: none; } .scard:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .legend { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
 .legend li { display: inline-flex; align-items: center; gap: 6px; }
 .legend .cell { width: 10px; height: 14px; }

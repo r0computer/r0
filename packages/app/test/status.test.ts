@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buckets, summary, stateWord, changeLines, type StatusPoint } from '../src/lib/status.ts';
+import { buckets, summary, stateWord, changeLines, overview, cardId, type StatusPoint, type StatusTarget } from '../src/lib/status.ts';
 
 const now = Date.parse('2026-12-19T12:00:00Z');
 const at = (minAgo: number, state: StatusPoint['state'], why?: string): StatusPoint => ({ t: new Date(now - minAgo * 60_000).toISOString(), state, why });
@@ -34,5 +34,12 @@ describe('software change lines', () => {
     expect(l[0].text).toBe(`Enclave measurement changed from ${'a'.repeat(18)}…${'a'.repeat(8)} to ${'b'.repeat(18)}…${'b'.repeat(8)}`);
     expect(l[1].text).toBe('Code release changed from v0.0.190 to v0.0.191');
     expect(changeLines(undefined)).toEqual([]);
+  });
+  it('at a glance groups models by their latest result, best first, keeping page order', () => {
+    const t = (id: string, ...st: StatusPoint['state'][]): StatusTarget => ({ id, name: id.toUpperCase(), provider: 'near', kind: 'model', points: st.map((x, i) => at(100 - i, x)) });
+    const g = overview([t('a', 'verified', 'failed'), t('b', 'failed', 'verified'), t('c'), t('d', 'degraded'), t('e', 'verified')]);
+    expect(g.map((x) => [x.word, x.cls, x.items.map((i) => i.id).join('')])).toEqual([['Verified', 'ok', 'be'], ['Partly verified', 'warn', 'd'], ['Failed', 'bad', 'a'], ['No data', 'none', 'c']]);
+    expect(overview([])).toEqual([]);
+    expect(cardId('deepseek-ai/DeepSeek-V4.1.Flash')).toBe('st-deepseek-ai-DeepSeek-V4-1-Flash');
   });
 });

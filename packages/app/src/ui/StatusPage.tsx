@@ -9,7 +9,7 @@ import * as vault from '../lib/vault.ts';
 import { recheckState, recheckDue, type RecheckState } from '../lib/revocation.ts';
 import { API, cachedConfig, loadConfig, providerName, type Config } from '../lib/api.ts';
 import { verifyModel, verifyProvider, type Verified } from '../lib/verify.ts';
-import { buckets, summary, stateWord, changeLines, logLines, type StatusData, type StatusTarget } from '../lib/status.ts';
+import { buckets, summary, stateWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget } from '../lib/status.ts';
 import { advisoryLinks } from '../../../attest/src/intelTcb.ts';
 
 const ago = (iso?: string) => {
@@ -47,7 +47,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
   const v = mine && mine !== 'busy' ? mine : undefined;
   const hb = v ? hwBadge(v) : undefined;
   return (
-    <li class="scard">
+    <li class="scard" id={cardId(t.id)} tabIndex={-1}>
       <div class="prow">
         <div><b>{t.name}</b> <span class="small muted">{t.kind === 'provider' ? (t.provider === 'chutes' ? 'one model instance' : 'router attestation') + (cfg && !cfg.models.some((m) => m.provider === t.provider) ? ' (answers soon)' : '') : `via ${providerName(cfg, t.provider)}`}</span></div>
         <span class={`spill ${last ? stateWord(last.state).cls : 'none'}`}><Icon name={last ? stateWord(last.state).icon : 'dash'} size={12} />{last ? stateWord(last.state).word : 'No data'}</span>
@@ -121,6 +121,7 @@ export function StatusPage() {
           <li><span class="cell bad" aria-hidden="true" />Failed or unreachable (shortest bar)</li>
           <li><span class="cell none" aria-hidden="true" />No check</li>
         </ul>
+        {models.length > 0 && <Glance models={models} />}
         <h2>Models</h2>
         {models.length ? <ul class="plist">{models.map((t) => <Target key={t.id} t={t} cfg={cfg} />)}</ul> : <p class="small">No checks yet.</p>}
         {providers.length > 0 && <><h2>Providers not answering yet</h2><ul class="plist">{providers.map((t) => <Target key={t.id} t={t} cfg={cfg} />)}</ul></>}
@@ -128,6 +129,29 @@ export function StatusPage() {
       {!data && !err && <p role="status">Loading…</p>}
       {cfg && <PastChecks cfg={cfg} />}
     </div>
+  );
+}
+
+/** Every model's latest result in a few lines; a tap on a name scrolls to its card and moves focus there. */
+function Glance({ models }: { models: StatusTarget[] }) {
+  const groups = overview(models);
+  const jump = (id: string) => {
+    const el = document.getElementById(cardId(id));
+    if (!el) return;
+    el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    el.focus({ preventScroll: true });
+  };
+  return (
+    <section class="glance" aria-labelledby="gl-h">
+      <h2 id="gl-h">At a glance</h2>
+      <p class="small">Latest check of {models.length === 1 ? 'the 1 model' : `all ${models.length} models`}: {groups.map((g) => `${g.items.length} ${g.word.toLowerCase()}`).join(', ')}. Select a name to go to its card.</p>
+      {groups.map((g) => (
+        <div key={g.word} class="glance-group">
+          <span class={`spill ${g.cls}`}><Icon name={g.icon} size={12} />{g.word} ({g.items.length})</span>
+          <ul class="glance-list small">{g.items.map((m) => <li key={m.id}><button class="link" onClick={() => jump(m.id)}>{m.name}</button></li>)}</ul>
+        </div>
+      ))}
+    </section>
   );
 }
 

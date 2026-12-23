@@ -58,6 +58,22 @@ assert.deepEqual(p.errors, []);
 
 const m = await open({ width: 390, height: 844 }, true);
 assert.ok(await m.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no horizontal scroll');
+// At a glance (2026-12-23): every model's latest result above the cards; a tap on a name lands on its card
+{
+  const gl = m.locator('section.glance');
+  const nCards = await m.locator('.plist').first().locator('.scard').count();
+  const names = gl.locator('.glance-list button');
+  assert.equal(await names.count(), nCards, 'one name per model card');
+  assert.match(await gl.innerText(), new RegExp(`Latest check of (all ${nCards} models|the 1 model): \\d+ `));
+  const last = names.last();
+  const name = await last.innerText();
+  await last.click();
+  await m.waitForFunction((n) => { const a = document.activeElement; return a?.classList.contains('scard') && a.innerText.startsWith(n) && Math.abs(a.getBoundingClientRect().top) < 40; }, name, { timeout: 5000 });
+  assert.equal(await m.evaluate(() => location.hash), '#/status', 'route kept');
+  await m.screenshot({ path: `${out}/54b-status-glance.png`, caret: 'initial' });
+  r.glance = `${nCards} names, jump to ${name}`;
+  await m.evaluate(() => scrollTo(0, 0));
+}
 await m.screenshot({ path: `${out}/54-status-mobile.png`, fullPage: true });
 assert.deepEqual(m.errors, []);
 r.mobile = 'ok';
