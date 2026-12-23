@@ -81,4 +81,37 @@ describe('lock-screen model check (U4)', () => {
     expect(await verifyModel(cfg, 'm3')).toBe(v);
     expect(state.deviceRuns).toBe(runs);
   });
+
+  it('U-speed: a check is renewed shortly before it runs out, with a new nonce, once at a time', async () => {
+    state.unlocked = true;
+    const { verifyModel, needsRenewal, renewCheck, RENEW_MARGIN_MS } = await import('../src/lib/verify.ts');
+    const { CHECK_MAX_AGE_MS } = await import('../src/lib/freshness.ts');
+    expect(needsRenewal('m9')).toBe(true); // never checked
+    const v = await verifyModel(cfg, 'm9', true);
+    const at = Date.parse(v.verifiedAt);
+    expect(needsRenewal('m9', at + 60_000)).toBe(false);
+    expect(renewCheck(cfg, 'm9', at + 60_000)).toBeUndefined();
+    const due = at + CHECK_MAX_AGE_MS - RENEW_MARGIN_MS;
+    expect(needsRenewal('m9', due - 1)).toBe(false);
+    expect(needsRenewal('m9', due)).toBe(true);
+    const p = renewCheck(cfg, 'm9', due)!;
+    expect(p).toBeInstanceOf(Promise);
+    expect(needsRenewal('m9', due)).toBe(false); // one renewal at a time
+    expect(renewCheck(cfg, 'm9', due)).toBeUndefined();
+    const w = await p;
+    expect(w.nonce).not.toBe(v.nonce);
+    expect(await verifyModel(cfg, 'm9')).toBe(w); // the next message uses the renewed check
+  });
+
+  it('U-speed: a test may renew earlier, never later', async () => {
+    const { renewMargin, RENEW_MARGIN_MS } = await import('../src/lib/verify.ts');
+    const { CHECK_MAX_AGE_MS } = await import('../src/lib/freshness.ts');
+    const set = (v: string | null) => vi.stubGlobal('localStorage', { getItem: () => v, setItem: () => {} });
+    set(null); expect(renewMargin()).toBe(RENEW_MARGIN_MS);
+    set('1000'); expect(renewMargin()).toBe(RENEW_MARGIN_MS); // smaller: ignored
+    set('-5'); expect(renewMargin()).toBe(RENEW_MARGIN_MS);
+    set('99999999'); expect(renewMargin()).toBe(CHECK_MAX_AGE_MS);
+    set('abc'); expect(renewMargin()).toBe(RENEW_MARGIN_MS);
+    set(null);
+  });
 });

@@ -10,7 +10,7 @@ import type { VerificationResult } from '../../../attest/src/types.ts';
 import { fullCheck, type ReportVerifier } from '../fullCheck.ts';
 import type { KdsFetcher } from '../amdKds.ts';
 import { loadList, saveList } from './savedList.ts';
-import { fetchCatalog, screen, screenImage, kindOf, toModelInfo, toImageModelInfo, type CatalogEntry, type ModelKind } from './nearCatalog.ts';
+import { fetchCatalog, screen, screenImage, kindOf, toModelInfo, toImageModelInfo, NEAR_QUICK_AUTO, type CatalogEntry, type ModelKind } from './nearCatalog.ts';
 
 export const NEAR_BASE = 'https://cloud-api.near.ai';
 
@@ -75,7 +75,8 @@ export class NearUpstream implements Upstream {
     opts: { verify?: ReportVerifier; engineBlocks?: () => any[]; listAmd?: boolean; amdKds?: KdsFetcher; file?: string; nrasApiKey?: () => string | undefined; now?: () => number } = {}) {
     this.file = opts.file;
     this.now = opts.now ?? Date.now;
-    for (const m of loadList<any>(this.file, Date.now(), () => true)) (m.kind === 'image' ? this.availableImages : this.available).push(m.info);
+    // U-speed: marks added after a list was saved apply to it too (the list is rebuilt every hour anyway).
+    for (const m of loadList<any>(this.file, Date.now(), () => true)) (m.kind === 'image' ? this.availableImages : this.available).push(m.info?.quick && NEAR_QUICK_AUTO.has(m.info.id) ? { ...m.info, quickAuto: true } : m.info);
     this.verify = opts.verify ?? fullCheck({ fetchImpl, engineBlocks: opts.engineBlocks, amdKds: opts.amdKds, nrasApiKey: opts.nrasApiKey });
     this.listAmd = opts.listAmd ?? false;
   }

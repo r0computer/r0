@@ -1,7 +1,7 @@
 // One chat turn: verify enclave -> take credits -> encrypt + stream -> receipt.
 import { recordPad } from './padUsage.ts';
 import { paceOn } from './pace.ts';
-import { effortFor } from './quick.ts';
+import { effortOf } from './quick.ts';
 import { privateChat, creditsFor, type ChatMessage, type ContentPart } from '../../../attest/src/client.ts';
 import { dataUrl, imageRef, imagesNote, type ImageAttachment } from './images.ts';
 import { sampleOf, recordSpeed } from './speed.ts';
@@ -187,7 +187,10 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     gpuCount: v.identity?.gpuCount, teeType: v.identity?.teeType, nonce: v.nonce, ...(v.unreached ? { unreached: true } : {}),
     ...(model.e2ee === 'ehbp' && v.identity?.e2eeKem ? { kem: v.identity.e2eeKem } : {}),
   };
-  const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, verify: snap, page, ...(search ? { search: { queries: [], sources: [] } } : {}) };
+  // U-speed: Quick, or less thinking for a short question to a model where that measured faster (Settings).
+  const lastUser = [...chat.messages].reverse().find((m) => m.role === 'user');
+  const think = effortOf(model, { text: lastUser?.content ?? '', files: lastUser ? docsOf(lastUser).length + imagesOf(lastUser).length : 0 });
+  const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, verify: snap, page, ...(search ? { search: { queries: [], sources: [] } } : {}), ...(think.auto ? { quickAuto: true } : {}) };
   if (v.state === 'failed' || !v.identity?.e2eeKey) return { msg: { ...base, error: v.unreached ? (notCheckedWhy(v) ? `${notCheckedWhy(v)}. Nothing was sent.` : UNREACHED) : 'Enclave verification failed, so nothing was sent. Open the badge for details.' }, retry: v.unreached ? 'its enclave could not be checked' : 'its enclave did not verify' };
   // Review 80a: the key log is served by the same gateway as the relay key. If it could not be loaded, the key this
   // device was given cannot be checked, and a gateway that wanted to tag one user could simply fail the log: stop.
@@ -231,8 +234,8 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     const stream = model.e2ee === 'chutes-v1'
       ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, continuousUsage: true })
       : model.e2ee === 'ehbp'
-      ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: effortFor(model) })
-      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceOn(), effort: effortFor(model) });
+      ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: think.effort })
+      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceOn(), effort: think.effort });
     for await (const ev of stream) {
       if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += ev.reasoning; hooks.onReasoning?.(reasoning); }

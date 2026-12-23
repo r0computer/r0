@@ -77,7 +77,9 @@ it('MAIN1: Base Sepolia batches stay as history; queued and new batches go to Ba
   const old = book.list(84532), cur = book.list(8453), dflt = book.list();
   expect(old).toMatchObject({ chainId: 84532, contract: '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', upTo: sepoliaUpTo });
   expect(old.batches.flatMap((x) => x.leaves)).toEqual([a.leaf]);
-  expect(dflt).toEqual(old);                                            // copies from before MAIN1 ask without a chain
+  // copies from before MAIN1 ask without a chain; nextAt is read from the clock at each call, so it may differ by a millisecond
+  expect({ ...dflt, nextAt: 0 }).toEqual({ ...old, nextAt: 0 });
+  expect(Math.abs((dflt as any).nextAt - (old as any).nextAt)).toBeLessThan(1000);
   expect(cur).toMatchObject({ chainId: 8453, contract: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55' });
   expect(cur.batches.flatMap((x) => x.leaves).sort()).toEqual([b.leaf, d.leaf].sort());
   expect(cur.batches.every((x) => x.tx === '0x' + 'cd'.repeat(32) && x.block === 9)).toBe(true);

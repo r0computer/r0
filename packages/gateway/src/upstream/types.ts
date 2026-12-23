@@ -20,6 +20,8 @@ export interface ModelInfo {
   webSearch?: number;
   /** U-effort: the least thinking the provider lists for this model (none, else low); absent when it lists neither. */
   quick?: 'none' | 'low';
+  /** U-speed: the app may ask for the low level on short questions (measured faster there). */
+  quickAuto?: boolean;
   /** Model family for grouping in the picker (the publisher, e.g. "Qwen"). */
   family?: string;
   /** When the gateway's own full attestation check last passed for this model (ISO time). */

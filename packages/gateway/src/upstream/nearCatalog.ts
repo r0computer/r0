@@ -116,6 +116,9 @@ const CREDIT_USD = 0.001;
 /** U-effort3 (live, 2026-12-23): NEAR models that think clearly less at reasoning_effort "low" (a primes question:
  *  Kimi K3.1 Pro 171 -> 40 reasoning words, GLM 5.3 Flash 217 -> 16, DeepSeek V4.1 Flash 65 -> 36). Qwen3.8 thought
  *  more, so Qwen models are not listed. Only these get the app's Quick setting. */
+/** U-speed: models where a short question measured faster with less thinking (research/u-speed.md, U-effort3);
+ *  the app then asks for it on short questions unless the user turned that off. */
+export const NEAR_QUICK_AUTO = new Set(['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash']);
 export const NEAR_QUICK_LOW = new Set(['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'deepseek-ai/DeepSeek-V4.1-Flash-1017']);
 /** Credits per message from the provider's token prices: a message of 2,000 tokens in and 1,500 out, rounded up. */
 export function creditsFromPrices(inPrice: number, outPrice: number): number {
@@ -143,6 +146,6 @@ export function toModelInfo(e: CatalogEntry, provider: string, checkedAt?: strin
     context: e.context || 32768, maxOutput: Math.min(MAX_OUTPUT, e.maxOutput || MAX_OUTPUT),
     images: e.inputs.includes('image') || undefined, family: familyOf(e.id),
     ...(/^[\w.-]+\/[\w.-]+$/.test(e.id) ? { weights: e.id } : {}), ...(checkedAt ? { checkedAt } : {}),
-    ...(NEAR_QUICK_LOW.has(e.id) ? { quick: 'low' as const } : {}),
+    ...(NEAR_QUICK_LOW.has(e.id) ? { quick: 'low' as const, ...(NEAR_QUICK_AUTO.has(e.id) ? { quickAuto: true } : {}) } : {}),
   };
 }

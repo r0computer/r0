@@ -69,6 +69,25 @@ export function keptLoggedBlocks(): EngineBlock[] | undefined {
 
 const inflight = new Map<string, Promise<Verified>>();
 
+/** U-speed: renew a check this long before it runs out, so the next message finds a fresh one. */
+export const RENEW_MARGIN_MS = 2 * 60_000;
+/** U-speed: true when `model` has no check yet, or its last one (passed or failed) is within RENEW_MARGIN_MS of
+ *  CHECK_MAX_AGE_MS, and none is running. The renewal is a full new check with a new nonce, never a shortcut. */
+export function needsRenewal(model: string, now = Date.now(), margin = RENEW_MARGIN_MS): boolean {
+  if (inflight.has(model)) return false;
+  const hit = cache.get(model);
+  return !hit || now - Date.parse(hit.verifiedAt) >= MAX_AGE - margin;
+}
+/** Tests may renew earlier (r0-renew-margin-ms), never later: the margin only grows, up to the whole lifetime. */
+export function renewMargin(): number {
+  let t = 0; try { t = Number(localStorage.getItem('r0-renew-margin-ms')) || 0; } catch { /* storage blocked */ }
+  return Math.min(MAX_AGE, Math.max(RENEW_MARGIN_MS, t));
+}
+/** U-speed: start that renewal (undefined when none is needed). */
+export function renewCheck(c: Config, model: string, now = Date.now(), margin = renewMargin()): Promise<Verified> | undefined {
+  return needsRenewal(model, now, margin) ? verifyModel(c, model, true) : undefined;
+}
+
 export async function verifyModel(c: Config, model: string, force = false): Promise<Verified> {
   const hit = cache.get(model);
   const running = inflight.get(model);

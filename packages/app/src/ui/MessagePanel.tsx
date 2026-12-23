@@ -50,6 +50,7 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
   return (
     <div class="mverify">
       {m.failover && <div class="failover small" role="note"><Icon name="next" size={12} />The first provider could not answer ({m.failover.reason}), {m.content ? 'so another provider running the same open model answered. Its enclave was checked separately; the checks name it.' : 'so r0 tried the same open model at another provider. No answer came from there either.'}</div>}
+      {m.quickAuto && <div class="small muted quick-auto" role="note">Quick: a short question, so the model was asked to think less. Settings, Quick for short questions.</div>}
       <div class="meta small">
         <button class={`vtoggle pill ${s.cls}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
           {s.text}<span class="muted">{open ? 'Hide checks' : 'Show checks'}</span>

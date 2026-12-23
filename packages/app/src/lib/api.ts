@@ -6,6 +6,7 @@ export interface Model { id: string; name: string; provider: string; credits: nu
   /** Extra credits per started 64 KiB of request beyond the first (default 1). */ creditsPer64k?: number;
   /** U-websearch: extra credits for a message with web search. */ webSearch?: number;
   /** U-effort: the least thinking this model takes. */ quick?: 'none' | 'low';
+  /** U-speed: less thinking measured faster for short questions on this model (Quick for short questions). */ quickAuto?: boolean;
   /** Takes images as input. */ images?: boolean; /** U-inkling2: the provider marks it experimental. */ experimental?: boolean; /** Family for grouping (publisher). */ family?: string;
   /** S1-more (Shielded): takes a reasoning setting, is made for coding, is one of the 8 shown first. */ reasoning?: boolean; code?: boolean; recommended?: boolean; /** S1-all: an older generation or dated version, under "Older models" */ older?: boolean;
   /** When the gateway's own full attestation check last passed (the browser still checks before sending). */ checkedAt?: string; /** P3c: it passed only partly */ checkedPartly?: boolean }
@@ -16,6 +17,7 @@ export interface Config {
   chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];
   paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean; /** W-trade: swaps on Base mainnet (off until TRADE GO) */ tradeMainnet?: boolean;
   /** M1: r0's remote MCP server for web assistants, when switched on. */ remoteMcp?: { url: string };
+  /** U-speed: the model a new chat starts with (fastest fully checked model measured); else the first listed. */ defaultModel?: string;
   providers?: ProviderInfo[];
   /** S1c: models at providers that read the text (no enclave). Absent until a provider key exists and the owner has
    *  confirmed Shielded mode; never mixed into `models`, which holds only models in attested hardware. */
@@ -87,3 +89,8 @@ export function providerName(c: Config | undefined, id: string | undefined): str
 
 /** "1 credit", "2 credits". */
 export const nCredits = (n: number): string => `${n} credit${n === 1 ? '' : 's'}`;
+
+/** U-speed: the model a new chat starts with: the gateway's choice when it is in `models`, else the first one. */
+export function startModel<T extends { id: string }>(cfg: { defaultModel?: string }, models: T[]): T | undefined {
+  return models.find((m) => m.id === cfg.defaultModel) ?? models[0];
+}

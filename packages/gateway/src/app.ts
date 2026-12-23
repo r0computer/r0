@@ -1,4 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
+import { pickDefault } from './defaultModel.ts';
 import type { ShieldedService } from './shielded.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import { handleTickets } from './shieldedTickets.ts';
@@ -151,6 +152,7 @@ export function createApp(d: AppDeps) {
       mode: d.upstream.mode,
       provider: d.upstream.name,
       models: d.upstream.models(),
+      ...(pickDefault(d.upstream.models()) ? { defaultModel: pickDefault(d.upstream.models()) } : {}), // U-speed
       audioModels: d.upstream.audioModels?.() ?? [],
       imageModels: d.upstream.imageModels?.() ?? [],
       providers: d.upstream.providers?.() ?? [{ id: d.upstream.name, name: d.upstream.name, status: d.upstream.mode, models: d.upstream.models().length }],

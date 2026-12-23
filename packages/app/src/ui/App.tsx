@@ -6,7 +6,7 @@ import { padLast30, formatBytes } from '../lib/padUsage.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CHECK_MAX_AGE_MS } from '../lib/freshness.ts';
 import type { ComponentChildren } from 'preact';
-import { loadConfig, refreshModels, cachedConfig, nCredits, providerName, type Config, type Model } from '../lib/api.ts';
+import { loadConfig, refreshModels, cachedConfig, nCredits, providerName, startModel, type Config, type Model } from '../lib/api.ts';
 import * as vault from '../lib/vault.ts';
 import * as chats from '../lib/chats.ts';
 import { recheckDue, revokedCount } from '../lib/revocation.ts';
@@ -16,7 +16,7 @@ import { useTextField } from './useTyping.ts';
 import { TEXT_SIZES, setTextSize, textSize } from '../lib/textSize.ts';
 import { OptsRow } from './OptsRow.tsx';
 import { PageWarning } from './PageWarning.tsx';
-import { quickOn, setQuickOn, effortFor } from '../lib/quick.ts';
+import { quickOn, setQuickOn, effortFor, autoQuickOn, setAutoQuickOn } from '../lib/quick.ts';
 import { paceOn, setPaceOn, paceChoice, saveDataRequested } from '../lib/pace.ts';
 import { cacheSaltOn, setCacheSaltOn } from '../lib/cacheSalt.ts';
 import { identityHintOn, setIdentityHintOn } from '../lib/identityHint.ts';
@@ -27,7 +27,8 @@ import type { Evidence } from '../../../attest/src/evidence.ts';
 import * as credits from '../lib/credits.ts';
 import * as backup from '../lib/backup.ts';
 import * as sync from '../lib/sync.ts';
-import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, type Verified } from '../lib/verify.ts';
+import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, renewCheck, type Verified } from '../lib/verify.ts';
+import { keepWarm } from '../lib/warm.ts';
 import { openModelsOnly } from '../../../attest/src/modelPolicy.ts';
 import { ModelPicker, ShBadge } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
@@ -246,8 +247,10 @@ export function App() {
   // the existing last-check labels), exactly as the check after unlock would.
   useEffect(() => {
     if (!cfg || (phase !== 'locked' && phase !== 'setup')) return;
-    const first = openModelsOnly(cfg.models)[0]?.id;
+    const first = startModel(cfg, openModelsOnly(cfg.models))?.id;
     if (first) void verifyModel(cfg, first).catch(() => {});
+    // U-speed: a phone that reopens r0 on its lock screen hours later renews that check at once, not after unlock.
+    return keepWarm({ model: () => first, renew: (m) => renewCheck(cfg, m), hold: strictMode });
   }, [cfg, phase]);
   // U-pagekeep: an info page covers the chat, it does not close it: an answer goes on being written and an incognito
   // chat is still there afterwards. A page opened directly (a link) starts nothing behind it.
@@ -348,7 +351,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
   const shModels = shieldedModels(cfg); // S1c: empty until r0's server switches Shielded mode on
-  const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(models[0]?.id ?? ''));
+  const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(startModel(cfg, models)?.id ?? ''));
   const curModel = models.find((m) => m.id === chat.model);
   const [vmap, setVmap] = useState<Record<string, Verified | undefined>>({});
   const [last] = useState(() => lastChecks(models.map((m) => m.id))); // P3: labels only, read once at start
@@ -529,6 +532,13 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   streamingRef.current = streaming;
   const chatRef = useRef(chat);
   chatRef.current = chat;
+  // U-speed: the open chat's check is renewed before it runs out, so a message does not wait for a full new check.
+  useEffect(() => keepWarm({
+    model: () => (isShielded(cfg, modelNow.current) ? undefined : modelNow.current),
+    renew: (m) => renewCheck(cfg, m),
+    done: (m, x) => { setV(m, x as Verified); note1(m, x as Verified); },
+    hold: () => streamingRef.current || strictMode(),
+  }), [cfg]);
   // U-reopen: after a reload (or when the phone closed the tab in the background) the same chat is open again. Only its
   // random id is kept, for this tab only (sessionStorage; the panic wipe clears it); never for an incognito chat.
   const reopening = useRef(!!openChat());
@@ -1436,6 +1446,8 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <h3>Typing and copying</h3>
       <SpellToggle />
       <ClipToggle />
+      <h3>Quick for short questions</h3>
+      <AutoQuickToggle names={[...new Set(cfg.models.filter((m) => m.quickAuto).map((m) => m.name))]} />
       <h3>Answer pace</h3>
       <PaceToggle />
       <h3>Prompt cache</h3>
@@ -1764,6 +1776,14 @@ function Reasoning({ text, thinking }: { text: string; thinking?: boolean }) {
       <summary>{thinking ? 'Thinking…' : 'Reasoning'} ({words.toLocaleString('en-US')} {words === 1 ? 'word' : 'words'})</summary>
       <div class="reasoning-text" tabIndex={0} aria-label="Reasoning text">{text.trim()}</div>
     </details>
+  );
+}
+
+function AutoQuickToggle({ names }: { names: string[] }) {
+  const [on, setOn] = useState(autoQuickOn());
+  return (
+    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setAutoQuickOn(v); setOn(v); }} />
+      Ask for less thinking when a question is short (up to 25 words, no files), only on models where r0 measured that it answers sooner{names.length ? ` (${names.join(', ')} today)` : ' (none listed today)'}. The answer says when this was used. Turn on Quick under the message box for every question instead. Sent only inside the encrypted message.</label>
   );
 }
 

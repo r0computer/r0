@@ -101,6 +101,20 @@ describe('U-identity-a: the check', () => {
     expect((await checkWeights('org-a/Model-One', {})).detail).toMatch(/^Named by the operator, not proven/);
   });
 
+  it('U-speed: the logged versions are fetched at the same time, and a failed one is skipped as before', async () => {
+    const C3 = '3'.repeat(40);
+    let open = 0, most = 0;
+    const slow = (m: Record<string, string>) => async (r: string, c: string, f: string) => {
+      open++; most = Math.max(most, open);
+      await new Promise((ok) => setTimeout(ok, 30));
+      open--; return files(m)(r, c);
+    };
+    const ok = await checkWeights('org-a/Model-One', { repo: 'acme/x', actions: [up(C1, VLLM), up(C2, VLLM, ['proxy']), up(C3, VLLM)], fetchFile: slow({ [C1]: VLLM, [C3]: VLLM }) });
+    expect(most).toBe(3);
+    expect(ok.status).toBe('pass');
+    expect(ok.detail).toContain('and 1 earlier logged version, all the same');
+  });
+
   it('only well-formed log entries are read (no path tricks)', () => {
     expect(deployedFiles([{ action: 'compose_up', commit: C1, file: '../etc/passwd', file_sha256: 'f'.repeat(64) }, { action: 'compose_up', commit: 'abc', file: 'a.yaml', file_sha256: 'f'.repeat(64) }])).toEqual([]);
   });

@@ -112,9 +112,13 @@ export async function checkWeights(model: string, src: { boot?: string; repo?: s
   // of them started the engine, the weights are those. A file taken down later no longer counts.
   let mismatch = 0, read = 0;
   const seenW: { w: Weights; f: DeployedFile }[] = [];
-  for (const f of deployedFiles(actions)) {
-    let bytes: Uint8Array;
-    try { bytes = await src.fetchFile(src.repo, f.commit, f.file); } catch { continue; }
+  // U-speed: all versions are fetched at once (one after another took about 0.8 s on a phone), then read in log order.
+  const files = deployedFiles(actions);
+  const got = await Promise.allSettled(files.map((f) => src.fetchFile!(src.repo!, f.commit, f.file)));
+  for (const [i, f] of files.entries()) {
+    const g = got[i];
+    if (g.status !== 'fulfilled') continue;
+    const bytes = g.value;
     if (bytesToHex(sha256(bytes)) !== f.fileSha256) { mismatch++; continue; }
     read++;
     const w = weightsIn(new TextDecoder().decode(bytes), model);
