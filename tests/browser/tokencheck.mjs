@@ -76,7 +76,7 @@ try {
     await p.getByRole('button', { name: 'Wallet', exact: true }).click();
     const sheet = p.getByRole('dialog', { name: 'Wallet' });
     await sheet.waitFor();
-    await sheet.getByRole('tab', { name: 'A token' }).click();
+    await sheet.getByRole('tab', { name: 'A token', exact: true }).click();
     const box = p.getByLabel('Token contract address');
 
     // A name or a 64-character value is refused before anything is read.

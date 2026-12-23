@@ -8,20 +8,21 @@ import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
 
-export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' | 'approvals' }
+export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' | 'approvals' | 'stock' }
 
-export function WalletSheet({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
-  const [mode, setMode] = useState<'address' | 'approvals' | 'tx' | 'token' | 'book'>('address');
+export function WalletSheet({ cfg, onAttach, reader, source, shielded }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker; /** K1: the chat's model is a Shielded one */ shielded?: boolean }) {
+  const [mode, setMode] = useState<'address' | 'approvals' | 'tx' | 'token' | 'stock' | 'book'>('address');
   const [pre, setPre] = useState<string>();
   const tab = (m: typeof mode, label: string) => <button role="tab" class={`seg ${mode === m ? 'on' : ''}`} aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>;
   return (
     <div class="wallet-sheet">
       <div class="seg-row" role="tablist" aria-label="What to check">
-        {tab('address', 'An address')}{tab('approvals', 'Approvals')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('book', 'Address book')}
+        {tab('address', 'An address')}{tab('approvals', 'Approvals')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('stock', 'A tokenized stock')}{tab('book', 'Address book')}
       </div>
       {mode === 'address' ? <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
         : mode === 'tx' ? <TxForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : mode === 'approvals' ? <ApprovalsForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
+        : mode === 'stock' ? <StockForm cfg={cfg} onAttach={onAttach} shielded={shielded} />
         : mode === 'token' ? <TokenForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : <BookTab onCheck={(a) => { setPre(a); setMode('address'); }} />}
     </div>
@@ -234,6 +235,59 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
         <li>Revoke: soon. It will be a transaction you sign in your own wallet; r0 will never sign for you.</li>
         <li>The relay sees your IP but not the address; the node and the source registry see r0's server, not you.</li>
       </ul>
+    </form>
+  );
+}
+
+// K1: facts about a Coinbase tokenized stock from keldrin, fetched by r0's server. Off until the user turns it on.
+function StockForm({ cfg, onAttach, shielded }: { cfg: Config; onAttach: (r: WalletReport) => void; shielded?: boolean }) {
+  const [on, setOn] = useState<boolean>();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [res, setRes] = useState<{ s: import('../lib/stockCheck.ts').StockCheck; report: WalletReport; page?: string }>();
+  const run = useRef(0);
+  useEffect(() => { import('../lib/vault.ts').then((v) => v.get<boolean>('stocks-data-on')).then((x) => setOn(x === true)).catch(() => setOn(false)); return () => { run.current = -1; }; }, []);
+  const toggle = async (v: boolean) => { setOn(v); await (await import('../lib/vault.ts')).put('stocks-data-on', v).catch(() => {}); };
+  const changed = () => { run.current++; setBusy(false); setErr(''); setRes(undefined); };
+  async function check(e?: Event) {
+    e?.preventDefault();
+    const id = ++run.current;
+    setErr(''); setRes(undefined);
+    const k = await import('../lib/stockCheck.ts');
+    let q: string;
+    try { q = k.parseStock(text); } catch (y: any) { setErr(y.message); return; }
+    setBusy(true);
+    try {
+      const s = await k.fetchStock(cfg, q);
+      if (id !== run.current) return;
+      setRes({ s, page: k.stockPage(s), report: { name: `stock ${s.resolved.symbol ?? q}`, text: k.stockText(q, s), summary: k.stockSummary(s), kind: 'stock' } });
+    } catch (y: any) { if (id === run.current) setErr(y.message || 'The lookup failed.'); }
+    finally { if (id === run.current) setBusy(false); }
+  }
+  if (on === undefined) return <p class="small muted">Loading\u2026</p>;
+  const sent = text.trim() ? text.trim().replace(/^\$/, '') : 'the ticker or address you type';
+  return (
+    <form class="tx-form stock-form" onSubmit={check}>
+      <p class="small">Facts about a tokenized stock on Base (the ones Coinbase issues): is the token the real one, its official NAV and how fresh it is, the market session, onchain prices and liquidity, and upcoming corporate actions. The data comes from keldrin, a separate service. Facts only: no advice.</p>
+      <label class="small check"><input type="checkbox" checked={on} onChange={(e) => toggle((e.target as HTMLInputElement).checked)} /> <span>Use stock data (keldrin). Off by default. r0's server asks keldrin for you, so keldrin never sees your network address.</span></label>
+      {on && <>
+        <label for="st-in">Ticker or token address</label>
+        <input id="st-in" class="mono" autocomplete="off" autocapitalize="characters" spellcheck={false} placeholder="NVDA" value={text} maxLength={42}
+          onInput={(e) => { setText((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'st-err' : undefined} />
+        <p class="small muted">Sent: only <b class="mono">{sent}</b>, through r0's relay to r0's server, then to keldrin. Nothing else from your chat.</p>
+        {err && <p id="st-err" class="error" role="alert">{err}</p>}
+        {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !text.trim()}><Icon name="search" size={14} />{busy ? 'Looking up\u2026' : 'Look up'}</button></div>}
+        {res && (
+          <div class="tx-result" role="status">
+            <p><b>{res.report.summary}</b></p>
+            <ul class="tx-facts small">{res.s.check.checks.map((c) => <li class={`flag-${c.result === 'fail' ? 'danger' : c.result === 'review' || c.result === 'unknown' ? 'warn' : 'info'}`}><span class="muted">{c.id}:</span> <b>{c.result === 'review' ? 'needs review' : c.result}</b> {c.detail}</li>)}</ul>
+            <p class="small muted">Source: keldrin{res.page && <> · <a href={res.page} target="_blank" rel="noopener noreferrer">its page for this stock</a></>} · read at {res.s.fetchedAt.slice(0, 16).replace('T', ' ')} UTC. Not an oracle; the DEX price is an onchain pool, not the exchange price.</p>
+            {shielded ? <p class="small warn-text">Stock data goes to Verified models only. Switch this chat to a Verified model to attach it.</p>
+              : <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>}
+          </div>
+        )}
+      </>}
     </form>
   );
 }

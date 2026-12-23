@@ -83,6 +83,7 @@ import { WalletSheet } from './WalletInsight.tsx';
 import { SwapChip, SwapSheet } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
+const STOCK_QUESTION = 'Explain this record in plain words: what is verified, what needs review, what is unknown. No buy or sell advice.';
 const APPROVALS_QUESTION = 'Explain these approvals in plain words: who may take which tokens, which look risky and why. No buy or sell advice.';
 const TOKEN_QUESTION = 'Explain these facts about the token in plain words: what is known, what is unknown, and what the flags mean. No buy or sell advice.';
 import { Usage } from './Usage.tsx';
@@ -1301,10 +1302,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {sheet === 'memory' && <Sheet title="Memory" onClose={() => { setSheet(''); setMemSeed(undefined); }}><MemorySheet seed={memSeed} onChanged={loadMemCount} /></Sheet>}
       {sheet === 'personas' && <Sheet title="Personas" onClose={() => setSheet('')}><PersonasSheet list={plist} current={chat.persona?.id} onChanged={loadPersonas}
         onUse={(p) => { if (!leaveOk()) return; const c = chats.newChat(chat.model); if (chat.incognito) c.incognito = true; c.persona = personas.forChat(p); setChat(c); setSheet(''); setNote(`New chat with ${p.name}.`); }} /></Sheet>}
-      {sheet === 'wallet' && <Sheet title="Wallet" onClose={() => setSheet('')}><WalletSheet cfg={cfg} onAttach={(r) => {
+      {sheet === 'wallet' && <Sheet title="Wallet" onClose={() => setSheet('')}><WalletSheet cfg={cfg} shielded={isShielded(cfg, chat.model)} onAttach={(r) => {
         if (!attachReport(r)) { setSheet(''); return; }
-        if (!draft.trim()) setDraft(r.kind === 'tx' ? TX_QUESTION : r.kind === 'token' ? TOKEN_QUESTION : r.kind === 'approvals' ? APPROVALS_QUESTION : WALLET_QUESTION);
-        setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : r.kind === 'token' ? 'Token check attached.' : r.kind === 'approvals' ? 'Approvals attached.' : 'Wallet report attached.');
+        if (!draft.trim()) setDraft(r.kind === 'tx' ? TX_QUESTION : r.kind === 'token' ? TOKEN_QUESTION : r.kind === 'approvals' ? APPROVALS_QUESTION : r.kind === 'stock' ? STOCK_QUESTION : WALLET_QUESTION);
+        setSheet(''); setAnnounce(r.kind === 'tx' ? 'Transaction check attached.' : r.kind === 'token' ? 'Token check attached.' : r.kind === 'approvals' ? 'Approvals attached.' : r.kind === 'stock' ? 'Stock data attached.' : 'Wallet report attached.');
         requestAnimationFrame(() => box.current?.focus()); // after the sheet gave focus back to the Wallet button
       }} /></Sheet>}
       {sheet === 'swap' && swapIntent && <Sheet title={swapIntent.net === 'base' ? 'Swap on Base' : 'Swap (test network)'} onClose={() => setSheet('')}><SwapSheet cfg={cfg} intent={swapIntent} onExplain={(r) => {

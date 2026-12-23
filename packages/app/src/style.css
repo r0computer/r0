@@ -666,6 +666,7 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 .tx-flags .flag-warn .tx-pill { color: var(--warn); }
 .tx-flags .flag-info .tx-pill { color: var(--mut); }
 .wallet-sheet input { background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); font-family: var(--font-mono); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; }
+.wallet-sheet input[type=checkbox] { width: auto; padding: 0; flex: none; }
 .wallet-sheet .link { align-self: flex-start; }
 .wallet-sheet .btn { display: inline-flex; align-items: center; gap: 6px; }
 .wallet-sheet .plain-list { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
