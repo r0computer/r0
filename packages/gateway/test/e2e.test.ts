@@ -216,3 +216,23 @@ describe('older clients (item 59)', () => {
     expect(text).not.toContain('r0-pad');
   });
 });
+
+describe('U-speed2: the pace the client asked for', () => {
+  it('standard -> Standard (said in the answer), true -> Strict, false -> none; text unchanged', async () => {
+    const s = await setup();
+    const model = s.cfg.models[0].id;
+    const one = async (pace: boolean | 'standard' | 'strict') => {
+      const nonce = newNonce();
+      const v = verifyMockReport((await ohttpJson(s.o, 'GET', `/attest/report?model=${model}&nonce=${nonce}`)).data, nonce, model);
+      let fin: any, text = '';
+      for await (const c of privateChat(s.o, { model, e2eeKey: v.identity!.e2eeKey!, messages: [{ role: 'user', content: 'hello there' }], credits: await s.getCredits(1), pace })) { if (c.delta) text += c.delta; if (c.finish) fin = c.finish; }
+      return { relay: fin.relay, text };
+    };
+    const std = await one('standard'), strict = await one(true), strict2 = await one('strict'), off = await one(false);
+    expect(std.relay).toMatchObject({ paced: true, paceMode: 'standard', lengthClass: true });
+    expect(strict.relay.paced).toBe(true); expect(strict.relay.paceMode).toBeUndefined();
+    expect(strict2.relay.paced).toBe(true); expect(strict2.relay.paceMode).toBeUndefined();
+    expect(off.relay.paced).toBeUndefined();
+    expect(std.text).toMatch(/demo mode/); expect(std.text).toBe(off.text);
+  });
+});

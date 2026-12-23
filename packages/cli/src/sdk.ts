@@ -336,7 +336,7 @@ export const sendable = (m: { e2ee?: string }) => m.e2ee === undefined || ['near
 /** One question to a model, the way the app sends it: the enclave and r0's key log are checked first (nothing is sent
  *  if either fails), free credits are claimed as blind tokens, the question is encrypted end to end to the enclave key
  *  and sent through the relay. Returns the answer, the checks and (unless `receipt: false`) a signed receipt. */
-export async function chat(p: Options & { question?: string; model?: string; receipt?: boolean; onDelta?: (text: string) => void; keyLogSeen?: SeenHead; pace?: boolean; strict?: boolean; cacheSalt?: boolean;
+export async function chat(p: Options & { question?: string; model?: string; receipt?: boolean; onDelta?: (text: string) => void; keyLogSeen?: SeenHead; /** true or "strict": Strict pace (default when set); "standard": the faster pace the app uses; false: none */ pace?: boolean | "standard" | "strict"; strict?: boolean; cacheSalt?: boolean;
   /** Where the blind tokens come from (default: the public free tier). The operator's smoke tool mints its own (P1e). */
   tokens?: (n: number) => Promise<string[]>;
   /** Told about the tokens of a request that failed, with its error (creditSettle.ts), so unspent ones are kept. */

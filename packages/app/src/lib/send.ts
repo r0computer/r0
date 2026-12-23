@@ -1,6 +1,6 @@
 // One chat turn: verify enclave -> take credits -> encrypt + stream -> receipt.
 import { recordPad } from './padUsage.ts';
-import { paceOn } from './pace.ts';
+import { paceRequest } from './pace.ts';
 import { effortOf } from './quick.ts';
 import { privateChat, creditsFor, type ChatMessage, type ContentPart } from '../../../attest/src/client.ts';
 import { dataUrl, imageRef, imagesNote, type ImageAttachment } from './images.ts';
@@ -235,7 +235,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
       ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, continuousUsage: true })
       : model.e2ee === 'ehbp'
       ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: think.effort })
-      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceOn(), effort: think.effort });
+      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceRequest(), effort: think.effort });
     for await (const ev of stream) {
       if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += ev.reasoning; hooks.onReasoning?.(reasoning); }

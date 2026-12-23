@@ -23,3 +23,16 @@ describe('answer pace default', () => {
     setPaceOn(true); expect(store.has('r0-pace-off')).toBe(false); expect(paceOn()).toBe(true);
   });
 });
+
+describe('U-speed2: Hide answer timing', () => {
+  it('Standard by default, Strict and Off when chosen; Save-Data gives Off until a choice', async () => {
+    const { paceSetting, setPaceSetting, paceRequest } = await import('../src/lib/pace.ts');
+    saveData(undefined); expect(paceSetting()).toBe('standard'); expect(paceRequest()).toBe('standard');
+    setPaceSetting('strict'); expect(paceSetting()).toBe('strict'); expect(paceRequest()).toBe('strict');
+    setPaceSetting('off'); expect(paceSetting()).toBe('off'); expect(paceRequest()).toBe(false);
+    setPaceSetting('standard'); expect(paceSetting()).toBe('standard'); expect(store.has('r0-pace-mode')).toBe(false);
+    store.clear(); saveData(true); expect(paceSetting()).toBe('off');
+    setPaceSetting('strict'); expect(paceSetting()).toBe('strict');
+    store.clear(); store.set('r0-pace', '1'); saveData(false); expect(paceSetting()).toBe('standard'); // users of the old switch
+  });
+});

@@ -17,7 +17,7 @@ import { TEXT_SIZES, setTextSize, textSize } from '../lib/textSize.ts';
 import { OptsRow } from './OptsRow.tsx';
 import { PageWarning } from './PageWarning.tsx';
 import { quickOn, setQuickOn, effortFor, autoQuickOn, setAutoQuickOn, shortByDefault } from '../lib/quick.ts';
-import { paceOn, setPaceOn, paceChoice, saveDataRequested } from '../lib/pace.ts';
+import { paceChoice, saveDataRequested, paceSetting, setPaceSetting, type PaceSetting } from '../lib/pace.ts';
 import { cacheSaltOn, setCacheSaltOn } from '../lib/cacheSalt.ts';
 import { identityHintOn, setIdentityHintOn } from '../lib/identityHint.ts';
 import { pinned, setPinned, waitingBuild, useWaiting, type WaitingBuild } from '../lib/pin.ts';
@@ -1463,7 +1463,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <ClipToggle />
       <h3>Short thinking</h3>
       <AutoQuickToggle names={[...new Set(cfg.models.filter((m) => m.quickAuto).map((m) => m.name))]} />
-      <h3>Answer pace</h3>
+      <h3>Hide answer timing</h3>
       <PaceToggle />
       <h3>Prompt cache</h3>
       <CacheSaltToggle />
@@ -1818,17 +1818,26 @@ function CacheSaltToggle() {
   );
 }
 
+const PACE_TEXT: Record<PaceSetting, string> = {
+  standard: 'Standard (default): padding while the model is quiet, so the relay cannot see single words, pauses or when the model thinks; text is never held back more than 25 ms. The relay can see when the model writes fast (more than 4 KB in 25 ms) and when the answer ends.',
+  strict: 'Strict: the same padding, at a fixed rate that changes at most twice per answer part, so the relay also cannot see fast passages or when the answer ended. Text can fall behind on fast models, and the answer closes up to 2 s after its last word.',
+  off: 'Off: no padding while the model is quiet. Saves data; the relay can see roughly when words were written and when the model pauses.',
+};
 function PaceToggle() {
-  const [on, setOn] = useState(paceOn());
+  const [v, setV] = useState(paceSetting());
   const [saved, setSaved] = useState(paceChoice() === undefined && saveDataRequested());
   const [padUsed, setPadUsed] = useState<number>();
   useEffect(() => { padLast30().then(setPadUsed).catch(() => {}); }, []);
   return (<>
-    <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setPaceOn(v); setOn(v); setSaved(false); }} />
-      Send answers at a steady pace, with padding while the model is quiet, so the relay cannot see when words were written. Uses more data: about 160 KB per second while the model is quiet, more for fast answers (4 MB of padding at that rate, then about 20 KB per second, at most 16 MB per answer; a longer answer goes on without padding and its panel says so).</label>
-      {saved && <p class="small muted pace-savedata">Off by default here because your browser asks to save data. Turn it on to hide answer timing anyway.</p>}
-      {padUsed !== undefined && <p class="small muted pad-used">Padding used {formatBytes(padUsed)} of data on this device in the last 30 days (counted here, never sent).</p>}
-    </>
+    <div class="pace-choice" role="radiogroup" aria-label="Hide answer timing">
+      {(['standard', 'strict', 'off'] as const).map((k) => (
+        <label class="check" key={k}><input type="radio" name="r0-pace" value={k} checked={v === k} onChange={() => { setPaceSetting(k); setV(k); setSaved(false); }} />{PACE_TEXT[k]}</label>
+      ))}
+    </div>
+    <p class="small muted">Standard and Strict use more data: about 160 KB per second while the model is quiet, more for fast answers (4 MB of padding at that rate, then about 20 KB per second, at most 16 MB per answer; a longer answer goes on without padding and its panel says so). Applies to models at NEAR AI; other providers' answers are padded in size only.</p>
+    {saved && <p class="small muted pace-savedata">Off by default here because your browser asks to save data. Choose Standard to hide answer timing anyway.</p>}
+    {padUsed !== undefined && <p class="small muted pad-used">Padding used {formatBytes(padUsed)} of data on this device in the last 30 days (counted here, never sent).</p>}
+  </>
   );
 }
 

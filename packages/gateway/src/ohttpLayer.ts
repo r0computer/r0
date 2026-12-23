@@ -68,18 +68,19 @@ export async function handleOhttp(key: ServerKey[] | (ServerKey & { pq?: ServerK
   const sse = !!res.stream && req.headers['x-r0-pad'] === '1' && /text\/event-stream/i.test(String(res.headers?.['content-type'] ?? ''));
   const pace = sse && (req.headers['x-r0-pace'] === '1' || req.headers['x-r0-pace'] === '2');
   const cutMarker = req.headers['x-r0-pace'] === '2'; // review 96b: this client understands the cut record
-  const headers = Object.entries({ 'content-type': 'application/json', ...(res.headers ?? {}), ...(pace ? { 'x-r0-paced': '1' } : {}) });
+  const standard = pace && req.headers['x-r0-pace-mode'] === 'standard'; // U-speed2: absent or anything else: Strict
+  const headers = Object.entries({ 'content-type': 'application/json', ...(res.headers ?? {}), ...(pace ? { 'x-r0-paced': standard ? 'standard' : '1' } : {}) });
   const stream = (async function* () {
     yield sealer.first;
     yield sealer.chunk(encodeStreamHead(res.status, headers));
     if (res.stream) {
       const stats: ReframeStats = { pieces: 0, flushes: 0, padded: 0 };
       try {
-        const pieces = pace ? paced(res.stream, { stats, cutMarker }) : reframe(res.stream, { sse, stats });
+        const pieces = pace ? paced(res.stream, { stats, cutMarker, standard }) : reframe(res.stream, { sse, stats });
         for await (const c of pieces) if (c.length) yield sealer.chunk(encodeStreamChunk(c));
       } finally {
         // Counts only, no sizes or timing (item 63): shows whether real provider streams get padded at their pauses.
-        log({ event: 'stream_pieces', mode: pace ? 'sse-pace' : sse ? 'sse-pad' : 'plain', count: stats.pieces, flushes: stats.flushes, padded: stats.padded, rate: (stats as { rate?: number }).rate, capped: (stats as { capped?: boolean }).capped || undefined, slowed: (stats as { slowed?: boolean }).slowed || undefined });
+        log({ event: 'stream_pieces', mode: pace ? (standard ? 'sse-pace-std' : 'sse-pace') : sse ? 'sse-pad' : 'plain', count: stats.pieces, flushes: stats.flushes, padded: stats.padded, rate: (stats as { rate?: number }).rate, capped: (stats as { capped?: boolean }).capped || undefined, slowed: (stats as { slowed?: boolean }).slowed || undefined });
       }
     } else {
       const b = bodyBytes(res);

@@ -78,20 +78,38 @@ export async function checkRotatedKey(n: Config, old?: Config): Promise<void> {
   if (other) throw new KeyNotLogged(`r0's key log was contradicted (${other.detail ?? other.label}) while checking a new relay key, so the message was not sent`);
 }
 
-async function run(c: Config, retry = true): Promise<Check> {
+// U-speed2 (owner: "make the key log download smaller"): the entries of the last log that checked out are kept on
+// this device (r0- prefix: a panic wipe removes them), so a check downloads only entries added since (the log had 473,
+// about 104 KB, on 2026-12-23; usually 0-3 are new). The whole log is still checked against the signed head every
+// time: the cached entries plus the new ones must give the signed root. If that fails, the log is downloaded in full
+// once and checked again, so a damaged cache can never pass a check or hide a changed log.
+const ENTRIES_KEY = 'r0-keylog-entries';
+function cachedEntries(): KeyLogEntry[] {
+  try { const v = JSON.parse(localStorage.getItem(ENTRIES_KEY) ?? 'null'); return v?.v === 1 && Array.isArray(v.entries) ? v.entries : []; } catch { return []; }
+}
+function keepEntries(entries: KeyLogEntry[]): void {
+  try { localStorage.setItem(ENTRIES_KEY, JSON.stringify({ v: 1, entries })); } catch { /* full or private mode: download in full next time */ }
+}
+
+async function run(c: Config, retry = true, useCache = true): Promise<Check> {
   const o = ohttp(c, retry);
   // U5: the signature code downloads while the log is fetched, not after (on a slow phone link it was the longest step).
   const viemP = traced('keylog load viem', import('viem')); viemP.catch(() => {});
-  let head: KeyLogHead, entries: KeyLogEntry[] = [];
+  let head: KeyLogHead, entries: KeyLogEntry[] = [], fromCopy = 0;
   try {
     const h = await ohttpJson(o, 'GET', '/keylog/head');
     if (h.status !== 200) throw new Error(`status ${h.status}`);
     head = h.data;
-    while (entries.length < head.size) {
-      const r = await ohttpJson(o, 'GET', `/keylog/entries?start=${entries.length}&end=${head.size}`);
-      if (r.status !== 200 || !Array.isArray(r.data?.entries) || !r.data.entries.length) throw new Error('entries unavailable');
-      entries = entries.concat(r.data.entries);
-    }
+    const kept = useCache ? cachedEntries() : [];
+    if (kept.length <= head.size) { entries = kept; fromCopy = kept.length; } // a log shorter than the copy: in full
+    const fetch = async () => {
+      while (entries.length < head.size) {
+        const r = await ohttpJson(o, 'GET', `/keylog/entries?start=${entries.length}&end=${head.size}`);
+        if (r.status !== 200 || !Array.isArray(r.data?.entries) || !r.data.entries.length) throw new Error('entries unavailable');
+        entries = entries.concat(r.data.entries);
+      }
+    };
+    await traced(`keylog fetch ${head.size - entries.length} of ${head.size}`, fetch());
   } catch (e: any) {
     const check: Check = { id: 'keylog', label: KEYLOG_LABEL, status: 'warn', detail: `the key log could not be loaded (${e?.message ?? e})`, by: 'your browser' };
     cache = { at: Date.now(), check };
@@ -104,6 +122,11 @@ async function run(c: Config, retry = true): Promise<Check> {
     head, entries, expectSigner: c.receiptSigner, uses: usesFor(c, await appRoot()), previous,
     verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),
   }));
+  if (!res.ok && fromCopy) { // maybe the kept entries (decided per run: another check may have removed the copy already)
+    try { localStorage.removeItem(ENTRIES_KEY); } catch { /* */ }
+    return run(c, retry, false);
+  }
+  if (res.ok) keepEntries(entries);
   // Independent witnesses: only meaningful once the log itself checked out.
   let witness: Check | undefined;
   if (res.ok) {

@@ -107,10 +107,18 @@ export async function* reframe(src: AsyncIterable<Uint8Array>, o: { size?: numbe
  *  length-class padding starts in the same tick. Padding is budgeted: the first `maxPadBytes` at the full rate, then
  *  the pace drops once to `slowPerTick` (a visible step, like the step-ups) until `hardPadBytes`; only after that do
  *  ticks carry data alone. Clients that ask with x-r0-pace: 2 then get a cut record, so they do not claim the pace. */
-export interface PaceOpts { size?: number; tickMs?: number; perTick?: number; maxPerTick?: number; maxPadBytes?: number; slowPerTick?: number; hardPadBytes?: number; cutMarker?: boolean; stats?: ReframeStats & { ticks?: number; padBytes?: number; capped?: boolean; slowed?: boolean; rate?: number; steps?: number } }
+export interface PaceOpts { /** U-speed2: Standard pace (see PACE_STANDARD) instead of Strict */ standard?: boolean; size?: number; tickMs?: number; perTick?: number; maxPerTick?: number; maxPadBytes?: number; slowPerTick?: number; hardPadBytes?: number; cutMarker?: boolean; stats?: ReframeStats & { ticks?: number; padBytes?: number; capped?: boolean; slowed?: boolean; rate?: number; steps?: number } }
 /** The rate only ever doubles (16, 32, 64 pieces per tick), when more than 4 ticks of data wait, at most twice per
  *  phase: the relay can see a few rate steps per answer, instead of the timing of every token. */
 export const PACE = { tickMs: 50, perTick: 16, maxPerTick: 64, maxPadBytes: 4 * 1024 * 1024, slowPerTick: 2, hardPadBytes: 16 * 1024 * 1024 };
+/** U-speed2 (owner: "make it faster, never more than about 200 ms behind the model"): the Standard pace, the app's
+ *  default. A tick every 25 ms with 8 pieces (the same padding rate as Strict). When more whole events wait than fit,
+ *  all of them go out in the next tick, which is then padded up to a power of two of pieces (16, 32, 64, ...), so text
+ *  is never more than one tick behind. When the answer ends, its length-class padding goes out at once instead of at
+ *  the pace. What the relay can see beyond Strict: in which ticks the model wrote more than 4 KB (in power-of-two
+ *  sizes), and when the answer ended. Strict (PACE) shows at most two rate steps per answer phase. */
+export const PACE_STANDARD = { tickMs: 25, perTick: 8, slowPerTick: 1 };
+const pow2At = (n: number, min: number) => { let k = min; while (k < n) k *= 2; return k; };
 
 /** End positions of SSE event boundaries in `chunk`, given the stream's last bytes before it (same rule as endsAtEvent). */
 export function boundariesIn(prev: Uint8Array, chunk: Uint8Array, base: number): number[] {
@@ -125,9 +133,10 @@ export function boundariesIn(prev: Uint8Array, chunk: Uint8Array, base: number):
 }
 
 export async function* paced(src: AsyncIterable<Uint8Array>, o: PaceOpts = {}): AsyncGenerator<Uint8Array> {
-  const size = o.size ?? PIECE, tickMs = o.tickMs ?? PACE.tickMs, maxPad = o.maxPadBytes ?? PACE.maxPadBytes;
-  const hardPad = Math.max(maxPad, o.hardPadBytes ?? PACE.hardPadBytes), slowPerTick = o.slowPerTick ?? PACE.slowPerTick;
-  let perTick = o.perTick ?? PACE.perTick, maxPerTick = Math.max(perTick, o.maxPerTick ?? PACE.maxPerTick), steps = 0;
+  const std = !!o.standard;
+  const size = o.size ?? PIECE, tickMs = o.tickMs ?? (std ? PACE_STANDARD.tickMs : PACE.tickMs), maxPad = o.maxPadBytes ?? PACE.maxPadBytes;
+  const hardPad = Math.max(maxPad, o.hardPadBytes ?? PACE.hardPadBytes), slowPerTick = o.slowPerTick ?? (std ? PACE_STANDARD.slowPerTick : PACE.slowPerTick);
+  let perTick = o.perTick ?? (std ? PACE_STANDARD.perTick : PACE.perTick), maxPerTick = Math.max(perTick, o.maxPerTick ?? PACE.maxPerTick), steps = 0;
   const st = Object.assign(o.stats ?? { pieces: 0, flushes: 0, padded: 0 }, { ticks: 0, padBytes: 0, capped: false, slowed: false, steps: 0 });
   const it = src[Symbol.asyncIterator]();
   const parts: Uint8Array[] = [];
@@ -171,7 +180,7 @@ export async function* paced(src: AsyncIterable<Uint8Array>, o: PaceOpts = {}): 
       const ended = done; // read once: the rest of this tick works on a stable view
       if (ended && failed) { const rest = held ? take(held) : undefined; if (rest) yield* flushPieces(rest, size, false); throw failed; }
       st.ticks++;
-      if (held > 4 * perTick * size && perTick < maxPerTick && steps < 2) { perTick = Math.min(maxPerTick, perTick * 2); steps++; st.steps!++; }
+      if (!std && held > 4 * perTick * size && perTick < maxPerTick && steps < 2) { perTick = Math.min(maxPerTick, perTick * 2); steps++; st.steps!++; }
       st.rate = perTick;
       let slots = perTick;
       if (classEnd) { // the answer has ended: pad, still at the pace, up to its length class (item 65)
@@ -183,13 +192,15 @@ export async function* paced(src: AsyncIterable<Uint8Array>, o: PaceOpts = {}): 
       // Data: whole events that fit in this tick's slots (with room for the padding record that completes them).
       const room = slots * size;
       let end = 0;
-      for (const b of bounds) { if (b - taken + MIN_PAD <= room) end = b; else break; }
+      if (std) end = bounds.length ? bounds[bounds.length - 1] : 0; // Standard: every whole event that waits
+      else for (const b of bounds) { if (b - taken + MIN_PAD <= room) end = b; else break; }
       if (!end && bounds.length) end = bounds[0]; // one event larger than a tick: data first
       if (end) {
         const p = flushPieces(take(end - taken), size, true, true);
         st.flushes++; st.padded++; st.pieces += p.length; slots -= p.length;
         for (const x of p) sent += x.length;
         yield* p;
+        if (std && slots < 0) slots = pow2At(p.length, perTick) - p.length; // a bigger block, in a power-of-two size
       } else if (held >= 4 * maxPerTick * size || (ended && held)) {
         // Much data without any event boundary (not SSE-shaped), or the stream ended mid-event: send it as it is.
         const p = ended ? flushPieces(take(held), size, false) : [];
@@ -204,7 +215,7 @@ export async function* paced(src: AsyncIterable<Uint8Array>, o: PaceOpts = {}): 
         // Length class, within the padding budget (review 65b); the class padding starts in this same tick.
         classEnd = answerClass(sent);
         if (sent >= classEnd || sent % size || st.padBytes + (classEnd - sent) > hardPad) return;
-        const n = Math.min(Math.max(slots, 0), (classEnd - sent) / size);
+        const n = std ? (classEnd - sent) / size : Math.min(Math.max(slots, 0), (classEnd - sent) / size); // Standard: at once
         st.padBytes += n * size; yield* pad(n);
         if (sent >= classEnd) return;
         continue;

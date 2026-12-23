@@ -45,3 +45,11 @@ describe('forward secrecy wording (item 84)', () => {
     expect(relaySeen({ ...v, pfs: 'yes' as any })).not.toMatch(/erased/);
   });
 });
+
+describe('U-speed2: Standard pace wording', () => {
+  it('says what Standard hides and what it shows', () => {
+    const v = { requestBytes: 2048, responseBytes: 5120, pieces: [{ size: 532, count: 10 }], ms: 900 };
+    expect(relaySeen({ ...v, paced: true, paceMode: 'standard' })).toMatch(/It could read neither\. The answer came with padding while the model was quiet \(Standard\), so the relay could not see single words, pauses or when the model was thinking; it could see when the model wrote fast and when the answer ended\.$/);
+    expect(relaySeen({ ...v, paceMode: 'standard' } as any)).not.toMatch(/Standard/); // only when the gateway said it paced
+  });
+});

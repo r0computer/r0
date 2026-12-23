@@ -349,3 +349,49 @@ describe('review 96b: pace details', () => {
   });
 });
 
+
+describe('U-speed2: Standard pace', () => {
+  const strip = (ps: Uint8Array[]) => { const st = new PadStripper(); return ps.map((p) => td.decode(st.push(p))).join('') + td.decode(st.end()); };
+  // pieces of one tick come out together; ticks are told apart by the gaps between them (not by wall-clock buckets)
+  const ticksOf = async (g: AsyncIterable<Uint8Array>, gap = 12) => {
+    const at: number[] = [], ps: Uint8Array[] = [];
+    for await (const p of g) { at.push(performance.now()); ps.push(p); }
+    const ticks: number[] = [];
+    at.forEach((t, i) => { if (i === 0 || t - at[i - 1] > gap) ticks.push(1); else ticks[ticks.length - 1]++; });
+    return { ticks, ps, at };
+  };
+  it('everything that waits goes out in the next tick, as a power-of-two block; the stream comes back exactly', async () => {
+    const big = Array.from({ length: 60 }, () => ev(250)); // about 32 KB at once, far more than one tick's 2 pieces
+    const stats: any = { pieces: 0, flushes: 0, padded: 0 };
+    const { ticks, ps } = await ticksOf(paced(source([...big, 'data: [DONE]\n\n']), { standard: true, tickMs: 30, perTick: 2, stats }));
+    expect(strip(ps)).toBe([...big, 'data: [DONE]\n\n'].join(''));
+    expect(ps.every((p) => p.length === PIECE)).toBe(true);
+    expect(stats.steps).toBe(0); // no rate steps: blocks instead
+    for (const n of ticks.slice(0, -1)) expect(n >= 2 && (n & (n - 1)) === 0).toBe(true); // 2, 4, 8, ... pieces
+    expect(ticks.length).toBeLessThanOrEqual(4); // Strict at 2 per tick would need over 30 ticks
+    expect(ps.length * PIECE).toBe(answerClass(ps.length * PIECE)); // still ends at a length class
+  });
+  it('text is never more than about one tick behind a fast model', async () => {
+    const sentAt: number[] = [];
+    async function* model() { for (let i = 0; i < 80; i++) { await sleep(3); sentAt.push(performance.now()); yield te.encode(`data: {"i":${i},"x":"${'a'.repeat(400)}"}\n\n`); } }
+    let buf = '', seen = 0; const lag: number[] = [];
+    for await (const p of paced(model(), { standard: true, tickMs: 25, perTick: 2 })) {
+      buf += td.decode(p);
+      for (const m of buf.matchAll(/"i":(\d+)/g)) { const i = Number(m[1]); if (i >= seen) { lag.push(performance.now() - sentAt[i]); seen = i + 1; } }
+      buf = buf.slice(-20);
+    }
+    expect(seen).toBe(80);
+    expect(Math.max(...lag)).toBeLessThan(25 * 3); // one tick, plus timer slack under a loaded build
+  });
+  it('the length padding goes out at once when the answer ends (Strict sends it at the pace)', async () => {
+    const run = async (standard: boolean) => {
+      const t0 = performance.now(); let last = 0, n = 0;
+      for await (const _ of paced(source([ev(3), 'data: [DONE]\n\n']), { standard, tickMs: 20, perTick: 1 })) { last = performance.now(); n++; }
+      return { ms: last - t0, n };
+    };
+    const s = await run(true), strict = await run(false);
+    expect(s.n * PIECE).toBe(answerClass(s.n * PIECE));
+    expect(s.n).toBe(strict.n); // same bytes for the relay
+    expect(strict.ms - s.ms).toBeGreaterThan(60); // Strict: one piece per 20 ms tick for the 8 pieces
+  });
+});

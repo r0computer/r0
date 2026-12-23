@@ -6,6 +6,8 @@ import { concat, enc } from './bytes.ts';
 export const PAD_HEADER = 'x-r0-pad';
 /** Asks for the steady pace (item 64); needs PAD_HEADER too. The answer says x-r0-paced: 1 when it was paced. */
 export const PACE_HEADER = 'x-r0-pace';
+/** U-speed2: which pace the client asked for, inside the sealed request: 'standard' (fast, the app's default). Absent: Strict. */
+export const PACE_MODE_HEADER = 'x-r0-pace-mode';
 export const PAD_MARK = enc.encode(': r0-pad');
 const LF = 0x0a, CR = 0x0d, SP = 0x20;
 

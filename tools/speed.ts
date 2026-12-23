@@ -29,7 +29,7 @@ const prompt = flag('prompt') ?? 'hi', maxTokens = Number(flag('max-tokens') ?? 
 const models = argv;
 if (!models.length) { console.error('usage: speed [--runs N] [--modes r0,r0-nopace,direct] [--effort low] MODEL...'); process.exit(2); }
 
-type Run = { model: string; mode: string; ok: boolean; err?: string; before?: number; check?: number; send?: number; headers?: number; firstReasoning?: number; firstAnswer?: number; end?: number; reasoningWords?: number; answerWords?: number; fetches?: number; gapP95?: number; gapMax?: number; pieces?: number };
+type Run = { model: string; mode: string; ok: boolean; err?: string; before?: number; check?: number; send?: number; headers?: number; firstReasoning?: number; firstAnswer?: number; end?: number; reasoningWords?: number; answerWords?: number; fetches?: number; gapP95?: number; gapMax?: number; pieces?: number; firstByte?: number; kbBefore?: number; kbIn?: number; lastAnswer?: number };
 // U-speed2: gaps between answer pieces as they arrive (the smoothness the device can show at best)
 const gapStats = (ts: number[]) => { const g = ts.slice(1).map((t, i) => t - ts[i]).sort((a, b) => a - b); return { pieces: ts.length, gapP95: g.length ? Math.round(g[Math.floor(0.95 * (g.length - 1))]) : undefined, gapMax: g.length ? Math.round(g[g.length - 1]) : undefined }; };
 const now = () => performance.now();
@@ -50,8 +50,13 @@ async function viaR0(model: string, pace: boolean): Promise<Run> {
   // Every request of the run, timed: the chat request is the first one started after the tokens were handed over.
   const fetchImpl: typeof fetch = async (u: any, init?: any) => {
     const e = { start: now(), url: String(u?.url ?? u) }; log.push(e);
-    const res = await fetch(u, init); (e as any).headers = now(); return res;
+    const res = await fetch(u, init); (e as any).headers = now();
+    if (!res.body || (e as any).start < tSend) return res;
+    // U-speed2: when the answer's bytes arrive (first byte, bytes before the first answer word)
+    const tr = new TransformStream<Uint8Array, Uint8Array>({ transform(c, ctl) { firstByte ??= now(); bytesIn += c.length; if (fa === undefined) bytesBefore = bytesIn; ctl.enqueue(c); } });
+    return new Response(res.body.pipeThrough(tr), { status: res.status, statusText: res.statusText, headers: res.headers });
   };
+  let firstByte: number | undefined, bytesIn = 0, bytesBefore = 0;
   let fr: number | undefined, fa: number | undefined, reasoning = '', answer = '';
   const at: number[] = [];
   try {
@@ -63,7 +68,7 @@ async function viaR0(model: string, pace: boolean): Promise<Run> {
     const end = now();
     const chatReq = log.find((e) => e.start >= tSend);
     // the enclave check: from the key log's end to the last request before sending (report, collateral, GPU, AMD)
-    Object.assign(r, { ok: true, before: ms(tSend, t0), send: ms(chatReq?.start, t0), headers: ms(chatReq?.headers, t0), firstReasoning: ms(fr, t0), firstAnswer: ms(fa, t0), end: ms(end, t0), reasoningWords: words(reasoning), answerWords: words(answer), fetches: log.length, ...gapStats(at) });
+    Object.assign(r, { ok: true, before: ms(tSend, t0), send: ms(chatReq?.start, t0), headers: ms(chatReq?.headers, t0), firstReasoning: ms(fr, t0), firstAnswer: ms(fa, t0), end: ms(end, t0), reasoningWords: words(reasoning), answerWords: words(answer), fetches: log.length, ...gapStats(at), firstByte: ms(firstByte, t0), kbBefore: Math.round(bytesBefore / 1024), kbIn: Math.round(bytesIn / 1024), lastAnswer: ms(at.at(-1), t0) });
   } catch (e: any) { r.err = String(e?.message ?? e).slice(0, 160); }
   return r;
 }

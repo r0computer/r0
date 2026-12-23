@@ -3,7 +3,7 @@
 import { encapsulateRequest, parseKeyConfig, parseKeyConfigList, pickKeyConfig, pfsKeyPair, pfsHeaderValue, PFS_HEADER, PFS_CHUNKED_RES, type KeyConfig } from './ohttp.ts';
 import { encodeRequest, decodeResponse, padToBucket, StreamResponseDecoder } from './bhttp.ts';
 import { encryptRequest, E2eeSseDecoder } from './e2ee.ts';
-import { PadStripper, PAD_HEADER, PACE_HEADER, answerClass } from './ssePad.ts';
+import { PadStripper, PAD_HEADER, PACE_HEADER, PACE_MODE_HEADER, answerClass } from './ssePad.ts';
 import { enc, dec, hexToBytes, bytesToHex } from './bytes.ts';
 import { lifetimeFor, lifetimeProblem, lifetimeTooLong } from './ohttpExt.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -13,7 +13,7 @@ export interface OhttpResponse { status: number; headers: [string, string][]; bo
 /** What the relay sees of one exchange, filled in while the response is read. */
 export interface Wire { requestBytes: number; chunks: number[]; startedAt: number; lastAt: number; /** answer sealed to a per-request key this device deleted (item 84) */ pfs?: boolean }
 /** Summary kept with an answer: what the relay saw (it also sees the IP address). */
-export interface RelayView { requestBytes: number; responseBytes: number; pieces: { size: number; count: number }[]; ms: number; paced?: boolean; /** review 96b: the answer started paced, but the pace padding ran out before its end */ paceCut?: boolean; /** checked by this client: the answer's total is exactly a size class */ lengthClass?: boolean; /** bytes of padding this client removed (pace and size class), counted here (item 79) */ padBytes?: number; /** forward secrecy on the relay layer: the answer was sealed to a per-request key (item 84) */ pfs?: boolean }
+export interface RelayView { requestBytes: number; responseBytes: number; pieces: { size: number; count: number }[]; ms: number; paced?: boolean; /** review 96b: the answer started paced, but the pace padding ran out before its end */ paceCut?: boolean; /** U-speed2: the gateway used the Standard pace (absent: Strict) */ paceMode?: 'standard'; /** checked by this client: the answer's total is exactly a size class */ lengthClass?: boolean; /** bytes of padding this client removed (pace and size class), counted here (item 79) */ padBytes?: number; /** forward secrecy on the relay layer: the answer was sealed to a per-request key (item 84) */ pfs?: boolean }
 
 /** The model's reasoning in a streamed chunk (item 70): servers name it `reasoning` (newer) or `reasoning_content`. */
 export function reasoningDelta(j: any): string | undefined {
@@ -291,11 +291,11 @@ export interface ChatMessage { role: 'system' | 'user' | 'assistant' | 'tool'; c
  */
 export interface ChatFinish { usage?: any; chatId?: string; requestHash: string; responseHash: string; relay?: RelayView; /** U-chutesorder2 (Chutes): every sealed piece carried a running count, so a moved piece would have been refused */ counted?: boolean }
 
-export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; pace?: boolean; sampling?: Sampling; /** U-effort3: thinking level, only inside the encrypted body */ effort?: 'none' | 'low' }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
+export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; /** U-speed2: true or 'strict': Strict pace; 'standard': the fast one; false: none */ pace?: boolean | 'standard' | 'strict'; sampling?: Sampling; /** U-effort3: thinking level, only inside the encrypted body */ effort?: 'none' | 'low' }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
   const sess = encryptRequest(p.e2eeKey, '/v1/chat/completions', { model: p.model, messages: p.messages, stream: true, max_tokens: p.maxTokens, ...p.sampling, ...(p.effort ? { reasoning_effort: p.effort } : {}) });
   const reqBytes = enc.encode(JSON.stringify(sess.body));
   const credits = typeof p.credits === 'function' ? await p.credits(reqBytes.length) : p.credits;
-  const headers: [string, string][] = [['x-r0-model', p.model], ['x-r0-credits', credits.join(',')], ...(o.plain ? [] : [[PAD_HEADER, '1'], ...(p.pace === false ? [] : [[PACE_HEADER, '2']])] as [string, string][]), ...Object.entries(sess.headers)];
+  const headers: [string, string][] = [['x-r0-model', p.model], ['x-r0-credits', credits.join(',')], ...(o.plain ? [] : [[PAD_HEADER, '1'], ...(p.pace === false ? [] : [[PACE_HEADER, '2'], ...(p.pace === 'standard' ? [[PACE_MODE_HEADER, 'standard']] : [])])] as [string, string][]), ...Object.entries(sess.headers)];
   const outer = await ohttpFetch(o, 'POST', '/v1/chat', headers, reqBytes, false, p.signal);
   if (outer.status !== 200) {
     const t = dec.decode(await collect(outer.body));
@@ -326,6 +326,7 @@ export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeK
   const rest = strip.end(); contentBytes += rest.length;
   yield* take(rest);
   if (!d.done) throw Object.assign(new Error('answer stream was cut off'), { started: true });
-  const said = (h: string) => outer.headers.some(([k, v]) => k.toLowerCase() === h && v === '1');
-  yield { usage: d.usage, raw: null, finish: { usage: d.usage, chatId: d.id, requestHash: bytesToHex(sha256(reqBytes)), responseHash: bytesToHex(resHash.digest()), ...(outer.wire ? { relay: { ...relayView(outer.wire), ...(said('x-r0-paced') ? (strip.cut ? { paceCut: true } : { paced: true }) : {}), ...(rawBytes > 0 && rawBytes === answerClass(rawBytes) ? { lengthClass: true } : {}), ...(rawBytes > contentBytes ? { padBytes: rawBytes - contentBytes } : {}) } } : {}) } };
+  const said = (h: string) => outer.headers.some(([k, v]) => k.toLowerCase() === h && (v === '1' || (h === 'x-r0-paced' && v === 'standard')));
+  const stdPace = outer.headers.some(([k, v]) => k.toLowerCase() === 'x-r0-paced' && v === 'standard');
+  yield { usage: d.usage, raw: null, finish: { usage: d.usage, chatId: d.id, requestHash: bytesToHex(sha256(reqBytes)), responseHash: bytesToHex(resHash.digest()), ...(outer.wire ? { relay: { ...relayView(outer.wire), ...(said('x-r0-paced') ? (strip.cut ? { paceCut: true } : { paced: true, ...(stdPace ? { paceMode: 'standard' as const } : {}) }) : {}), ...(rawBytes > 0 && rawBytes === answerClass(rawBytes) ? { lengthClass: true } : {}), ...(rawBytes > contentBytes ? { padBytes: rawBytes - contentBytes } : {}) } } : {}) } };
 }

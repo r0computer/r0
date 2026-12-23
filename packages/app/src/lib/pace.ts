@@ -25,3 +25,19 @@ export function paceOn(): boolean { return paceChoice() ?? !saveDataRequested();
 export function setPaceOn(on: boolean): void {
   try { localStorage.setItem(KEY, on ? '1' : '0'); localStorage.removeItem(LEGACY_OFF); } catch { /* storage blocked */ }
 }
+
+// U-speed2: "Hide answer timing": Standard (fast, the default), Strict (the pace of item 64) or Off. Standard and
+// Strict both send padding while the model is quiet; Standard never holds text back more than one 25 ms tick and
+// sends the length padding at once when the answer ends (docs/security.md says what each one hides).
+const MODE_KEY = 'r0-pace-mode'; // 'strict', else Standard
+export type PaceSetting = 'standard' | 'strict' | 'off';
+export function paceSetting(): PaceSetting {
+  if (!paceOn()) return 'off';
+  try { return localStorage.getItem(MODE_KEY) === 'strict' ? 'strict' : 'standard'; } catch { return 'standard'; }
+}
+export function setPaceSetting(v: PaceSetting): void {
+  setPaceOn(v !== 'off');
+  try { if (v === 'strict') localStorage.setItem(MODE_KEY, 'strict'); else if (v === 'standard') localStorage.removeItem(MODE_KEY); } catch { /* storage blocked */ }
+}
+/** What to ask the gateway for. */
+export function paceRequest(): false | 'standard' | 'strict' { const s = paceSetting(); return s === 'off' ? false : s; }

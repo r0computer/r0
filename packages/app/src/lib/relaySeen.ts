@@ -13,7 +13,8 @@ export function relaySeen(r: RelayView | undefined, operator = 'r0'): string | u
   const parts = r.pieces.map((p) => `${n(p.count)} of ${n(p.size)} bytes`);
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
   const secs = r.ms < 1000 ? 'in under a second' : `over ${(r.ms / 1000).toFixed(1)} seconds`;
-  const pace = r.paced === true ? ' The answer came at a steady pace, with padding while the model was quiet, so the relay could not see when words were written.'
+  const pace = r.paced === true && r.paceMode === 'standard' ? ' The answer came with padding while the model was quiet (Standard), so the relay could not see single words, pauses or when the model was thinking; it could see when the model wrote fast and when the answer ended.'
+    : r.paced === true ? ' The answer came at a steady pace, with padding while the model was quiet, so the relay could not see when words were written.'
     : r.paceCut === true ? ' The answer started at a steady pace, but it was so long that the padding budget ran out before the end, so for the rest the relay could see roughly when words were written.' : '';
   const cls = r.lengthClass === true ? ' The answer\'s total size was rounded up to a size class (at most 1.5 times its length).' : '';
   const fs = r.pfs === true ? ' The answer was sealed to a key made on this device for this message and erased once the answer was open, so a later theft of r0\'s relay key cannot open a recording of it.' : '';
