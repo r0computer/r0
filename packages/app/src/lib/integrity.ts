@@ -3,6 +3,7 @@
 // hash in the docs, so anyone can compare. Limits: the manifest comes from the same server as the app, so this
 // catches a partial or accidental mismatch and lets you compare with the published hash; it cannot by itself
 // prove the server is honest.
+import { plainNetError } from './netError.ts';
 export interface BuildManifest { format: string; commit: string; dirty: boolean; root: string; files: Record<string, string> }
 export interface IntegrityCheck { id: string; label: string; status: 'pass' | 'fail' | 'warn' | 'skip'; detail?: string; by: string }
 
@@ -57,7 +58,7 @@ export async function verifyApp(paths: string[]): Promise<{ manifest?: BuildMani
     if (!r.ok) throw new Error(`status ${r.status}`);
     m = await r.json();
   } catch (e: any) {
-    return { checks: [{ id: 'manifest', label: 'Fetch the build manifest', status: 'fail', detail: String(e?.message ?? e), by: 'your browser' }] };
+    return { checks: [{ id: 'manifest', label: 'Fetch the build manifest', status: 'fail', detail: plainNetError(e), by: 'your browser' }] };
   }
   const fetched: Record<string, string> = {};
   await Promise.all(paths.map(async (p) => {

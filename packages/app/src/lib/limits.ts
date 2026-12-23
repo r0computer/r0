@@ -1,6 +1,7 @@
 // U-long: what fits into one message. The gateway takes at most 1.5 MB of encrypted body, and a model reads at most its
 // context size. Pure functions, no network: the app says what does not fit instead of leaving a chat that only fails.
 import { docsOf, imagesOf } from './msgDocs.ts';
+import { NO_CONNECTION, NO_CONNECTION_TEXT } from './netError.ts';
 import type { Chat, Msg } from './chats.ts';
 
 export const MAX_BODY = 1_500_000;
@@ -33,12 +34,11 @@ export function roughTokens(c: Pick<Chat, 'messages' | 'persona'> & Partial<Pick
 export const TOO_BIG = 'This message is too large to send: the text, documents and pictures of this chat together are over the limit. Nothing was sent. Start a new chat, or attach a smaller file.';
 
 const CONTEXT_ERROR = /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input)[^.]{0,40}too long|longer than the maximum/i;
-const NO_CONNECTION = /^(failed to fetch|load failed|networkerror\b.*|network error)\.?$/i; // Chromium, Safari, Firefox
 /** A provider's "too long for this model" answer, or a browser's network error, in plain words; anything else unchanged. */
 export function plainLimitError(message: string, status: number | undefined, model: { name?: string; id: string }): string {
   if (status === 413) return TOO_BIG;
   if (status === 402 && /already spent/.test(message)) return 'One of your credits had been used before, so nothing was sent. Try again.';
-  if (NO_CONNECTION.test(message.trim())) return 'r0 could not be reached. Check your connection and try again.';
+  if (NO_CONNECTION.test(message.trim())) return NO_CONNECTION_TEXT;
   if (!CONTEXT_ERROR.test(message)) return message;
   return `This chat is longer than ${model.name ?? model.id} can read at once. Start a new chat, attach a shorter document, or pick a model with a larger context in the model list.`;
 }

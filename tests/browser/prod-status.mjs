@@ -17,6 +17,12 @@ for (let i = 0; i < n; i++) assert.match(await cards.nth(i).locator('.spill').in
 const first = cards.first();
 await first.getByRole('button', { name: 'Check now in this browser' }).click();
 await first.locator('.hw').waitFor({ timeout: 120000 });
+// Checks run from one address share the relay's per-address limit: a refused check says so and is not a failure. Once more after a minute.
+if (/Not checked yet/.test(await first.locator('.hw').innerText()) && /Too many requests/.test(await first.innerText())) {
+  await p.waitForTimeout(65000);
+  await first.getByRole('button', { name: 'Check again in this browser' }).click();
+  await first.locator('.hw').filter({ hasNotText: 'Not checked yet' }).waitFor({ timeout: 120000 });
+}
 assert.match(await first.locator('.hw').innerText(), /^Verified/);
 await p.screenshot({ path: process.argv[3] ?? '/tmp/prod-status.png', fullPage: true });
 assert.deepEqual(errors, []);

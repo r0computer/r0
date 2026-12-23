@@ -1,4 +1,5 @@
 import type { OhttpClientOpts } from '../../../attest/src/client.ts';
+import { plainNetError } from './netError.ts';
 
 export interface Model { id: string; name: string; provider: string; credits: number; context: number; maxOutput: number; note?: string;
   /** Open weights id: models with equal weights at two providers can stand in for each other (failover). */ weights?: string;
@@ -30,8 +31,8 @@ export const API: string = (import.meta.env.VITE_R0_API as string | undefined) |
 let cfg: Config | undefined;
 
 async function fetchConfig(): Promise<Config> {
-  const r = await fetch(API + '/config', { cache: 'no-store', credentials: 'omit' });
-  if (!r.ok) throw new Error('r0 gateway unreachable');
+  const r = await fetch(API + '/config', { cache: 'no-store', credentials: 'omit' }).catch((e) => { throw new Error(plainNetError(e)); });
+  if (!r.ok) throw new Error(`r0 is not answering right now (error ${r.status}). Try again in a minute.`);
   return r.json();
 }
 function keepConfig(n: Config): Config {

@@ -11,6 +11,7 @@ import * as vault from './vault.ts';
 import { CHECK_MAX_AGE_MS } from './freshness.ts';
 import { rememberCheck } from './lastChecks.ts';
 import { traced } from '../../../attest/src/trace.ts';
+import { plainNetError } from './netError.ts';
 
 /** U-identity-a: a deployed compose file through r0's relay; the verifier accepts it only when its SHA-256 is the signed one. */
 const composeFetcher = (o: ReturnType<typeof ohttp>) => async (repo: string, commit: string, file: string): Promise<Uint8Array> => {
@@ -112,7 +113,7 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
   const verifierP = traced(model + ' load verifier', loadVerifier()); verifierP.catch(() => {}); // started with the report; awaited below
   try { rep = { data: await traced(model + ' report', fetchReport(o, model, nonce)) }; }
   catch (e: any) {
-    const f: Verified = { state: 'failed', provider: c.provider, model, nonce, verifiedAt: new Date().toISOString(), summary: 'Could not reach the enclave: nothing was sent', checks: [{ id: 'reach', label: 'Fetch the enclave report through the r0 relay', status: 'fail', detail: e.message, by: 'your browser' }], unreached: true };
+    const f: Verified = { state: 'failed', provider: c.provider, model, nonce, verifiedAt: new Date().toISOString(), summary: 'Could not reach the enclave: nothing was sent', checks: [{ id: 'reach', label: 'Fetch the enclave report through the r0 relay', status: 'fail', detail: plainNetError(e), by: 'your browser' }], unreached: true };
     cache.set(model, f); return f; // the last passing check stays remembered: this one says nothing about the enclave
   }
   let v: Verified;

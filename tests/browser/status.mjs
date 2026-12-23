@@ -62,5 +62,34 @@ await m.screenshot({ path: `${out}/54-status-mobile.png`, fullPage: true });
 assert.deepEqual(m.errors, []);
 r.mobile = 'ok';
 
+// Self-audit 2026-12-23: a check whose connection fails names it in plain words, not the browser's own "Failed to fetch"
+{
+  const q = await open({ width: 1280, height: 900 }, false);
+  await q.route('**/api/relay', (rt) => rt.abort('internetdisconnected'));
+  const d = q.locator('.scard').filter({ hasText: 'Demo model (simulated)' }).first();
+  await d.getByRole('button', { name: 'Check now in this browser' }).click();
+  await d.locator('.hw').waitFor({ timeout: 60000 });
+  const t = await d.innerText();
+  assert.match(t, /Not checked yet[\s\S]*r0 could not be reached\. Check your connection and try again\./);
+  assert.doesNotMatch(t, /Failed to fetch|Load failed|NetworkError/);
+  await q.context().close();
+  r.checkOffline = 'plain sentence';
+}
+// ... and so does the first screen when the app's settings cannot be fetched (connection lost, or the server answers 503)
+for (const [how, want] of [['abort', /^r0 could not be reached\. Check your connection and try again\./], ['503', /^r0 is not answering right now \(error 503\)\. Try again in a minute\./]]) {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  await ctx.addInitScript(() => localStorage.setItem('r0-onboarded-v1', '1')); // past the intro
+  const q = await ctx.newPage();
+  await q.route('**/api/config', (rt) => how === 'abort' ? rt.abort('internetdisconnected') : rt.fulfill({ status: 503, body: 'busy' }));
+  await q.goto(url);
+  await q.getByRole('button', { name: /Device key only/ }).click(); // setup needs no connection; the chat does
+  const st = q.getByRole('status').filter({ hasText: /r0/ }).first();
+  await st.waitFor({ timeout: 30000 });
+  assert.match(await st.innerText(), want);
+  if (how === 'abort') await q.screenshot({ path: `${out}/55-start-unreachable.png`, caret: 'initial' });
+  await ctx.close();
+}
+r.startUnreachable = 'plain sentences';
+
 console.log(JSON.stringify(r, null, 1));
 await b.close();
