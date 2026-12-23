@@ -2,7 +2,7 @@
 // and the gateway never sees the client IP. Chat bodies are additionally encrypted to the attested enclave key.
 import { encapsulateRequest, parseKeyConfig, parseKeyConfigList, pickKeyConfig, pfsKeyPair, pfsHeaderValue, PFS_HEADER, PFS_CHUNKED_RES, type KeyConfig } from './ohttp.ts';
 import { encodeRequest, decodeResponse, padToBucket, StreamResponseDecoder } from './bhttp.ts';
-import { encryptRequest, E2eeSseDecoder } from './e2ee.ts';
+import { encryptRequest, E2eeSseDecoder, type AnswerKey } from './e2ee.ts';
 import { PadStripper, PAD_HEADER, PACE_HEADER, PACE_MODE_HEADER, answerClass } from './ssePad.ts';
 import { enc, dec, hexToBytes, bytesToHex } from './bytes.ts';
 import { lifetimeFor, lifetimeProblem, lifetimeTooLong } from './ohttpExt.ts';
@@ -291,7 +291,7 @@ export interface ChatMessage { role: 'system' | 'user' | 'assistant' | 'tool'; c
  */
 export interface ChatFinish { usage?: any; chatId?: string; requestHash: string; responseHash: string; relay?: RelayView; /** U-chutesorder2 (Chutes): every sealed piece carried a running count, so a moved piece would have been refused */ counted?: boolean }
 
-export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; /** U-speed2: true or 'strict': Strict pace; 'standard': the fast one; false: none */ pace?: boolean | 'standard' | 'strict'; sampling?: Sampling; /** U-effort3: thinking level, only inside the encrypted body */ effort?: 'none' | 'low' }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
+export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeKey: string; messages: ChatMessage[]; credits: string[] | ((bodyBytes: number) => Promise<string[]>); maxTokens?: number; signal?: AbortSignal; /** U-speed2: true or 'strict': Strict pace; 'standard': the fast one; false: none */ pace?: boolean | 'standard' | 'strict'; sampling?: Sampling; /** U-effort3: thinking level, only inside the encrypted body */ effort?: 'none' | 'low'; /** U-share-proof research: sees the hashed answer bytes and, at the end, the answer key (never sent anywhere by r0) */ tap?: { wire?(c: Uint8Array): void; key?(k: AnswerKey | undefined): void } }): AsyncGenerator<{ delta?: string; reasoning?: string; usage?: any; raw: any; finish?: ChatFinish }> {
   const sess = encryptRequest(p.e2eeKey, '/v1/chat/completions', { model: p.model, messages: p.messages, stream: true, max_tokens: p.maxTokens, ...p.sampling, ...(p.effort ? { reasoning_effort: p.effort } : {}) });
   const reqBytes = enc.encode(JSON.stringify(sess.body));
   const credits = typeof p.credits === 'function' ? await p.credits(reqBytes.length) : p.credits;
@@ -311,6 +311,7 @@ export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeK
   const strip = new PadStripper();
   const take = function* (c: Uint8Array) {
     resHash.update(c);
+    if (c.length) p.tap?.wire?.(c);
     for (const j of d.push(td.decode(c, { stream: true }))) {
       const delta = j.choices?.[0]?.delta?.content;
       yield { delta: typeof delta === 'string' ? delta : undefined, reasoning: reasoningDelta(j), raw: j };
@@ -326,6 +327,7 @@ export async function* privateChat(o: OhttpClientOpts, p: { model: string; e2eeK
   const rest = strip.end(); contentBytes += rest.length;
   yield* take(rest);
   if (!d.done) throw Object.assign(new Error('answer stream was cut off'), { started: true });
+  p.tap?.key?.(sess.answerKey());
   const said = (h: string) => outer.headers.some(([k, v]) => k.toLowerCase() === h && (v === '1' || (h === 'x-r0-paced' && v === 'standard')));
   const stdPace = outer.headers.some(([k, v]) => k.toLowerCase() === 'x-r0-paced' && v === 'standard');
   yield { usage: d.usage, raw: null, finish: { usage: d.usage, chatId: d.id, requestHash: bytesToHex(sha256(reqBytes)), responseHash: bytesToHex(resHash.digest()), ...(outer.wire ? { relay: { ...relayView(outer.wire), ...(said('x-r0-paced') ? (strip.cut ? { paceCut: true } : { paced: true, ...(stdPace ? { paceMode: 'standard' as const } : {}) }) : {}), ...(rawBytes > 0 && rawBytes === answerClass(rawBytes) ? { lengthClass: true } : {}), ...(rawBytes > contentBytes ? { padBytes: rawBytes - contentBytes } : {}) } } : {}) } };

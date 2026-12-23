@@ -6,13 +6,18 @@
 import { receiptCoreError, type Receipt } from './receipt.ts';
 import { isReceipt } from './receiptCheck.ts';
 import { partsOf, partsHash, partLeaf, partSalt, validParts, normUses, type Parts, type Use } from './parts.ts';
-import { b64url, b64urlDecode, hexToBytes, enc, dec } from './bytes.ts';
+import { b64url, b64urlDecode, hexToBytes, bytesToHex, enc, dec } from './bytes.ts';
 import type { Check } from './types.ts';
+import { E2eeSseDecoder, answerKeyOpener, type AnswerKey } from './e2ee.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 export type ShareMode = 'answer' | 'qa';
 export interface SharedReceipt { format?: 2; core: Receipt['core']; receiptHash: string; r0: Receipt['r0']; r0pq?: Receipt['r0pq'] }
 export interface OpenPart { i: number; s: string; c: string }
-export interface SharePayload { k: 'r0-share'; v: 1; mode: ShareMode; receipt: SharedReceipt; parts: Parts; open: OpenPart[] }
+/** U-share-proof-b: the enclave's reply as the device received it (deflate-raw, base64url) and the one key that opens
+ *  it (not the question). Only for NEAR answers, whose enclave signs the hash of exactly these bytes. */
+export interface ShareReply { key: AnswerKey; z: string }
+export interface SharePayload { k: 'r0-share'; v: 1; mode: ShareMode; receipt: SharedReceipt; parts: Parts; open: OpenPart[]; reply?: ShareReply }
 
 export const LINK_PREFIX = '#/s/';
 /** Longest link r0 makes; above it the app offers a file. Links stay well inside what browsers and chat apps keep. */
@@ -24,6 +29,8 @@ export const MAX_JSON_BYTES = 600_000;
 /** Largest file the page reads. */
 export const MAX_FILE_BYTES = 2_000_000;
 const MAX_TEXT = 400_000;
+/** Most bytes a shared reply stream may unpack to (about 7,000 tokens; the file limit stops it first). */
+export const MAX_REPLY_BYTES = 4_000_000;
 
 /** Why this answer cannot be shared, or undefined. */
 export function cannotShare(r: Receipt | undefined): string | undefined {
@@ -52,6 +59,13 @@ export function makeShare(r: Receipt, mode: ShareMode): SharePayload {
   const { format, core, receiptHash, r0, r0pq } = r;
   return { k: 'r0-share', v: 1, mode, receipt: { ...(format ? { format } : {}), core, receiptHash, r0, ...(r0pq ? { r0pq } : {}) }, parts,
     open: idx.map((i) => ({ i, s: partSalt(salt, i), c: all[i].content })) };
+}
+
+/** Adds the enclave's reply (raw stream bytes as hashed by the device, and its answer key) to a share. */
+export async function withReply(p: SharePayload, stream: Uint8Array, key: AnswerKey): Promise<SharePayload> {
+  if (bytesToHex(sha256(stream)) !== p.receipt.core.responseHash) throw new Error('The kept reply does not match this receipt, so it cannot be added.');
+  const z = await pipe(stream, new CompressionStream('deflate-raw'), Infinity);
+  return { ...p, reply: { key: { v: 4, rk: key.rk, clientPub: key.clientPub, requestNonce: key.requestNonce, path: key.path, stream: key.stream }, z: b64url(z) } };
 }
 
 async function pipe(bytes: Uint8Array, t: CompressionStream | DecompressionStream, max: number): Promise<Uint8Array> {
@@ -112,7 +126,14 @@ const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).
 
 /** Strict shape check: nothing that is not part of a share gets through. */
 export function shapeError(x: unknown): string | undefined {
-  if (!isObj(x) || !onlyKeys(x, ['k', 'v', 'mode', 'receipt', 'parts', 'open'])) return 'unexpected fields';
+  if (!isObj(x) || !onlyKeys(x, ['k', 'v', 'mode', 'receipt', 'parts', 'open', 'reply'])) return 'unexpected fields';
+  if (x.reply !== undefined) {
+    const y = x.reply, k = isObj(y) ? y.key : undefined;
+    if (!isObj(y) || !onlyKeys(y, ['key', 'z']) || typeof y.z !== 'string' || !y.z || y.z.length > MAX_FILE_BYTES || !/^[A-Za-z0-9_-]+$/.test(y.z)
+      || !isObj(k) || !onlyKeys(k, ['v', 'rk', 'clientPub', 'requestNonce', 'path', 'stream']) || k.v !== 4 || k.path !== '/v1/chat/completions' || k.stream !== true
+      || typeof k.rk !== 'string' || !/^[0-9a-f]{64}$/.test(k.rk) || typeof k.clientPub !== 'string' || !/^[0-9a-f]{64}$/.test(k.clientPub)
+      || typeof k.requestNonce !== 'string' || !/^[0-9a-f]{32}$/.test(k.requestNonce)) return 'malformed enclave reply';
+  }
   if (x.k !== 'r0-share' || x.v !== 1) return 'unknown kind or version';
   if (x.mode !== 'answer' && x.mode !== 'qa') return 'unknown mode';
   const r = x.receipt;
@@ -157,6 +178,28 @@ export function checkParts(p: SharePayload, by = 'your device'): { check: Check;
   p.parts.roles.forEach((r, i) => { if (!want.includes(i)) hidden[r as keyof typeof hidden]++; });
   const opened: Opened = { answer: p.open.at(-1)!.c, ...(p.mode === 'qa' ? { question: p.open[0].c } : {}), hidden, uses: normUses(p.parts.uses) };
   return { check: { id: 'shown', label: BIND_LABEL, status: 'pass', detail: p.mode === 'qa' ? 'question and answer match the receipt' : 'answer matches the receipt', by }, opened };
+}
+
+export const REPLY_LABEL = "The answer was opened from the enclave's signed reply";
+
+/** U-share-proof-b: opens the shared reply with its key alone and compares it with the shown answer. The reply's hash
+ *  must be the receipt's responseHash, which the enclave signature covers (shareVerdict requires that signature), so a
+ *  pass means the enclave sent these words, not only that the sender's app recorded them. Undefined: no reply shared. */
+export async function checkReply(p: SharePayload, by = 'your device'): Promise<Check | undefined> {
+  if (!p.reply) return undefined;
+  const fail = (detail: string): Check => ({ id: 'reply', label: REPLY_LABEL, status: 'fail', detail, by });
+  let bytes: Uint8Array;
+  try { bytes = await pipe(b64urlDecode(p.reply.z), new DecompressionStream('deflate-raw'), MAX_REPLY_BYTES); }
+  catch (e: any) { return fail(e?.message === 'too large' ? 'the reply unpacks to more than any r0 share holds' : 'the reply could not be read: it was cut or changed'); }
+  if (bytesToHex(sha256(bytes)) !== p.receipt.core.responseHash) return fail('the reply is not the one the enclave signed');
+  let text = '';
+  try {
+    const d = new E2eeSseDecoder(answerKeyOpener(p.reply.key));
+    for (const j of d.push(dec.decode(bytes))) { const c = j?.choices?.[0]?.delta?.content; if (typeof c === 'string') text += c; }
+    if (!d.done) return fail('the reply ends before the enclave said it was complete');
+  } catch { return fail('the reply does not open with the key in this share'); }
+  if (text !== p.open.at(-1)!.c) return fail("the enclave's reply says something else than the answer shown");
+  return { id: 'reply', label: REPLY_LABEL, status: 'pass', detail: 'decrypted here from the bytes the enclave signed; the question stays sealed', by };
 }
 
 export type Verdict = 'verified' | 'partly' | 'demo' | 'failed' | 'unchecked';

@@ -48,7 +48,13 @@ export interface E2eeSession {
   /** decrypts one response payload (hex) of the given kind/sequence */
   open(hexCt: string, kind: number, seq: number, final: boolean): string;
   requestNonce: Uint8Array;
+  /** U-share-proof: what a viewer needs to open this answer's response stream (and nothing that opens the request):
+   *  the response key for the salt the enclave chose, the client key and request nonce bound in the AAD. Undefined until
+   *  the first response payload arrived. */
+  answerKey(): AnswerKey | undefined;
 }
+
+export interface AnswerKey { v: 4; rk: string; clientPub: string; requestNonce: string; path: string; stream: boolean }
 
 /** Client: encrypts an OpenAI-style request to the attested model ed25519 key. */
 export function encryptRequest(modelEd25519PubHex: string, path: string, payload: { model: string; stream?: boolean; [k: string]: unknown }, nowSecs = Math.floor(Date.now() / 1000)): E2eeSession {
@@ -70,19 +76,39 @@ export function encryptRequest(modelEd25519PubHex: string, path: string, payload
   frame.set([4], 0); frame.set(u64be(BigInt(nowSecs)), 1); frame.set(reqNonce, 9); frame.set(u32be(json.length), 25); frame.set(json, 29);
   const nonce = randomBytes(24);
   const ct = xchacha20poly1305(k, nonce, requestAad(clientPub, path, payload.model, stream)).encrypt(frame);
-  let pinnedSalt: Uint8Array | undefined;
+  let key: AnswerKey | undefined, opener: Pick<E2eeSession, 'open'> | undefined;
   return {
     headers: { 'x-signing-algo': 'ed25519', 'x-client-pub-key': bytesToHex(clientPub), 'x-model-pub-key': modelEd25519PubHex.toLowerCase(), 'x-encryption-version': '4', 'x-no-aliasing': 'true', 'content-type': 'application/json' },
     body: { model: payload.model, ...(payload.stream === undefined ? {} : { stream }), encrypted_request: bytesToHex(concat(ephPub, nonce, ct)) },
     requestNonce: reqNonce,
+    answerKey: () => key && { ...key },
+    open(hexCt, kind, seq, final) {
+      if (!opener) {
+        // The enclave picks one salt per answer; the first payload fixes it, and the opener refuses any other.
+        const salt = hexToBytes(hexCt.slice(0, 32));
+        if (salt.length < 16) throw new Error('e2ee: response too short');
+        key = { v: 4, rk: bytesToHex(responseKey(shared, salt, clientPub, reqNonce)), clientPub: bytesToHex(clientPub), requestNonce: bytesToHex(reqNonce), path, stream };
+        opener = answerKeyOpener(key);
+      }
+      return opener.open(hexCt, kind, seq, final);
+    },
+  };
+}
+
+/** U-share-proof: opens response payloads with a revealed answer key alone (no request secret). The salt must be the
+ *  same in every payload, as the client requires; the AAD binds client key, request nonce, salt, kind and sequence. */
+export function answerKeyOpener(k: AnswerKey): Pick<E2eeSession, 'open'> {
+  const rk = hexToBytes(k.rk), clientPub = hexToBytes(k.clientPub), reqNonce = hexToBytes(k.requestNonce);
+  if (k.v !== 4 || rk.length !== 32 || clientPub.length !== 32 || reqNonce.length !== 16) throw new Error('e2ee: bad answer key');
+  let pinnedSalt: Uint8Array | undefined;
+  return {
     open(hexCt, kind, seq, final) {
       const blob = hexToBytes(hexCt);
       if (blob.length < 16 + 24 + 16) throw new Error('e2ee: response too short');
       const salt = blob.subarray(0, 16);
       if (pinnedSalt && !equalBytes(salt, pinnedSalt)) throw new Error('e2ee: response salt changed mid-stream');
       pinnedSalt ??= salt.slice();
-      const rk = responseKey(shared, salt, clientPub, reqNonce);
-      const fr = xchacha20poly1305(rk, blob.subarray(16, 40), responseAad(clientPub, reqNonce, salt, path, stream, kind, seq, final)).decrypt(blob.subarray(40));
+      const fr = xchacha20poly1305(rk, blob.subarray(16, 40), responseAad(clientPub, reqNonce, salt, k.path, k.stream, kind, seq, final)).decrypt(blob.subarray(40));
       const len = new DataView(fr.buffer, fr.byteOffset).getUint32(0);
       if (len === 0 || 4 + len > fr.length || fr.length !== paddedLen(4 + len, 64)) throw new Error('e2ee: bad response frame');
       for (let i = 4 + len; i < fr.length; i++) if (fr[i] !== 0) throw new Error('e2ee: bad padding');
@@ -99,7 +125,7 @@ export class E2eeSseDecoder {
   done = false;
   usage: any;
   id?: string;
-  constructor(private s: E2eeSession) {}
+  constructor(private s: Pick<E2eeSession, 'open'>) {}
   push(text: string): any[] {
     this.buf += text;
     const out: any[] = [];

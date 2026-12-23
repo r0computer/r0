@@ -4,6 +4,8 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
+const require_deflate = (t) => zlib.deflateRawSync(Buffer.from(t));
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-share';
 const shots = process.argv[4];
@@ -47,9 +49,29 @@ assert.equal(await sheet.locator('.share-link').count(), 0, 'no link before the 
 assert.match(await sheet.locator('.share-preview').innerText(), /Answer/);
 assert.ok(!(await sheet.locator('.share-preview').innerText()).includes(Q), 'answer only: the question is not in the preview');
 assert.match(await sheet.innerText(), /Not shown: .*questions?/);
+// U-share-proof-b: the enclave's reply is kept, so the proof is offered and on (no reasoning in this answer).
+const proofBox = sheet.locator('.share-proof input');
+await proofBox.waitFor();
+assert.equal(await proofBox.isChecked(), true, 'proof on by default without reasoning');
+assert.match(await sheet.innerText(), /With the proof: .*does not open your question/);
 await shot(A.p, 'share-sheet');
+// Without the proof: a plain link
+await proofBox.uncheck();
 await sheet.getByRole('button', { name: /Make link with the answer/ }).click();
-const linkA = await sheet.locator('.share-link').inputValue();
+const linkPlain = await sheet.locator('.share-link').inputValue();
+// With the proof: too long for a link, so a file with the proof and the plain link beside it
+await proofBox.check();
+await sheet.getByRole('button', { name: /Make link with the answer/ }).click();
+const [dl] = await Promise.all([A.p.waitForEvent('download'), sheet.getByRole('button', { name: 'Save file with proof' }).click()]);
+const proofFile = `${out}/proof-share.json`;
+await dl.saveAs(proofFile);
+assert.equal(await sheet.locator('.share-link').inputValue(), linkPlain, 'the link beside the file is the one without the proof');
+assert.match(await sheet.innerText(), /Link without the proof/);
+await shot(A.p, 'share-sheet-proof');
+const linkA = linkPlain;
+const proofJson = JSON.parse(fs.readFileSync(proofFile, 'utf8'));
+assert.ok(proofJson.reply?.key?.rk && proofJson.reply.z, 'the file carries the reply and its key');
+for (const x of [Q, 'secret plans']) assert.ok(!JSON.stringify(proofJson).includes(x), `proof file does not carry "${x}"`);
 assert.match(linkA, /\/#\/s\/[A-Za-z0-9_-]+$/);
 // Question and answer
 await sheet.getByLabel('Question and answer').check();
@@ -66,6 +88,7 @@ const decoded = await A.p.evaluate(async (l) => {
   return await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
 }, linkA);
 for (const s of [Q, 'secret plans']) assert.ok(!decoded.includes(s), `answer-only link does not carry "${s}"`);
+assert.equal(JSON.parse(decoded).reply, undefined, 'no reply in the link without the proof');
 
 // 2. The viewer: a fresh phone, no account
 async function view(link, name) {
@@ -93,7 +116,31 @@ await V1.ctx.close();
 const V2 = await view(linkA, 'viewer-answer');
 assert.ok(!(await V2.p.locator('.share-page').innerText()).includes(Q));
 assert.match(await V2.p.locator('.share-page').innerText(), /question was not shared/);
+assert.match(await V2.p.locator('.share-page').innerText(), /a changed app on the sender's side could have recorded other words/);
 await V2.ctx.close();
+// The proof file, opened on a fresh phone
+async function viewFile(file, name) {
+  const V = await ctxOf(name, { width: 390, height: 844 });
+  await V.p.goto(url.replace(/\/?$/, '/') + '#/s');
+  await V.p.locator('input[type=file]').setInputFiles(file);
+  await V.p.locator('.share-verdict').waitFor({ timeout: 45000 });
+  return V;
+}
+const V3 = await viewFile(proofFile, 'viewer-proof');
+assert.match(await V3.p.locator('.share-verdict h2').innerText(), /^(Verified answer|Partly verified answer|Demo answer)/);
+assert.match(await V3.p.locator('.share-page').innerText(), /decrypted on this device from the reply the enclave signed/);
+assert.match(await V3.p.locator('.share-page').innerText(), /opened from the enclave's signed reply/i);
+assert.ok((await V3.p.locator('.share-body .md').innerText()).includes(answer.slice(0, 20)), 'answer shown from the proof file');
+await shot(V3.p, 'share-page-proof-390');
+await V3.ctx.close();
+// The same file with its reply swapped for other bytes: refused, no text
+const swapped = JSON.parse(JSON.stringify(proofJson));
+swapped.reply.z = Buffer.from(require_deflate('data: [DONE]\n\n')).toString('base64url');
+const badFile = `${out}/proof-swapped.json`; fs.writeFileSync(badFile, JSON.stringify(swapped));
+const V4 = await viewFile(badFile, 'viewer-swapped');
+assert.match(await V4.p.locator('.share-verdict').innerText(), /Not verified[\s\S]*not the one the enclave signed/);
+assert.equal(await V4.p.locator('.share-body').count(), 0, 'swapped reply: no text drawn');
+await V4.ctx.close();
 
 // 3. Hostile links: never draw the text
 async function refused(link, name, re) {

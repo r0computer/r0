@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { encryptRequest, decryptRequest, E2eeSseDecoder, KIND_EVENT, KIND_END, padmeLen } from '../src/e2ee.ts';
+import { encryptRequest, decryptRequest, E2eeSseDecoder, answerKeyOpener, KIND_EVENT, KIND_END, padmeLen } from '../src/e2ee.ts';
 import { bytesToHex, randomBytes } from '../src/bytes.ts';
 import { prepareE2eeV4Request } from '@nearai/inference-sdk';
 
@@ -35,6 +35,30 @@ describe('NEAR E2EE v4', () => {
     // drop the end marker -> refuses [DONE]
     const d3 = new E2eeSseDecoder(c);
     expect(() => d3.push([parts[0], parts[1], parts[3], ''].join('\n\n'))).toThrow(/encrypted_end/);
+  });
+  it('U-share-proof: the answer key opens the response stream alone, and only that one', () => {
+    const c = encryptRequest(pk, PATH, { model: 'm', stream: true, messages: [{ role: 'user', content: 'secret question' }] });
+    expect(c.answerKey()).toBeUndefined();
+    const srv = decryptRequest(sk, c.headers, c.body as any, PATH);
+    const events = [{ choices: [{ delta: { content: 'Hel' } }] }, { choices: [{ delta: { content: 'lo' } }] }];
+    const wire = sse(srv, events);
+    const own = new E2eeSseDecoder(c);
+    expect(own.push(wire)).toEqual(events);
+    const key = c.answerKey()!;
+    expect(Object.keys(key).sort()).toEqual(['clientPub', 'path', 'requestNonce', 'rk', 'stream', 'v']);
+    const viewer = new E2eeSseDecoder(answerKeyOpener(key));
+    expect(viewer.push(wire)).toEqual(events);
+    expect(viewer.done).toBe(true);
+    // A key with any field changed opens nothing; another answer's key does not open this one.
+    for (const f of ['rk', 'clientPub', 'requestNonce'] as const) {
+      const bad = { ...key, [f]: key[f].replace(/^./, (x) => (x === '0' ? '1' : '0')) };
+      expect(() => new E2eeSseDecoder(answerKeyOpener(bad)).push(wire)).toThrow();
+    }
+    expect(() => new E2eeSseDecoder(answerKeyOpener({ ...key, path: '/v1/x' })).push(wire)).toThrow();
+    const c2 = encryptRequest(pk, PATH, { model: 'm', stream: true, messages: [] });
+    const srv2 = decryptRequest(sk, c2.headers, c2.body as any, PATH);
+    new E2eeSseDecoder(c2).push(sse(srv2, events));
+    expect(() => new E2eeSseDecoder(answerKeyOpener(c2.answerKey()!)).push(wire)).toThrow();
   });
   it('server rejects a request bound to another path/model (AAD)', () => {
     const c = encryptRequest(pk, PATH, { model: 'm', stream: true });

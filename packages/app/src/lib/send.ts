@@ -6,7 +6,9 @@ import { privateChat, creditsFor, type ChatMessage, type ContentPart } from '../
 import { dataUrl, imageRef, imagesNote, type ImageAttachment } from './images.ts';
 import { sampleOf, recordSpeed } from './speed.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
-import { bytesToHex } from '../../../attest/src/bytes.ts';
+import { bytesToHex, concat } from '../../../attest/src/bytes.ts';
+import type { AnswerKey } from '../../../attest/src/e2ee.ts';
+import { saveReply, MAX_ONE } from './replies.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { type Config, type Model, ohttp, nCredits, providerName } from './api.ts';
 import { sealedChat } from '../../../attest/src/sealedChat.ts';
@@ -228,6 +230,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const mem = usable(chat) && chat.memory?.length ? { memory: chat.memory.map((x) => x.text) } : {};
   let taken: string[] = [];
   let text = '', reasoning = '';
+  const kept: { parts: Uint8Array[]; n: number; key?: AnswerKey } = { parts: [], n: 0 };
   let fin: any, cut = false;
   const t0 = performance.now(); let tFirst: number | undefined, tEnd = 0; // U1: speed as seen on this device
   // U-searchrefund: the message and the web search are two payments. An answer that started has spent the first; the
@@ -252,7 +255,9 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
       ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, continuousUsage: true })
       : model.e2ee === 'ehbp'
       ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: think.effort })
-      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceRequest(), effort: think.effort });
+      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceRequest(), effort: think.effort,
+        // U-share-proof-b: the reply bytes as hashed and the key that opens only them, so a share can prove the words.
+        ...(chat.incognito ? {} : { tap: { wire: (b: Uint8Array) => { if ((kept.n += b.length) <= KEEP_MAX) kept.parts.push(b.slice()); }, key: (k: AnswerKey | undefined) => { kept.key = k; } } }) });
     for await (const ev of stream) {
       if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += ev.reasoning; hooks.onReasoning?.(reasoning); }
@@ -282,6 +287,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const answer: Msg = { ...base, ...mem, content: text, ...(reasoning ? { reasoning } : {}), ...(cut ? { cut } : {}), at: new Date().toISOString() };
   if (signal?.aborted) return { msg: { ...answer, stopped: true } }; // cut short by the user: no receipt for a partial answer
   if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined, usesOf(chat, base.search)).catch(() => undefined);
+  if (answer.receipt?.core.enclaveSig && kept.key && kept.n <= KEEP_MAX && fin) void saveReply(answer.receipt.receiptHash, fin.responseHash, concat(...kept.parts), kept.key).catch(() => {});
   if (fin?.relay) answer.relay = fin.relay;
   if (fin?.counted) answer.counted = true;
   if (v.evidence && !chat.incognito) await saveEvidence(v.evidence).catch(() => {});
@@ -299,6 +305,9 @@ export function keyLogUnchecked(v: { checks: { id: string; status: string }[]; k
   const kl = v.checks.find((x) => x.id === 'keylog');
   return !!kl && kl.status !== 'pass' && !v.keyLogHead;
 }
+
+/** Raw reply bytes kept at most (deflate makes the hex ciphertext about half; MAX_ONE is the compressed limit). */
+const KEEP_MAX = MAX_ONE * 2;
 
 function makeReceipt(c: Config, v: Verified, wire: { role: ChatMessage['role']; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string, uses?: string[]): Promise<Receipt | undefined> {
   return makeReceiptWith(ohttp(c), v, wire, answer, fin, reasoning, uses);

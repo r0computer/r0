@@ -349,7 +349,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   messages?: ChatMessage[]; maxTokens?: number; signal?: AbortSignal; sampling?: Sampling;
   /** U-r0guide-2: the model's least thinking ('none' or 'low', as the app's Short thinking), only inside the encrypted
    *  body; sent only to models that list a level (not Chutes, slower there), else ignored. */
-  effort?: 'none' | 'low'; onReasoning?: (text: string) => void; onToolCalls?: (d: ToolCallDelta[]) => void }) {
+  effort?: 'none' | 'low'; onReasoning?: (text: string) => void; onToolCalls?: (d: ToolCallDelta[]) => void; /** internal (research tools), NEAR only */ tap?: { wire?(c: Uint8Array): void; key?(k: any): void } }) {
   if (!p.messages?.length && !p.question) throw new Error('nothing to send');
   const c = await config(p);
   const models: any[] = c.models ?? [];
@@ -409,7 +409,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
     const id = v.identity!, common = { model: m.id, e2eeKey: id.e2eeKey!, messages: sent, maxTokens, signal: p.signal, credits, sampling: p.sampling, ...(effort ? { effort } : {}) };
     if (m.e2ee === 'chutes-v1') return chutesChat(o, { ...common, instanceId: id.instanceId ?? '', continuousUsage: true });
     if (m.e2ee === 'ehbp') return sealedChat(o, { ...common, providerModel: m.id.slice(m.id.indexOf('/') + 1), cacheSecret, kem: id.e2eeKem ?? 'xwing', host: id.host ?? '' });
-    return privateChat(o, { ...common, pace: p.pace });
+    return privateChat(o, { ...common, pace: p.pace, ...(p.tap ? { tap: p.tap } : {}) });
   };
   for (let again = m.e2ee === 'chutes-v1'; ;again = false) {
     try {

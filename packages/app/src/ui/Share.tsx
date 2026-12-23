@@ -11,7 +11,7 @@ import { LinkSheet } from './LinkSheet.tsx';
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import type { Check } from '../../../attest/src/types.ts';
 import type { Use } from '../../../attest/src/parts.ts';
-import { cannotShare, questionIndex, makeShare, encodeShare, decodeShare, parseShare, checkParts, shareVerdict, MAX_LINK_CHARS, type ShareMode, type SharePayload, type Opened, type Verdict } from '../../../attest/src/share.ts';
+import { cannotShare, questionIndex, makeShare, withReply, checkReply, encodeShare, decodeShare, parseShare, checkParts, shareVerdict, MAX_LINK_CHARS, type ShareMode, type SharePayload, type Opened, type Verdict } from '../../../attest/src/share.ts';
 import { sizeLabel, saveFile } from '../lib/download.ts';
 
 const USE_WORDS: Record<Use, string> = {
@@ -28,6 +28,7 @@ export function hiddenLine(h: Opened['hidden']): string {
 }
 export const usesLine = (u: Use[]) => (u.length ? `Sent with this question: ${list(u.map((x) => USE_WORDS[x]))}.` : '');
 
+const KEEP_WORDS = '7 days';
 const X_TEXT = 'An AI answer checked in hardware, with its receipt:';
 const xHref = (link: string) => `https://x.com/intent/post?text=${encodeURIComponent(X_TEXT)}&url=${encodeURIComponent(link)}`;
 
@@ -37,9 +38,16 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
   const roles = useMemo(() => (receipt?.content ? [...receipt.content.messages.map((m) => m.role), 'assistant'] : []), [receipt]);
   const hasQ = questionIndex(roles) >= 0;
   const [mode, setMode] = useState<ShareMode>('answer');
-  const [made, setMade] = useState<{ link?: string; file?: { name: string; blob: Blob } }>();
+  const [made, setMade] = useState<{ link?: string; file?: { name: string; blob: Blob }; withProof?: boolean }>();
   const [busy, setBusy] = useState(false), [err, setErr] = useState(''), [note, setNote] = useState('');
-  useEffect(() => { setMade(undefined); setNote(''); }, [mode]);
+  // U-share-proof-b: the enclave's reply kept for this answer (NEAR, last 7 days) can go with the share.
+  const [canProve, setCanProve] = useState(false), [proof, setProof] = useState(false);
+  useEffect(() => {
+    let live = true;
+    if (receipt?.core.enclaveSig) void import('../lib/replies.ts').then((m) => m.hasReply(receipt.receiptHash)).then((ok) => { if (live) { setCanProve(ok); setProof(ok && !receipt.core.reasoningHash); } }).catch(() => {});
+    return () => { live = false; };
+  }, [receipt]);
+  useEffect(() => { setMade(undefined); setNote(''); }, [mode, proof]);
   if (why || !receipt) return <p class="share-why">{why}</p>;
   let payload: SharePayload;
   try { payload = makeShare(receipt, mode); } catch (e: any) { return <p class="share-why">{String(e?.message ?? e)}</p>; }
@@ -47,9 +55,20 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
   const make = async () => {
     setBusy(true); setErr('');
     try {
-      const frag = await encodeShare(payload);
+      let full = payload;
+      if (proof && canProve) {
+        const kept = await (await import('../lib/replies.ts')).loadReply(receipt.receiptHash);
+        if (!kept) throw new Error("the enclave's reply is no longer kept on this device; turn off the proof to share without it");
+        full = await withReply(payload, kept.stream, kept.key);
+      }
+      const frag = await encodeShare(full);
+      const file = { name: `r0-shared-answer-${receipt.core.answeredAt.slice(0, 10)}.json`, blob: new Blob([JSON.stringify(full)], { type: 'application/json' }) };
       if (frag.length <= MAX_LINK_CHARS) setMade({ link: `${location.origin}/${frag}` });
-      else setMade({ file: { name: `r0-shared-answer-${receipt.core.answeredAt.slice(0, 10)}.json`, blob: new Blob([JSON.stringify(payload)], { type: 'application/json' }) } });
+      else if (full !== payload) {
+        // The proof rarely fits in a link: the file carries it, and a link without it is offered beside.
+        const plain = await encodeShare(payload);
+        setMade({ file, withProof: true, ...(plain.length <= MAX_LINK_CHARS ? { link: `${location.origin}/${plain}` } : {}) });
+      } else setMade({ file });
     } catch (e: any) { setErr(`Could not make the link: ${e?.message ?? e}`); } finally { setBusy(false); }
   };
   return (
@@ -68,13 +87,21 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
         <li>Also in the link: the model ({receipt.core.model}), the provider, the time of the answer, the hardware checks your device recorded and the receipt's signatures.</li>
         {opened && hiddenLine(opened.hidden) && <li>{hiddenLine(opened.hidden)}</li>}
         {opened && usesLine(opened.uses) && <li>{usesLine(opened.uses)} The page says so.</li>}
+        {proof && canProve && <li>With the proof: the enclave's encrypted reply and the one key that opens it, so anyone can check that the enclave sent these words. The key does not open your question.{receipt.core.reasoningHash ? " It does open the model's reasoning for this answer, which becomes readable too." : ''} The reply also shows how long the conversation sent was, in tokens.</li>}
         <li>Not in the link: the text of other messages, your other chats, your credits or anything that names you.</li>
         <li>Anyone with the link can read it. It cannot be taken back. r0's server never receives it: the text travels after the # in the link.</li>
       </ul>
+      {canProve
+        ? <label class="share-proof small"><input type="checkbox" checked={proof} onChange={(e) => setProof((e.target as HTMLInputElement).checked)} /> Add proof that the enclave wrote this answer{receipt.core.reasoningHash ? " (its reasoning becomes readable)" : ''}. Longer answers then need a file instead of a link.</label>
+        : <p class="small muted share-noproof">The share proves the text your app recorded. Proof that the enclave wrote the words is kept for {KEEP_WORDS} after an answer, for models whose enclave signs its reply.</p>}
       {!made && <button class="btn block" disabled={busy} onClick={make}><Icon name="share" size={14} />{busy ? 'Making the link…' : mode === 'qa' ? 'Make link with question and answer' : 'Make link with the answer'}</button>}
       {err && <p class="error" role="alert">{err}</p>}
+      {made?.withProof && made.file && <div class="share-made">
+        <p class="small">With the proof this answer is too long for a link ({sizeLabel(made.file.blob.size)}). Save the file with the proof and send it; anyone can check it at {location.host}/#/s.{made.link ? ' Or share the link below, without the proof.' : ''}</p>
+        <button class="btn" onClick={() => saveFile(made.file!.name, made.file!.blob)}>Save file with proof</button>
+      </div>}
       {made?.link && <div class="share-made">
-        <label class="small muted" for="share-link">Link ({sizeLabel(made.link.length)})</label>
+        <label class="small muted" for="share-link">{made.withProof ? 'Link without the proof' : 'Link'} ({sizeLabel(made.link.length)})</label>
         <input id="share-link" class="share-link mono" readOnly value={made.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
         <div class="row wrap">
           <button class="btn" onClick={async () => setNote((await onCopy(made.link!)) ? 'Link copied.' : 'Could not copy: select the link and copy it.')}><Icon name="copy" size={14} />Copy link</button>
@@ -83,7 +110,7 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
         </div>
         {note && <p class="small" role="status">{note}</p>}
       </div>}
-      {made?.file && <div class="share-made">
+      {made?.file && !made.withProof && <div class="share-made">
         <p class="small">This answer is too long for a link ({sizeLabel(made.file.blob.size)}). Save it as a file and send the file instead; anyone can check it at {location.host}/#/s.</p>
         <button class="btn" onClick={() => saveFile(made.file!.name, made.file!.blob)}>Save file</button>
       </div>}
@@ -93,7 +120,7 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
 
 const TITLE: Record<Verdict, string> = { verified: 'Verified answer', partly: 'Partly verified answer', demo: 'Demo answer (test server)', failed: 'Not verified', unchecked: 'Could not check this link now' };
 
-type Result = { p?: SharePayload; verdict: Verdict; why: string; checks: Check[]; opened?: Opened; onBase?: string; explorer?: string };
+type Result = { p?: SharePayload; verdict: Verdict; why: string; checks: Check[]; opened?: Opened; onBase?: string; explorer?: string; fromEnclave?: boolean };
 
 async function checkShared(p: SharePayload): Promise<Result> {
   const [{ verifyReceipt }, { API }] = await Promise.all([import('../lib/receiptVerify.ts'), import('../lib/api.ts')]);
@@ -102,11 +129,12 @@ async function checkShared(p: SharePayload): Promise<Result> {
   const bind = checkParts(p);
   if (!cfg) return { p, verdict: 'unchecked', why: "r0's signing keys could not be loaded, so nothing could be checked. Try again in a moment.", checks: [] };
   const res = await verifyReceipt(p.receipt as Receipt);
-  const checks = [bind.check, ...res.checks.filter((c) => c.id !== 'content' && c.id !== 'reasoning')];
-  const v = shareVerdict(p, res.checks, bind.check, cfg);
+  const reply = await checkReply(p);
+  const checks = [bind.check, ...(reply ? [reply] : []), ...res.checks.filter((c) => c.id !== 'content' && c.id !== 'reasoning')];
+  const v = shareVerdict(p, reply ? [...res.checks, reply] : res.checks, bind.check, cfg);
   const { anchorWords } = await import('../../../attest/src/anchorCheck.ts');
   const onBase = res.anchor ? (res.anchor.state === 'pending' ? 'Not on Base yet: waiting for the next batch (r0 anchors receipts about once an hour).' : `${anchorWords(res.anchor).title}.`) : undefined;
-  return { p, ...v, checks, onBase, explorer: res.explorer, ...(v.verdict === 'verified' || v.verdict === 'partly' || v.verdict === 'demo' ? { opened: bind.opened } : {}) };
+  return { p, ...v, checks, onBase, explorer: res.explorer, fromEnclave: reply?.status === 'pass', ...(v.verdict === 'verified' || v.verdict === 'partly' || v.verdict === 'demo' ? { opened: bind.opened } : {}) };
 }
 
 /** #/s/<data>: a shared answer, checked here. #/s: open a shared file. Needs no account and opens no vault. */
@@ -145,7 +173,9 @@ export function SharePage() {
       {o && res?.p && <section class="share-limits small">
         <h2>What this check shows</h2>
         <p>r0 signed this receipt, the enclave signed the encrypted exchange, and the sender's device recorded which hardware checks passed before the question left it. The {res.p.mode === 'qa' ? 'question and answer' : 'answer'} above {res.p.mode === 'qa' ? 'are' : 'is'} the text the sender's app recorded in that receipt when the answer arrived.</p>
-        <p>What it cannot show: r0 and the enclave saw only encrypted bytes, so neither can confirm the words themselves; a changed app on the sender's side could have recorded other words.{res.p.mode === 'answer' ? ' The question was not shared, so you cannot see what the model was asked.' : ''}</p>
+        {res.fromEnclave
+          ? <p>The answer was also decrypted on this device from the reply the enclave signed, so the enclave sent these words, not only the sender's app. What it cannot show: {res.p.mode === 'answer' ? 'what the model was asked (the question was not shared and stays sealed) or ' : ''}whether earlier messages steered the answer.</p>
+          : <p>What it cannot show: r0 and the enclave saw only encrypted bytes, so neither can confirm the words themselves; a changed app on the sender's side could have recorded other words.{res.p.mode === 'answer' ? ' The question was not shared, so you cannot see what the model was asked.' : ''}</p>}
       </section>}
       {res && res.checks.length > 0 && <section><h2>Checks on this device</h2><PlainChecks checks={res.checks} /></section>}
       {o && fromLink && <div class="row wrap share-acts">

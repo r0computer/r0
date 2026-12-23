@@ -5,9 +5,11 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { contentHash, receiptHash, receiptCoreError, newSalt, type Receipt, type ReceiptCore } from '../src/receipt.ts';
 import { verifyReceiptLocal } from '../src/receiptCheck.ts';
 import { partsOf, partsHash, normUses, validParts } from '../src/parts.ts';
-import { makeShare, encodeShare, decodeShare, parseShare, checkParts, shareVerdict, cannotShare, ShareError, MAX_READ_CHARS, LINK_PREFIX, type SharePayload } from '../src/share.ts';
+import { makeShare, withReply, checkReply, encodeShare, decodeShare, parseShare, checkParts, shareVerdict, cannotShare, ShareError, MAX_READ_CHARS, LINK_PREFIX, type SharePayload } from '../src/share.ts';
 import { pqKeypair, pqSign, pqKeyId } from '../src/pqsig.ts';
 import { bytesToHex, enc, b64url } from '../src/bytes.ts';
+import { encryptRequest, decryptRequest, E2eeSseDecoder, KIND_EVENT, KIND_END } from '../src/e2ee.ts';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 const account = privateKeyToAccount(generatePrivateKey());
 const pq = pqKeypair(new Uint8Array(32).fill(9));
@@ -22,8 +24,8 @@ const wire = [
   { role: 'user', content: 'What is 2 + 2?' },
 ];
 
-async function signed(o: { answer?: string; uses?: string[]; demo?: boolean; state?: 'verified' | 'degraded' | 'demo'; noEnclave?: boolean; noParts?: boolean } = {}): Promise<Receipt> {
-  const salt = newSalt(), answer = o.answer ?? 'It is **4**.', rq = 'a'.repeat(64), rs = 'b'.repeat(64);
+async function signed(o: { answer?: string; uses?: string[]; demo?: boolean; state?: 'verified' | 'degraded' | 'demo'; noEnclave?: boolean; noParts?: boolean; rs?: string } = {}): Promise<Receipt> {
+  const salt = newSalt(), answer = o.answer ?? 'It is **4**.', rq = 'a'.repeat(64), rs = o.rs ?? 'b'.repeat(64);
   const text = `m:${rq}:${rs}`;
   const core: ReceiptCore = { v: 1, kind: 'r0-answer-receipt', provider: 'near-ai', model: 'm', measurement: 'x', quoteHash: '', e2eeKey: encPub, verifiedAt: '2026-12-23T10:00:00Z', answeredAt: '2026-12-23T10:00:05Z',
     chatId: 'c1', contentHash: contentHash(salt, wire, answer), requestHash: rq, responseHash: rs, demo: !!o.demo,
@@ -146,3 +148,70 @@ describe('share links', () => {
     expect(link.length).toBeLessThan(32_000);
   });
 });
+
+// U-share-proof-b: a real NEAR v4 reply, sealed by a test enclave key, opened by the device first (as the app does).
+function reply(pieces: string[], reasoning = 'private thoughts') {
+  const sk = ed25519.utils.randomSecretKey(), pk = bytesToHex(ed25519.getPublicKey(sk)), PATH = '/v1/chat/completions';
+  const c = encryptRequest(pk, PATH, { model: 'm', stream: true, messages: [{ role: 'user', content: 'What is 2 + 2?' }] });
+  const srv = decryptRequest(sk, c.headers, c.body as any, PATH);
+  const ev = [{ choices: [{ delta: { reasoning_content: reasoning } }] }, ...pieces.map((t) => ({ choices: [{ delta: { content: t } }] }))];
+  let w = '';
+  ev.forEach((e, i) => { w += `data: ${JSON.stringify({ id: 'x', encrypted_event: srv.seal(e, KIND_EVENT, i, false) })}\n\n`; });
+  w += `data: ${JSON.stringify({ encrypted_end: srv.seal({ chunk_count: ev.length }, KIND_END, ev.length, true) })}\n\ndata: [DONE]\n\n`;
+  new E2eeSseDecoder(c).push(w);
+  const bytes = enc.encode(w);
+  return { bytes, key: c.answerKey()!, rs: bytesToHex(sha256(bytes)) };
+}
+
+describe('share with the enclave reply (U-share-proof-b)', () => {
+  it('opens with the key alone, matches the shown answer, survives a file and a link round trip', async () => {
+    const x = reply(['It is ', '**4**', '.']);
+    const r = await signed({ rs: x.rs });
+    const p = await withReply(makeShare(r, 'answer'), x.bytes, x.key);
+    expect(await checkReply(p)).toMatchObject({ id: 'reply', status: 'pass' });
+    const viaFile = parseShare(JSON.stringify(p));
+    expect((await checkReply(viaFile))?.status).toBe('pass');
+    const viaLink = await decodeShare(await encodeShare(p));
+    expect((await checkReply(viaLink))?.status).toBe('pass');
+    for (const secret of ['pirate', 'earlier', r.salt!]) expect(JSON.stringify(p)).not.toContain(secret);
+    expect(await checkReply(makeShare(r, 'answer'))).toBeUndefined();
+    const v = await verdictOf(p);
+    expect(v.verdict).toBe('verified');
+  });
+  it('fails when the reply is not the signed one, does not open, says something else, or is cut', async () => {
+    const x = reply(['It is ', '**4**', '.']);
+    const r = await signed({ rs: x.rs });
+    await expect(withReply(makeShare(r, 'answer'), enc.encode('other'), x.key)).rejects.toThrow(/does not match/);
+    const p = await withReply(makeShare(r, 'answer'), x.bytes, x.key);
+    const other = reply(['It is ', '**5**', '.']);
+    const swapped = { ...p, reply: (await withReply(makeShare(await signed({ rs: other.rs }), 'answer'), other.bytes, other.key)).reply };
+    expect((await checkReply(swapped))?.detail).toMatch(/not the one the enclave signed/);
+    const badKey = { ...p, reply: { ...p.reply!, key: { ...p.reply!.key, rk: 'f'.repeat(64) } } };
+    expect((await checkReply(badKey))?.detail).toMatch(/does not open/);
+    // The sender's app recorded other words than the enclave sent: the receipt commits to "It is 5." but the reply says 4.
+    const lie = await signed({ rs: x.rs, answer: 'It is **5**.' });
+    const pl = await withReply(makeShare(lie, 'answer'), x.bytes, x.key);
+    expect(checkParts(pl).check.status).toBe('pass');
+    const ck = await checkReply(pl);
+    expect(ck?.detail).toMatch(/says something else/);
+    expect(shareVerdict(pl, [...await local(pl), ck!], checkParts(pl).check, cfg).verdict).toBe('failed');
+    const cut = reply(['It is ', '**4**', '.']);
+    const cutBytes = cut.bytes.slice(0, cut.bytes.length - 20);
+    const rc = await signed({ rs: bytesToHex(sha256(cutBytes)) });
+    const pc = await withReply(makeShare(rc, 'answer'), cutBytes, cut.key);
+    expect((await checkReply(pc))?.status).toBe('fail');
+    const garbage = { ...p, reply: { ...p.reply!, z: 'AAAA' } };
+    expect((await checkReply(garbage))?.status).toBe('fail');
+  });
+  it('the shape check refuses odd reply fields', () => {
+    const x = reply(['a']);
+    const good = { key: x.key, z: 'AA' };
+    const mk = (reply: unknown) => JSON.stringify({ ...JSON.parse(JSON.stringify(shareFixture)), reply });
+    expect(() => parseShare(mk(good))).not.toThrow();
+    for (const bad of [{ ...good, extra: 1 }, { ...good, z: '' }, { ...good, z: 'a+b' }, { ...good, key: { ...x.key, path: '/v1/images' } }, { ...good, key: { ...x.key, stream: false } },
+      { ...good, key: { ...x.key, rk: 'zz' } }, { ...good, key: { ...x.key, v: 5 } }, { ...good, key: { ...x.key, more: 1 } }, 'x'])
+      expect(() => parseShare(mk(bad))).toThrow(ShareError);
+  });
+});
+let shareFixture: SharePayload;
+await (async () => { shareFixture = makeShare(await signed(), 'answer'); })();

@@ -966,6 +966,9 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .share-preview { border: var(--bw) solid var(--line); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); max-height: 40vh; overflow: auto; background: var(--surface); }
 .share-text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-sans); font-size: var(--fs-sm); margin: 0 0 var(--sp-2); }
 .share-also { padding-left: 1.2em; margin: var(--sp-3) 0; }
+.share-proof { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0 0 var(--sp-3); min-height: 44px; }
+.share-proof input { margin-top: 3px; flex: none; }
+.share-noproof { margin: 0 0 var(--sp-3); }
 .share-also li { margin: var(--sp-1) 0; }
 .share-made { margin-top: var(--sp-3); }
 .share-link { width: 100%; margin: var(--sp-1) 0 var(--sp-2); }
