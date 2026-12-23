@@ -10,6 +10,7 @@ import { json, type Handler, type Req, type Res } from './types.ts';
 import type { CreditIssuer } from './credits.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
+import { bazaarResource, bazaarExtension } from './bazaar.ts';
 import type { PaidLookup } from './x402Paid.ts';
 import { routeSmartPayments, smartFacilitator } from './x402Smart.ts';
 import type { Main2Guard, Reservation } from './main2.ts';
@@ -74,7 +75,8 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       const requirements = await server.buildPaymentRequirements({ scheme: 'exact', payTo: o.payTo, price: pack.price, network: o.network as any, maxTimeoutSeconds: 300 });
       const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
       if (!sigHeader) {
-        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api${o.prefix ?? '/credits'}/buy${inPath ? `/${pack.id}${kind === 'shielded' ? '?kind=shielded' : ''}` : `?pack=${pack.id}${kind === 'shielded' ? '&kind=shielded' : ''}`}`, description: `${pack.credits} r0 ${kind === 'shielded' ? 'Shielded ' : ''}credits`, mimeType: 'application/json' });
+        const pr = await server.createPaymentRequiredResponse(requirements, { url: `https://app.r0.computer/api${o.prefix ?? '/credits'}/buy${inPath ? `/${pack.id}${kind === 'shielded' ? '?kind=shielded' : ''}` : `?pack=${pack.id}${kind === 'shielded' ? '&kind=shielded' : ''}`}`, description: `${pack.credits} r0 ${kind === 'shielded' ? 'Shielded ' : ''}credits`, mimeType: 'application/json', ...(kind === 'verified' ? bazaarResource() : {}) },
+          'Payment required', kind === 'verified' ? bazaarExtension(pack.credits) : undefined);
         return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required' }, body: pr };
       }
       // X-402first: without a payment the 402 comes first, whatever the body (directories probe with an empty POST);
