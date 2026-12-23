@@ -3,9 +3,10 @@
 // time, so r0 keeps no Intel table; advisories whose fix no attestation report shows are listed as not checkable.
 // No library imports, so the UI can use it.
 import { AMD_FLOORS, type AmdFamily } from './snp.ts';
+import { DRIVER_ADVISORIES } from './driverAdvisories.ts';
 
 export interface AdvisoryRow {
-  vendor: 'AMD' | 'Intel';
+  vendor: 'AMD' | 'Intel' | 'NVIDIA';
   id: string;
   cve?: string;
   name?: string;
@@ -13,7 +14,7 @@ export interface AdvisoryRow {
   published?: string;
   /** Date r0 last read the vendor's page (r0's own rows only). */
   reviewed?: string;
-  how: 'floor' | 'vendor-verdict' | 'not-checkable';
+  how: 'floor' | 'vendor-verdict' | 'not-checkable' | 'shown';
   /** What r0 requires, in words. */
   rule: string;
   /** Per product line: the value a report must reach (floor rows only). */
@@ -36,7 +37,11 @@ export function advisoryTable(): AdvisoryRow[] {
     vendor: 'Intel', id: 'INTEL-SA-*', url: 'https://www.intel.com/content/www/us/en/security-center/default.html', how: 'vendor-verdict',
     rule: "Intel's own verdict at check time: TCB status and the advisories that apply, from Intel's signed TCB info (collateral). Anything but UpToDate is a warning naming those advisories. r0 keeps no Intel table of its own.",
   };
-  return [...amd, ...NOT_CHECKABLE, intel];
+  const nvidia: AdvisoryRow[] = DRIVER_ADVISORIES.map((a) => ({
+    vendor: 'NVIDIA', id: a.id, cve: a.cve, url: a.url, published: a.published, reviewed: a.reviewed, how: 'shown',
+    rule: `GPU driver version in NVIDIA's signed result against the fixed versions (${Object.values(a.fixed).join(', ')}); an older driver is named in the GPU check's details, not a warning: the attack (${a.what}) needs code already running inside the enclave.`,
+  }));
+  return [...amd, ...NOT_CHECKABLE, intel, ...nvidia];
 }
 
 const LINE_NAME: Record<AmdFamily, string> = { Milan: 'Milan (EPYC 7003)', Genoa: 'Genoa, Bergamo, Siena (EPYC 8004, 9004)', Turin: 'Turin (EPYC 8005, 9005)' };
@@ -47,7 +52,7 @@ export const hex = (n: number) => `0x${n.toString(16).toUpperCase().padStart(2, 
 export function advisoryLines(rows = advisoryTable()): string[] {
   const out: string[] = [];
   for (const r of rows) {
-    out.push(`${r.vendor} ${r.id}${r.name ? ` (${r.name}${r.cve ? `, ${r.cve}` : ''})` : ''}: ${r.how === 'floor' ? 'checked, r0 floor' : r.how === 'vendor-verdict' ? "checked, vendor's verdict" : 'not checkable'}`);
+    out.push(`${r.vendor} ${r.id}${r.name || r.cve ? ` (${[r.name, r.cve].filter(Boolean).join(', ')})` : ''}: ${r.how === 'floor' ? 'checked, r0 floor' : r.how === 'vendor-verdict' ? "checked, vendor's verdict" : r.how === 'shown' ? 'checked, shown in the details' : 'not checkable'}`);
     out.push(`  ${r.rule}`);
     for (const f of r.floor ?? []) out.push(`  ${lineName(f.line)}: TCB[SNP] >= ${hex(f.snp)} or mitigation bit ${f.mitBit}`);
     out.push(`  source ${r.url}${r.published ? `, published ${r.published}` : ''}${r.reviewed ? `, read by r0 ${r.reviewed}` : ''}`);

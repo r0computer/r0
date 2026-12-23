@@ -13,7 +13,8 @@ describe('NVIDIA NRAS tokens (recorded real response)', () => {
     // per-GPU firmware from NVIDIA's signed claims, summarised in the detail
     expect(v.firmware).toHaveLength(8);
     for (const g of v.firmware!) { expect(g.driver).toMatch(/^\d+\.\d+/); expect(g.vbios).toMatch(/^[0-9a-f.]+$/i); }
-    expect(v.detail).toMatch(/; driver \d+\.\d+\S*, VBIOS [0-9a-f.]+$|; GPUs differ: /i);
+    expect(v.detail).toMatch(/; driver \d+\.\d+\S*, VBIOS [0-9a-f.]+(; driver \S+ is older than NVIDIA.s fix for CVE-2026-65152 .*)?$|; GPUs differ: /i);
+    expect(v.detail).toMatch(/older than NVIDIA.s fix for CVE-2026-65152/); // the recorded response predates the fix
   });
   it('rejects wrong nonce', async () => {
     const v = await verifyNrasResponse(fx.nras, fx.jwks, 'ab'.repeat(32), fx.recordedAt);

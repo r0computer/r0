@@ -6,9 +6,9 @@ import { main } from '../../cli/src/r0.ts';
 describe('hardware advisory table (item 92)', () => {
   it('lists the AMD floor r0 applies (same values as the check), Skyfall as not checkable, Intel as vendor verdict', () => {
     const t = advisoryTable();
-    expect(t.map((r) => `${r.id}:${r.how}`)).toEqual(['AMD-SB-3059:floor', 'AMD-SB-3061:not-checkable', 'INTEL-SA-*:vendor-verdict']);
+    expect(t.map((r) => `${r.id}:${r.how}`)).toEqual(['AMD-SB-3059:floor', 'AMD-SB-3061:not-checkable', 'INTEL-SA-*:vendor-verdict', 'bulletin 5950:shown']);
     expect(t[0].floor).toEqual(Object.entries(AMD_FLOORS[0].fixed).map(([line, v]) => ({ line, ...v })));
-    expect(t.every((r) => r.url.startsWith('https://www.'))).toBe(true);
+    expect(t.every((r) => /^https:\/\/(www\.|github\.com\/NVIDIA\/product-security\/)/.test(r.url))).toBe(true); // NVIDIA also publishes its bulletins there
   });
   it('prints plain lines', () => {
     const l = advisoryLines();
