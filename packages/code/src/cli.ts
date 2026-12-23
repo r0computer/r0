@@ -9,10 +9,22 @@ import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice } from './mcp.ts';
 import { CODING_MODELS, DEFAULT_MODEL } from './r0client.ts';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 const tty = process.stdout.isTTY;
 const col = (c: number, s: string) => (tty ? `\x1b[${c}m${s}\x1b[0m` : s);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
+
+/** Text from the model, files, commands or tools, made safe to print: terminal control characters (which could move
+ * the cursor, clear a line or recolour it, so a prompt shows a different command than the one that runs) and
+ * direction-changing Unicode marks are shown as visible codes. Newlines and tabs stay (Windows line ends in a diff
+ * read as plain line ends; in a command every \r is shown). */
+export function shown(s: string, exact = false): string {
+  // A command is shown with every \r it has.
+  return (exact ? String(s) : String(s).replace(/\r\n/g, '\n')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => {
+    const n = c.charCodeAt(0);
+    return n < 0x100 ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`;
+  });
+}
 
 export const HELP = `Type what you want done in this folder. r0 code asks before every file change and every command.
   /plan          plan mode: the model may only read, then proposes a plan
@@ -51,9 +63,9 @@ export async function runCli(o: CliOptions): Promise<void> {
 
   const ask: Ask = async (q) => {
     say('');
-    say(bold(yellow(q.title)));
-    if (q.kind === 'write') say(q.detail.split('\n').map((l) => (l.startsWith('+') && !l.startsWith('+++') ? green(l) : l.startsWith('-') && !l.startsWith('---') ? red(l) : l.startsWith('@@') ? dim(l) : l)).join('\n'));
-    else say(q.detail);
+    say(bold(yellow(shown(q.title))));
+    if (q.kind === 'write') say(shown(q.detail).split('\n').map((l) => (l.startsWith('+') && !l.startsWith('+++') ? green(l) : l.startsWith('-') && !l.startsWith('---') ? red(l) : l.startsWith('@@') ? dim(l) : l)).join('\n'));
+    else say(shown(q.detail, q.kind === 'command'));
     const a = (await next(bold('Allow? [y/N] '))) ?? '';
     return /^(y|yes)$/i.test(a.trim());
   };
@@ -96,7 +108,7 @@ export async function runCli(o: CliOptions): Promise<void> {
           if (await ask({ kind: 'command', title: `Format ${files.length} file${files.length === 1 ? '' : 's'} with ${f.name}?`, detail: c })) say(await runShell(c, ws.root, 120_000));
         } else if (cmd === '/mcp') {
           const [sub, name, command, ...args] = rest;
-          if (sub === 'list') say(mcp.servers.size ? [...mcp.servers.values()].map((s) => `${s.name}: ${s.tools.map((x) => x.name).join(', ') || '(no tools)'}`).join('\n') : 'No MCP servers.');
+          if (sub === 'list') say(mcp.servers.size ? shown([...mcp.servers.values()].map((s) => `${s.name}: ${s.tools.map((x) => x.name).join(', ') || '(no tools)'}`).join('\n')) : 'No MCP servers.');
           else if (sub === 'remove' && name) { mcp.remove(name); say(`Removed ${name}.`); }
           else if (sub === 'add' && name && command) {
             say(mcpNotice(name, { command, args }));
@@ -110,9 +122,9 @@ export async function runCli(o: CliOptions): Promise<void> {
       ctrl = new AbortController();
       try {
         await agent.turn(t, (e) => {
-          if (e.type === 'text') say('\n' + e.text);
-          else if (e.type === 'tool') say(dim(`· ${e.name} ${e.args.length > 120 ? e.args.slice(0, 120) + '…' : e.args} -> ${e.result.split('\n')[0].slice(0, 120)}`));
-          else if (e.type === 'stop') say(yellow(e.reason));
+          if (e.type === 'text') say('\n' + shown(e.text));
+          else if (e.type === 'tool') say(dim(shown(`· ${e.name} ${e.args.length > 120 ? e.args.slice(0, 120) + '…' : e.args} -> ${e.result.split('\n')[0].slice(0, 120)}`)));
+          else if (e.type === 'stop') say(yellow(shown(e.reason)));
         }, ctrl.signal);
       } catch (e) {
         say(red(ctrl.signal.aborted ? 'Stopped.' : `Not sent or not answered: ${(e as Error).message}`));

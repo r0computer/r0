@@ -42,7 +42,7 @@ class Server {
         if (m.error) w.no(new Error(String(m.error.message ?? 'MCP error').slice(0, 300))); else w.ok(m.result);
       }
     });
-    await this.req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r0-code', version: '0.1.0' } });
+    await this.req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r0-code', version: '0.1.1' } });
     this.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     const r = await this.req('tools/list', {});
     this.tools = (Array.isArray(r?.tools) ? r.tools : []).filter((t: any) => typeof t?.name === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(t.name)).slice(0, 64);
@@ -57,6 +57,12 @@ class Server {
     });
   }
   stop() { this.p?.kill(); }
+}
+
+/** The arguments as the user approves them: all of them, or a plain note that some are not shown. */
+function shownArgs(args: unknown): string {
+  const j = JSON.stringify(args ?? {}, null, 2) ?? '{}';
+  return j.length <= 4000 ? j : `${j.slice(0, 4000)}\n(${j.length - 4000} more characters not shown here; they are sent too)`;
 }
 
 export class McpHub {
@@ -78,7 +84,7 @@ export class McpHub {
     const [, server, tool] = full.split('__');
     const s = this.servers.get(server);
     if (!s || !s.tools.some((t) => t.name === tool)) return `Error: no tool ${tool} on MCP server ${server}`;
-    if (!(await ask({ kind: 'mcp', title: `Call ${tool} on MCP server ${server}?`, detail: JSON.stringify(args, null, 2).slice(0, 2000) }))) return 'The user did not allow this call.';
+    if (!(await ask({ kind: 'mcp', title: `Call ${tool} on MCP server ${server}?`, detail: shownArgs(args) }))) return 'The user did not allow this call.';
     const r = await s.req('tools/call', { name: tool, arguments: args ?? {} });
     const text = (Array.isArray(r?.content) ? r.content : []).map((c: any) => (c?.type === 'text' ? String(c.text) : `[${c?.type ?? 'content'} not shown]`)).join('\n');
     return (r?.isError ? 'The tool reported an error: ' : '') + (text || '(no text)');

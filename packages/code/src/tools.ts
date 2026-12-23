@@ -37,15 +37,27 @@ export class Workspace {
     const abs = path.resolve(this.root, p);
     let real = abs;
     // The nearest existing parent decides, so a link inside the project cannot point outside it.
+    // A link whose target does not exist is refused: writing through it would create the file wherever it points.
     for (let cur = abs; ; cur = path.dirname(cur)) {
-      if (fs.existsSync(cur)) { real = path.join(fs.realpathSync(cur), path.relative(cur, abs)); break; }
+      const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+      if (st) {
+        if (st.isSymbolicLink() && !fs.existsSync(cur)) throw new Error(`"${this.relOf(cur)}" is a link to something that does not exist; r0 code does not follow it`);
+        real = path.join(fs.realpathSync(cur), path.relative(cur, abs)); break;
+      }
       if (cur === path.dirname(cur)) break;
     }
-    const rel = path.relative(this.root, real);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`"${p}" is outside the project folder ${this.root}`);
+    if (!this.inside(real)) throw new Error(`"${p}" is outside the project folder ${this.root}`);
     return real;
   }
   rel(abs: string) { return path.relative(this.root, abs) || '.'; }
+  private relOf(abs: string) { return this.inside(abs) ? this.rel(abs) : abs; }
+  /** True for the root and paths below it (a name like "..notes" inside the root is fine). */
+  inside(abs: string) { const r = path.relative(this.root, abs); return !path.isAbsolute(r) && r !== '..' && !r.startsWith('..' + path.sep); }
+  /** Files that usually hold secrets need a yes before their content is read, also for an edit (its errors would tell). */
+  private async secretOk(f: string): Promise<boolean> {
+    if (!SECRETISH.test(this.rel(f)) || !fs.existsSync(f)) return true;
+    return this.ask({ kind: 'secret', title: `Read ${this.rel(f)}?`, detail: 'This file usually holds secrets (keys, passwords). Its content would go to the model.' });
+  }
 
   async call(name: string, a: any): Promise<string> {
     switch (name) {
@@ -76,7 +88,7 @@ export class Workspace {
 
   async read(p: unknown, s?: number, e?: number): Promise<string> {
     const f = this.resolve(p);
-    if (SECRETISH.test(this.rel(f)) && !(await this.ask({ kind: 'secret', title: `Read ${this.rel(f)}?`, detail: 'This file usually holds secrets (keys, passwords). Its content would go to the model.' }))) return 'The user did not allow reading this file.';
+    if (!(await this.secretOk(f))) return 'The user did not allow reading this file.';
     const st = fs.statSync(f);
     if (st.isDirectory()) return this.list(this.rel(f), 1);
     const text = fs.readFileSync(f, 'utf8').slice(0, MAX_READ);
@@ -95,8 +107,12 @@ export class Workspace {
         if (SKIP.has(e.name)) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) { walk(full); continue; }
-        if (SECRETISH.test(this.rel(full)) || fs.statSync(full).size > 2_000_000) continue; // never searched: secrets and big files
-        const t = fs.readFileSync(full, 'utf8');
+        // Links: only to a file inside the project, judged by both names; linked folders are not entered (loops).
+        let real = full;
+        if (e.isSymbolicLink()) { try { real = this.resolve(this.rel(full)); } catch { continue; } if (!fs.statSync(real).isFile()) continue; }
+        else if (!e.isFile()) continue;
+        if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real)) || fs.statSync(real).size > 2_000_000) continue; // never searched: secrets and big files
+        const t = fs.readFileSync(real, 'utf8');
         if (t.includes('\0')) continue;
         t.split('\n').forEach((l, i) => { if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`); });
       }
@@ -106,7 +122,8 @@ export class Workspace {
     return hits.join('\n') || 'no match';
   }
 
-  private async change(f: string, after: string, what: string): Promise<string> {
+  private async change(f: string, after: string, what: string, secretChecked = false): Promise<string> {
+    if (!secretChecked && !(await this.secretOk(f))) return 'The user did not allow opening this file. Nothing was written.';
     const before = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null;
     if (before === after) return 'No change: the file already has this content.';
     const d = diffLines(before ?? '', after, before === null ? '/dev/null' : this.rel(f), this.rel(f));
@@ -120,9 +137,10 @@ export class Workspace {
   async edit(p: unknown, oldText: unknown, newText: unknown) {
     const f = this.resolve(p);
     if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string') throw new Error('old_text and new_text are needed');
+    if (!(await this.secretOk(f))) return 'The user did not allow opening this file. Nothing was written.';
     const t = fs.readFileSync(f, 'utf8'), n = t.split(oldText).length - 1;
     if (n !== 1) throw new Error(n ? `old_text appears ${n} times; give more surrounding text` : 'old_text was not found; read the file again');
-    return this.change(f, t.replace(oldText, () => newText), 'Edit');
+    return this.change(f, t.replace(oldText, () => newText), 'Edit', true);
   }
 
   async run(command: string): Promise<string> {
