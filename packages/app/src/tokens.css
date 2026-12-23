@@ -60,6 +60,10 @@
   --fs-2xl: 2.5rem;
   --lh: 1.55;
 
+  /* QR codes: scanners need dark modules on a light ground in every theme */
+  --qr-light: #ffffff;
+  --qr-dark: #000000;
+
   /* shape and space */
   --bw: 1px;
   --radius: 6px;

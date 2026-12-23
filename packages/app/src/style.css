@@ -970,3 +970,9 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .share-foot { margin-top: var(--sp-6); }
 @media (forced-colors: active) { .share-verdict { border-left-width: 3px; } }
 .tag.sh-pol { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.account .wallet-card .addr-actions { display: inline-flex; gap: var(--sp-4); }
+.account .wallet-qr { margin: var(--sp-3) 0 0; display: flex; gap: var(--sp-3); align-items: center; flex-wrap: wrap; }
+.account .wallet-qr svg { display: block; border: var(--bw) solid var(--line); border-radius: var(--radius); background: var(--qr-light); flex: none; }
+.account .wallet-qr .qr-light { fill: var(--qr-light); }
+.account .wallet-qr .qr-dark { fill: var(--qr-dark); }
+.account .wallet-qr figcaption { flex: 1 1 12rem; margin: 0; }

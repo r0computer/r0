@@ -76,6 +76,26 @@ if (await p.locator('ol.phrase').count()) await fail('phrase still shown after s
 if (!/Not backed up/.test(await p.locator('.wallet-card').innerText())) await fail('no backup warning');
 if (await p.evaluate((w) => document.body.innerText.includes(w), words.join(' '))) await fail('phrase still in the page');
 await p.screenshot({ path: `${out}/account-created-mobile.png`, caret: 'initial' });
+// W-wallet-qr: the QR button shows the address as a code made on the device; it is the same code r0's encoder makes
+// for that address (the encoder itself is read back by an independent reader in packages/app/test/qr.test.ts).
+{
+  const { encodeQr, qrPath } = await import('../../packages/app/src/lib/qr.ts');
+  const qrBtn = p.getByRole('button', { name: 'QR', exact: true });
+  await qrBtn.click();
+  await p.locator('.wallet-qr svg').waitFor();
+  if ((await p.getByRole('button', { name: 'Hide QR' }).getAttribute('aria-expanded')) !== 'true') await fail('QR button not expanded');
+  const d = await p.locator('.wallet-qr path').getAttribute('d');
+  if (d !== qrPath(encodeQr(created), 4)) await fail('QR path is not the code of the wallet address');
+  if (!(await p.locator('.wallet-qr svg').getAttribute('aria-label')).includes(created)) await fail('QR label lacks the address');
+  const box = await p.locator('.wallet-qr svg').boundingBox();
+  if (!box || box.width < 150 || box.x < 0 || box.x + box.width > 390) await fail(`QR box ${JSON.stringify(box)}`);
+  const fills = await p.evaluate(() => ['.qr-light', '.qr-dark'].map((s) => getComputedStyle(document.querySelector(`.wallet-qr ${s}`)).fill));
+  if (fills[0] !== 'rgb(255, 255, 255)' || fills[1] !== 'rgb(0, 0, 0)') await fail(`QR colours ${fills}`);
+  await p.locator('.wallet-qr').scrollIntoViewIfNeeded();
+  await p.screenshot({ path: `${out}/account-wallet-qr-mobile.png`, caret: 'initial' });
+  await p.getByRole('button', { name: 'Hide QR' }).click();
+  if (await p.locator('.wallet-qr').count()) await fail('QR still shown after Hide');
+}
 // 2. Advanced: show key, it belongs to the address; warning goes away
 await p.locator('details.advanced summary').click();
 await p.getByRole('button', { name: 'Show private key' }).click();

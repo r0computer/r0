@@ -9,6 +9,7 @@ import type { PayWallet } from '../lib/wallet.ts';
 import { copyText } from './md.tsx';
 import { CREATE_LINES } from '../lib/baseAccount.ts';
 import { Icon } from './icons.tsx';
+import { WalletQr } from './WalletQr.tsx';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export const KEEP_DOC = 'https://docs.r0.computer/how-it-works.html#what-r0-s-servers-keep-about-you';
@@ -67,6 +68,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
   const [bal, setBal] = useState<string>();
   const [shown, setShown] = useState<string>();
   const [imp, setImp] = useState('');
+  const [qr, setQr] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
   const [phrase, setPhrase] = useState<string>();
   // W4: a verified Basename / ENS name, looked up through the relay only for wallets that existed before (connected or
@@ -141,7 +143,8 @@ export function Account({ onCredits }: { onCredits: () => void }) {
         </div>
       </>      ) : (
         <div class="wallet-card">
-          <div class="row"><span class="mono">{w.address}</span><button class="link" onClick={async () => { if (await copyText(w.address)) setMsg('Address copied.'); }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button></div>
+          <div class="row"><span class="mono">{w.address}</span><span class="addr-actions"><button class="link" onClick={async () => { if (await copyText(w.address)) setMsg('Address copied.'); }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button><button class="link" aria-expanded={qr} aria-controls="wallet-qr" onClick={() => setQr(!qr)}><Icon name="qr" size={13} />{qr ? 'Hide QR' : 'QR'}</button></span></div>
+          {qr && <WalletQr id="wallet-qr" address={w.address} />}
           {name && <p class="small wallet-name"><b>{name.name}</b> <span class="muted">· {name.label}, checked both ways (the name points back to this address)</span></p>}
           <p class="small muted">{w.kind === 'browser'
             ? w.via === 'base' ? 'Your Coinbase Wallet account (Base Account). r0 keeps only its address; you confirm each payment in the Coinbase Wallet window. It needs test USDC on Base Sepolia, no ETH.'
