@@ -41,6 +41,7 @@ export function stockText(asked: string, s: StockCheck): string {
     `Overall status: ${q(c.status ?? 'unknown', 40)}. keldrin's rule: ${q(c.statusRule ?? 'not given', 400)}`,
     '', '## Checks',
     ...(c.checks.length ? c.checks.map((x) => `- ${q(x.id ?? '?', 40)}: ${LABEL[x.result ?? ''] ?? q(x.result ?? 'unknown', 16)} (${q(x.code ?? '', 60)}) ${q(x.detail ?? '', 300)}${x.observedAt ? `, observed ${q(x.observedAt, 40)}` : ''}${Object.keys(x.evidence).length ? `; evidence: ${Object.entries(x.evidence).map(([k, v]) => `${k}=${q(v, 160)}`).join(', ')}` : ''}`) : ['- none given']),
+    '', `If the user asks for the price: your first line is the price with its source and time: keldrin's NAV when it gives a fresh one, otherwise the DEX price above, named as a DEX price with its venue and the time it was observed. Then at most two short notes (for example that a DEX price can differ from the exchange price). Answer in the language of the user's message.`,
     '', `Source: keldrin, ${stockPage(s) ?? KELDRIN_URL}. Not an oracle; informational only.`,
   ];
   return L.join('\n');

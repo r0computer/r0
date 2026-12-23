@@ -33,6 +33,19 @@ describe('design tokens', () => {
       expect(s.match(/\brgba?\(\s*\d/g) ?? [], f).toEqual([]);
     }
   });
+  it('K1-fix: every face covers Latin Extended (Turkish), Cyrillic and Greek through unicode-range subsets', () => {
+    const faces = [...tokens.matchAll(/@font-face \{[^}]*\}/g)].map((m) => m[0]);
+    for (const [fam, w] of [['IBM Plex Sans', 400], ['IBM Plex Sans', 500], ['IBM Plex Sans', 600], ['IBM Plex Mono', 400], ['IBM Plex Mono', 500]] as const) {
+      const of = faces.filter((f) => f.includes(`'${fam}'`) && f.includes(`font-weight: ${w};`));
+      const ranges = of.map((f) => /unicode-range: ([^;]+);/.exec(f)?.[1] ?? '');
+      expect(ranges.every(Boolean), `${fam} ${w}`).toBe(true);
+      const covers = (cp: number) => ranges.some((r) => r.split(',').some((x) => { const [a, b] = x.trim().slice(2).split('-').map((h) => parseInt(h, 16)); return cp >= a && cp <= (b ?? a); }));
+      for (const ch of 'aAçÇğĞıİöÖşŞüÜ' + (fam.endsWith('Sans') ? 'жЖωΩ' : 'жЖ')) expect(covers(ch.codePointAt(0)!), `${fam} ${w} ${ch}`).toBe(true);
+    }
+  });
+  it('K1-fix: answer headings are shown as the model wrote them (no forced capitals: they break Turkish i)', () => {
+    for (const rule of read('src/style.css').match(/[^}]*\.md[^{]*\{[^}]*\}/g) ?? []) expect(rule, rule).not.toMatch(/text-transform:\s*uppercase/);
+  });
   it('style.css imports the tokens file', () => expect(read('src/style.css')).toContain("@import './tokens.css'"));
 });
 

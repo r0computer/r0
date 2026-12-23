@@ -46,12 +46,42 @@ describe('K1-chat: stock names in a message', () => {
     expect(nameCore('The Allstate Corporation')).toBe('Allstate');
     expect(nameCore('Anthropic, PBC')).toBe('Anthropic');
   });
+  it('K1-fix: the token in any case and with endings, in any language', () => {
+    for (const t of ['amdc fiyatı ne?', 'AMDC', 'amdc price?', 'is amdc real?', "amdc'nin fiyatı", 'AMDC’Yİ al', 'Amdc', 'amdcnin fiyatı', 'amdcye bak', 'AMDc株価', 'что с amdc?'])
+      expect(matchStocks(t, L).map((h) => [h.symbol, h.via]), t).toEqual([['AMDc', 'token']]);
+    expect(syms('nvdac')).toEqual(['NVDAc']);
+    expect(matchStocks('nvdac', L)[0].via).toBe('token');
+    expect(syms('amdcx or xamdc or amdc2')).toEqual([]); // inside longer words
+  });
+  it('K1-fix: symbols that are ordinary words, or one or two letters, count only as written', () => {
+    const W = [...L, { s: 'DISc', c: '0xb200000000000000000000000000000000000d15', n: 'The Walt Disney Company' }, { s: 'FUNc', c: '0xb200000000000000000000000000000000000f00', n: 'Cedar Fair' }, { s: 'PLc', c: '0xb200000000000000000000000000000000000b1c', n: 'Planet Labs PBC' }];
+    const w = (t: string) => matchStocks(t, W).map((h) => h.symbol);
+    expect(w('a scratched disc')).toEqual([]);
+    expect(w('fn func() {}')).toEqual([]);
+    expect(w('a PLC or plc')).toEqual([]);
+    expect(w('ac power, aic')).toEqual([]);
+    expect(w('DISc and FUNc and PLc')).toEqual(['DISc', 'FUNc']);
+    expect(w('is DISc real?')).toEqual(['DISc']);
+  });
+  it('K1-fix: the plain stock name offers the check but is not taken for the token', () => {
+    for (const t of ['amd hissesi', 'amd hissesi ne kadar', 'nvidia stock price', 'apple aktie', 'shares of nvidia', "amd'nin hisse fiyatı", 'nvidia株価'])
+      expect(matchStocks(t, L).map((h) => h.via), t).toEqual(['stock']);
+    expect(matchStocks('AMD up today?', L)[0].via).toBe('stock');
+    expect(matchStocks('AMD (AMDc)', L).map((h) => h.via)).toEqual(['token']);
+    expect(syms('the apple price at the market')).toEqual(['AAPLc']); // lower-case name next to "price"
+    expect(syms('all stocks fell')).toEqual([]); // ALLc's base is an ordinary word
+    expect(syms('can stock')).toEqual([]);
+  });
   it('the rule inside the request names only the symbols, and nothing when none', () => {
     expect(stockRule([])).toBeUndefined();
-    const r = stockRule(matchStocks('AMD and NVDA', L))!;
-    expect(r).toMatch(/names a tokenized stock \(AMDc and NVDAc\)/);
-    expect(r).toMatch(/Do not state or guess its current price/);
-    expect(r).toMatch(/tap "Check AMDc with keldrin"/);
-    expect(r).not.toMatch(/0x/);
+    const r = stockRule(matchStocks('amdc fiyatı ne?', L))!;
+    expect(r).toMatch(/names AMDc, a tokenized stock on Base/);
+    expect(r).toMatch(/not a company, a product or a chip/);
+    expect(r).toMatch(/say in your first sentence that you have no live price/);
+    expect(r).toMatch(/language of the user's message/);
+    expect(r).not.toMatch(/tap "|above the message box|0x/);
+    const s = stockRule(matchStocks('nvidia stock price', L))!;
+    expect(s).toMatch(/share of NVIDIA \(a tokenized version, NVDAc, trades on Base\)/);
+    expect(s).not.toMatch(/names NVDAc, a tokenized/);
   });
 });

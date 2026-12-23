@@ -60,7 +60,7 @@ try {
   assert.equal(await chip.count(), 0, 'AI is not a ticker here');
   await box.fill('Is NVDA a good buy today, compared with Apple?');
   await chip.first().waitFor({ timeout: 20000 });
-  assert.deepEqual(await chip.allInnerTexts(), ['Check NVDAc with keldrin', 'Check AAPLc with keldrin']);
+  assert.deepEqual(await chip.allInnerTexts(), ['Check NVDAc (tokenized NVIDIA) with keldrin', 'Check AAPLc (tokenized Apple) with keldrin']); // K1-fix: a ticker is the share, the chip says which token
   assert.match(await chip.first().getAttribute('title'), new RegExp(`Sends only NVDAc's token address \\(${NVDA}\\)`));
   assert.deepEqual(asked.map((a) => a.url), ['/v1/assets'], 'only the list, before any tap');
   assert.equal(asked[0].client, 'r0'); assert.equal(asked[0].xff, undefined);
@@ -72,7 +72,7 @@ try {
   assert.equal(checks()[0].url, `/v1/assets/${NVDA}/check`);
   assert.equal(checks()[0].client, 'r0'); assert.equal(checks()[0].xff, undefined, 'the user address was passed on to keldrin');
   assert.match(await p.locator('.stock-told').innerText(), /^Sent: only the token address of NVDAc, through r0's relay/);
-  assert.deepEqual(await chip.allInnerTexts(), ['Check AAPLc with keldrin'], 'an attached stock has no chip');
+  assert.deepEqual(await chip.allInnerTexts(), ['Check AAPLc (tokenized Apple) with keldrin'], 'an attached stock has no chip');
   assert.equal(await box.inputValue(), 'Is NVDA a good buy today, compared with Apple?', 'the question is kept');
   await p.screenshot({ path: `${out}/k1-chat-attached-390.png`, caret: 'initial' });
   await auditOrThrow(p, 'stock attached 390');

@@ -16,7 +16,7 @@ const p = await ctx.newPage();
 p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 // what the page encodes before sealing: did the no-guess rule go into the request? (only the yes/no and the stock named leave the page)
-await p.addInitScript(() => { const enc = TextEncoder.prototype.encode; window.__rule = []; TextEncoder.prototype.encode = function (s) { if (typeof s === 'string' && s.includes('"messages"')) { const m = /names a tokenized stock \(([^)]+)\)/.exec(s); window.__rule.push(m ? m[1] : '-'); } return enc.call(this, s); }; });
+await p.addInitScript(() => { const enc = TextEncoder.prototype.encode; window.__rule = []; TextEncoder.prototype.encode = function (s) { if (typeof s === 'string' && s.includes('"messages"')) { const m = /The user's message names (.*?)No live market data/.exec(s); window.__rule.push(m ? [...('names ' + m[1]).matchAll(/(?:names |, and |tokenized version, )([A-Z][A-Za-z0-9.]*c)(?=,)/g)].map((x) => x[1]).join(' and ') : '-'); } return enc.call(this, s); }; });
 await p.route('**/api/credits/free', (r) => r.abort());
 const fail = async (m) => { console.log('FAILED:', m, errors.slice(0, 3)); await b.close(); process.exit(1); };
 const settled = () => p.waitForFunction(() => { const t = document.querySelector('.badge')?.textContent ?? ''; return /Verified|Partly|Blocked|Not verified/.test(t) && !/Checking|Verifying/.test(t); }, null, { timeout: 180000 });

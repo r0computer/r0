@@ -55,7 +55,9 @@ import { visible as visibleChars } from '../lib/linkCheck.ts';
 import { cleanPaste, pasteNote } from '../lib/paste.ts';
 import { DocChips, attached, type AttachedDoc } from './DocChips.tsx';
 import { ImageChips } from './ImageChips.tsx';
-import { docsOf, imagesOf, nameList, MAX_DOCS } from '../lib/msgDocs.ts';
+import { docsOf, docFields, imagesOf, nameList, MAX_DOCS } from '../lib/msgDocs.ts';
+import { matchStocks, keptStockList, type StockHit } from '../lib/stockMatch.ts';
+import { stockMode, setStockMode, missingRecords, fetchRecords, isRecord, type StockMode } from '../lib/stockAuto.ts';
 import { Badge, VerifySheet, stateLabel, DocLink } from './Badge.tsx';
 import { HowKnowCard } from './HowKnowCard.tsx';
 import { Markdown } from './md.tsx';
@@ -397,6 +399,14 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [guard, setGuard] = useState<{ msg: Finding[]; doc: Finding[]; /** the documents with findings */ from?: AttachedDoc[] }>();
   // S1c: the "what the provider will see" preview of a message to a Shielded model, and the "always hide" list
   const [shPrev, setShPrev] = useState(false);
+  const [stockAsk, setStockAsk] = useState<StockHit[]>(); // K1-fix: "Check stock tokens with keldrin?" before sending
+  const [stockBusy, setStockBusy] = useState<string>(); // symbols being checked right now
+  // K1-fix: the last question named a stock and went without keldrin's record: a button under the answer offers it
+  const againHits = useMemo(() => {
+    const q = chat.messages.at(-2), a = chat.messages.at(-1);
+    if (streaming || !q || q.role !== 'user' || a?.role !== 'assistant' || a.alt || a.shielded || !q.content) return [];
+    return missingRecords(matchStocks(q.content, keptStockList()), docsOf(q), false);
+  }, [chat.messages, streaming]);
   const [always, setAlways] = useState<string[]>([]);
   // S1-ux: does this device hold an invite for Shielded (read again when a sheet closes: Settings may have changed it)
   const [invited, setInvited] = useState(false);
@@ -739,9 +749,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     try { ok = await inStep(); if (ok && stop.signal.aborted) { ok = false; setNote('Stopped. Nothing was sent.'); } } finally { starting.current = false; if (!ok) setStreaming(false); }
     return ok;
   };
-  async function send(force = false) {
+  async function send(force = false, stock?: 'check' | 'skip') {
     const text = draft.trim();
-    if ((!text && !docs.length && !imgs.length) || streaming) return;
+    if ((!text && !docs.length && !imgs.length) || streaming || stockBusy) return;
     if (reading.length) { setNote(`Still reading ${nameList(reading)}. Send the message when it is attached.`); return; }
     if (!navigator.onLine && await heldOffline(OFFLINE_NOTE)) return;
     if (isShielded(cfg, chat.model)) {
@@ -766,9 +776,25 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     }
     setGuard(undefined);
     const shielded = isShielded(cfg, chat.model);
+    let sendDocs = docs;
+    setStockAsk(undefined);
+    // K1-fix: a message that names a stock token goes with keldrin's record, or the user is asked once. Not for
+    // Shielded models (the record would go to an outside provider). Only the token address leaves, through the relay.
+    if (!shielded && stock !== 'skip' && !starting.current) {
+      const need = missingRecords(matchStocks(text, keptStockList()), docs, true);
+      const mode = stockMode();
+      if (need.length && stock !== 'check' && mode === 'ask') { setStockAsk(need); setAnnounce(`Your message names ${nameList(need.map((h) => h.symbol))}. Check with keldrin before sending?`); return; }
+      if (need.length && (stock === 'check' || mode === 'always')) {
+        setStockBusy(nameList(need.map((h) => h.symbol)));
+        const r = await fetchRecords(cfg, need).finally(() => setStockBusy(undefined));
+        if (r.failed.length) setNote(`keldrin gave no record for ${nameList(r.failed.map((f) => f.symbol))} (${r.failed[0].why.replace(/[.\s]*$/, '')}), so the message went without it.`);
+        const own = docs.filter((d) => !d.wallet);
+        if (r.docs.length && own.length + r.docs.length <= MAX_DOCS) { sendDocs = [...own, ...r.docs.map((x) => attached({ name: x.name, text: x.text, truncated: false, wallet: x.summary }))]; setDocs(sendDocs); }
+      }
+    }
     if (!shielded && holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
-    let c = withUserMessage(chat, text, docs, editing, imgs, longer && shortHere);
+    let c = withUserMessage(chat, text, sendDocs, editing, imgs, longer && shortHere);
     setLonger(false); // for one message only
     // U-memory: a chat's notes are picked on this device from its first question (again when that one is edited)
     if (c.messages.filter((m) => m.role === 'user').length === 1 && !c.memoryOff && memory.usable(c) && !shielded) { // U-shieldmemory: none for Shielded models
@@ -781,7 +807,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       }
     }
     const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
-    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs, imgs } };
+    const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs: sendDocs, imgs } };
     setDraft(''); setDocs([]); setImgs([]); setEditing(undefined);
     await turn(c, shielded ? undefined : cmpModel, isNew, back); // no Compare with a Shielded model
   }
@@ -883,6 +909,24 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     if (!c || holdForCompare({ go: 'again' }) || starting.current || !(await begin())) return;
     await turn(c, cmpModel, false, { messages: chat.messages });
   }
+  /** K1-fix: the last question went without keldrin's record: fetch it, attach it to that question and ask again. */
+  async function stockAgain(hits: StockHit[]) {
+    if (streaming || stockBusy || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
+    const id = chat.id;
+    setStockBusy(nameList(hits.map((h) => h.symbol)));
+    const r = await fetchRecords(cfg, hits).finally(() => setStockBusy(undefined));
+    if (!r.docs.length) { setNote(`keldrin gave no record for ${nameList(r.failed.map((f) => f.symbol))} (${r.failed[0]?.why.replace(/[.\s]*$/, '') ?? 'no answer'}). Nothing was asked again.`); return; }
+    const c = forRegenerate(chatRef.current), q = c?.messages.at(-1);
+    if (!c || c.id !== id || !q || q.role !== 'user' || streaming || starting.current) return;
+    const kept = docsOf(q).filter((d) => !r.docs.some((x) => x.name === d.name));
+    if (kept.length + r.docs.length > MAX_DOCS) { setNote(`Not attached: a message can hold ${MAX_DOCS} documents.`); return; }
+    const { doc: _d, docs: _ds, ...rest } = q;
+    const asked = { ...c, messages: [...c.messages.slice(0, -1), { ...rest, ...docFields([...kept, ...r.docs]) }] };
+    if (r.failed.length) setNote(`keldrin gave no record for ${nameList(r.failed.map((f) => f.symbol))}.`);
+    if (!(await begin())) return;
+    setAnnounce(`keldrin's record for ${nameList(r.docs.map((d) => d.name.slice(6)))} is attached. Asking again.`);
+    await turn(asked, undefined, false, { messages: chat.messages });
+  }
   /** U-speed2: the same question again, with the model's own (longer) thinking. Earlier answer kept if this fails. */
   async function thinkLonger() {
     if (streaming || (!navigator.onLine && await heldOffline(OFFLINE_NOW))) return;
@@ -962,6 +1006,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {col !== 'alt' && i === chat.messages.length - 1 && !streaming && m.quickAuto && !m.error && forRegenerate(chat) && <button class="act think-longer" onClick={thinkLonger} aria-label="Ask again and let the model think longer" title="This answer used short thinking. Ask the same question again and let the model think as long as it wants: slower, often better on hard questions."><Icon name="bolt" size={13} />Think longer</button>}
           {col !== 'alt' && i === chat.messages.length - 1 && !streaming && forRegenerate(chat) && <button class="act" onClick={regenerate} aria-label={m.error ? 'Try again' : 'Regenerate answer'}><Icon name="redo" size={13} />{m.error ? 'Try again' : 'Regenerate'}</button>}
         </MessageVerify>
+      )}
+      {col === undefined && i === chat.messages.length - 1 && !live && !streaming && !m.shielded && againHits.length > 0 && (
+        <div class="stock-again"><span class="small muted">This answer had no live data. One tap fetches keldrin's record and answers the same question again.</span>
+          <button class="btn small" disabled={!!stockBusy} onClick={() => void stockAgain(againHits)}
+          title={`Sends only the token address of ${nameList(againHits.map((h) => h.symbol))} through r0's relay; r0's server asks keldrin. Then the same question is answered again with keldrin's record.`}>
+          <Icon name="search" size={13} />{stockBusy ? `Checking ${stockBusy}…` : `Check ${nameList(againHits.map((h) => h.symbol))} with keldrin`}</button></div>
       )}
     </>;
   }
@@ -1213,7 +1263,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           ) : null}
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role} ${found.msg === i ? 'found' : ''}`}>
-              {docsOf(m).map((d, k) => <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
+              {docsOf(m).map((d, k) => isRecord(d)
+                ? <div key={'d' + k} class="doc stock-checked"><Icon name="check" size={14} />Checked with keldrin: {d.name.slice(6)} <span class="small muted">(keldrin's record went with this message, encrypted)</span></div>
+                : <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
               {imagesOf(m).map((x) => <figure key={x.sha256} class={`msg-image ${m.images ? 'of-many' : ''}`}><img src={dataUrl(x)} alt={`Attached image: ${x.name}`} width={x.w} height={x.h} loading="lazy" /><figcaption class="small muted">{x.name} · {x.w}×{x.h}, re-drawn on this device, sent encrypted</figcaption></figure>)}
               {m.role === 'user' && m.content && <div dir="auto" class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
               {m.role === 'assistant' && !m.alt && answer(m, i)}
@@ -1273,6 +1325,17 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
             onSend={() => send(true)} />}
+          {stockAsk && !guard && !streaming && <div class="guard stock-ask" role="group" aria-labelledby="stock-ask-h">
+            <p class="guard-h" id="stock-ask-h"><Icon name="search" size={14} />Check stock tokens with keldrin?</p>
+            <p>Your message names {nameList(stockAsk.map((h) => h.symbol))}, {stockAsk.length > 1 ? 'tokenized stocks' : 'a tokenized stock'} on Base. With keldrin's record (identity, onchain price, NAV, market hours) attached, the answer does not have to guess.</p>
+            <p class="small muted">Only the token address is sent, through r0's relay to r0's server, which asks keldrin. Your message itself never goes to keldrin.</p>
+            <div class="guard-actions">
+              <button class="btn" onClick={() => { setStockMode('always'); void send(true, 'check'); }}>Always</button>
+              <button class="btn ghost" onClick={() => void send(true, 'check')}>Only this time</button>
+              <button class="btn ghost" onClick={() => { setStockMode('off'); setNote('Sent without keldrin. r0 will not ask again; Settings, Stock tokens, changes it.'); void send(true, 'skip'); }}>No</button>
+            </div>
+          </div>}
+          {stockBusy && !streaming && !againHits.length && <div class="chip notice short stock-busy" role="status"><span>Checking {stockBusy} with keldrin…</span></div>}
           {shOn && !invited && !inTrial(cfg, chat.model) && (() => { const to = closestTrial(cfg, chat.model); return <div class="chip notice sh-locked" role="status"><span>{model?.name ?? 'This model'} is invite only.</span>{to && <button class="link" onClick={() => { setChat((x) => ({ ...x, model: to.id })); setNote(''); box.current?.focus(); }}>Switch to {to.name} (free trial)</button>}</div>; })()}
           {shSent && shOn && !shPrev && <div class="chip notice short sh-sent" role="status"><span>{shSent.line}</span> · <button class="link" aria-expanded={!!shSent.open} onClick={() => setShSent({ ...shSent, open: !shSent.open })}>{shSent.open ? 'Hide' : 'View'}</button>{shSent.open && <span class="sh-sent-text small">As sent: <span class="mono">{shSent.text}</span></span>}</div>}
           {shPrev && shOn && <ShieldPanel text={draft} persona={chat.persona?.prompt} docText={docs.filter((d) => !d.wallet).map((d) => d.text).join('\n\n')} map={chat.shield ?? { entries: [] }} always={always} modelName={model?.name ?? 'the model'}
@@ -1304,7 +1367,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
               <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
-            <textarea ref={box} rows={1} dir="auto" {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
+            <textarea ref={box} rows={1} dir="auto" {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); setStockAsk(undefined); }}
               onKeyDown={(e) => {
                 if (plainEnter(e)) { e.preventDefault(); send(); }
                 else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }
@@ -1468,6 +1531,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <VoiceSettings />
       <h3>Prompt guard</h3>
       <GuardToggle />
+      <StockToggle />
       <h3>Strict mode</h3>
       <StrictToggle />
       <h3>Typing and copying</h3>
@@ -1758,6 +1822,18 @@ function KeepStorage() {
     {k === 'may-go' && <button class="btn ghost" onClick={async () => { setK(await askToKeep()); setAsked(true); }}>Ask the browser to keep it</button>}
     {asked && k === 'may-go' && <p class="small" role="status">The browser did not agree. Some browsers agree only after you have used or installed r0 for a while.</p>}
   </div>);
+}
+
+/** K1-fix: what happens when a message names a stock token and keldrin's record is not attached. */
+function StockToggle() {
+  const [m, setM] = useState<StockMode>(stockMode());
+  const pick = (v: StockMode) => { setStockMode(v); setM(v); };
+  return (
+    <fieldset class="stock-mode"><legend class="small">Stock tokens (AMDc, NVDAc…) named in a message</legend>
+      {([['ask', 'Ask before sending'], ['always', "Always check with keldrin before sending (only the token address is sent, through r0's relay)"], ['off', 'Never ask (a button under the answer still offers the check)']] as const).map(([v, label]) => (
+        <label key={v} class="check"><input type="radio" name="stock-mode" checked={m === v} onChange={() => pick(v)} />{label}</label>))}
+    </fieldset>
+  );
 }
 
 function GuardToggle() {

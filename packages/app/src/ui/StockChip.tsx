@@ -4,10 +4,12 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { Icon } from './icons.tsx';
+import { nameCore } from '../lib/stockMatch.ts';
 
 const SEEN = 'r0-stocks-chip-seen'; // the one-line explanation was shown once
-/** Text that could name a stock (a cheap test before matching against the list). */
-const MAYBE = /\b[A-Z]{2,6}c?\b|\$[A-Za-z]{1,6}\b|0x[0-9a-fA-F]{40}|\b[A-Z][A-Za-z]{3,}\b/;
+/** Text that could name a stock: any two Latin letters in a row, or an address. K1-fix: this used to want capitals,
+ *  so "amdc fiyatı ne?" never reached the matcher. */
+const MAYBE = /\p{Script=Latin}{2}|0x[0-9a-fA-F]{40}/u;
 
 export function StockChips({ cfg, draft, attached, disabled, onAttach, onNote }: {
   cfg: Config; draft: string; /** symbols already attached to this message */ attached: string[]; disabled?: boolean;
@@ -51,7 +53,7 @@ export function StockChips({ cfg, draft, attached, disabled, onAttach, onNote }:
       {shown.map((h) => (
         <button key={h.contract} class="chip stock-chip" disabled={!!busy} onClick={() => check(h)}
           title={`Sends only ${h.symbol}'s token address (${h.contract}) through r0's relay; r0's server asks keldrin. Nothing else from your message.`}>
-          <Icon name="search" size={13} />{busy === h.contract ? `Checking ${h.symbol}…` : `Check ${h.symbol} with keldrin`}
+          <Icon name="search" size={13} />{busy === h.contract ? `Checking ${h.symbol}…` : h.via === 'stock' ? `Check ${h.symbol} (tokenized ${nameCore(h.name)}) with keldrin` : `Check ${h.symbol} with keldrin`}
         </button>
       ))}
       {told && <p class="small muted stock-told" role="status">{told}</p>}
