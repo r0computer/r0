@@ -148,6 +148,9 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
   return q;
 }
 
+/** An amount of the token bought, with its symbol. */
+export const formatAmount = (q: Quote, v: bigint) => `${fmt(v, tok(q.intent, q.intent.receive).decimals)} ${q.intent.receive}`;
+
 /** How much worse this trade's price is than a trade a thousand times smaller in the same pool, in basis points.
  *  Undefined when the small quote is missing. */
 export function impactBps(q: Quote): number | undefined {

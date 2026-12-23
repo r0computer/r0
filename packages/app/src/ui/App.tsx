@@ -377,6 +377,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [bal, setBal] = useState(0);
   const [streaming, setStreaming] = useState(false);
   const [draft, setDraft] = useState('');
+  // W-trade: true once text the user did not type (a paste, a transcript) is in the draft; cleared when it is emptied.
+  // Mainnet swaps are read only from typed words, so a copied answer, a page or an audio file cannot word a trade.
+  const [untyped, setUntyped] = useState(false);
+  useEffect(() => { if (!draft.trim()) setUntyped(false); }, [draft]);
   const [imgs, setImgs] = useState<ImageAttachment[]>([]);
   const imgsNow = useRef(imgs); imgsNow.current = imgs;
   // P6f: an audio file waiting to be transcribed (never sent to the chat model itself)
@@ -893,6 +897,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
 
   /** Item 136: pasted text loses invisible Unicode (hidden instructions copied from a web page or a file), with a note. */
   function pasteClean(e: ClipboardEvent) {
+    setUntyped(true); // W-trade: a pasted swap is never offered on mainnet
     const f = [...(e.clipboardData?.files ?? [])]; // a screenshot or copied files; text wins when both are there (Word, Excel)
     if (f.length && !e.clipboardData!.getData('text/plain')) { e.preventDefault(); void attachAll(f); return; }
     const r = cleanPaste(e, e.currentTarget as HTMLTextAreaElement, (v) => { setDraft(v); setGuard(undefined); });
@@ -1221,7 +1226,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {!streaming && tooLong && <div class="chip notice long-chip" role="status"><span>This is about {Math.round(tokens / 1000)}k tokens. {curModel!.name} reads {contextLabel(curModel!.context)} at once, so it will probably refuse. Pick a model with a larger context, or start a new chat.</span></div>}
           {editing !== undefined && <div class="chip editing-chip"><span><Icon name="edit" size={14} />Editing your last message. Sending replaces it and its answer.</span><button class="x" onClick={cancelEdit} aria-label="Cancel editing"><Icon name="close" size={14} /></button></div>}
           <VoicePanel v={voice} />
-          {!streaming && <SwapChip draft={draft} mainnet={!!cfg?.tradeMainnet} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
+          {!streaming && <SwapChip draft={draft} untyped={untyped} mainnet={!!cfg?.tradeMainnet} onOpen={(i) => { setSwapIntent(i); setSheet('swap'); }} />}
           <PageWarning />
           {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}
           {webElse && !curModel?.webSearch && <SearchElsewhere cfg={cfg} to={webCand} same={!!webCand && !!curModel && sameModelKey(webCand) === sameModelKey(curModel)} v={webCand && vmap[webCand.id]} busy={webBusy} name={curModel?.name ?? 'This model'}
@@ -1249,7 +1254,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                 setAudio({ ...audio, busy: true }); setNote('');
                 try {
                   const r = await transcribe(cfg, am, audio, { incognito: !!chat.incognito });
-                  setDraft((d) => (d.trim() ? d.replace(/\s+$/, '') + '\n\n' : '') + r.text);
+                  setDraft((d) => (d.trim() ? d.replace(/\s+$/, '') + '\n\n' : '') + r.text); setUntyped(true);
                   setAudio(undefined); void credits.balance(cfg).then(setBal);
                   setAnnounce('Transcript added to the message box.'); box.current?.focus();
                 } catch (x: any) { setAudio({ ...audio, busy: false }); setNote(x.message); void credits.balance(cfg).then(setBal); }

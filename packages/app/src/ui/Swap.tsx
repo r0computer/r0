@@ -13,7 +13,7 @@ const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'ht
 
 /** Under the message box: appears when the draft reads as a swap ("buy 100 USDC of ETH"). Nothing happens until the
  *  user taps it. */
-export function SwapChip({ draft, onOpen, mainnet }: { draft: string; onOpen: (i: Intent) => void; /** W-trade: only when the gateway offers it (TRADE GO) */ mainnet?: boolean }) {
+export function SwapChip({ draft, onOpen, mainnet, untyped }: { draft: string; onOpen: (i: Intent) => void; /** W-trade: only when the gateway offers it (TRADE GO) */ mainnet?: boolean; /** the draft holds pasted or transcribed text */ untyped?: boolean }) {
   const [r, setR] = useState<import('../lib/swap.ts').ParseResult>();
   useEffect(() => {
     if (!/^\s*(please\s+)?(buy|swap|sell|convert|exchange|trade)\b/i.test(draft)) { setR(undefined); return; }
@@ -22,6 +22,7 @@ export function SwapChip({ draft, onOpen, mainnet }: { draft: string; onOpen: (i
     return () => { live = false; };
   }, [draft, mainnet]);
   if (!r) return null;
+  if (!('error' in r) && r.intent.net === 'base' && untyped) return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />This swap text was pasted or transcribed. On Base, type the swap yourself, so an answer, a page or a file cannot word a trade for you.</span></div>;
   if ('error' in r) return <div class="chip notice swap-chip" role="status"><span><Icon name="wallet" size={14} />{r.error}</span></div>;
   return (
     <div class="chip notice swap-chip" role="status">
@@ -134,6 +135,14 @@ export function SwapSheet({ cfg, intent, onExplain }: { cfg: Config; intent: Int
       // A fresh quote right before signing, so the minimum amount out matches the pool now.
       const fresh = await S.getQuote(await reader(), intent, owner);
       const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
+      // The user agreed to the card they saw: if the pool now gives less than that card's minimum, stop and show the new
+      // card instead of signing a lower minimum than the one on screen.
+      const shown = S.buildPlan(q, owner, slip, undefined, builder);
+      if (plan.minOut < shown.minOut) {
+        setQ(fresh); setQAt(Date.now()); setSim(undefined);
+        if (!N.test) S.simulatePlan(await reader(), fresh, plan, owner).then((r) => setSim({ ...(r.ok ? { ok: true } : { ok: false, why: r.why }), key: fresh.at })).catch(() => {});
+        throw new Error(`The price moved since this card was shown: you would now get at least ${S.formatAmount(fresh, plan.minOut)} instead of ${S.formatAmount(q, shown.minOut)}. Nothing was sent. Check the new card, then sign again if you agree.`);
+      }
       // Mainnet: the fresh plan is simulated again; it must work before the wallet is asked.
       const fsim = N.test ? undefined : await S.simulatePlan(await reader(), fresh, plan, owner).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));
       const stop = S.blockers(fresh, { capUsdc: cap, slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }) });

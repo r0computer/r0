@@ -154,6 +154,16 @@ describe('W-trade: Base mainnet list (off until TRADE GO)', () => {
     expect((p('swap 5 USDC to ETH') as any).intent.net).toBeUndefined();
     expect(N.base.chainId).toBe(8453);
   });
+  it('refuses look-alike tokens: only exact symbols on the list, never by name', async () => {
+    const { parseIntent: p } = await import('../src/lib/swap.ts');
+    for (const t of ['swap 5 USDC to AER0', 'swap 5 USDC to USDbC', 'swap 5 USDC to WETH', 'swap 5 USDC to cbBTC2', 'swap 5 USDC to AEROO'])
+      expect((p(t, 'base') as any)?.error, t).toMatch(/Other tokens are refused/);
+    // A Cyrillic letter is not read as a swap at all (no chip, nothing to quote)
+    expect(p('swap 5 USDC to \u0410ERO', 'base')).toBeUndefined();
+    expect(p('swap 5 \u0055SDC to AERO', 'base')).toBeTruthy(); // plain ASCII U, written as an escape
+    // Amounts are only numbers the user wrote
+    for (const t of ['swap all USDC to ETH', 'swap max USDC to ETH', 'swap half USDC to ETH']) expect(p(t, 'base'), t).toBeUndefined();
+  });
   it('card and limits follow the network', async () => {
     const { parseIntent: p, buildPlan, cardLines, blockers } = await import('../src/lib/swap.ts');
     const intent = (p('swap 5 USDC to AERO', 'base') as any).intent;

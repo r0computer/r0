@@ -23,10 +23,13 @@ const TRANSFER = toEventSelector('Transfer(address,address,uint256)');
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const methods = new Set(); let sims = 0;
 // 1 USDC buys 0.0004 ETH; above 500 USDC the pool gives 10% less (price impact); 7 USDC fails in simulation.
-const rate = (amt) => (amt > 500_000_000n ? (amt * 4n * 10n ** 8n * 9n) / 10n : amt * 4n * 10n ** 8n);
+let drop = false; // set through /drop: the pool then gives 5% less (the price moved after the card was shown)
+const rate0 = (amt) => (amt > 500_000_000n ? (amt * 4n * 10n ** 8n * 9n) / 10n : amt * 4n * 10n ** 8n);
+const rate = (amt) => (drop ? (rate0(amt) * 95n) / 100n : rate0(amt));
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
+    if (req.url === '/drop') { drop = true; res.end('{}'); return; }
     const calls = JSON.parse(b);
     res.end(JSON.stringify(calls.map((c) => {
       methods.add(c.method);
@@ -80,6 +83,13 @@ try {
   await p.locator('.wallet-card').getByText(ME).waitFor();
   await p.keyboard.press('Escape');
   const box = p.getByRole('textbox', { name: 'Message' });
+  // A pasted swap (a copied answer or page) is never offered on mainnet: it must be typed.
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await p.evaluate(() => navigator.clipboard.writeText('swap 5 USDC to AERO'));
+  await box.focus(); await p.keyboard.press('Control+V');
+  await p.locator('.swap-chip').getByText(/was pasted or transcribed\. On Base, type the swap yourself/).waitFor();
+  assert.equal(await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).count(), 0);
+  await box.fill(''); // emptied: typed text is read again
   await box.fill('buy 100 USDC of PEPE');
   await p.locator('.swap-chip').getByText(/Only ETH, USDC, cbBTC, cbETH and AERO on Base/).waitFor();
 
@@ -120,6 +130,13 @@ try {
   assert.ok(await sheet.getByLabel(/Mark this trade as made through r0/).isChecked());
   await p.screenshot({ path: `${out}/trade-card-mobile.png`, fullPage: true, caret: 'initial' });
   assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0);
+  // The price moves after the card was shown: signing stops, nothing is sent, the card shows the new numbers.
+  await fetch('http://127.0.0.1:18545/drop');
+  await signBtn.click();
+  await sheet.getByText(/The price moved since this card was shown: you would now get at least 0\.0378\d* ETH instead of 0\.0398 ETH\. Nothing was sent/).waitFor({ timeout: 30000 });
+  assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0, 'sent after the price moved');
+  assert.match(await sheet.locator('.swap-card').innerText(), /You receive \(quoted\)\s+0\.038 ETH/);
+  await sheet.locator('button:enabled', { hasText: 'Sign in my wallet' }).waitFor({ timeout: 30000 });
   const simsBefore = sims;
   await signBtn.click();
   await sheet.locator('.swap-steps li.st-done').nth(1).waitFor({ timeout: 30000 });
@@ -142,4 +159,5 @@ try {
   console.log(JSON.stringify({ ok: true, sims }));
 } catch (e) {
   console.error(e); console.log(JSON.stringify({ ok: false, errors })); process.exitCode = 1;
+  if (process.env.DBG) { const pg = b.contexts()[0]?.pages()[0]; if (pg) console.log((await pg.locator(".swap-sheet").innerText().catch(() => "")).slice(-900)); }
 } finally { await b.close(); node.close(); }
