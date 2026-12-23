@@ -1,7 +1,7 @@
 # Models
 
-Generated 2026-12-22 10:20 UTC by `tools/models-report.ts` from NEAR AI Cloud's full catalog
-(64 models, every page of `/v1/model/list`). Each candidate's attestation was fetched with a fresh
+Generated 2026-12-23 11:49 UTC by `tools/models-report.ts` from NEAR AI Cloud's full catalog
+(65 models, every page of `/v1/model/list`). Each candidate's attestation was fetched with a fresh
 random nonce and run through r0's full check, the same code the browser runs: Intel TDX quote and its chain to
 Intel's root, debug off, nonce, key binding, boot log replay, containers, NVIDIA GPU evidence through NVIDIA's
 attestation service, and r0's inference engine policy.
@@ -191,6 +191,7 @@ provider's word:
 | `google/gemini-4-carbon` | chat, reads images | external | no | closed model reached through a proxy: its weights run outside any enclave r0 can check |
 | `google/gemini-4-hydrogen` | chat, reads images | external | no | closed model reached through a proxy: its weights run outside any enclave r0 can check |
 | `google/gemini-4-neon` | chat, reads images | external | no | closed model reached through a proxy: its weights run outside any enclave r0 can check |
+| `google/gemini-helium` | chat, reads images | external | no | closed model reached through a proxy: its weights run outside any enclave r0 can check |
 | `levanto/sage2` | other | external | no | not a chat model (other) |
 | `levanto/sage-2` | other | external | no | not a chat model (other) |
 | `moonshotai/kimi-k3` | chat, reads images | chutes | no | no attestation report (provider returned 503) |

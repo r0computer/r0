@@ -11,9 +11,10 @@ import { NearUpstream, NEAR_BASE, type ModelCheck } from '../packages/gateway/sr
 import { fetchCatalog, screen, toModelInfo } from '../packages/gateway/src/upstream/nearCatalog.ts';
 
 const out = process.argv[2] ?? 'docs/models.md';
-/** The Tinfoil and Chutes sections are written by hand (from the gateway's lists); a new run keeps them as they are. */
+/** Hand-written parts (the NEAR weights table, the Tinfoil and Chutes sections) are kept as they are by a new run:
+ *  everything from the first hand-written heading up to "Checked but not listed yet". */
 const before = fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '';
-const keptAt = before.indexOf('\n## Tinfoil'), keptEnd = before.indexOf('\n## Checked but not listed yet');
+const keptAt = Math.min(...['\n### Which weights', '\n## Tinfoil'].map((h) => before.indexOf(h)).filter((i) => i >= 0)), keptEnd = before.indexOf('\n## Checked but not listed yet');
 const kept = keptAt >= 0 && keptEnd > keptAt ? before.slice(keptAt + 1, keptEnd + 1).split('\n').slice(0, -1) : [];
 const kdsDir = path.join(process.env.R0_DATA ?? path.join(os.homedir(), 'work/chat/.data'), 'amd-kds'); // the gateway's AMD key service cache
 const up = new NearUpstream('', fetch, NEAR_BASE, { listAmd: process.env.R0_LIST_AMD !== '0', amdKds: kdsFetcher(fetch, Date.now, kdsDir) }); // the gateway lists AMD SEV-SNP models (R0_LIST_AMD=1 since P1d)
