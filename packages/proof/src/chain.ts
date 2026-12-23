@@ -4,7 +4,10 @@
 
 import { ANCHOR_CHAINS, ANCHORED_AT, ROOT_ANCHORED, BASE_MAINNET, BASE_SEPOLIA } from '../../attest/src/anchorCheck.ts';
 
-export interface Node { name: string; url: string; /** blocks per log query; 0: not used for logs */ span: number; /** log queries per request */ group: number }
+export interface Node { name: string; url: string; /** blocks per log query; 0: not used for logs */ span: number; /** log queries per request */ group: number;
+  /** calls this node takes per second; more in one second come back as errors (base.org: "25/second request limit reached") */ perSec?: number }
+/** Calls per request for the contract's storage: fits under every node's per-second limit. */
+export const STATE_CHUNK = 20;
 export interface Net {
   key: 'base' | 'sepolia'; id: number; name: string; test: boolean; since: string;
   anchor: string; registry: string; deployBlock: number; explorer: string; sources: string; nodes: Node[];
@@ -16,7 +19,7 @@ export const NETS: Record<'base' | 'sepolia', Net> = {
     anchor: ANCHOR_CHAINS[BASE_MAINNET].contract, registry: '0x3c3d12edac23316012b639f14998db8c6f891880', deployBlock: 73_516_344,
     explorer: 'https://basescan.org', sources: 'https://repo.sourcify.dev/8453', batchesFile: '/batches-8453.json', storageKey: 'r0-proof-8453-v1',
     nodes: [
-      { name: 'mainnet.base.org', url: 'https://mainnet.base.org', span: 0, group: 0 },
+      { name: 'mainnet.base.org', url: 'https://mainnet.base.org', span: 0, group: 0, perSec: 20 },
       { name: 'publicnode.com', url: 'https://base-rpc.publicnode.com', span: 50_000, group: 20 },
       { name: 'tenderly.co', url: 'https://base.gateway.tenderly.co', span: 10_000, group: 3 },
     ],
@@ -26,7 +29,7 @@ export const NETS: Record<'base' | 'sepolia', Net> = {
     anchor: ANCHOR_CHAINS[BASE_SEPOLIA].contract, registry: '0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef', deployBlock: 74_406_676,
     explorer: 'https://sepolia.basescan.org', sources: 'https://repo.sourcify.dev/84532', batchesFile: '/batches.json', storageKey: 'r0-proof-v1',
     nodes: [
-      { name: 'sepolia.base.org', url: 'https://sepolia.base.org', span: 0, group: 0 },
+      { name: 'sepolia.base.org', url: 'https://sepolia.base.org', span: 0, group: 0, perSec: 20 },
       { name: 'publicnode.com', url: 'https://base-sepolia-rpc.publicnode.com', span: 50_000, group: 20 },
       { name: 'tenderly.co', url: 'https://base-sepolia.gateway.tenderly.co', span: 90_000, group: 3 },
     ],
@@ -82,7 +85,36 @@ export class Reader {
   /** The node that answered last, per kind of read, for the page to name. */
   used = { state: '', logs: '' };
   private nodes: Node[];
-  constructor(readonly net: Net = NET, private f: typeof fetch = (...a) => fetch(...a), nodes?: Node[], private wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))) { this.nodes = nodes ?? net.nodes; }
+  private sent = new Map<string, { log: { t: number; n: number }[]; queue: Promise<void> }>();
+  constructor(readonly net: Net = NET, private f: typeof fetch = (...a) => fetch(...a), nodes?: Node[], private wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), private now = () => performance.now()) { this.nodes = nodes ?? net.nodes; }
+
+  /** Waits until `n` more calls fit in the node's last second. Requests to one node take turns, so two reads that run
+   *  at the same time cannot pass the limit together. */
+  private pace(node: Node, n: number): Promise<void> {
+    const max = node.perSec;
+    if (!max) return Promise.resolve();
+    const s = this.sent.get(node.url) ?? { log: [], queue: Promise.resolve() };
+    this.sent.set(node.url, s);
+    const turn = s.queue.then(async () => {
+      for (;;) {
+        const t = this.now();
+        s.log = s.log.filter((x) => t - x.t < 1000);
+        if (!s.log.length || s.log.reduce((a, x) => a + x.n, 0) + n <= max) { s.log.push({ t, n }); return; }
+        await this.wait(Math.max(1, s.log[0].t + 1000 - t));
+      }
+    });
+    s.queue = turn;
+    return turn;
+  }
+  /** Calls the node still takes in this second (Infinity: no known limit). */
+  private room(node: Node): number {
+    if (!node.perSec) return Infinity;
+    const t = this.now(), log = (this.sent.get(node.url)?.log ?? []).filter((x) => t - x.t < 1000);
+    return node.perSec - log.reduce((a, x) => a + x.n, 0);
+  }
+  /** Nodes with room for `n` calls first, so a read goes to the next node instead of waiting for the busy one. */
+  private byRoom(n: number): Node[] { return [...this.nodes.filter((x) => this.room(x) >= n), ...this.nodes.filter((x) => this.room(x) < n)]; }
+  private async send(node: Node, calls: Call[]) { await this.pace(node, calls.length); return ask(node, calls, this.f); }
 
   private async first<T>(kind: 'state' | 'logs', nodes: Node[], run: (n: Node) => Promise<T>): Promise<T> {
     let err: unknown;
@@ -96,7 +128,7 @@ export class Reader {
     throw err instanceof Error ? err : new Error('no node answered');
   }
 
-  private state(calls: Call[]) { return this.first('state', this.nodes, (n) => ask(n, calls, this.f)); }
+  private state(calls: Call[]) { return this.first('state', this.byRoom(calls.length), (n) => this.send(n, calls)); }
   private call(to: string, data: string): Call { return { method: 'eth_call', params: [{ to, data }, 'latest'] }; }
 
   /** One read, from the first node that answers. */
@@ -112,14 +144,14 @@ export class Reader {
   /** The time the contract itself stores for each root (0 when it does not know the root). */
   async anchoredAt(roots: string[]): Promise<number[]> {
     const out: number[] = [];
-    for (let i = 0; i < roots.length; i += 50) out.push(...(await this.state(roots.slice(i, i + 50).map((r) => this.call(this.net.anchor, SEL.anchoredAt + r.slice(2))))).map(toNum));
+    for (let i = 0; i < roots.length; i += STATE_CHUNK) out.push(...(await this.state(roots.slice(i, i + STATE_CHUNK).map((r) => this.call(this.net.anchor, SEL.anchoredAt + r.slice(2))))).map(toNum));
     return out;
   }
 
   async enclaves(count: number): Promise<Enclave[]> {
     const out: Enclave[] = [];
-    for (let i = 0; i < count; i += 50) {
-      const ids = Array.from({ length: Math.min(50, count - i) }, (_, k) => i + k);
+    for (let i = 0; i < count; i += STATE_CHUNK) {
+      const ids = Array.from({ length: Math.min(STATE_CHUNK, count - i) }, (_, k) => i + k);
       (await this.state(ids.map((id) => this.call(this.net.registry, SEL.get + id.toString(16).padStart(64, '0'))))).forEach((r, k) => out.push(decodeRecord(ids[k], r)));
     }
     return out;
@@ -137,7 +169,7 @@ export class Reader {
           const hi = lo - 1; lo = Math.max(from, hi - n.span + 1);
           calls.push({ method: 'eth_getLogs', params: [{ address: [this.net.anchor, this.net.registry], topics: [[TOPIC.anchored, TOPIC.recorded]], fromBlock: hex(lo), toBlock: hex(hi) }] });
         }
-        return { ...decodeLogs((await ask(n, calls, this.f)).flat(), lo, end, this.net), from: lo };
+        return { ...decodeLogs((await this.send(n, calls)).flat(), lo, end, this.net), from: lo };
       });
       onPart(part);
       end = part.from - 1;

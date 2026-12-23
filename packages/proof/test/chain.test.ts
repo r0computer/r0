@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import { encodeFunctionResult, parseAbi, toEventSelector, toFunctionSelector } from 'viem';
-import { NET, NETS, netFrom, SEL, TOPIC, FIRST_KEY_LOG_HEAD, Reader, decodeLogs, decodeRecord, load, save, type Node } from '../src/chain.ts';
+import { NET, NETS, netFrom, SEL, TOPIC, FIRST_KEY_LOG_HEAD, Reader, STATE_CHUNK, decodeLogs, decodeRecord, load, save, type Node } from '../src/chain.ts';
 import { ANCHOR_CHAINS } from '../../attest/src/anchorCheck.ts';
 
 const { anchor: ANCHOR, deployBlock: DEPLOY_BLOCK } = NET;
@@ -75,6 +75,34 @@ describe('events', () => {
   it('an error for one part is never taken for "no events"', async () => {
     const f = async (_: any, o: any) => reply(JSON.parse(o.body).map((c: any, i: number) => (i ? { id: c.id, error: { message: 'pruned history unavailable' } } : { id: c.id, result: [] })));
     await expect(new Reader(NET, f as any, nodes, quick).events(1, 500, () => {})).rejects.toThrow(/pruned/);
+  });
+  it('never sends a base.org node more than its calls per second, also from two reads at once', async () => {
+    let t = 0; const sent: [number, number][] = [];
+    const clock = () => t, sleep = async (ms: number) => { t += ms; };
+    const node = NETS.base.nodes[0];
+    expect(node.perSec).toBe(20); expect(NETS.sepolia.nodes[0].perSec).toBe(20); expect(STATE_CHUNK).toBeLessThanOrEqual(20);
+    const f = async (_: any, o: any) => {
+      const body = JSON.parse(o.body); sent.push([t, body.length]);
+      return reply(body.map((c: any) => ({ id: c.id, result: '0x' + '0'.repeat(63) + '5' })));
+    };
+    const r = new Reader(NETS.base, f as any, [node], sleep, clock);
+    const roots = Array.from({ length: 47 }, (_, i) => root(i + 1));
+    const [a, b] = await Promise.all([r.anchoredAt(roots), r.anchoredAt(roots)]);
+    expect(a).toHaveLength(47); expect(b).toEqual(a);
+    expect(Math.max(...sent.map(([, n]) => n))).toBeLessThanOrEqual(20);
+    for (const [t0] of sent) expect(sent.filter(([x]) => x >= t0 && x < t0 + 1000).reduce((s, [, n]) => s + n, 0)).toBeLessThanOrEqual(20);
+    expect(sent.reduce((s, [, n]) => s + n, 0)).toBe(94);
+  });
+  it('sends a read to the next node instead of waiting for a busy one', async () => {
+    let t = 0; const sent: [string, number, number][] = [];
+    const f = async (url: any, o: any) => {
+      const body = JSON.parse(o.body); sent.push([new URL(String(url)).host, t, body.length]);
+      return reply(body.map((c: any) => ({ id: c.id, result: '0x' + '0'.repeat(63) + '5' })));
+    };
+    const r = new Reader(NETS.base, f as any, NETS.base.nodes, async (ms) => { t += ms; }, () => t);
+    expect(await r.anchoredAt(Array.from({ length: 47 }, (_, i) => root(i + 1)))).toHaveLength(47);
+    expect(sent.map(([h, , n]) => `${h} ${n}`)).toEqual(['mainnet.base.org 20', 'base-rpc.publicnode.com 20', 'base-rpc.publicnode.com 7']);
+    expect(t).toBe(0); // nobody waited
   });
 });
 

@@ -101,11 +101,18 @@ function paint() {
 }
 
 /** Times come from the contract's storage, not from the events: that also shows that the root is really stored. */
-async function confirm() {
+let confirming: Promise<void> = Promise.resolve();
+async function confirmOpen() {
   const open = [...batches.values()].filter((b) => !b.time);
   if (!open.length) return;
   const at = await reader.anchoredAt(open.map((b) => b.root));
   open.forEach((b, i) => { b.time = at[i]; });
+}
+/** One at a time: a call made while another runs asks only for the roots that are still open after it. */
+function confirm(): Promise<void> {
+  const next = confirming.then(confirmOpen, confirmOpen);
+  confirming = next.catch(() => {});
+  return next;
 }
 
 async function read(lo: number, hi: number, down: boolean) {
