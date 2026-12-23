@@ -885,3 +885,18 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .stock-chips .stock-chip { margin: 0; display: inline-flex; justify-content: flex-start; gap: 6px; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-size: var(--fs-sm); min-height: 32px; }
 .stock-chips .stock-chip:disabled { color: var(--mut); cursor: default; }
 .stock-chips .stock-told { flex-basis: 100%; margin: 0; }
+
+/* Forced colors (Windows High Contrast and similar): the browser drops backgrounds and replaces colours, so every
+   focus or state that only a background or tint showed gets a system colour, a border or an outline here (U-forced). */
+@media (forced-colors: active) {
+  .acct-menu [role="menuitem"]:focus-visible, .ttl-menu [role="menuitemradio"]:focus-visible, .ttl-menu [role="menuitem"]:focus-visible,
+  .row-menu button:focus-visible, .act:focus-visible,
+  .picker-opt.hi, .sel-pop [role="option"].hi { outline: 2px solid Highlight; outline-offset: -2px; }
+  .seg.on { background: Highlight; color: HighlightText; border-color: Highlight; }
+  .picker-opt.sel, .hrow.cur, .hist.cur { border-color: Highlight; }
+  .ttl-menu [role="menuitemradio"][aria-checked="true"] svg, .sel-pop [role="option"].sel, .persona.on b { color: Highlight; }
+  .hop.on .hop-ic { border: 2px solid Highlight; color: Highlight; }
+  .dots span { background: GrayText; } .dots span.on { background: CanvasText; height: 4px; }
+  .badge .dot, .pill::before { background: CanvasText; }
+  .bar { border: var(--bw) solid CanvasText; } .bar > span, .ubar { background: Highlight; } .ubar.zero { background: GrayText; }
+}

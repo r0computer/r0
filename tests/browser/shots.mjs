@@ -15,6 +15,8 @@ for (const [size, viewport] of Object.entries(sizes)) {
   // R0_SHOT_TEXTSIZE=130: the Settings text size (115 Large, 130 Larger) before the first load
   if (process.env.R0_SHOT_TEXTSIZE) await ctx.addInitScript((v) => { try { localStorage.setItem('r0-textsize', v); } catch {} }, process.env.R0_SHOT_TEXTSIZE);
   const p = await ctx.newPage();
+  // R0_SHOT_FORCED=1: Windows High Contrast (forced colors); Chromium repaints with the system palette
+  if (process.env.R0_SHOT_FORCED) await p.emulateMedia({ forcedColors: 'active' });
   p.on('console', (m) => { if (m.type() === 'error') errors.push(`${size}: ${m.text()}`); });
   p.on('pageerror', (e) => errors.push(`${size}: ${e}`));
   const shot = async (name) => {
