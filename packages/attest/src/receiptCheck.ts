@@ -3,6 +3,7 @@ import { receiptHash, verifyEnclaveSig, contentHash, reasoningHash, validChecked
 import { anchorWords, checkAnchor, directRpc, explorerTx, ANCHOR_CHAINS, BASE_MAINNET, type AnchorOutcome } from './anchorCheck.ts';
 import { verifyConsistency, headMessage } from './tlog.ts';
 import { hexToBytes } from './bytes.ts';
+import { partsOf, partsHash } from './parts.ts';
 
 export const CHECKED_LABEL = 'What was checked before sending';
 export const CHECKED_LOG_LABEL = "The key log state in the receipt is part of r0's public key log today";
@@ -74,7 +75,12 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
   else add('enclave', 'Answer signed inside the enclave', 'warn', 'no enclave signature in this receipt');
   let contentOk = false;
   try { contentOk = !!(r.salt && r.content) && contentHash(hexToBytes(r.salt), r.content!.messages, r.content!.answer) === r.core.contentHash; } catch { /* malformed */ }
-  if (r.salt && r.content) add('content', 'The conversation in this file matches the receipt', contentOk ? 'pass' : 'fail');
+  // U-share: the per-message commitment must describe the same conversation (and what went with it).
+  let partsOk = true;
+  if (contentOk && r.core.partsHash !== undefined) {
+    try { partsOk = partsHash(partsOf(hexToBytes(r.salt!), r.content!.messages, r.content!.answer, r.content!.uses)) === r.core.partsHash; } catch { partsOk = false; }
+  }
+  if (r.salt && r.content) add('content', 'The conversation in this file matches the receipt', contentOk && partsOk ? 'pass' : 'fail', contentOk && !partsOk ? 'the list of messages used for sharing does not match' : undefined);
   else if (r.content) add('content', 'The conversation in this file matches the receipt', 'fail', 'the salt needed to check it was removed');
   else add('content', 'The conversation in this file matches the receipt', 'skip', 'shared without content (only hashes)');
   // Item 76: the model's reasoning. Receipts made before it carry no reasoning hash; then reasoning in the file is

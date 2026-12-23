@@ -7,14 +7,19 @@ import { Brand } from './Brand.tsx';
 import { Onboarding } from './Onboarding.tsx';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 
-const load = () => import('./App.tsx').then((m) => m.App);
+// U-share: a shared answer (#/s/...) opens its own small page: no account, no vault, not the app.
+export const isShareRoute = (h: string) => /^#\/s(?:\/|$)/.test(h);
+const share = isShareRoute(location.hash);
+const load = () => share ? import('./Share.tsx').then((m) => m.SharePage) : import('./App.tsx').then((m) => m.App);
 let first: ReturnType<typeof load> | undefined = load(); // at once, not after the first render
 first.catch(() => {});
+// Switching between a shared answer and the app in the same tab (address bar, back button) loads the page again.
+addEventListener('hashchange', () => { if (isShareRoute(location.hash) !== share) location.reload(); });
 
 export function Start() {
   const [app, setApp] = useState<{ C: FunctionComponent }>();
   const [failed, setFailed] = useState(false);
-  const [intro, setIntro] = useState(!isOnboarded() && introRoute(location.hash));
+  const [intro, setIntro] = useState(!share && !isOnboarded() && introRoute(location.hash));
   useEffect(() => { (first ?? load()).then((C) => setApp({ C }), () => setFailed(true)); first = undefined; }, []);
   if (app) return <app.C />;
   if (failed) return (

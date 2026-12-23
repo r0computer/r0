@@ -98,6 +98,7 @@ import { keepQuietly, keptState, askToKeep, deletesUnused, type Kept } from '../
 import { VoiceButton, VoicePanel, VoiceSettings, useVoice } from './Voice.tsx';
 import { scan, redact, describe as describeFindings, guardEnabled, setGuardEnabled, type Finding } from '../lib/promptGuard.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
+import { ShareSheet } from './Share.tsx';
 import { anchorWords, explorerTx, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
 import { LinkSheet } from './LinkSheet.tsx';
 import { useFollow } from './follow.ts';
@@ -368,7 +369,8 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const modelNow = useRef(chat.model); modelNow.current = chat.model;
   const [busyOf, setBusyOf] = useState<string[]>([]);
   const vBusy = busyOf.includes(chat.model);
-  const [sheet, setSheet] = useState<'' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory' | 'connections'>('');
+  const [shareOf, setShareOf] = useState<Receipt>();
+  const [sheet, setSheet] = useState<'' | 'share' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory' | 'connections'>('');
   const [memSeed, setMemSeed] = useState<MemoryDraft>();
   const [memCount, setMemCount] = useState(0); // U-memory: notes in use (0 when memory is off), for the empty chat's line
   const memHeld = useRef<{ on: boolean; items: memory.Memory[] }>({ on: false, items: [] }); // picked from without awaiting
@@ -1016,6 +1018,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       {m.verify && !live && (
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
+          {m.content && m.receipt?.core.partsHash && m.receipt.salt && <button class="act share-act" onClick={() => { setShareOf(m.receipt); setSheet('share'); }} aria-label={col ? `Share answer from ${modelName(m.model)}` : 'Share answer'} title="Share this answer with a link that anyone can check"><Icon name="share" size={13} />Share</button>}
           {m.content && <ReadAloud cfg={cfg} text={m.content} incognito={!!chat.incognito} onSpent={() => { void credits.balance(cfg).then(setBal); }} onNote={setNote} />}
           {col === 'alt' && i === chat.messages.length - 1 && !m.error && <button class="act" onClick={() => useAnswer(i)} aria-label={`Continue with the answer from ${modelName(m.model)}`}><Icon name="next" size={13} />Continue with this</button>}
           {col !== 'alt' && i === chat.messages.length - 1 && !streaming && m.quickAuto && !m.error && forRegenerate(chat) && <button class="act think-longer" onClick={thinkLonger} aria-label="Ask again and let the model think longer" title="This answer used short thinking. Ask the same question again and let the model think as long as it wants: slower, often better on hard questions."><Icon name="bolt" size={13} />Think longer</button>}
@@ -1409,6 +1412,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {!chat.incognito && ttlUi.menu}
         </footer>
       </main>
+      {sheet === 'share' && <Sheet title="Share answer" onClose={() => { setSheet(''); setShareOf(undefined); }}><ShareSheet receipt={shareOf} onCopy={copyChat} /></Sheet>}
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}

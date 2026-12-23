@@ -21,6 +21,7 @@ export interface ReceiptCore {
   chatId: string;
   contentHash: string;      // sha256(salt || canonical(messages, answer))
   reasoningHash?: string;   // sha256(salt || canonical({reasoning})), only when the model sent reasoning (item 76)
+  partsHash?: string;       // U-share: commitment to each message on its own (parts.ts), so one answer can be shown alone
   requestHash: string;      // sha256 of the encrypted request body (as signed by the enclave)
   responseHash: string;     // sha256 of the encrypted response body
   enclaveSig?: EnclaveSig;  // provider TEE signature over model:requestHash:responseHash
@@ -66,8 +67,9 @@ const CORE_FIELDS: Record<string, (v: unknown) => boolean> = {
 export function receiptCoreError(x: unknown): string | undefined {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return 'bad receipt';
   const c = x as Record<string, unknown>;
-  for (const k of Object.keys(c)) if (!Object.hasOwn(CORE_FIELDS, k) && k !== 'enclaveSig' && k !== 'checked' && k !== 'reasoningHash') return 'unexpected field';
+  for (const k of Object.keys(c)) if (!Object.hasOwn(CORE_FIELDS, k) && k !== 'enclaveSig' && k !== 'checked' && k !== 'reasoningHash' && k !== 'partsHash') return 'unexpected field';
   if (c.reasoningHash !== undefined && (typeof c.reasoningHash !== 'string' || !HEX64_RE.test(c.reasoningHash))) return 'bad field reasoningHash';
+  if (c.partsHash !== undefined && (typeof c.partsHash !== 'string' || !HEX64_RE.test(c.partsHash))) return 'bad field partsHash';
   for (const [k, ok] of Object.entries(CORE_FIELDS)) if (!ok(c[k])) return `bad field ${k}`;
   if (c.checked !== undefined && !validChecked(c.checked)) return 'bad checked field';
   if (c.enclaveSig !== undefined) {
@@ -123,7 +125,8 @@ export interface Receipt {
   anchor?: ReceiptProof;
   // private part, never sent to r0:
   salt?: string;
-  content?: { messages: { role: string; content: string }[]; answer: string; reasoning?: string };
+  /** uses: what went with the question (parts.ts USES); part of partsHash, not of contentHash. */
+  content?: { messages: { role: string; content: string }[]; answer: string; reasoning?: string; uses?: string[] };
 }
 
 export function canonical(v: unknown): string {

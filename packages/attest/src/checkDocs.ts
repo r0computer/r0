@@ -24,7 +24,7 @@ export const CHECK_DOC: Record<string, string> = {
   // receipts and proofs
   hash: R, enclave: R, content: R, reasoning: 'receipts.html#reasoning', checked: R, checkedlog: R, r0sig: R,
   r0pq: 'receipts.html#post-quantum-signature', anchor: 'receipts.html#onchain-records',
-  evidence: 'receipts.html#full-proof', bundle: 'receipts.html#full-proof',
+  evidence: 'receipts.html#full-proof', bundle: 'receipts.html#full-proof', shown: 'receipts.html#shared-answers',
   // the app itself and the key log
   manifest: APP + 'build-manifest-and-root-hash', root: APP + 'build-manifest-and-root-hash', pinned: APP + 'build-manifest-and-root-hash',
   files: APP + 'build-manifest-and-root-hash', commit: APP + 'reproducible', sri: APP + 'while-the-app-runs',

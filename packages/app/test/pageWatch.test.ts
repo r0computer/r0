@@ -14,6 +14,13 @@ const el = (tagName: string, attrs: Record<string, string> = {}, ns?: string): E
 });
 
 describe('page watch rules', () => {
+  it('allows every meta tag of index.html (a new tag there must be added to the watch)', async () => {
+    const fs = await import('node:fs');
+    const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const metas = [...html.matchAll(/<meta\s([^>]*?)\/?>/g)].map((m) => Object.fromEntries([...m[1].matchAll(/([\w:-]+)="([^"]*)"/g)].map((a) => [a[1], a[2]])));
+    expect(metas.length).toBeGreaterThan(10);
+    for (const a of metas) expect([a, headAllowed(el('meta', a), O, true)]).toEqual([a, true]);
+  });
   it('allows what r0 itself puts in the head', () => {
     expect(headAllowed(el('link', { rel: 'modulepreload', href: '/assets/x-1.js' }), O, false)).toBe(true);
     expect(headAllowed(el('link', { rel: 'stylesheet', href: '/assets/x.css' }), O, false)).toBe(true);
@@ -23,6 +30,10 @@ describe('page watch rules', () => {
     expect(headAllowed(el('meta', { charset: 'utf-8' }), O, true)).toBe(true);
     expect(headAllowed(el('meta', { 'http-equiv': 'Content-Security-Policy' }), O, true)).toBe(true);
     expect(headAllowed(el('meta', { name: 'grammarly' }), O, true)).toBe(false); // review 113: only r0's own meta tags
+    // U-share: link preview tags, only as loaded with the page
+    expect(headAllowed(el('meta', { property: 'og:image' }), O, true)).toBe(true);
+    expect(headAllowed(el('meta', { property: 'og:image' }), O, false)).toBe(false);
+    expect(headAllowed(el('meta', { property: 'og:video' }), O, true)).toBe(false);
     // review 113: app schemes (URL.origin is "null" there) compare by scheme and host
     expect(headAllowed(el('link', { rel: 'modulepreload', href: '/assets/a.js' }), 'capacitor://localhost', false)).toBe(true);
     expect(headAllowed(el('link', { rel: 'modulepreload', href: 'capacitor://other/a.js' }), 'capacitor://localhost', false)).toBe(false);

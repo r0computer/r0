@@ -83,6 +83,20 @@ export function withoutTag(wire: ChatMessage[]): ChatMessage[] {
   return rest ? [{ ...first, content: rest }, ...wire.slice(1)] : wire.slice(1);
 }
 
+/** U-share: what went with the question, signed into the receipt's message list (attest/src/parts.ts USES), so a
+ *  shared answer cannot hide it. Documents named "stock X" are keldrin records (K1). */
+export function usesOf(chat: Pick<Chat, 'persona' | 'memory' | 'messages' | 'incognito' | 'ttl' | 'expiresAt'>, search?: Msg['search']): string[] {
+  const u: string[] = [];
+  if (chat.persona?.prompt) u.push('persona');
+  if (usable(chat) && memoryBlock(chat.memory ?? [])) u.push('notes');
+  const docs = chat.messages.filter((m) => m.role === 'user').flatMap(docsOf);
+  if (docs.some((d) => !d.name.startsWith('stock '))) u.push('document');
+  if (docs.some((d) => d.name.startsWith('stock '))) u.push('record');
+  if (chat.messages.some((m) => m.role === 'user' && imagesOf(m).length)) u.push('image');
+  if (search?.queries.length) u.push('search');
+  return u;
+}
+
 /** The conversation as receipts and proofs record it: text only. An image is recorded by its name, size and SHA-256
  *  (the receipt never holds the picture; the enclave signs the hash of the encrypted body that carried it). */
 export function receiptView(wire: ChatMessage[], chat: Pick<Chat, 'messages'>): { role: ChatMessage['role']; content: string }[] {
@@ -267,7 +281,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   if (search) void settle({ started: true }).catch(() => {});
   const answer: Msg = { ...base, ...mem, content: text, ...(reasoning ? { reasoning } : {}), ...(cut ? { cut } : {}), at: new Date().toISOString() };
   if (signal?.aborted) return { msg: { ...answer, stopped: true } }; // cut short by the user: no receipt for a partial answer
-  if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined).catch(() => undefined);
+  if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined, usesOf(chat, base.search)).catch(() => undefined);
   if (fin?.relay) answer.relay = fin.relay;
   if (fin?.counted) answer.counted = true;
   if (v.evidence && !chat.incognito) await saveEvidence(v.evidence).catch(() => {});
@@ -286,6 +300,6 @@ export function keyLogUnchecked(v: { checks: { id: string; status: string }[]; k
   return !!kl && kl.status !== 'pass' && !v.keyLogHead;
 }
 
-function makeReceipt(c: Config, v: Verified, wire: { role: ChatMessage['role']; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string): Promise<Receipt | undefined> {
-  return makeReceiptWith(ohttp(c), v, wire, answer, fin, reasoning);
+function makeReceipt(c: Config, v: Verified, wire: { role: ChatMessage['role']; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string, uses?: string[]): Promise<Receipt | undefined> {
+  return makeReceiptWith(ohttp(c), v, wire, answer, fin, reasoning, uses);
 }

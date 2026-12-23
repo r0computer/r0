@@ -99,9 +99,17 @@ describe('S1d part 2: tickets through the relay', () => {
     expect((await f('/api/v1/shielded/tickets', { method: 'POST', body: JSON.stringify({ code, requests: (await batch(1)).requests }) })).status).toBe(403); // direct: only through the relay
     expect((await shieldedTickets(o, code, [])).status).toBe(400);
     expect((await shieldedTickets(o, code, (await batch(MAX_BATCH + 1)).requests)).status).toBe(400);
-    // a request made for the credit key is refused, and does not use up the day
-    const cred = await prepareToken(b64urlDecode(cfg.issuerKey), ORIGIN_INFO);
-    expect((await shieldedTickets(o, code, [b64url(cred.request)])).status).toBe(400);
-    expect(book.take(code, 50, 'probe')!.left).toBe(0);
+    // A request made for the credit key is refused when its blinded value lies outside the ticket key's range, and a
+    // refused one does not use up the day. Inside that range it cannot be told apart (the answer is a ticket-key
+    // signature, useless as a credit), so try until one is outside it: this made the test fail now and then before.
+    let accepted = 0, st = 0;
+    for (let i = 0; i < 40; i++) {
+      const cred = await prepareToken(b64urlDecode(cfg.issuerKey), ORIGIN_INFO);
+      st = (await shieldedTickets(o, code, [b64url(cred.request)])).status;
+      if (st !== 200) break;
+      accepted++;
+    }
+    expect(st).toBe(400);
+    expect(book.take(code, 50, 'probe')!.left).toBe(0 - accepted || 0);
   });
 });

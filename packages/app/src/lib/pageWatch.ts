@@ -36,7 +36,9 @@ function sameOrigin(href: string | null, origin: string): boolean {
   try { const b = new URL(origin + '/'); const u = new URL(href, b); return u.protocol === b.protocol && u.host === b.host; } catch { return false; }
 }
 /** The meta tags in r0's index.html. */
-const OWN_META = new Set(['viewport', 'theme-color', 'description', 'referrer', 'google']);
+const OWN_META = new Set(['viewport', 'theme-color', 'description', 'referrer', 'google', 'twitter:card']);
+/** U-share: the link preview tags (property=, not name=). */
+const OWN_META_PROPERTY = new Set(['og:type', 'og:site_name', 'og:title', 'og:description', 'og:image', 'og:image:width', 'og:image:height', 'og:image:alt']);
 let devMode = false;
 
 /** Head elements r0 itself puts there: those in index.html (checked at start) and the bundler's preload links. */
@@ -44,7 +46,7 @@ export function headAllowed(el: ElLike, origin: string, initial: boolean): boole
   const t = tag(el);
   if (!HEAD_OK.has(t)) return false;
   if (t === 'title') return initial;
-  if (t === 'meta') return initial && (el.getAttribute('charset') !== null || OWN_META.has(el.getAttribute('name') ?? '') || (el.getAttribute('http-equiv') ?? '').toLowerCase() === 'content-security-policy');
+  if (t === 'meta') return initial && (el.getAttribute('charset') !== null || OWN_META.has(el.getAttribute('name') ?? '') || OWN_META_PROPERTY.has(el.getAttribute('property') ?? '') || (el.getAttribute('http-equiv') ?? '').toLowerCase() === 'content-security-policy');
   if (t === 'style') return devMode && el.getAttribute('data-vite-dev-id') !== null; // the dev server's CSS (never in a build)
   if (t === 'script') {
     const type = el.getAttribute('type');

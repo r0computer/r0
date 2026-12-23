@@ -3,6 +3,7 @@ import { ohttpJson, type OhttpClientOpts } from './client.ts';
 import { contentHash, reasoningHash, newSalt, verifyEnclaveSig, checkedFrom, type Receipt, type ReceiptCore } from './receipt.ts';
 import { describeEngine } from './enginePolicy.ts';
 import { bytesToHex } from './bytes.ts';
+import { partsOf, partsHash, normUses } from './parts.ts';
 import type { VerificationResult } from './types.ts';
 
 /** `wire` is the conversation as receipts record it: text only (an image appears as its name, size and SHA-256). */
@@ -18,7 +19,8 @@ export function receiptKey(k: string): string {
   return h;
 }
 
-export async function makeReceipt(o: OhttpClientOpts, v: VerificationResult & { keyLogHead?: any }, wire: { role: string; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string): Promise<Receipt | undefined> {
+export async function makeReceipt(o: OhttpClientOpts, v: VerificationResult & { keyLogHead?: any }, wire: { role: string; content: string }[], answer: string, fin: { chatId?: string; requestHash: string; responseHash: string }, reasoning?: string, usesIn?: readonly string[]): Promise<Receipt | undefined> {
+  const uses = normUses(usesIn);
   const salt = newSalt();
   const core: ReceiptCore = {
     v: 1, kind: 'r0-answer-receipt', provider: v.provider, model: v.model, measurement: v.identity!.measurement,
@@ -26,6 +28,7 @@ export async function makeReceipt(o: OhttpClientOpts, v: VerificationResult & { 
     chatId: fin.chatId ?? '', contentHash: contentHash(salt, wire, answer), requestHash: fin.requestHash, responseHash: fin.responseHash, demo: v.state === 'demo',
   };
   if (reasoning) core.reasoningHash = reasoningHash(salt, reasoning);
+  core.partsHash = partsHash(partsOf(salt, wire, answer, uses)); // U-share
   // What was checked before sending, signed into the receipt with everything else.
   const engines = v.identity?.engines?.length ? [...new Set(v.identity.engines.map((e) => describeEngine(e as any)))].join('; ') : undefined;
   const checked = checkedFrom(v.state, v.checks, v.keyLogHead, engines);
@@ -41,5 +44,5 @@ export async function makeReceipt(o: OhttpClientOpts, v: VerificationResult & { 
   }
   const r = await ohttpJson(o, 'POST', '/receipts', core);
   if (r.status !== 200) return undefined;
-  return { format: 2, core, receiptHash: r.data.receiptHash, r0: r.data.r0, ...(r.data.r0pq ? { r0pq: r.data.r0pq } : {}), salt: bytesToHex(salt), content: { messages: wire, answer, ...(reasoning ? { reasoning } : {}) } };
+  return { format: 2, core, receiptHash: r.data.receiptHash, r0: r.data.r0, ...(r.data.r0pq ? { r0pq: r.data.r0pq } : {}), salt: bytesToHex(salt), content: { messages: wire, answer, ...(reasoning ? { reasoning } : {}), uses } };
 }

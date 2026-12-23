@@ -430,7 +430,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   const toolCalls: ToolCall[] = called.calls();
   // Receipts record text messages; a message with an image gets none from the command line (the app records the image's hash).
   // The receipt covers the conversation as the caller sent it (its own system messages too), not the cache tag.
-  const receipt = fin && p.receipt !== false && !p.image && !hasImage ? await makeReceipt(o, { ...v, keyLogHead: kl.head }, receiptMessages(convo, p.sampling?.tools), withCalls(text, toolCalls), fin, reasoning || undefined) : undefined;
+  const receipt = fin && p.receipt !== false && !p.image && !hasImage ? await makeReceipt(o, { ...v, keyLogHead: kl.head }, receiptMessages(convo, p.sampling?.tools), withCalls(text, toolCalls), fin, reasoning || undefined, p.sampling?.tools?.length ? ['tools'] : []) : undefined;
   return { sent: true as const, model: m.id, verification: v, checks, keyLog: kl, answer: text, toolCalls, reasoning, receipt, relay: fin?.relay, usage: fin?.usage, /** the model stopped at its length limit */ cut };
 }
 

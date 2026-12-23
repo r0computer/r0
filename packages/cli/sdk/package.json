@@ -1,6 +1,6 @@
 {
   "name": "@r0computer/sdk",
-  "version": "0.3.23",
+  "version": "0.3.24",
   "description": "Call open models in verified hardware: checks the enclave, encrypts on your machine, pays per call with test USDC and returns a signed receipt. The client looks like the OpenAI client.",
   "type": "module",
   "main": "node.mjs",
