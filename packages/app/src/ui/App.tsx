@@ -1204,7 +1204,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             <div key={i} class={`msg ${m.role} ${found.msg === i ? 'found' : ''}`}>
               {docsOf(m).map((d, k) => <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
               {imagesOf(m).map((x) => <figure key={x.sha256} class={`msg-image ${m.images ? 'of-many' : ''}`}><img src={dataUrl(x)} alt={`Attached image: ${x.name}`} width={x.w} height={x.h} loading="lazy" /><figcaption class="small muted">{x.name} · {x.w}×{x.h}, re-drawn on this device, sent encrypted</figcaption></figure>)}
-              {m.role === 'user' && m.content && <div class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
+              {m.role === 'user' && m.content && <div dir="auto" class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
               {m.role === 'assistant' && !m.alt && answer(m, i)}
               {m.role === 'assistant' && m.alt && (
                 <div class="compare" role="group" aria-label="Two answers to compare">
@@ -1293,7 +1293,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
               <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
-            <textarea ref={box} rows={1} {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
+            <textarea ref={box} rows={1} dir="auto" {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); }}
               onKeyDown={(e) => {
                 if (plainEnter(e)) { e.preventDefault(); send(); }
                 else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }

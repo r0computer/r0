@@ -47,3 +47,4 @@ IBM Plex fonts: SIL Open Font License 1.1, shipped next to the font files (`/fon
 - Dialogs move focus in on open, trap Tab, close on Esc and give focus back. A polite live region announces "Answering", "Answer complete", "Answer stopped" or the error, not every token.
 - Touch targets are at least 44px on coarse pointers. Motion is disabled under `prefers-reduced-motion`.
 - Keyboard: see the shortcuts sheet (`?`), driven by `src/lib/shortcuts.ts`.
+- Right-to-left text: every answer block (paragraph, heading, list, quote, table) takes the direction of its first strong letter (`src/lib/bidi.ts`, code and formulas skipped); code blocks, inline code and formulas are left-to-right islands; the message box and the user's bubble use `dir="auto"` + `unicode-bidi: plaintext` (direction per line); chat titles and search use `dir="auto"`. Spacing in answers uses logical properties (`padding-inline-start`, `border-inline-start`). Test: `tests/browser/rtl.mjs`.

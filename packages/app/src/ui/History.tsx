@@ -75,7 +75,7 @@ export function History({ modelName, list, current, onOpen, onHit, onChanged, on
           {hits.length === 0 ? <p class="small muted pad">No chats on this device match.</p> : <p class="small muted pad">{hits.length} chat{hits.length > 1 ? 's' : ''} found</p>}
           {hits.map((h) => (
             <button key={h.id} class={`hist hit ${h.id === current ? 'cur' : ''}`} onClick={() => onHit(h, q)}>
-              <span class="hit-title">{h.title}</span>
+              <span class="hit-title" dir="auto">{h.title}</span>
               {h.snippet && <span class="hit-snip small muted">{h.inDoc && <b>In {h.inDoc}: </b>}{h.snippet.before}<mark>{h.snippet.match}</mark>{h.snippet.after}</span>}
             </button>
           ))}
@@ -97,7 +97,7 @@ export function History({ modelName, list, current, onOpen, onHit, onChanged, on
                   <span class={`chev ${s.collapsed ? '' : 'open'}`}><Icon name="next" size={12} /></span>
                   {renaming === s.key && s.folder
                     ? null
-                    : <><span class="hsec-name">{s.title}</span><span class="muted small">{s.items.length}</span></>}
+                    : <><span class="hsec-name" dir="auto">{s.title}</span><span class="muted small">{s.items.length}</span></>}
                 </button>
                 {renaming === s.key && s.folder && <NameInput initial={s.folder.name} label="Folder name" onDone={async (v) => { if (v) await chats.renameFolder(s.folder!.id, v); await done(); }} />}
                 {s.folder && renaming !== s.key && (
@@ -123,7 +123,7 @@ export function History({ modelName, list, current, onOpen, onHit, onChanged, on
                   ? <NameInput initial={i.title} label="Chat title" onDone={async (v) => { if (v) { await chats.rename(i.id, v); onRenamed(i.id, v); } await done(); }} />
                   : (
                     <button class="hist" onClick={() => onOpen(i.id)} aria-current={i.id === current ? 'page' : undefined}>
-                      <span>{i.title}</span>
+                      <span dir="auto">{i.title}</span>
                       {i.expiresAt && <span class="small muted" title="Disappearing chat"><Icon name="clock" size={13} /> {timeLeft(i.expiresAt)}</span>}
                     </button>
                   )}
@@ -171,7 +171,7 @@ function SearchBox({ q, setQ, searchRef, onEnter }: { q: string; setQ: (s: strin
   return (
     <div class="search">
       <Icon name="search" size={14} />
-      <input ref={searchRef} type="search" {...tf} value={q} placeholder="Search on this device" aria-label="Search chats on this device" aria-keyshortcuts="Control+K Meta+K"
+      <input ref={searchRef} type="search" dir="auto" {...tf} value={q} placeholder="Search on this device" aria-label="Search chats on this device" aria-keyshortcuts="Control+K Meta+K"
         onInput={(e) => setQ((e.target as HTMLInputElement).value)}
         onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } else if (e.key === 'Enter') onEnter?.(); }} />
     </div>

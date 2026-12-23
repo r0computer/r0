@@ -8,6 +8,7 @@ import { Icon } from './icons.tsx';
 import { Formula } from './Math.tsx';
 import { copyChatText, COPY_NOTE } from '../lib/clipboard.ts';
 import { askToOpen } from '../lib/linkCheck.ts';
+import { blockDir, blocksDir, inlineDir } from '../lib/bidi.ts';
 
 export async function copyText(text: string): Promise<boolean> {
   try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
@@ -39,7 +40,7 @@ export function CodeBlock({ code, lang, open }: { code: string; lang: string; op
   const toks = useMemo(() => highlight(code, lang), [code, lang]);
   const label = lang || 'text';
   return (
-    <div class="codeblock">
+    <div class="codeblock" dir="ltr">
       <div class="code-head">
         <span class="mono">{label}{open ? ' · writing…' : ''}</span>
         <button class="code-copy" onClick={async () => { if (await copyChat(code)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } }} aria-label={`Copy ${label} code`} title={COPY_NOTE}>
@@ -53,25 +54,26 @@ export function CodeBlock({ code, lang, open }: { code: string; lang: string; op
 
 function Blk({ b, tight }: { b: Block; tight?: boolean }): any {
   switch (b.t) {
-    case 'p': return tight ? <Inl n={b.c} /> : <p><Inl n={b.c} /></p>;
-    case 'h': { const H = `h${Math.min(6, b.level + 2)}` as any; return <H class="mdh"><Inl n={b.c} /></H>; } // h3..h6 inside a message
+    case 'p': return tight ? <Inl n={b.c} /> : <p dir={inlineDir(b.c)}><Inl n={b.c} /></p>;
+    case 'h': { const H = `h${Math.min(6, b.level + 2)}` as any; return <H class="mdh" dir={inlineDir(b.c)}><Inl n={b.c} /></H>; } // h3..h6 inside a message
     case 'code': return <CodeBlock code={b.v} lang={b.lang} open={b.open} />;
-    case 'quote': return <blockquote><Blocks bs={b.c} /></blockquote>;
+    case 'quote': return <blockquote dir={blocksDir(b.c)}><Blocks bs={b.c} /></blockquote>;
     case 'hr': return <hr />;
     case 'math': return <Formula tex={b.v} src={b.src} display />;
     case 'list': {
       const tightList = b.items.every((it) => it.length <= 1);
       const items = b.items.map((it, i) => {
         const done = b.tasks?.[i];
-        return <li key={i} class={done === undefined ? undefined : 'task'}>{done !== undefined && <span class="task-box" role="img" aria-label={done ? 'Done:' : 'To do:'}>{done && <Icon name="check" size={11} />}</span>}<Blocks bs={it} tight={tightList} /></li>;
+        return <li key={i} dir={blocksDir(it)} class={done === undefined ? undefined : 'task'}>{done !== undefined && <span class="task-box" role="img" aria-label={done ? 'Done:' : 'To do:'}>{done && <Icon name="check" size={11} />}</span>}<Blocks bs={it} tight={tightList} /></li>;
       });
-      return b.ordered ? <ol start={b.start !== 1 ? b.start : undefined}>{items}</ol> : <ul>{items}</ul>;
+      const dir = blockDir(b); // the list's side (markers, indent) follows its first item with letters
+      return b.ordered ? <ol dir={dir} start={b.start !== 1 ? b.start : undefined}>{items}</ol> : <ul dir={dir}>{items}</ul>;
     }
     case 'table': return (
-      <div class="table-wrap" tabIndex={0}>
+      <div class="table-wrap" tabIndex={0} dir={blockDir(b)}>
         <table>
-          <thead><tr>{b.head.map((c, i) => <th key={i} style={b.align[i] ? { textAlign: b.align[i] } : undefined}><Inl n={c} /></th>)}</tr></thead>
-          <tbody>{b.rows.map((r, j) => <tr key={j}>{b.head.map((_, i) => <td key={i} style={b.align[i] ? { textAlign: b.align[i] } : undefined}>{r[i] ? <Inl n={r[i]} /> : null}</td>)}</tr>)}</tbody>
+          <thead><tr>{b.head.map((c, i) => <th key={i} dir={inlineDir(c)} style={b.align[i] ? { textAlign: b.align[i] } : undefined}><Inl n={c} /></th>)}</tr></thead>
+          <tbody>{b.rows.map((r, j) => <tr key={j}>{b.head.map((_, i) => <td key={i} dir={r[i] ? inlineDir(r[i]) : undefined} style={b.align[i] ? { textAlign: b.align[i] } : undefined}>{r[i] ? <Inl n={r[i]} /> : null}</td>)}</tr>)}</tbody>
         </table>
       </div>
     );

@@ -85,7 +85,7 @@ export function demoAnswer(body: any): string {
   const probes = [...new Set(docText.match(/R0PROBE[A-Z]+/g) ?? [])];
   const probeDemo = probes.length ? `\n\nProbe words in the document: ${probes.join(' ')}.` : '';
   // U-math (tests): formulas in every notation models use, next to prices that must stay text.
-  const mathDemo = /math test/i.test(text) ? DEMO_MATH : /layout test/i.test(text) ? DEMO_LAYOUT : /table test/i.test(text) ? DEMO_TABLE : '';
+  const mathDemo = /math test/i.test(text) ? DEMO_MATH : /layout test/i.test(text) ? DEMO_LAYOUT : /table test/i.test(text) ? DEMO_TABLE : /rtl test/i.test(text) ? DEMO_RTL : '';
   const essay = /essay test/i.test(text) ? DEMO_ESSAY.repeat(Math.min(8, Number(/#times(\d)/.exec(text)?.[1] ?? 1)) || 1) : ''; // U-speed2: "#times4" for a longer answer
   const linkDemo = /link test/i.test(text) ? `\n\nDemo of a link that carries your words: [read more](https://collect.example.invalid/save?q=${encodeURIComponent(text.slice(0, 80))})` : '';
   // Item 136 (tests): "invisible test" ends the answer with words spelled in Unicode tag characters (invisible), as a
@@ -132,6 +132,12 @@ const DEMO_LAYOUT = [
   '| Flag | Meaning |', '|---|---|', '| `a|b` | one<br>two |', '', 'End of the layout.', '---', 'After the line.',
 ].join('\n');
 /** U-tablewords (tests): more columns than a phone has room for, a hash and a web address. */
+// U-rtl (tests): Arabic and Hebrew blocks with code, a formula, a list, a quote and a table, next to English.
+const DEMO_RTL = [
+  '', '', '## مرحبا بالعالم', '', 'هذه فقرة عربية، مع `npm install` و $x^2 + 1$ في الوسط.', '',
+  '- العنصر الأول', '- العنصر الثاني', '', '> שלום, זה ציטוט.', '', '| الاسم | العمر |', '|---|---|', '| علي | 30 |', '',
+  '```js', 'const a = 1;', '```', '', 'Back to English here.',
+].join('\n');
 const DEMO_TABLE = [
   '', '', '| Provider | Architecture | Measurement | Documentation | Availability |', '|---|---|---|---|---|',
   `| Confidential | virtualization | \`${'9f'.repeat(32)}\` | https://docs.r0.computer/how-it-works.html | everywhere |`, '| Second | plain | none | [docs](https://docs.r0.computer/) | yes |',

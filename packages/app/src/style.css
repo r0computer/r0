@@ -89,11 +89,13 @@ button:disabled { opacity: .45; cursor: default; }
 .empty h2 { font-size: var(--fs-xl); }
 .msg { max-width: 760px; width: 100%; margin: 0 auto; }
 .msg.user { display: flex; flex-direction: column; align-items: flex-end; }
-.user-text { background: var(--surface); border: var(--bw) solid var(--line); padding: 10px 14px; border-radius: var(--radius-lg); white-space: pre-wrap; word-break: break-word; max-width: 85%; }
+.user-text { unicode-bidi: plaintext; text-align: start; background: var(--surface); border: var(--bw) solid var(--line); padding: 10px 14px; border-radius: var(--radius-lg); white-space: pre-wrap; word-break: break-word; max-width: 85%; }
 .doc { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); margin-bottom: var(--sp-1); color: var(--fg); }
 .md p { margin: 0 0 10px; } .md .h { font-weight: 600; color: var(--fg-strong); }
 .md pre { background: var(--surface); border: var(--bw) solid var(--line); padding: 12px; border-radius: var(--radius); overflow-x: auto; font-size: var(--fs-sm); }
 .md code { font-family: var(--font-mono); font-size: .9em; }
+/* U-rtl: code and formulas read left-to-right inside right-to-left text, as their own island */
+.md code, .md .math-block, .md math { direction: ltr; unicode-bidi: isolate; }
 .md :not(pre) > code { background: var(--surface-2); border: var(--bw) solid var(--line); border-radius: 4px; padding: 0 4px; }
 .meta { display: flex; gap: 12px; align-items: center; color: var(--mut); margin-top: var(--sp-1); }
 .meta .link { display: inline; padding: 0; }
@@ -103,6 +105,7 @@ button:disabled { opacity: .45; cursor: default; }
 .composer .row { display: flex; gap: var(--sp-2); align-items: flex-end; max-width: 780px; margin: 0 auto; }
 textarea { flex: 1; resize: none; background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line-strong); border-radius: var(--radius-lg); padding: 11px 14px; font: inherit; max-height: 180px; min-height: 44px; field-sizing: content; }
 textarea::placeholder { color: var(--mut); }
+textarea { unicode-bidi: plaintext; } /* U-rtl: each line takes the direction of its first letter */
 textarea:focus, select:focus { outline: var(--bw) solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 /* U-fieldbase: a base look for every text field and select, so a field a screen forgets to style never shows the
    browser's grey box. :where() keeps it at zero specificity: any screen's own rule still wins. */
@@ -269,17 +272,17 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .md p { margin: 0 0 10px; }
 .md .mdh { color: var(--fg-strong); font-weight: 600; margin: 14px 0 6px; line-height: 1.3; }
 .md h3.mdh { font-size: var(--fs-lg); } .md h4.mdh { font-size: var(--fs-md); } .md h5.mdh, .md h6.mdh { font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: .05em; color: var(--mut); }
-.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; } .md li { margin: 2px 0; } .md li > p { margin: 0 0 4px; }
-.md li.task { list-style: none; position: relative; } .task-box { position: absolute; left: -20px; top: .3em; width: 13px; height: 13px; border: var(--bw) solid var(--line-strong); border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
+.md ul, .md ol { margin: 0 0 10px; padding-inline-start: 22px; } .md li { margin: 2px 0; } .md li > p { margin: 0 0 4px; }
+.md li.task { list-style: none; position: relative; } .task-box { position: absolute; inset-inline-start: -20px; top: .3em; width: 13px; height: 13px; border: var(--bw) solid var(--line-strong); border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
 .md sub, .md sup { line-height: 0; }
-.md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 2px solid var(--line-strong); color: var(--mut); }
+.md blockquote { margin: 0 0 10px; padding-block: 2px; padding-inline: 12px 0; border-inline-start: 2px solid var(--line-strong); color: var(--mut); }
 .md blockquote > :last-child { margin-bottom: 0; }
 .md hr { border: 0; border-top: var(--bw) solid var(--line); margin: 14px 0; }
 .md a { color: var(--fg-strong); }
 .md del { color: var(--mut); }
 .table-wrap { overflow-x: auto; margin: 0 0 10px; border: var(--bw) solid var(--line); border-radius: var(--radius); }
 .md table { border-collapse: collapse; font-size: var(--fs-sm); width: 100%; }
-.md th, .md td { padding: 6px 10px; border-bottom: var(--bw) solid var(--line); text-align: left; vertical-align: top; }
+.md th, .md td { padding: 6px 10px; border-bottom: var(--bw) solid var(--line); text-align: start; vertical-align: top; }
 .md th { color: var(--fg-strong); font-weight: 500; background: var(--surface); }
 /* words in a table stay whole: a table that does not fit scrolls sideways. Hashes and web addresses still break. */
 .md th, .md td { overflow-wrap: break-word; } .md td .long { overflow-wrap: anywhere; display: inline-block; min-width: 11em; }
