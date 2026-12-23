@@ -84,6 +84,11 @@ await p.screenshot({ path: `${out}/12-shortcuts-desktop.png` });
 await p.keyboard.press('Escape');
 await p.keyboard.press('Control+Shift+O');
 await p.getByText("What's on your mind?").waitFor();
+// a Russian layout: Ctrl+K gives key 'л' on the physical K key; search must still open (Ctrl and Cmd both set, so the
+// test holds on either platform)
+await p.locator('.msgs').click({ position: { x: 5, y: 5 } });
+await p.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'л', code: 'KeyK', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true })));
+await p.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search chats on this device', null, { timeout: 5000 });
 results.shortcuts = 'ok';
 
 console.log(JSON.stringify({ results, errors }, null, 1));

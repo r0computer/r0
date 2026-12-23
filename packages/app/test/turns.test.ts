@@ -62,13 +62,25 @@ describe('U-branch', () => {
 });
 
 describe('shortcuts', () => {
-  const ev = (key: string, o: Partial<{ ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: any }> = {}) =>
+  const ev = (key: string, o: Partial<{ code: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: any }> = {}) =>
     ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, target: null, ...o });
   it('maps Mod to Ctrl or Cmd by platform', () => {
     expect(globalAction(ev('O', { ctrlKey: true, shiftKey: true }), false)).toBe('newChat');
     expect(globalAction(ev('O', { metaKey: true, shiftKey: true }), true)).toBe('newChat');
     expect(globalAction(ev('O', { ctrlKey: true, shiftKey: true }), true)).toBeUndefined();
     expect(display('Mod+Shift+O', true)).toBe('Cmd+Shift+O');
+  });
+  it('Mod shortcuts work on non-Latin layouts through the physical key', () => {
+    expect(globalAction(ev('л', { code: 'KeyK', ctrlKey: true }), false)).toBe('search'); // Russian
+    expect(globalAction(ev('Щ', { code: 'KeyO', ctrlKey: true, shiftKey: true }), false)).toBe('newChat');
+    expect(globalAction(ev('Σ', { code: 'KeyS', ctrlKey: true, shiftKey: true }), false)).toBeUndefined(); // Greek, no S shortcut
+    expect(globalAction(ev('ר', { code: 'KeyE', metaKey: true, shiftKey: true }), true)).toBe('regenerate'); // Hebrew on a Mac
+    expect(globalAction(ev('ن', { code: 'KeyK', ctrlKey: true }), false)).toBe('search'); // Arabic
+    // a Latin layout keeps its own letter: Dvorak's K sits on the US V key
+    expect(globalAction(ev('k', { code: 'KeyV', ctrlKey: true }), false)).toBe('search');
+    expect(globalAction(ev('v', { code: 'KeyK', ctrlKey: true }), false)).toBeUndefined();
+    // no code (older events): the key alone, as before
+    expect(globalAction(ev('л', { ctrlKey: true }), false)).toBeUndefined();
   });
   it('single-key shortcuts do not fire while typing', () => {
     expect(globalAction(ev('/'))).toBe('focus');

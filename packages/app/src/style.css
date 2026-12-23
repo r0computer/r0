@@ -180,8 +180,9 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .sees li .ico { margin-top: 3px; }
 .sees .yes .ico { color: var(--accent); } .sees .no .ico { color: var(--mut); } .sees .no { color: var(--mut); }
 .intro-note { margin-top: var(--sp-4); }
-.intro-nav { display: flex; justify-content: space-between; align-items: center; margin-top: var(--sp-5); position: sticky; bottom: 0; background: var(--bg); padding: var(--sp-2) 0 max(var(--sp-2), env(safe-area-inset-bottom)); border-top: var(--bw) solid var(--line); }
-.intro-nav .btn { margin-right: 0; flex: none; max-width: 100%; }
+.intro-nav { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); margin-top: var(--sp-5); position: sticky; bottom: 0; background: var(--bg); padding: var(--sp-2) 0 max(var(--sp-2), env(safe-area-inset-bottom)); border-top: var(--bw) solid var(--line); }
+/* may shrink and wrap its words: at 320 px with Larger text, Back + 'Set up this device' are wider than the row */
+.intro-nav .btn { margin-right: 0; flex: 0 1 auto; min-width: 0; max-width: 100%; text-align: center; }
 /* phones: the buttons stay in one place, at the bottom, whatever the length of the step */
 @media (max-width: 760px) { .intro { min-height: 100dvh; padding-bottom: 0; display: flex; flex-direction: column; } .intro-nav { margin-top: auto; } .intro-main { flex: none; padding-bottom: var(--sp-5); } }
 .dots { display: flex; gap: 6px; justify-content: center; }

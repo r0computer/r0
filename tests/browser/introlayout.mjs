@@ -8,8 +8,12 @@ const url = process.argv[2] ?? 'http://127.0.0.1:14173/', out = process.argv[3] 
 fs.mkdirSync(out, { recursive: true });
 const b = await chromium.launch();
 const r = {};
-await Promise.all([[320, 640], [390, 844], [844, 390], [1280, 820]].map(async ([width, height]) => {
-  const p = await (await b.newContext({ viewport: { width, height } })).newPage();
+// the last case: Settings > Text size 'Larger' on the narrowest phone (before the fix 'Set up this device' ran 20 px past
+// the text into the screen edge)
+await Promise.all([[320, 640], [390, 844], [844, 390], [1280, 820], [320, 640, '130']].map(async ([width, height, text]) => {
+  const ctx = await b.newContext({ viewport: { width, height } });
+  if (text) await ctx.addInitScript((v) => localStorage.setItem('r0-textsize', v), text);
+  const p = await ctx.newPage();
   p.setDefaultTimeout(10000);
   await p.goto(url); await p.getByText('Skip intro').waitFor(); await p.evaluate(() => document.fonts.ready);
   const seen = [];
@@ -21,12 +25,13 @@ await Promise.all([[320, 640], [390, 844], [844, 390], [1280, 820]].map(async ([
       const btn = [...document.querySelectorAll('.intro-nav .btn')].at(-1).getBoundingClientRect(), dots = box('.intro .dots');
       return { right: Math.round(btn.right - box('.intro .lead').right), top: Math.round(btn.top), end: Math.round(innerHeight - nav.bottom), dots: !!dots?.width && dots.bottom <= innerHeight, wide: document.documentElement.scrollWidth - innerWidth };
     }));
-    await p.screenshot({ path: `${out}/${width}-${n}.png`, caret: 'initial' });
+    await p.screenshot({ path: `${out}/${width}${text ? `-text${text}` : ''}-${n}.png`, caret: 'initial' });
     if (n < 3) await main.click();
   }
-  r[`${width}x${height}`] = seen;
+  r[`${width}x${height}${text ? ` text ${text}%` : ''}`] = seen;
   for (const s of seen) { assert.equal(s.right, 0, 'flush right'); assert.ok(s.wide <= 0, 'no sideways scroll'); if (width >= 380 && height > 500) assert.ok(s.dots, 'step marks visible'); }
-  if (width < 760) for (const s of seen) { assert.equal(s.top, seen[0].top, 'the button stays in its place'); assert.ok(Math.abs(s.end) <= 1, 'at the bottom of the screen'); }
+  // at Larger text the last button wraps to two lines, so only Next keeps one place
+  if (width < 760) for (const s of text ? seen.slice(0, 2) : seen) { assert.equal(s.top, seen[0].top, 'the button stays in its place'); assert.ok(Math.abs(s.end) <= 1, 'at the bottom of the screen'); }
   // Back is on the left and works
   await p.getByRole('button', { name: 'Back' }).click(); await p.getByText('Step 2 of 3').waitFor();
 }));

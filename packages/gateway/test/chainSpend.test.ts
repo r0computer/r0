@@ -90,7 +90,10 @@ describe.skipIf(!ANVIL)('mainnet sends and the spend ledger (U-spendledger)', ()
     beforeAll(async () => {
       const data = encodeDeployData({ abi: parseAbi(['constructor(address owner_, address anchorer_)']), bytecode: R0ReceiptAnchor_BYTECODE as Hex, args: [ME, ME] });
       const tx = await call('eth_sendTransaction', [{ from: ME, data }]);
-      anchor = (await call('eth_getTransactionReceipt', [tx])).contractAddress;
+      // anvil mines at once, but under a loaded full suite the receipt can still be null on the first read
+      let rc: { contractAddress: Address } | null = null;
+      for (let i = 0; i < 50 && !rc; i++) { rc = await call('eth_getTransactionReceipt', [tx]); if (!rc) await new Promise((ok) => setTimeout(ok, 100)); }
+      anchor = rc!.contractAddress;
     });
     const mkA = () => new Chain({ network: 'base', chainId: 8453, rpc, registry: REG, anchor, note: 'test' }, PK, { guard: new SpendGuard(tmp()) });
     const dieAfterBroadcast = (c: Chain) => { const w = (c as any).wallet, real = w.sendRawTransaction.bind(w); w.sendRawTransaction = async (a: any) => { await real(a); throw new Error('process died here'); }; };

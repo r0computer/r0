@@ -7,15 +7,25 @@ const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shots';
 fs.mkdirSync(out, { recursive: true });
 const b = await chromium.launch();
-const errors = [];
+const errors = [], wide = [];
 const sizes = process.env.R0_SHOT_SIZES ? JSON.parse(process.env.R0_SHOT_SIZES) : { mobile: { width: 390, height: 844 }, desktop: { width: 1280, height: 820 } };
 for (const [size, viewport] of Object.entries(sizes)) {
   // Distinct test client IP per context so each gets its own free-credit quota (gateway trusts X-Forwarded-For from the proxy).
   const ctx = await b.newContext({ viewport, acceptDownloads: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
+  // R0_SHOT_TEXTSIZE=130: the Settings text size (115 Large, 130 Larger) before the first load
+  if (process.env.R0_SHOT_TEXTSIZE) await ctx.addInitScript((v) => { try { localStorage.setItem('r0-textsize', v); } catch {} }, process.env.R0_SHOT_TEXTSIZE);
   const p = await ctx.newPage();
   p.on('console', (m) => { if (m.type() === 'error') errors.push(`${size}: ${m.text()}`); });
   p.on('pageerror', (e) => errors.push(`${size}: ${e}`));
-  const shot = async (name) => { await p.waitForTimeout(250); await p.screenshot({ path: `${out}/${name}-${size}.png`, caret: 'initial' }); };
+  const shot = async (name) => {
+    await p.waitForTimeout(250); await p.screenshot({ path: `${out}/${name}-${size}.png`, caret: 'initial' });
+    // a page wider than the screen scrolls sideways: every shot is checked
+    const extra = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    if (extra > 0) wide.push(`${name}-${size}: ${extra} px wider than the screen`);
+    // a button running into the edge of the screen (inside the page's own padding, so the width check above misses it)
+    const edge = await p.evaluate(() => [...document.querySelectorAll('.btn')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.bottom > 0 && r.top < innerHeight && r.right > 4 && r.left < innerWidth - 4 && getComputedStyle(e).visibility !== 'hidden' && (r.right > innerWidth - 4 || r.left < 4); }).map((e) => e.textContent.trim().slice(0, 30)));
+    if (edge.length) wide.push(`${name}-${size}: at the screen edge: ${edge.join(', ')}`);
+  };
   await p.goto(url);
   await p.getByText('Skip intro').waitFor();
   await p.evaluate(() => document.fonts.ready);
@@ -51,5 +61,5 @@ for (const [size, viewport] of Object.entries(sizes)) {
   await ctx.close();
 }
 await b.close();
-console.log(JSON.stringify({ out, files: fs.readdirSync(out).length, errors }, null, 1));
-if (errors.length) process.exit(1);
+console.log(JSON.stringify({ out, files: fs.readdirSync(out).length, errors, wide }, null, 1));
+if (errors.length || wide.length) process.exit(1);

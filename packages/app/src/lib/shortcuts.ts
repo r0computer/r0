@@ -53,12 +53,21 @@ const typing = (t: EventTarget | null) => {
 };
 
 /** Global shortcuts (not the message-box ones, which the textarea handles itself). */
-export function globalAction(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: EventTarget | null }, apple = isApple()): Action | undefined {
+/** The letter of a Mod shortcut. On a Russian, Greek, Hebrew, Arabic or other non-Latin layout Ctrl+K gives key 'л' (or
+ *  'κ', 'ל' ...), so the physical key (code 'KeyK') names the letter instead, as browsers do for their own Ctrl shortcuts.
+ *  A Latin layout keeps its own letter (Dvorak, AZERTY: the letter printed on the key, not its US position). */
+export function letter(e: { key: string; code?: string }): string {
+  const k = e.key.toLowerCase();
+  if (/^[a-z]$/.test(k)) return k;
+  return e.code && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : k;
+}
+
+export function globalAction(e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; target: EventTarget | null }, apple = isApple()): Action | undefined {
   const mod = apple ? e.metaKey : e.ctrlKey;
   if (e.key === 'Escape') return 'stop';
-  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') return 'search';
+  if (mod && !e.shiftKey && !e.altKey && letter(e) === 'k') return 'search';
   if (mod && e.shiftKey && !e.altKey) {
-    const k = e.key.toLowerCase();
+    const k = letter(e);
     if (k === 'o') return 'newChat';
     if (k === 'c') return typing(e.target) && hasSelection() ? undefined : 'copyLast';
     if (k === 'e') return 'regenerate';
