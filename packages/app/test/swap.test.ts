@@ -2,7 +2,7 @@
 // exact approvals only; the user's cap, slippage and network checks block the sign button.
 import { describe, it, expect } from 'vitest';
 import { decodeFunctionData, encodeFunctionData, encodeFunctionResult, parseAbi, parseUnits, maxUint256 } from 'viem';
-import { parseIntent, getQuote, buildPlan, blockers, cardLines, usdcValue, UNI, TOKENS, ROUTER_ABI, type Reader } from '../src/lib/swap.ts';
+import { parseIntent, getQuote, buildPlan, blockers, overLimit, DEFAULT_CAP_USDC, cardLines, usdcValue, UNI, TOKENS, ROUTER_ABI, type Reader } from '../src/lib/swap.ts';
 import { parseInput, sortedFlags } from '../src/lib/txExplain.ts';
 
 const OWNER = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -57,12 +57,17 @@ describe('W7 intent from the user\'s words', () => {
 });
 
 describe('W7 quote and plan', () => {
-  it('picks the best pool in one relay trip on Base Sepolia, with gas price, allowance and balance', async () => {
+  it('picks the best pool on Base Sepolia, with gas price; allowance and balance in a separate request (W-trade-easy 8)', async () => {
     const { read, seen } = fakeChain();
     const q = await getQuote(read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
-    expect(seen).toHaveLength(1);
-    expect(seen[0].chain).toBe('base-sepolia');
-    expect(new Set(seen[0].calls.map((c: any) => c.method))).toEqual(new Set(['eth_call', 'eth_gasPrice']));
+    expect(seen).toHaveLength(2);
+    expect(seen.map((x: any) => x.chain)).toEqual(['base-sepolia', 'base-sepolia']);
+    const has = (x: any) => JSON.stringify(x.calls).toLowerCase().includes(OWNER.slice(2).toLowerCase());
+    const quotes = seen.find((x: any) => x.calls.some((c: any) => c.method === 'eth_gasPrice'));
+    const mine = seen.find((x: any) => x !== quotes);
+    expect(has(quotes)).toBe(false); // the order's request never holds the address
+    expect(mine.calls.every((c: any) => c.params[0]?.to === TOKENS.USDC.address)).toBe(true); // and the address request holds no order
+    expect(has(mine)).toBe(true);
     expect(q.fee).toBe(500);
     expect(q.amountOut).toBe(4n * 10n ** 16n); // 0.04 ETH
     expect(q.allowance).toBe(0n);
@@ -102,9 +107,15 @@ describe('W7 quote and plan', () => {
     expect(usdcValue(e)).toBe(e.amountOut);
   });
 
-  it('limits: cap required and enforced, slippage bounded, balance, network, stale quote', async () => {
+  it('limits: default cap, asked once above it, slippage bounded, balance, network, stale quote', async () => {
     const q = await getQuote(fakeChain({ balance: 50_000_000n }).read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
-    expect(blockers(q, { slippageBps: 50 })).toContain('Set your per-trade limit first.');
+    expect(blockers(q, { slippageBps: 50 }).join(' ')).not.toMatch(/limit/); // 100 USDC is within the default 250
+    const big = await getQuote(fakeChain().read, (parseIntent('buy 300 USDC of ETH') as any).intent, OWNER);
+    expect(overLimit(big, undefined, 50)).toMatch(/about 300\.00 USDC, above your per-trade limit of 250 USDC/);
+    expect(blockers(big, { slippageBps: 50 })).toContain(overLimit(big, undefined, 50));
+    expect(blockers(big, { slippageBps: 50, capOk: true })).toEqual([]); // allowed for this one order on the card
+    expect(overLimit(big, 500, 50)).toBeUndefined();
+    expect(DEFAULT_CAP_USDC).toBe(250);
     const b = blockers(q, { capUsdc: 20, slippageBps: 50, walletChainId: 8453, ageMs: 90_000 });
     expect(b.join(' ')).toMatch(/above your per-trade limit of 20 USDC/);
     expect(b.join(' ')).toMatch(/less than 100/);
@@ -189,6 +200,7 @@ describe('W-trade: Base mainnet list (off until TRADE GO)', () => {
     expect(withCode.txs[0].data.endsWith('80218021802180218021')).toBe(false);
     expect(buildPlan(q, '0x' + '12'.repeat(20), 50, 1_000).txs[1].data.endsWith('80218021802180218021')).toBe(false);
     const aeroToCb = { ...q, intent: (p('swap 5 AERO to cbBTC', 'base') as any).intent };
-    expect(blockers(aeroToCb, { capUsdc: 10, slippageBps: 50 })).toContain('The per-trade limit is in USDC, so one side of the trade must be USDC.');
+    expect(blockers(aeroToCb, { capUsdc: 10, slippageBps: 50 })).toContain('Neither side of this order is USDC, so r0 cannot compare it with your per-trade limit.');
+    expect(blockers(aeroToCb, { capUsdc: 10, capOk: true, slippageBps: 50 }).join(' ')).not.toMatch(/per-trade limit/);
   });
 });

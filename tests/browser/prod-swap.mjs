@@ -18,10 +18,15 @@ try {
   await p.getByRole('textbox', { name: 'Message' }).fill('buy 1 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   const sheet = p.getByRole('dialog', { name: 'Swap (test network)' });
-  await sheet.getByText(/^Quote: 1 USDC for about/).waitFor({ timeout: 45000 });
+  // W-trade-easy: the short card, a real quote, no wallet: Create wallet offered, Buy disabled, Details closed.
+  await sheet.locator('.swap-short').getByText(/^1 USDC -> about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
   const t = await sheet.innerText();
-  assert.match(t, /Connect a browser wallet in Account to sign/);
-  assert.ok(await sheet.getByRole('button', { name: /Sign in my wallet/ }).isDisabled());
+  assert.match(t, /To trade, you need a wallet/);
+  assert.match(t, /Trades are public on Base\./);
+  assert.ok(await sheet.getByRole('button', { name: 'Create wallet' }).isVisible());
+  assert.ok(await sheet.getByRole('button', { name: 'Buy', exact: true }).isDisabled());
+  assert.equal(await sheet.getByText(/^Quotes come from Uniswap v3/).isVisible(), false, 'Details open by default');
+  await p.screenshot({ path: `${out}/prod-wtrade-easy-390.png`, fullPage: true, caret: 'initial' });
   // W-trade-chat: typed orders on Send open the card and never reach the model; questions show nothing.
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
   const box = p.getByRole('textbox', { name: 'Message' });
@@ -31,7 +36,7 @@ try {
   await box.fill('2 dolarlik eth al');
   await p.locator('.swap-chip').getByText(/swap of 2 USDC for ETH/).waitFor();
   await box.press('Enter');
-  await sheet.getByText(/^Quote: 2 USDC for about/).waitFor({ timeout: 45000 });
+  await sheet.locator('.swap-short').getByText(/^2 USDC -> about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
   await sheet.getByText('Dollars are paid in USDC.').waitFor();
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
   await box.fill('sell half my usdc');

@@ -10,6 +10,8 @@ import { Select } from './Select.tsx';
 
 const CAP_KEY = 'swap-cap';
 const SLIPS = [10, 50, 100, 300];
+const FAUCET_USDC = 'https://faucet.circle.com/';
+const FAUCET_ETH = 'https://docs.base.org/base-chain/tools/network-faucets';
 const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'https://basescan.org/tx/' } as const;
 
 export { mayBeOrder } from '../lib/orderCheck.ts';
@@ -108,7 +110,11 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const [busy, setBusy] = useState(false);
   const [slip, setSlip] = useState(50);
   const [cap, setCap] = useState<number>();
-  const [capDraft, setCapDraft] = useState('');
+  // W-trade-easy (5): an order above the limit (Settings, Trades) asks once on this card
+  const [allowOnce, setAllowOnce] = useState(false);
+  // W-trade-easy (3): Base's ETH price for the fee in dollars; (2) whether the wallet runs approve + swap as one
+  const [usd, setUsd] = useState<number>();
+  const [atomic, setAtomic] = useState<boolean>();
   const [chainId, setChainId] = useState<number>();
   const [steps, setSteps] = useState<Step[]>();
   const [flags, setFlags] = useState<import('../lib/txExplain.ts').Flag[]>([]);
@@ -155,11 +161,14 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       const s = await import('../lib/swap.ts'); setS(s);
       const v = await import('../lib/vault.ts');
       const c = await v.get<number>(CAP_KEY).catch(() => undefined);
-      if (typeof c === 'number' && c > 0) { setCap(c); setCapDraft(String(c)); }
+      if (typeof c === 'number' && c > 0) setCap(c);
+      cachedEthUsd(cfg).then(setUsd).catch(() => {});
       const wl = await import('../lib/wallet.ts'); setWalletLib(wl); setBaseLib(await import('../lib/baseAccount.ts'));
       const w = await wl.getWallet().catch(() => undefined);
       setWalletKind(w?.kind === 'browser' && w.via === 'base' ? 'base' : w?.kind); setOwner(w?.address);
       if (w?.kind === 'browser' && eth) { try { setChainId(parseInt(await eth.request({ method: 'eth_chainId' }), 16)); } catch { /* unknown */ } }
+      if (w?.kind === 'browser' && w.via === 'base') setAtomic(true);
+      else if (w?.kind === 'browser' && eth) atomicOk(eth, w.address, NET === 'base' ? 8453 : 84532).then(setAtomic).catch(() => setAtomic(false));
       await quote(w?.address);
     })();
     const t = setInterval(() => setNow(Date.now()), 5000);
@@ -172,13 +181,6 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     if (!q || busy || signing || steps?.length || now - qAt < (N.test ? 60_000 : 30_000) || auto.current >= 10) return;
     auto.current++; quote();
   }, [now]);
-
-  async function saveCap() {
-    if (S?.thousands(capDraft)) { setErr('Write the limit without a comma, for example 1000.'); return; }
-    const n = Number(capDraft.replace(',', '.'));
-    if (!(n > 0) || n > 1_000_000) { setErr('Enter your per-trade limit in USDC, more than 0.'); return; }
-    await (await import('../lib/vault.ts')).put(CAP_KEY, n); setCap(n); setErr('');
-  }
 
   async function waitReceipt(hash: string): Promise<boolean> {
     const read = await reader();
@@ -224,7 +226,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       }
       // Mainnet: the fresh plan is simulated again; it must work before the wallet is asked.
       const fsim = N.test ? undefined : await S.simulatePlan(await reader(), fresh, plan, owner).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));
-      const stop = S.blockers(fresh, { capUsdc: cap, slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }) });
+      const stop = S.blockers(fresh, { capUsdc: cap, capOk: allowOnce, slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }) });
       if (stop.length) { setQ(fresh); setQAt(Date.now()); throw new Error(stop.join(' ')); }
       setQ(fresh); setQAt(Date.now());
       const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait' }));
@@ -246,7 +248,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       for (let i = 0; i < plan.txs.length; i++) {
         if (!open.current) return; // the card was closed: nothing more is asked of the wallet
         const t = plan.txs[i];
-        st[i] = { ...st[i], state: 'sign', note: 'Confirm it in your wallet.' }; setSteps([...st]);
+        st[i] = { ...st[i], state: 'sign', note: plan.txs.length > 1 ? `Step ${i + 1} of ${plan.txs.length}: confirm it in your wallet.` : 'Confirm it in your wallet.' }; setSteps([...st]);
         const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] });
         st[i] = { ...st[i], state: 'mining', hash, note: 'Waiting for the network.' }; setSteps([...st]);
         const ok = await waitReceipt(hash);
@@ -276,7 +278,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
         const moved = S.movedText(fresh, plan, q, S.buildPlan(q, owner, slip, undefined, builder));
         if (moved) { setQ(fresh); setQAt(Date.now()); throw new Error(`The price moved since this card was shown: ${moved}. Nothing was sent. Check the new card, then sign again if you agree.`); }
-        const stop = S.blockers(fresh, { capUsdc: cap, slippageBps: slip, walletChainId: N.chainId, ageMs: 0, delegateOk });
+        const stop = S.blockers(fresh, { capUsdc: cap, capOk: allowOnce, slippageBps: slip, walletChainId: N.chainId, ageMs: 0, delegateOk });
         if (stop.length) { setQ(fresh); setQAt(Date.now()); throw new Error(stop.join(' ')); }
         setQ(fresh); setQAt(Date.now());
         // How the device sees that it landed (Coinbase's own status service is not asked): the bought token arrives, or
@@ -337,48 +339,121 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const age = now - qAt;
   // The wallet's network is not a blocker here: signing asks the wallet to switch, and checks again after.
   const curSim = sim && q && sim.key === q.at ? sim : undefined;
-  const stop = q ? S.blockers(q, { capUsdc: cap, slippageBps: slip, ageMs: age, delegateOk, sim: curSim }).filter((x) => owner || !/^Simulating/.test(x)) : [];
+  const over = q ? S.overLimit(q, cap, slip) : undefined;
+  // The limit is asked on its own (with "Allow this order"), not in the list of blockers.
+  const stop = q ? S.blockers(q, { capUsdc: cap, capOk: true, slippageBps: slip, ageMs: age, delegateOk, sim: curSim }).filter((x) => owner || !/^Simulating/.test(x)) : [];
+  // W-trade-easy (6): not enough of the paying token: the button becomes a way to get some.
+  const payTok = q ? (N.tokens[q.intent.pay] as import('../lib/swap.ts').Tok) : undefined;
+  const short = !!q && !!plan && q.balance !== undefined && q.balance < (q.intent.out !== undefined ? S.maxInFor(q, slip) : q.intent.amountIn);
+  const shortStop = short ? stop.filter((x) => !/^Your wallet has /.test(x)) : stop;
   // A finished swap cannot be signed again from this card: another trade needs a new request.
   const finished = !!steps?.length && steps.every((x) => x.state === 'done');
-  const canSign = !!q && !!plan && (walletKind === 'browser' || (walletKind === 'base' && N.test && !!baseLib)) && stop.length === 0 && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
+  const canSign = !!q && !!plan && (walletKind === 'browser' || (walletKind === 'base' && N.test && !!baseLib)) && stop.length === 0 && (!over || allowOnce) && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
+  const sum = q && plan ? S.cardSummary(q, plan, usd) : undefined;
+  const two = !!plan && plan.txs.length > 1 && atomic === false && walletKind === 'browser';
+  const buy = q?.intent.pay === 'USDC' ? 'Buy' : 'Swap';
   return (
     <div class="swap-sheet">
       {note && <p class="small">{note}</p>}
-      {N.test ? <p class="small">Test network only: {N.name}. Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
-        : <p class="small warn-text"><b>Base mainnet: real funds.</b> Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice. Only ETH, USDC, cbBTC, cbETH and AERO, by fixed address.</p>}
+      {!N.test && <p class="small warn-text"><b>Base mainnet: real funds.</b> Only ETH, USDC, cbBTC, cbETH and AERO, by fixed address.</p>}
       {!walletKind && walletLib && <div class="swap-nowallet">
         <p class="small">To trade, you need a wallet. The quote below works without one.</p>
         <div class="row"><button class="btn" onClick={createWallet}><Icon name="wallet" size={14} />Create wallet</button>{onAccount && <button class="btn ghost" onClick={onAccount}>I already have a wallet</button>}</div>
         <p class="small muted">{CREATE_LINES}</p>
       </div>}
-      {created && <p class="small" role="status">Wallet ready: <span class="mono">{created.slice(0, 6)}…{created.slice(-4)}</span>. Your order is unchanged. Add test USDC in Account if the balance is too low.</p>}
+      {created && <p class="small" role="status">Wallet ready: <span class="mono">{created.slice(0, 6)}…{created.slice(-4)}</span>. Your order is unchanged.</p>}
       {(walletKind === 'local' || walletKind === 'smart') && <p class="small warn-text">The wallet on this device pays for credits only; it does not sign trades. To trade, use Coinbase Wallet or a browser wallet: change it in Account (a wallet kept on this device is only removed when you choose). You can still see the quote.</p>}
       {walletKind === 'base' && !N.test && <p class="small warn-text">Coinbase Wallet trades are on the test network only for now.</p>}
-      {q && plan && <dl class="swap-card">{S.cardLines(q, plan, slip).map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>}
-      {q && !plan && <p class="small">Quote: {q.intent.amount} {q.intent.pay} for about {Number((Number(q.amountOut) / 10 ** N.tokens[q.intent.receive].decimals).toPrecision(6))} {q.intent.receive} (pool fee {q.fee / 10_000}%).</p>}
+      {sum && <div class="swap-short" aria-live="polite">
+        <p class="swap-big">{sum.big}</p>
+        <p class="small swap-sub"><span>{sum.bound}</span><span>{sum.fee}</span><span>{sum.net}</span></p>
+      </div>}
+      {q && !plan && <div class="swap-short">
+        <p class="swap-big">{S.sig(q.intent.amountIn, (N.tokens[q.intent.pay] as import('../lib/swap.ts').Tok).decimals)} {q.intent.pay} {'->'} about {S.sig(q.amountOut, (N.tokens[q.intent.receive] as import('../lib/swap.ts').Tok).decimals)} {q.intent.receive}</p>
+        <p class="small swap-sub"><span>{N.test ? 'Base Sepolia test' : 'Base'}</span></p>
+      </div>}
+      {/* Warnings stay here, never inside Details. */}
       {flags.length > 0 && <ul class="tx-flags">{flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : 'Caution'}</span> {f.text}</li>)}</ul>}
-      {q && plan && flags.length === 0 && <p class="small muted">Device checks of these transactions: nothing flagged (exact-amount approval, minimum amount out set).</p>}
-      <div class="swap-limits">
-        <label for="sw-cap">Per-trade limit (USDC)</label>
-        <div class="row"><input id="sw-cap" inputMode="decimal" value={capDraft} placeholder="for example 20" onInput={(e) => setCapDraft((e.target as HTMLInputElement).value)} /><button class="btn ghost" onClick={saveCap}>{cap ? 'Change' : 'Set'}</button></div>
-        <label for="sw-slip">Slippage limit</label>
-        <Select id="sw-slip" label="Slippage limit" value={slip} onChange={(v) => setSlip(Number(v))} options={SLIPS.map((x) => ({ value: x, label: `${x / 100}%` }))} />
-      </div>
-      {walletKind === 'browser' && chainId !== undefined && chainId !== N.chainId && <p class="small muted">Your wallet is on another network; signing will ask it to switch to {N.name}.</p>}
       {!N.test && q?.ownerDelegate && <label class="small check warn-text"><input type="checkbox" checked={delegateOk} onChange={(e) => setDelegateOk((e.target as HTMLInputElement).checked)} /> <span>My account's delegation to <span class="mono">{q.ownerDelegate}</span> is my own setup. (A delegation signed on a phishing site lets its contract move what this swap sends you.)</span></label>}
-      {!N.test && <label class="small check"><input type="checkbox" checked={builder} onChange={(e) => setBuilder((e.target as HTMLInputElement).checked)} /> Mark this trade as made through r0 (Base builder code bc_92a85pxr, added to the end of the swap's data). It changes nothing in the trade and r0 takes no fee.</label>}
       {!N.test && q && owner && <p class="small muted" role="status">{!curSim ? 'Simulating the trade on the latest Base state\u2026' : curSim.ok ? 'Simulated on the latest Base state: it works and delivers at least the minimum. Nothing was sent.' : 'Simulation: it would not work. See below.'}</p>}
-      {stop.length > 0 && q && <ul class="small warn-text plain-list">{stop.map((x) => <li>{x}</li>)}</ul>}
+      {over && q && plan && !finished && <div class="swap-over small warn-text" role="group" aria-label="Per-trade limit">
+        <p>{over}</p>
+        {allowOnce ? <p class="muted">Allowed for this order only.</p> : <button class="btn ghost" onClick={() => setAllowOnce(true)}>Allow this order</button>}
+      </div>}
+      {shortStop.length > 0 && q && <ul class="small warn-text plain-list">{shortStop.map((x) => <li>{x}</li>)}</ul>}
+      {short && payTok && <p class="small warn-text">{`Your wallet has ${S.sig(q!.balance!, payTok.decimals, 'down')} ${payTok.symbol}, not enough for this order.`}</p>}
       {err && <p class="error" role="alert">{err}</p>}
       {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER[NET] + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
       {finished && <p class="small" role="status">Done. To swap again, write a new request in the message box.</p>}
-      <div class="row">
-        <button class="btn" disabled={!canSign} onClick={sign}><Icon name="wallet" size={14} />{walletKind === 'base' ? 'Sign in Coinbase Wallet' : `Sign in my wallet${plan ? ` (${plan.txs.length} transaction${plan.txs.length === 1 ? '' : 's'})` : ''}`}</button>
+      <div class="row swap-actions">
+        {short && payTok && !finished
+          ? N.test
+            ? <a class="btn" href={payTok.native ? FAUCET_ETH : FAUCET_USDC} target="_blank" rel="noopener noreferrer"><Icon name="wallet" size={14} />{`Get test ${payTok.symbol}`}</a>
+            : <button class="btn" onClick={onAccount} disabled={!onAccount}><Icon name="wallet" size={14} />{`Add ${payTok.symbol}`}</button>
+          : <button class="btn" disabled={!canSign} onClick={sign}><Icon name="wallet" size={14} />{buy}</button>}
         <button class="btn ghost" disabled={busy} onClick={() => quote()}>{busy ? 'Getting a quote…' : 'New quote'}</button>
-        {plan && <button class="btn ghost" onClick={explain}>Ask the model to explain</button>}
       </div>
-      <p class="small muted">Who sees what: the quote is read through r0's relay, so r0's server and its node provider see this quote request{owner ? ' and your wallet address (for the balance)' : ''}, but not your IP address; your message stays on this device and the model does not see the order. Once you sign, the trade is public on {N.test ? 'the test network' : 'Base'}: anyone can see your address, the tokens and the amounts.{walletKind === 'base' ? ' Coinbase Wallet runs your wallet: Coinbase sees the trade, and its window sees your IP address.' : ''}</p>
-      <p class="small muted">Quotes come from Uniswap v3 on {N.name}, read through r0's relay.{N.test ? ' Test tokens have no value; the pool price is not a market price.' : ' The price is this pool\u2019s, now; it can move before your transaction lands, down to the minimum shown.'}</p>
+      {walletKind === 'base' && plan && !finished && !short && <p class="small muted">You confirm it once in the Coinbase Wallet window with your passkey{plan.txs.length > 1 ? ' (the exact approval and the trade together)' : ''}.</p>}
+      {two && !finished && <p class="small muted">{`Your wallet asks twice: step 1 of ${plan!.txs.length} approves exactly what this order pays, step 2 is the trade.`}</p>}
+      {walletKind === 'browser' && atomic && plan && plan.txs.length > 1 && !finished && <p class="small muted">One prompt in your wallet: the exact approval and the trade together, all or nothing.</p>}
+      {short && payTok && N.test && <p class="small muted">{payTok.native ? 'Test ETH comes from a Base Sepolia faucet.' : "Test USDC comes from Circle's faucet: pick Base Sepolia and paste your address (Account has it, with a QR code)."} Test money has no value.</p>}
+      <p class="small">Trades are public on Base.</p>
+      <details class="swap-details">
+        <summary>Details</summary>
+        {q && plan && <dl class="swap-card">{S.cardLines(q, plan, slip).map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>}
+        {q && !plan && <p class="small">Quote: {q.intent.amount} {q.intent.pay} for about {Number((Number(q.amountOut) / 10 ** N.tokens[q.intent.receive].decimals).toPrecision(6))} {q.intent.receive} (pool fee {q.fee / 10_000}%).</p>}
+        {q && plan && flags.length === 0 && <p class="small muted">Device checks of these transactions: nothing flagged (exact-amount approval, minimum amount out set).</p>}
+        <div class="swap-limits">
+          <label for="sw-slip">Slippage limit</label>
+          <Select id="sw-slip" label="Slippage limit" value={slip} onChange={(v) => setSlip(Number(v))} options={SLIPS.map((x) => ({ value: x, label: `${x / 100}%` }))} />
+        </div>
+        <p class="small muted">{`Per-trade limit: ${cap ?? S.DEFAULT_CAP_USDC} USDC${cap ? '' : ' (default)'}; change it in Settings, Trades. An order above it asks first.`}</p>
+        {walletKind === 'browser' && chainId !== undefined && chainId !== N.chainId && <p class="small muted">Your wallet is on another network; signing will ask it to switch to {N.name}.</p>}
+        {!N.test && <label class="small check"><input type="checkbox" checked={builder} onChange={(e) => setBuilder((e.target as HTMLInputElement).checked)} /> Mark this trade as made through r0 (Base builder code bc_92a85pxr, added to the end of the swap's data). It changes nothing in the trade and r0 takes no fee.</label>}
+        <p class="small muted">Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
+        <p class="small muted">Who sees what: the quote is read through r0's relay, so r0's server and its node provider see this quote request{owner ? ', and in a separate request your wallet address (for the balance)' : ''}, but not your IP address; your message stays on this device and the model does not see the order. Once you sign, the trade is public on {N.test ? 'the test network' : 'Base'}: anyone can see your address, the tokens and the amounts.{walletKind === 'base' ? ' Coinbase Wallet runs your wallet: Coinbase sees the trade, and its window sees your IP address.' : ''}</p>
+        <p class="small muted">Quotes come from Uniswap v3 on {N.name}, read through r0's relay.{N.test ? ' Test tokens have no value; the pool price is not a market price.' : ' The price is this pool\u2019s, now; it can move before your transaction lands, down to the minimum shown.'}{usd ? ` The fee in dollars uses Base's own ETH price (about ${Math.round(usd)} USD).` : ''}</p>
+        {plan && <button class="btn ghost" onClick={explain}>Ask the model to explain</button>}
+      </details>
     </div>
   );
+}
+
+/** W-trade-easy (5): Settings, Trades. The per-trade limit lives in the encrypted vault; an order above it asks first on
+ *  the trade card. */
+export function TradeLimit() {
+  const [cap, setCap] = useState<number>();
+  const [draft, setDraft] = useState('');
+  const [msg, setMsg] = useState('');
+  const [D, setD] = useState<number>();
+  useEffect(() => { (async () => {
+    const s = await import('../lib/swap.ts'); setD(s.DEFAULT_CAP_USDC);
+    const c = await (await import('../lib/vault.ts')).get<number>(CAP_KEY).catch(() => undefined);
+    if (typeof c === 'number' && c > 0) { setCap(c); setDraft(String(c)); }
+  })(); }, []);
+  async function save() {
+    const s = await import('../lib/swap.ts');
+    if (s.thousands(draft)) { setMsg('Write the limit without a comma, for example 1000.'); return; }
+    const n = Number(draft.replace(',', '.'));
+    if (!(n > 0) || n > 1_000_000) { setMsg('Enter a limit in USDC, more than 0.'); return; }
+    await (await import('../lib/vault.ts')).put(CAP_KEY, n); setCap(n); setMsg(`Saved: ${n} USDC.`);
+  }
+  async function reset() { await (await import('../lib/vault.ts')).del(CAP_KEY).catch(() => {}); setCap(undefined); setDraft(''); setMsg('Back to the default.'); }
+  return (
+    <div class="trade-limit">
+      <label class="small" for="trade-cap">Per-trade limit (USDC). An order above it asks once on its card before you can sign. Now: {cap ?? D} USDC{cap ? '' : ' (default)'}.</label>
+      <div class="row"><input id="trade-cap" inputMode="decimal" value={draft} placeholder={D ? String(D) : ''} onInput={(e) => setDraft((e.target as HTMLInputElement).value)} /><button class="btn ghost" onClick={save}>Save</button>{cap && <button class="btn ghost" onClick={reset}>Use the default</button>}</div>
+      {msg && <p class="small muted" role="status">{msg}</p>}
+    </div>
+  );
+}
+
+let ethUsdAt = 0, ethUsdVal: number | undefined;
+/** Base's ETH price, read through the relay at most every 5 minutes (no address in the request). */
+async function cachedEthUsd(cfg: Config): Promise<number | undefined> {
+  if (ethUsdVal && Date.now() - ethUsdAt < 300_000) return ethUsdVal;
+  const { relayReader } = await import('../lib/walletInsight.ts');
+  const v = await (await import('../lib/swap.ts')).ethUsd(relayReader(cfg) as unknown as import('../lib/swap.ts').Reader);
+  if (v) { ethUsdVal = v; ethUsdAt = Date.now(); }
+  return v;
 }

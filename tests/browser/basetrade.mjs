@@ -1,7 +1,8 @@
 // E2E (demo stack), W-wallet-create: a trade with a wallet made inside r0, at iPhone width, with no passkey support
 // on r0's own page (the passkey lives in Coinbase Wallet's window). The draft "buy 100 USDC of ETH" opens the card
 // without a wallet; "Create wallet" opens Coinbase Wallet's window (here a stand-in, _mockwallet.mjs, served at
-// keys.coinbase.com so no test reaches Coinbase); the same card goes on with the same order; "Sign in Coinbase Wallet"
+// keys.coinbase.com so no test reaches Coinbase); the same card goes on with the same order; with no test USDC the
+// button is "Get test USDC" (W-trade-easy 6); "Buy"
 // opens the window again from the tap and sends exactly the approval and the swap, on Base Sepolia, all or nothing.
 // Also: declining in the window, a blocked window, and a second device that signs in to the same wallet.
 //   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
@@ -20,8 +21,8 @@ const ME = '0x00000000000000000000000000000000000bA5e1';
 const QUOTER = '0xc5290058841028f1614f3a6f0f5816cad0df5e27', ROUTER = '0x94cc0aac535ccdb3c01d6787d6413c739ae12bc4', USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e';
 const Q = parseAbi(['function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160,uint32,uint256 gasEstimate)']);
 const ERC20 = parseAbi(['function approve(address,uint256)', 'function allowance(address,address) view returns (uint256)', 'function balanceOf(address) view returns (uint256)']);
-// The fake Base Sepolia node: 1000 test USDC until the stand-in wallet runs the bundle, then 900.
-let spent = false;
+// The fake Base Sepolia node: 1000 test USDC until the stand-in wallet runs the bundle, then 900 (0 while `empty`).
+let spent = false, empty = false;
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
@@ -32,7 +33,7 @@ const node = http.createServer((req, res) => {
       if (c.method === 'eth_call') {
         const { to, data } = c.params[0];
         if (to.toLowerCase() === QUOTER && data.startsWith(toFunctionSelector(Q[0]))) { const p = decodeFunctionData({ abi: Q, data }).args[0]; return p.fee === 500 ? r(encodeFunctionResult({ abi: Q, functionName: 'quoteExactInputSingle', result: [p.amountIn * 4n * 10n ** 8n, 0n, 1, 90000n] })) : { jsonrpc: '2.0', id: c.id, error: { message: 'execution reverted' } }; }
-        if (to.toLowerCase() === USDC) { const d = decodeFunctionData({ abi: ERC20, data }); return r(encodeFunctionResult({ abi: ERC20, functionName: d.functionName, result: d.functionName === 'allowance' ? 0n : (spent ? 900n : 1000n) * 10n ** 6n })); }
+        if (to.toLowerCase() === USDC) { const d = decodeFunctionData({ abi: ERC20, data }); return r(encodeFunctionResult({ abi: ERC20, functionName: d.functionName, result: d.functionName === 'allowance' ? 0n : (empty ? 0n : spent ? 900n : 1000n) * 10n ** 6n })); }
       }
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected ' + c.method } };
     })));
@@ -65,7 +66,7 @@ try {
   await box.fill('buy 100 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   const sheet = p.getByRole('dialog', { name: 'Swap (test network)' });
-  await sheet.locator('.swap-card').waitFor({ timeout: 30000 }).catch(() => {});
+  await sheet.locator('.swap-short').waitFor({ timeout: 30000 }).catch(() => {});
   // 1. no wallet: "Create wallet" first, "I already have a wallet" second, the two plain lines, no "soon"
   const text = await sheet.innerText();
   assert.doesNotMatch(text, /\bsoon\b/i);
@@ -73,8 +74,6 @@ try {
   assert.match(text, /On a new phone you get back in with the same passkey, synced by your iCloud or Google account; if you lose that, r0 cannot help\./);
   assert.match(text, /Base Account is run by Coinbase: Coinbase sees this wallet, and its window sees your IP address\./);
   await sheet.getByRole('button', { name: 'I already have a wallet' }).waitFor();
-  await p.getByLabel('Per-trade limit (USDC)').fill('200');
-  await sheet.getByRole('button', { name: 'Set' }).click();
   await p.screenshot({ path: `${out}/basetrade-nowallet-390.png`, fullPage: true, caret: 'initial' });
   // 2. cancel in the middle: the user declines in the window; nothing is kept
   mode = 'decline';
@@ -82,13 +81,23 @@ try {
   await sheet.getByText(/You declined the request in Coinbase Wallet/).waitFor({ timeout: 15000 });
   await sheet.getByRole('button', { name: 'Create wallet' }).waitFor();
   // 3. create: the window opens from the tap; the same card goes on with the same order
-  mode = 'approve';
+  mode = 'approve'; empty = true;
   await sheet.getByRole('button', { name: 'Create wallet' }).click();
   await sheet.getByText(/Wallet ready: 0x0000…A5e1\. Your order is unchanged\./).waitFor({ timeout: 15000 }).catch(async (e) => { console.log('SHEET:', await sheet.innerText()); console.log('LOG:', JSON.stringify(log).slice(0, 300), 'pages', ctx.pages().length, 'ERRORS', JSON.stringify(errors)); throw e; });
   assert.equal(windows(ctx), 0, 'the wallet window stayed open');
-  assert.match(await sheet.locator('.swap-card').innerText(), /You pay\s+100 USDC/);
-  const sign = sheet.getByRole('button', { name: 'Sign in Coinbase Wallet' });
-  await sheet.locator('button:enabled', { hasText: 'Sign in Coinbase Wallet' }).waitFor({ timeout: 15000 });
+  // W-trade-easy (6): no test USDC yet: the button is "Get test USDC" (Circle's faucet), never a Buy that cannot work
+  const get = sheet.getByRole('link', { name: 'Get test USDC' });
+  await get.waitFor({ timeout: 15000 });
+  assert.equal(await get.getAttribute('href'), 'https://faucet.circle.com/');
+  assert.equal(await sheet.getByRole('button', { name: 'Buy', exact: true }).count(), 0, 'Buy shown with no USDC');
+  await sheet.getByText(/Your wallet has 0 USDC, not enough for this order\./).waitFor();
+  await p.screenshot({ path: `${out}/basetrade-nofunds-390.png`, fullPage: true, caret: 'initial' });
+  empty = false;
+  await sheet.getByRole('button', { name: 'New quote' }).click();
+  assert.match(await sheet.locator('.swap-short').innerText(), /100 USDC -> about 0\.04 ETH/);
+  const sign = sheet.getByRole('button', { name: 'Buy', exact: true });
+  await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 15000 });
+  await sheet.getByText(/You confirm it once in the Coinbase Wallet window with your passkey \(the exact approval and the trade together\)/).waitFor();
   assert.equal(spent, false, 'something was sent before the user signed');
   await p.screenshot({ path: `${out}/basetrade-card-390.png`, fullPage: true, caret: 'initial' });
   // 4. a blocked window: plain words, nothing sent, the card stays
@@ -111,6 +120,7 @@ try {
   assert.equal(ap.functionName, 'approve'); assert.equal(ap.args[0].toLowerCase(), ROUTER); assert.equal(ap.args[1], 100_000_000n, 'approval is not exact');
   assert.equal(prm.calls[1].to.toLowerCase(), ROUTER);
   await sheet.getByText('Confirmed on the network.').waitFor();
+  await sheet.locator('.swap-details summary').click();
   assert.match(await sheet.innerText(), /Coinbase sees the trade, and its window sees your IP address/);
   await p.screenshot({ path: `${out}/basetrade-done-390.png`, fullPage: true, caret: 'initial' });
   await p.keyboard.press('Escape');

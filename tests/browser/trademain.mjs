@@ -98,8 +98,9 @@ try {
   await p.locator('.swap-chip').getByText(/on Base\. Real funds/).waitFor();
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   let sheet = p.getByRole('dialog', { name: 'Swap on Base' });
-  await sheet.locator('.swap-card').waitFor({ timeout: 30000 });
+  await sheet.locator('.swap-short').waitFor({ timeout: 30000 });
   await sheet.getByText(/move the pool's price by about 10\.0%/).waitFor();
+  await sheet.getByText(/This order is about 1000\.00 USDC, above your per-trade limit of 250 USDC/).waitFor(); // default limit
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
 
   // Fails in simulation: blocked.
@@ -112,7 +113,9 @@ try {
   await box.fill('buy 100 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   sheet = p.getByRole('dialog', { name: 'Swap on Base' });
-  await sheet.locator('.swap-card').waitFor({ timeout: 30000 });
+  await sheet.locator('.swap-short').waitFor({ timeout: 30000 });
+  assert.match(await sheet.locator('.swap-short').innerText(), /100 USDC -> about 0\.04 ETH[\s\S]*at least 0\.0398 ETH[\s\S]*Base/);
+  await sheet.locator('.swap-details summary').click();
   const card = await sheet.locator('.swap-card').innerText();
   assert.match(card, /You receive \(quoted\)\s+0\.04 ETH/);
   assert.match(card, /Price impact\s+about 0\.00%/);
@@ -120,13 +123,11 @@ try {
   assert.match(card, /Network\s+Base$/m);
   assert.match(await sheet.innerText(), /Base mainnet: real funds/);
   await sheet.getByText(/Simulated on the latest Base state: it works/).waitFor({ timeout: 30000 });
-  await p.getByLabel('Per-trade limit (USDC)').fill('200');
-  await sheet.getByRole('button', { name: /^(Set|Change)$/ }).click();
-  const signBtn = sheet.getByRole('button', { name: /Sign in my wallet \(2 transactions\)/ });
+  const signBtn = sheet.getByRole('button', { name: 'Buy', exact: true });
   await sheet.getByText(/Your account has delegated its code to 0xdddd/).waitFor();
   assert.ok(await signBtn.isDisabled(), 'sign enabled for a delegated account without confirmation');
   await sheet.getByLabel(/is my own setup/).check();
-  await sheet.locator('button:enabled', { hasText: 'Sign in my wallet' }).waitFor({ timeout: 10000 });
+  await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 10000 });
   assert.ok(await sheet.getByLabel(/Mark this trade as made through r0/).isChecked());
   await p.screenshot({ path: `${out}/trade-card-mobile.png`, fullPage: true, caret: 'initial' });
   assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0);
@@ -136,7 +137,7 @@ try {
   await sheet.getByText(/The price moved since this card was shown: you would now get at least 0\.0378\d* ETH instead of 0\.0398 ETH\. Nothing was sent/).waitFor({ timeout: 30000 });
   assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0, 'sent after the price moved');
   assert.match(await sheet.locator('.swap-card').innerText(), /You receive \(quoted\)\s+0\.038 ETH/);
-  await sheet.locator('button:enabled', { hasText: 'Sign in my wallet' }).waitFor({ timeout: 30000 });
+  await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 30000 });
   const simsBefore = sims;
   await signBtn.click();
   await sheet.locator('.swap-steps li.st-done').nth(1).waitFor({ timeout: 30000 });

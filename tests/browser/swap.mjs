@@ -1,6 +1,7 @@
 // E2E (demo stack): W7 swap from chat on Base Sepolia. The draft "buy 100 USDC of ETH" (the user's own words) shows a
-// chip; the quote is read through r0's relay from this test's fake Base Sepolia node; the card needs a per-trade
-// limit; signing goes to the user's (fake) browser wallet: switch to Base Sepolia, approve exactly 100 USDC, then the
+// chip; the quote is read through r0's relay from this test's fake Base Sepolia node; W-trade-easy: the short card
+// (big line, at least, fee, network, one Buy button, Details closed), the per-trade limit from Settings asked once on
+// the card; signing goes to the user's (fake) browser wallet: switch to Base Sepolia, approve exactly 100 USDC, then the
 // router call. Nothing is signed or sent by the app or the model. "Ask the model to explain" attaches the check.
 //   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/swap.mjs <appUrl> <outDir>
@@ -72,6 +73,13 @@ try {
   await p.getByRole('button', { name: 'Connect browser wallet' }).click();
   await p.locator('.wallet-card').getByText(ME).waitFor();
   await p.keyboard.press('Escape');
+  // W-trade-easy (5): the per-trade limit is in Settings (default 250 USDC); set it to 50 here.
+  await acctItem(p, 'Settings');
+  await p.getByText(/Now: 250 USDC \(default\)/).waitFor();
+  await p.locator('#trade-cap').fill('50');
+  await p.getByRole('button', { name: 'Save', exact: true }).click();
+  await p.getByText('Saved: 50 USDC.').waitFor();
+  await p.keyboard.press('Escape');
 
   const box = p.getByRole('textbox', { name: 'Message' });
   await box.fill('buy 100 USDC of PEPE');
@@ -79,24 +87,36 @@ try {
   await box.fill('buy 100 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   const sheet = p.getByRole('dialog', { name: 'Swap (test network)' });
-  await sheet.locator('.swap-card').waitFor({ timeout: 30000 });
+  // W-trade-easy (3)(4): the short card first; full numbers only in Details, which starts closed.
+  await sheet.locator('.swap-short').waitFor({ timeout: 30000 });
+  const short = await sheet.locator('.swap-short').innerText();
+  assert.match(short, /100 USDC -> about 0\.04 ETH/);
+  assert.match(short, /at least 0\.0398 ETH/);
+  assert.match(short, /fee (under \$0\.01|about [0-9.]+ \$?|about [0-9.]+ test ETH)/);
+  assert.match(short, /Base Sepolia test/);
+  await sheet.getByText('Trades are public on Base.').waitFor();
+  assert.equal(await sheet.locator('.swap-card').isVisible(), false, 'Details open by default');
+  assert.equal(await sheet.getByText(/^Who sees what/).isVisible(), false, 'who-sees-what outside Details');
+  await sheet.getByText(/Your wallet asks twice: step 1 of 2 approves exactly/).waitFor();
+  const signBtn = sheet.getByRole('button', { name: 'Buy', exact: true });
+  // (5) above the limit from Settings: asked once on the card, never hidden in Details
+  await sheet.getByText(/This order is about 100\.00 USDC, above your per-trade limit of 50 USDC/).waitFor();
+  assert.ok(await signBtn.isDisabled(), 'Buy enabled above the limit');
+  await p.screenshot({ path: `${out}/wtrade-easy-card-mobile.png`, fullPage: true, caret: 'initial' });
+  await sheet.getByRole('button', { name: 'Allow this order' }).click();
+  await sheet.getByText('Allowed for this order only.').waitFor();
+  await sheet.locator('.swap-details summary').click();
   const card = await sheet.locator('.swap-card').innerText();
   assert.match(card, /You pay\s+100 USDC/);
   assert.match(card, /You receive \(quoted\)\s+0\.04 ETH/);
   assert.match(card, /Pool fee\s+0\.05%/);
   assert.match(card, /Approve exactly 100 USDC/);
-  const signBtn = sheet.getByRole('button', { name: /Sign in my wallet \(2 transactions\)/ });
-  assert.ok(await signBtn.isDisabled(), 'sign enabled without a cap');
-  await sheet.getByText('Set your per-trade limit first.').waitFor();
-  await p.getByLabel('Per-trade limit (USDC)').fill('50');
-  await sheet.getByRole('button', { name: 'Set' }).click();
-  await sheet.getByText(/above your per-trade limit of 50 USDC/).waitFor();
-  assert.ok(await signBtn.isDisabled(), 'sign enabled above the cap');
-  await p.getByLabel('Per-trade limit (USDC)').fill('200');
-  await sheet.getByRole('button', { name: 'Change' }).click();
+  await sheet.getByText(/Per-trade limit: 50 USDC; change it in Settings/).waitFor();
+  await sheet.getByText(/and in a separate request your wallet address/).waitFor();
   await sheet.getByText(/signing will ask it to switch/).waitFor();
-  await sheet.locator('button:enabled', { hasText: 'Sign in my wallet' }).waitFor({ timeout: 10000 });
+  await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 10000 });
   await p.screenshot({ path: `${out}/w7-swap-card-mobile.png`, fullPage: true, caret: 'initial' });
+  await sheet.locator('.swap-details summary').click();
   const sentBefore = await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length);
   assert.equal(sentBefore, 0, 'something was sent before the user signed');
 
@@ -118,6 +138,7 @@ try {
   assert.ok(await signBtn.isDisabled(), 'a finished swap can be signed again');
   await p.screenshot({ path: `${out}/w7-swap-done-mobile.png`, fullPage: true, caret: 'initial' });
 
+  await sheet.locator('.swap-details summary').click();
   await sheet.getByRole('button', { name: 'Ask the model to explain' }).click();
   await sheet.waitFor({ state: 'detached' });
   await p.locator('.doc-chip').getByText('swap check').waitFor();
@@ -137,17 +158,20 @@ try {
   await p.waitForTimeout(600);
   assert.equal(await p.locator('.swap-chip').count(), 0, 'a question showed a trade chip');
   const before = await users();
+  // A wallet that runs calls together: approval and swap in one prompt (the card says so before signing).
+  await p.evaluate(() => { window.__wallet.batch = true; });
   await box2.fill('100 dolarlik eth al');
   await p.locator('.swap-chip').getByText(/swap of 100 USDC for ETH/).waitFor();
   await box2.press('Enter');
   let s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
-  await s2.locator('.swap-card').waitFor({ timeout: 30000 });
-  assert.match(await s2.locator('.swap-card').innerText(), /You pay\s+100 USDC/);
+  await s2.locator('.swap-short').waitFor({ timeout: 30000 });
+  assert.match(await s2.locator('.swap-short').innerText(), /100 USDC -> about 0\.04 ETH/);
   await s2.getByText('Dollars are paid in USDC.').waitFor();
+  await s2.getByText(/One prompt in your wallet: the exact approval and the trade together/).waitFor();
+  await s2.locator('.swap-details summary').click();
   await s2.getByText(/Who sees what: .*not your IP address.*the trade is public on the test network/).waitFor();
-  // A wallet that runs calls together: approval and swap in one prompt.
-  await p.evaluate(() => { window.__wallet.batch = true; });
-  await s2.locator('button:enabled', { hasText: 'Sign in my wallet (2 transactions)' }).click();
+  await s2.getByRole('button', { name: 'Allow this order' }).click();
+  await s2.locator('button:enabled', { hasText: 'Buy' }).click();
   await s2.locator('.swap-steps li.st-done').nth(1).waitFor({ timeout: 30000 });
   const batch = (await p.evaluate(() => window.__wallet.calls)).filter((c) => c.method === 'wallet_sendCalls');
   assert.equal(batch.length, 1, 'not one bundled prompt');
@@ -172,9 +196,11 @@ try {
   await p.screenshot({ path: `${out}/wtrade-chat-ask-mobile.png`, caret: 'initial' });
   await ask.getByRole('button', { name: 'Get a quote' }).click();
   s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
-  await s2.locator('.swap-card').waitFor({ timeout: 30000 });
+  await s2.locator('.swap-short').waitFor({ timeout: 30000 });
+  assert.match(await s2.locator('.swap-short').innerText(), /500 USDC -> about 0\.2 ETH/);
+  await s2.getByText(/above your per-trade limit of 50 USDC/).waitFor();
+  await s2.locator('.swap-details summary').click();
   assert.match(await s2.locator('.swap-card').innerText(), /You pay\s+500 USDC \(half of your USDC, read from your balance now\)/);
-  await s2.getByText(/above your per-trade limit of 200 USDC/).waitFor();
   await p.screenshot({ path: `${out}/wtrade-chat-half-card-mobile.png`, fullPage: true, caret: 'initial' });
   await p.keyboard.press('Escape'); await s2.waitFor({ state: 'detached' });
   // Pasted orders: never a card. (WebKit has no clipboard permissions in Playwright: Chromium only.)
@@ -196,14 +222,18 @@ try {
   await p.getByRole('option', { name: 'USDC', exact: true }).click();
   await ask2.getByRole('button', { name: 'Get a quote' }).click();
   s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
-  await s2.locator('.swap-card').waitFor({ timeout: 30000 });
+  await s2.locator('.swap-short').waitFor({ timeout: 30000 });
+  const short3 = await s2.locator('.swap-short').innerText();
+  assert.match(short3, /about 25 USDC -> 0\.01 ETH/);
+  assert.match(short3, /at most 25\.125 USDC/);
+  await s2.locator('.swap-details summary').click();
   const card3 = await s2.locator('.swap-card').innerText();
   assert.match(card3, /You receive\s+exactly 0\.01 ETH \(the amount you typed\)/);
   assert.match(card3, /You pay \(quoted\)\s+25 USDC/);
   assert.match(card3, /At most \(after slippage\)\s+25\.125 USDC/);
   await watch('exact-output card');
   await p.screenshot({ path: `${out}/wtrade-out-card-mobile.png`, fullPage: true, caret: 'initial' });
-  await s2.locator('button:enabled', { hasText: 'Sign in my wallet (3 transactions)' }).click();
+  await s2.locator('button:enabled', { hasText: 'Buy' }).click();
   await s2.locator('.swap-steps li.st-done').nth(2).waitFor({ timeout: 30000 });
   const batch3 = (await p.evaluate(() => window.__wallet.calls)).filter((c) => c.method === 'wallet_sendCalls');
   assert.equal(batch3.length, 2, 'not one bundled prompt for the exact-output trade');

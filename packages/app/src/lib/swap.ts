@@ -123,7 +123,8 @@ export function refSize(t: Tok, amount: bigint): bigint {
   return r < amount ? r : amount;
 }
 
-/** Best quote over the pool fee tiers, read through r0's relay in one trip (plus the owner's allowance and balance).
+/** Best quote over the pool fee tiers, read through r0's relay. W-trade-easy (8): the owner's allowance, balance and
+ *  account code are read in a second, separate request, so no single request holds both the order and the address.
  *  Exact input: the most out for the amount paid. Exact output (intent.out): the least paid for the amount bought; the
  *  returned quote's intent then carries that amount paid. */
 export async function getQuote(read: Reader, intent: Intent, owner?: string): Promise<Quote> {
@@ -143,18 +144,19 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
   const size = exOut ? intent.out! : intent.amountIn;
   const calls: Call[] = FEES.map((fee) => quoteCall(size, fee));
   calls.push({ method: 'eth_gasPrice', params: [] });
+  const main = !N.test, refAmt = refSize(exOut ? tout : tin, size), self = refAmt >= size, refAt = calls.length;
+  if (main && !self) calls.push(...FEES.map((fee) => quoteCall(refAmt, fee)));
+  const mine: Call[] = [];
   if (owner) {
-    if (tin.native) calls.push({ method: 'eth_getBalance', params: [owner, 'latest'] });
-    else calls.push(
+    if (tin.native) mine.push({ method: 'eth_getBalance', params: [owner, 'latest'] });
+    else mine.push(
       { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'allowance', args: [owner as `0x${string}`, N.router] }) }, 'latest'] },
       { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'balanceOf', args: [owner as `0x${string}`] }) }, 'latest'] },
     );
+    if (main) mine.push({ method: 'eth_getCode', params: [owner, 'latest'] });
   }
-  const main = !N.test, refAmt = refSize(exOut ? tout : tin, size), self = refAmt >= size, refAt = calls.length;
-  if (main && !self) calls.push(...FEES.map((fee) => quoteCall(refAmt, fee)));
-  const codeAt = calls.length;
-  if (main && owner) calls.push({ method: 'eth_getCode', params: [owner, 'latest'] });
-  const r = await read(intent.net ?? 'base-sepolia', calls);
+  const chain = intent.net ?? 'base-sepolia';
+  const [r, o] = await Promise.all([read(chain, calls), mine.length ? read(chain, mine) : Promise.resolve([])]);
   let best: { fee: number; v: bigint; gas: bigint } | undefined;
   FEES.forEach((fee, i) => {
     const d = decode(r[i]?.result);
@@ -166,9 +168,8 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
   const qi: Intent = exOut ? { ...intent, amountIn: best.v, amount: fmt(best.v, tin.decimals) } : intent;
   const q: Quote = { intent: qi, fee: best.fee, amountOut: exOut ? intent.out! : best.v, gasUnits: best.gas, gasPrice: big(r[FEES.length]?.result), at: new Date().toISOString() };
   if (owner) {
-    const k = FEES.length + 1;
-    if (tin.native) q.balance = big(r[k]?.result);
-    else { q.allowance = big(r[k]?.result); q.balance = big(r[k + 1]?.result); }
+    if (tin.native) q.balance = big(o[0]?.result);
+    else { q.allowance = big(o[0]?.result); q.balance = big(o[1]?.result); }
   }
   if (main) {
     if (self) q.ref = { amountIn: qi.amountIn, amountOut: q.amountOut, self: true };
@@ -176,7 +177,7 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
       const d = decode(r[refAt + FEES.indexOf(best.fee as (typeof FEES)[number])]?.result);
       if (d) q.ref = exOut ? { amountIn: d[0], amountOut: refAmt } : { amountIn: refAmt, amountOut: d[0] };
     }
-    const code = r[codeAt]?.result;
+    const code = o[mine.length - 1]?.result;
     if (owner && typeof code === 'string' && /^0xef0100[0-9a-fA-F]{40}$/.test(code)) q.ownerDelegate = '0x' + code.slice(8);
   }
   return q;
@@ -290,13 +291,25 @@ export function buildPlan(q: Quote, owner: string, slippageBps: number, now = Ma
 /** The trade's size in USDC, for the user's per-trade cap (the USDC side of the trade). */
 export const usdcValue = (q: Quote, slippageBps = 0) => (q.intent.pay === 'USDC' ? maxInFor(q, slippageBps) : q.intent.receive === 'USDC' ? q.amountOut : undefined);
 
-/** Everything that stops the swap button, as plain sentences. Empty when the user may sign. */
-export function blockers(q: Quote, p: { capUsdc?: number; slippageBps: number; walletChainId?: number; ageMs?: number; /** mainnet: the user confirmed the delegation is theirs */ delegateOk?: boolean; sim?: { ok: boolean; why?: string } }): string[] {
+/** W-trade-easy (5): the per-trade limit when the user has not set one (Settings, Trades). Not a forced step: an order
+ *  above it asks once on the card. */
+export const DEFAULT_CAP_USDC = 250;
+
+/** The sentence asking about an order above the limit (or one r0 cannot value in USDC); undefined when it is within. */
+export function overLimit(q: Quote, capUsdc: number | undefined, slippageBps: number): string | undefined {
+  const cap = capUsdc !== undefined && capUsdc > 0 ? capUsdc : DEFAULT_CAP_USDC;
+  const u = usdcValue(q, slippageBps);
+  if (u === undefined) return 'Neither side of this order is USDC, so r0 cannot compare it with your per-trade limit.';
+  const v = Number(fmt(u, 6));
+  return v > cap ? `This order is about ${v.toFixed(2)} USDC, above your per-trade limit of ${cap} USDC (Settings, Trades).` : undefined;
+}
+
+/** Everything that stops the swap button, as plain sentences. Empty when the user may sign. `capOk`: the user allowed
+ *  this one order above the limit on the card. */
+export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slippageBps: number; walletChainId?: number; ageMs?: number; /** mainnet: the user confirmed the delegation is theirs */ delegateOk?: boolean; sim?: { ok: boolean; why?: string } }): string[] {
   const out: string[] = [], N = net(q.intent);
-  const u = usdcValue(q, p.slippageBps), v = u === undefined ? NaN : Number(fmt(u, 6));
-  if (p.capUsdc === undefined || !(p.capUsdc > 0)) out.push('Set your per-trade limit first.');
-  else if (u === undefined) out.push('The per-trade limit is in USDC, so one side of the trade must be USDC.');
-  else if (v > p.capUsdc) out.push(`This trade is about ${v.toFixed(2)} USDC, above your per-trade limit of ${p.capUsdc} USDC.`);
+  const over = overLimit(q, p.capUsdc, p.slippageBps);
+  if (over && !p.capOk) out.push(over);
   if (p.slippageBps > MAX_SLIPPAGE_BPS) out.push(`Slippage above ${MAX_SLIPPAGE_BPS / 100}% is not allowed.`);
   const need = p.slippageBps >= 1 && p.slippageBps <= MAX_SLIPPAGE_BPS ? maxInFor(q, p.slippageBps) : q.intent.amountIn, pt = tok(q.intent, q.intent.pay);
   if (q.balance !== undefined && q.balance < need) out.push(`Your wallet has ${fmt(q.balance, pt.decimals)} ${q.intent.pay}, less than ${q.intent.out !== undefined ? `${fmt(need, pt.decimals)} (the most this trade can take)` : q.intent.amount}. Add ${q.intent.pay} to it or write a smaller amount.`);
@@ -314,13 +327,55 @@ export function blockers(q: Quote, p: { capUsdc?: number; slippageBps: number; w
   return out;
 }
 
+/** W-trade-easy (3): a decimal amount with at most `n` significant digits, from the exact value, rounded down (a
+ *  minimum is never shown higher than it is), up (a maximum never lower) or to nearest; trailing zeros dropped. */
+export function sig(v: bigint, decimals: number, mode: 'down' | 'near' | 'up' = 'near', n = 5): string {
+  if (v <= 0n) return '0';
+  const keep = v.toString().length - n;
+  let x = v;
+  if (keep > 0) {
+    const p = 10n ** BigInt(keep), r = v % p;
+    x = v - r;
+    if (r > 0n && (mode === 'up' || (mode === 'near' && r * 2n >= p))) x += p;
+  }
+  return fmt(x, decimals);
+}
+
+/** The short card (W-trade-easy 3): the big line, the one line under it, the fee and the network. Full numbers are in
+ *  cardLines (Details). `ethUsd`: an ETH price in USD for the fee (from Base's own pool), when known. */
+export function cardSummary(q: Quote, plan: Plan, ethUsdPrice?: number): { big: string; bound: string; fee: string; net: string } {
+  const tin = tok(q.intent, q.intent.pay), tout = tok(q.intent, q.intent.receive), N = net(q.intent), exOut = q.intent.out !== undefined;
+  const big = exOut ? `about ${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} -> ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`
+    : `${sig(q.intent.amountIn, tin.decimals)} ${tin.symbol} -> about ${sig(q.amountOut, tout.decimals)} ${tout.symbol}`;
+  const bound = exOut ? `at most ${sig(plan.maxIn, tin.decimals, 'up')} ${tin.symbol}` : `at least ${sig(plan.minOut, tout.decimals, 'down')} ${tout.symbol}`;
+  const gas = feeWei(q, plan);
+  let fee = 'fee unknown';
+  if (gas !== undefined && ethUsdPrice && ethUsdPrice > 0) {
+    const usd = (Number(gas) / 1e18) * ethUsdPrice;
+    fee = usd < 0.01 ? 'fee under $0.01' : `fee about $${usd < 100 ? usd.toFixed(2) : Math.round(usd).toLocaleString('en-US')}`;
+  } else if (gas !== undefined) fee = `fee about ${sig(gas, 18, 'up', 2)} ${N.test ? 'test ' : ''}ETH`;
+  return { big, bound, fee, net: N.test ? 'Base Sepolia test' : 'Base' };
+}
+
+/** The network fee estimate in wei: gas of the swap, plus about 50,000 for an approval when there is one. */
+export const feeWei = (q: Quote, plan: Plan) => (q.gasPrice ? q.gasPrice * (q.gasUnits + (plan.txs.length > 1 ? 50_000n : 0n)) : undefined);
+
+/** The USD price of 1 ETH from Base's own USDC/WETH pools (Uniswap v3, best tier, 0.01 ETH quoted), for the fee in
+ *  dollars. Test pools hold test tokens, so this always reads Base. */
+export async function ethUsd(read: Reader): Promise<number | undefined> {
+  const q = await getQuote(read, { pay: 'ETH', receive: 'USDC', amount: '0.01', amountIn: 10n ** 16n, net: 'base' }).catch(() => undefined);
+  const v = q && q.amountOut > 0n ? (Number(q.amountOut) / 1e6) * 100 : undefined;
+  // A price far outside any ETH price seen is a broken read, not a price: then the fee is shown in ETH.
+  return v !== undefined && v >= 50 && v <= 1_000_000 ? v : undefined;
+}
+
 /** Card lines: what you pay, receive, price, slippage, fees, route. */
 export function cardLines(q: Quote, plan: Plan, slippageBps: number) {
   const tin = tok(q.intent, q.intent.pay), tout = tok(q.intent, q.intent.receive), N = net(q.intent);
   const inF = Number(fmt(q.intent.amountIn, tin.decimals)), outF = Number(fmt(q.amountOut, tout.decimals));
   // Price of the non-USDC side in USDC when there is one, else of what you pay in what you receive.
   const price = tout.symbol === 'USDC' ? `1 ${tin.symbol} = ${(outF / inF).toFixed(2)} USDC` : tin.symbol === 'USDC' ? `1 ${tout.symbol} = ${(inF / outF).toFixed(2)} USDC` : `1 ${tin.symbol} = ${(outF / inF).toPrecision(6)} ${tout.symbol}`;
-  const gasEth = q.gasPrice ? fmt(q.gasPrice * (q.gasUnits + (plan.txs.length > 1 ? 50_000n : 0n)), 18) : undefined;
+  const fw = feeWei(q, plan), gasEth = fw === undefined ? undefined : fmt(fw, 18);
   const exOut = q.intent.out !== undefined;
   return [
     ...(exOut ? [

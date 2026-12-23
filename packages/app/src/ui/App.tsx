@@ -86,7 +86,7 @@ import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
 import { WalletSheet } from './WalletInsight.tsx';
 import { StockChips } from './StockChip.tsx';
-import { SwapChip, SwapSheet, readOrder, mayBeOrder } from './Swap.tsx';
+import { SwapChip, SwapSheet, TradeLimit, readOrder, mayBeOrder } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
 const STOCK_QUESTION = 'Explain this record in plain words: what is verified, what needs review, what is unknown. No buy or sell advice.';
@@ -1570,6 +1570,8 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <StockToggle />
       <h3>Strict mode</h3>
       <StrictToggle />
+      <h3>Trades</h3>
+      <TradeLimit />
       <h3>Typing and copying</h3>
       <SpellToggle />
       <ClipToggle />

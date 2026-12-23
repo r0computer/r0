@@ -704,6 +704,18 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 .swap-steps .st-done b { color: var(--accent); }
 .swap-steps .st-failed b { color: var(--bad); }
 .swap-chip span { display: inline-flex; gap: 6px; align-items: center; }
+.swap-short { border: var(--bw) solid var(--line); border-radius: var(--radius-lg); padding: var(--sp-3) var(--sp-4); }
+.swap-big { margin: 0; font-size: var(--fs-xl); line-height: 1.25; font-weight: 500; overflow-wrap: anywhere; }
+.swap-sub { margin: var(--sp-2) 0 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--mut); }
+.swap-sub span:first-child { color: var(--fg); }
+.swap-over { display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-start; }
+.swap-over p { margin: 0; }
+.swap-actions .btn:first-child { min-width: 7rem; justify-content: center; }
+.swap-details { border-top: var(--bw) solid var(--line); padding-top: var(--sp-2); }
+.swap-details summary { cursor: pointer; color: var(--mut); font-size: var(--fs-sm); }
+.swap-details[open] { display: flex; flex-direction: column; gap: 10px; }
+.trade-limit .row { gap: var(--sp-2); margin-top: var(--sp-1); }
+.trade-limit input { background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); padding: 8px 10px; min-width: 0; width: 8rem; }
 @media (max-width: 480px) { .swap-card { grid-template-columns: 1fr; } .swap-card dd { margin-bottom: 4px; } }
 /* U-starter: local answer card */
 .howknow { text-align: left; max-width: 560px; margin: var(--sp-5) auto 0; border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: var(--sp-4); }
