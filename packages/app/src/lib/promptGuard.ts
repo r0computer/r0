@@ -222,6 +222,15 @@ function seeds(text: string): Finding[] {
 // its shape is unmistakable), so order numbers and amounts pass. With a cue ("ID number", "kimlik no", "passport") any
 // number-like token after it counts.
 const digitsOf = (s: string) => s.replace(/\D/g, '').split('').map(Number);
+/** U-shieldcues: NHS number, modulus 11 (weights 10..2, check = 11 - sum mod 11; 11 -> 0, 10 is never issued). */
+export function nhsValid(s: string): boolean {
+  const d = s.replace(/\D/g, '');
+  if (d.length !== 10 || /^(\d)\1+$/.test(d)) return false;
+  let sum = 0;
+  for (let i = 0; i < 9; i++) sum += Number(d[i]) * (10 - i);
+  const c = 11 - (sum % 11);
+  return c !== 10 && (c === 11 ? 0 : c) === Number(d[9]);
+}
 export function tcknValid(s: string): boolean { // Turkey, 11 digits
   const d = digitsOf(s); if (d.length !== 11 || d[0] === 0) return false;
   const odd = d[0] + d[2] + d[4] + d[6] + d[8], even = d[1] + d[3] + d[5] + d[7];
@@ -299,11 +308,13 @@ const NID_FORMS: { re: RegExp; ok: (m: string) => boolean; name: string }[] = [
   { re: /(?<![\w.])\d{2}\.\d{2}\.\d{2}-\d{3}\.\d{2}(?![\w])/g, ok: belgiumValid, name: 'national number' },
   { re: /(?<!\w|\d )[2-9]\d{3} \d{4} \d{4}(?![\w]| \d)/g, ok: aadhaarValid, name: 'Aadhaar' },
   { re: /(?<![\w-]|\d )[1-79]\d{2}[ -]\d{3}[ -]\d{3}(?![\w-]| \d)/g, ok: (m) => luhn(m.replace(/\D/g, '')), name: 'SIN' },
+  // U-shieldcues: NHS number (10 digits, 3-3-4, modulus 11 check digit)
+  { re: /(?<![\w-]|\d )\d{3} \d{3} \d{4}(?![\w-]| \d)/g, ok: nhsValid, name: 'NHS number' },
   // UK National Insurance number: no check digit, but a shape no other text has
   { re: /(?<![\w])(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![\w])/g, ok: () => true, name: 'NI number' },
 ];
 // a cue names the number: anything number-like after it is taken (passports, IDs without a check digit, a BSN)
-const NID_CUE = /\b(?:national (?:id|identity|insurance)(?: (?:number|no\.?|card))?|id (?:number|no\.?|card(?: number)?)|identity (?:number|card)|passport(?: (?:number|no\.?))?|social security(?: number)?|tax (?:id|number)|driver'?s licen[cs]e(?: (?:number|no\.?))?|tc kimlik(?: no| numara(?:m|s[i\u0131]))?|t\.c\.? kimlik(?: no)?|kimlik (?:no|numara(?:m|s[i\u0131]))|tckn|pasaport(?: no| numara(?:m|s[i\u0131]))?|vergi (?:no|numara(?:m|s[i\u0131]))|personalausweis(?:nummer)?|ausweisnummer|steuer-?id|reisepass(?:nummer)?|dni|nie|nif|codice fiscale|carte d'identit[e\u00e9]|num[e\u00e9]ro de s[e\u00e9]curit[e\u00e9] sociale|bsn|burgerservicenummer|cpf|pesel|personnummer|aadhaar|ssn|sin|nino)\b\s*(?:is|:|#|=|-|ist|est|es|e|\u00e8|\u00e9|olarak)?\s*(?:is\s*:?\s*)?/gi;
+const NID_CUE = /\b(?:national (?:id|identity|insurance)(?: (?:number|no\.?|card))?|id (?:number|no\.?|card(?: number)?)|identity (?:number|card)|passport(?: (?:number|no\.?))?|social security(?: number)?|tax (?:id|number)|driver'?s? licen[cs]e(?: (?:number|no\.?))?|licen[cs]e (?:number|no\.?)|nhs(?: number| no\.?)?|mrn|medical record (?:number|no\.?)|patient (?:id|number|no\.?)|member (?:id|number|no\.?)|policy (?:number|no\.?)|insurance (?:number|id|no\.?)|employee (?:id|number|no\.?)|student (?:id|number|no\.?)|(?:bank )?account (?:number|no\.?)|acct (?:number|no\.?)|sort code|routing (?:number|no\.?)|vin|tc kimlik(?: no| numara(?:m|s[i\u0131]))?|t\.c\.? kimlik(?: no)?|kimlik (?:no|numara(?:m|s[i\u0131]))|tckn|pasaport(?: no| numara(?:m|s[i\u0131]))?|vergi (?:no|numara(?:m|s[i\u0131]))|personalausweis(?:nummer)?|ausweisnummer|steuer-?id|reisepass(?:nummer)?|dni|nie|nif|codice fiscale|carte d'identit[e\u00e9]|num[e\u00e9]ro de s[e\u00e9]curit[e\u00e9] sociale|bsn|burgerservicenummer|cpf|pesel|personnummer|aadhaar|ssn|sin|nino)\b\s*(?:is|:|#|=|-|ist|est|es|e|\u00e8|\u00e9|olarak)?\s*(?:is\s*:?\s*)?/gi;
 const NID_TOKEN = /^(?:[A-Z]{1,3}[ -]?)?\d[\dA-Z-]*(?: \d[\dA-Z-]*)*/i; // groups that start with a digit: AB 123456, 12 345 678
 function nids(text: string): Finding[] {
   const out: Finding[] = [];
@@ -314,6 +325,32 @@ function nids(text: string): Finding[] {
     const v = t[0].replace(/-+$/, '');
     if ((v.match(/\d/g) ?? []).length < 5 || v.length > 24 || /^\d{3}-\d{2}-\d{4}$/.test(v)) continue; // the dashed SSN form has its own kind
     out.push({ kind: 'nid', start: at, end: at + v.length, hint: `ending ${v.slice(-2)}` });
+  }
+  return out;
+}
+// U-shieldcues: a number plate after a cue ("my licence plate is 34 ABC 123"): letters and digits, at least 2 digits
+const PLATE_CUE = /\b(?:licen[cs]e plate|number plate|plate number|registration (?:number|no\.?)|car registration|plakam?|plaka(?:m[i\u0131]z)?|kennzeichen|immatriculation)\b\s*(?:is|:|#|=|-|ist|est)?\s*/gi;
+function plates(text: string): Finding[] {
+  const out: Finding[] = [];
+  for (const m of text.matchAll(PLATE_CUE)) {
+    const at = m.index + m[0].length, t = /^[A-Z0-9]{1,4}(?:[ -][A-Z0-9]{1,4}){0,3}(?![\w])/.exec(text.slice(at, at + 20));
+    if (!t || (t[0].match(/\d/g) ?? []).length < 2 || !/[A-Z]/.test(t[0])) continue;
+    out.push({ kind: 'nid', start: at, end: at + t[0].length, hint: 'number plate' });
+  }
+  return out;
+}
+// U-shieldcues: "my password is hunter2", "my PIN is 4821": short secrets the long-key rule (8+ characters with digits)
+// leaves out. Only after an explicit "my/the/our ... is" or a Turkish "sifrem", and not a word that describes it.
+const SHORT_SECRET = /\b(?:(?:my|the|our)\s+(?:(?:wi-?fi|email|bank|account|login|computer|phone|laptop)\s+)?(?:password|passcode|passphrase|pin(?: code)?)\s+is\s*:?\s*|(?:\u015fifrem|sifrem|parolam)\s*:?\s*(?:de\s+)?)["'`]?([^\s"'`,;]{4,64})/gi;
+const NOT_SECRET = new Set('wrong expired invalid incorrect not too the same correct required weak strong saved stored reset changed locked long short case also still being now very a an in on at for missing gone lost blank empty there here what this that please different simple easy hard secure safe ok okay fine yanlis'.split(' '));
+function shortSecrets(text: string): Finding[] {
+  const out: Finding[] = [];
+  for (const m of text.matchAll(SHORT_SECRET)) {
+    const v = m[1].replace(/[.!?:]+$/, ''), start = m.index + m[0].length - m[1].length, after = text.slice(start + m[1].length);
+    if (v.length < 4) continue;
+    const pin = /pin/i.test(m[0]) && !/password|passcode|passphrase/i.test(m[0]);
+    if (pin ? !/^\d{4,8}$/.test(v) : !(/[\d\W_]/.test(v) || !NOT_SECRET.has(v.toLowerCase()) && /^(?:$|[.,;!?\n]|\s+(?:and|but|or|ve)\b)/i.test(m[1].slice(v.length) + after))) continue;
+    out.push({ kind: 'password', start, end: start + v.length, hint: `${v.length} characters` });
   }
   return out;
 }
@@ -338,7 +375,7 @@ export function scan(input: string): Finding[] {
   const found: Finding[] = [...seeds(text)];
   for (const p of KEY_PATTERNS) for (const m of text.matchAll(p.re)) found.push({ kind: p.kind, start: m.index, end: m.index + m[0].length, hint: p.hint(m[0]) });
   for (const m of text.matchAll(WIF)) if (wifValid(m[0])) found.push({ kind: 'privateKey', start: m.index, end: m.index + m[0].length, hint: 'wallet import format' });
-  found.push(...named(text), ...ibans(text), ...nids(text), ...cuedPhones(text)); // before cards: on the same span an ID wins over a chance Luhn match
+  found.push(...named(text), ...ibans(text), ...nids(text), ...cuedPhones(text), ...plates(text), ...shortSecrets(text)); // before cards: on the same span an ID wins over a chance Luhn match
   for (const m of text.matchAll(EMAIL)) found.push({ kind: 'email', start: m.index, end: m.index + m[0].length, hint: m[0].replace(/^(.).*@/, '$1…@') });
   for (const m of text.matchAll(CARD)) {
     const digits = m[0].replace(/[ -]/g, '');

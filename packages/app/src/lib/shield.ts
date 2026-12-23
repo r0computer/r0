@@ -3,18 +3,19 @@
 // The provider sees the placeholders only. The map from placeholder to value stays with the chat on this device.
 //
 // What it finds: everything the prompt guard finds (keys, seed phrases, cards, emails, phones, IBAN, SSN, wallet
-// addresses, public IPs), plus names after a cue ("my name is", "Dear", "Dr."), companies with a legal suffix
-// ("Acme GmbH") or after "I work at", street addresses, postcodes next to a city, and every term the user asked to hide.
+// addresses, public IPs), plus names after a cue ("my name is", "Dear", "Dr.", "To:", "our CEO", "meeting with"),
+// companies with a legal suffix ("Acme GmbH") or after "I work at", street addresses, postcodes next to a city, a date
+// of birth after a cue, account names (profile links, @names, "my username is"), and every term the user asked to hide.
 // It does NOT catch everything: a name without a cue, a rare address format, a detail that identifies someone in
 // context. The preview lets the user hide more or unhide a word before sending.
 import { scan, type GuardKind } from './promptGuard';
 
-export type ShieldKind = GuardKind | 'name' | 'company' | 'address' | 'custom';
+export type ShieldKind = GuardKind | 'name' | 'company' | 'address' | 'birthdate' | 'handle' | 'custom';
 export interface Span { kind: ShieldKind; start: number; end: number; text: string }
 
 const TAG: Record<ShieldKind, string> = {
   seed: 'SECRET', privateKey: 'SECRET', apiKey: 'SECRET', password: 'SECRET', card: 'CARD', email: 'EMAIL', phone: 'PHONE',
-  iban: 'IBAN', ssn: 'ID_NUMBER', nid: 'ID_NUMBER', wallet: 'WALLET', ip: 'IP', name: 'PERSON', company: 'COMPANY', address: 'ADDRESS', custom: 'HIDDEN',
+  iban: 'IBAN', ssn: 'ID_NUMBER', nid: 'ID_NUMBER', wallet: 'WALLET', ip: 'IP', name: 'PERSON', company: 'COMPANY', address: 'ADDRESS', birthdate: 'BIRTH_DATE', handle: 'HANDLE', custom: 'HIDDEN',
 };
 const TAGS = [...new Set(Object.values(TAG))].join('|');
 const TOKEN = new RegExp(`\\[(${TAGS})_(\\d{1,4})\\]`, 'g');
@@ -22,14 +23,25 @@ const TOKEN = new RegExp(`\\[(${TAGS})_(\\d{1,4})\\]`, 'g');
 export const KIND_WORD: Record<ShieldKind, string> = {
   seed: 'recovery phrase', privateKey: 'private key', apiKey: 'API key', password: 'password', card: 'card number', email: 'email',
   phone: 'phone number', iban: 'IBAN', ssn: 'ID number', nid: 'ID number', wallet: 'wallet address', ip: 'IP address', name: 'name', company: 'company',
-  address: 'address', custom: 'hidden word',
+  address: 'address', birthdate: 'date of birth', handle: 'username', custom: 'hidden word',
 };
 
 // A capitalised word that is a name part (not "I", not a sentence word that happens to start a line).
 const CAP = String.raw`\p{Lu}[\p{Ll}'’-]{1,30}`;
-const NAME = String.raw`${CAP}(?:[ ](?:(?:van|von|de|der|den|da|di|du|le|la|al|bin|ibn)[ ])?${CAP}){0,3}`;
+const NAME = String.raw`${CAP}(?:[ ](?:\p{Lu}\.[ ])?(?:(?:van|von|de|der|den|da|di|du|le|la|al|bin|ibn)[ ])?${CAP}){0,3}`; // U-shieldcues: "Rufus T. Firefly"
 const NOT_NAMES = new Set(['I', 'The', 'A', 'An', 'This', 'That', 'It', 'We', 'You', 'He', 'She', 'They', 'Here', 'There', 'Not', 'Just', 'So', 'Very',
-  'Happy', 'Sorry', 'Glad', 'Fine', 'Good', 'Going', 'Looking', 'Trying', 'Working', 'Writing', 'Using', 'Sure', 'All', 'Team', 'Sir', 'Madam', 'Everyone', 'Friends']);
+  'Happy', 'Sorry', 'Glad', 'Fine', 'Good', 'Going', 'Looking', 'Trying', 'Working', 'Writing', 'Using', 'Sure', 'All', 'Team', 'Sir', 'Madam', 'Everyone', 'Friends',
+  // U-shieldcues: words that start a task line or a date ("To: Do list", "From: Monday")
+  'Do', 'Does', 'Did', 'Make', 'Get', 'Buy', 'Call', 'Check', 'Fix', 'Send', 'Read', 'Write', 'Review', 'Finish', 'Plan', 'Book', 'Pay', 'Ask', 'Meet', 'Update',
+  'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Today', 'Tomorrow', 'Yesterday', 'Next', 'Last', 'Every',
+  'January', 'February', 'March', 'July', 'August', 'September', 'October', 'November', 'December']);
+// U-shieldcues: a capitalised word after "talk to" / "meeting with" is often a company, a team or a place, not a person
+const ORG_WORDS = new Set(('google microsoft apple amazon aws meta facebook openai anthropic netflix tesla ibm oracle intel nvidia amd samsung sony uber airbnb ' +
+  'paypal stripe github gitlab slack zoom teams discord telegram whatsapp twitter linkedin coinbase binance base ethereum bitcoin ' +
+  'sales support team marketing finance legal hr it engineering product design ops operations customer service services help desk helpdesk ' +
+  'new york london paris berlin istanbul ankara izmir times post journal news bank cloud office department ministry council city university college school ' +
+  'hospital clinic police court group board committee club agency government state federal national international tax irs hmrc revenue ' +
+  'inc ltd llc gmbh corp company the ai chatgpt claude gemini gpt').split(' '));
 const NAME_CUES: RegExp[] = [
   new RegExp(String.raw`\b(?:[Mm]y name is|[Mm]y name's|[Cc]all me|[Tt]his is|[Nn]ame\s*:|[Ss]igned\s*:?)\s+(${NAME})`, 'gu'),
   new RegExp(String.raw`\b(?:I am|I'm|I’m)\s+(${NAME})(?=[,.!;\n]|\s+(?:and|from|at|of|here)\b)`, 'gu'),
@@ -37,7 +49,42 @@ const NAME_CUES: RegExp[] = [
   new RegExp(String.raw`\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Sra|Herr|Frau|Mme|M)\.?\s+(${NAME})`, 'gu'),
   new RegExp(String.raw`\b(?:[Mm]y|[Oo]ur|[Hh]is|[Hh]er|[Tt]heir)\s+(?:wife|husband|partner|son|daughter|mother|mom|mum|father|dad|brother|sister|friend|boss|manager|colleague|client|patient|doctor|lawyer|landlord|tenant|neighbou?r)(?:,)?\s+(${NAME})`, 'gu'),
   new RegExp(String.raw`(?:^|\n)\s*(?:Best|Kind|Warm)?\s*(?:[Rr]egards|[Ss]incerely|[Tt]hanks|[Cc]heers|[Bb]est),?\s*\n\s*(${NAME})\s*(?:$|\n)`, 'gu'),
+  // U-shieldcues: header and form lines ("To: Tom Hardwick", "Patient: Ingrid Sorensen"), several names after a comma
+  new RegExp(String.raw`(?:^|\n)[ \t>]*(?:From|To|Cc|Bcc|Reply-To|Sender|Recipient|Attendees?|Participants?|Patient|Client|Customer|Tenant|Landlord|Applicant|Candidate|Employee|Student|Contact|Guest|Passenger|Owner|Author|Signed by|Prepared by|Approved by|Full name|First name|Last name|Surname|Ad(?:i)?|Soyad(?:i)?|Ad Soyad)\s*:\s*(${NAME}(?:,\s*${NAME}){0,5})`, 'gu'),
+  // "Our CEO, Bartholomew Quinlan", "my accountant Jo Pike"
+  new RegExp(String.raw`\b(?:[Mm]y|[Oo]ur|[Hh]is|[Hh]er|[Tt]heir|[Tt]he company's)\s+(?:CEO|CTO|CFO|COO|CMO|founder|co-founder|cofounder|chairman|chairwoman|chair|president|director|supervisor|team lead|lead|recruiter|accountant|therapist|dentist|nurse|coach|tutor|professor|agent|assistant|intern|roommate|flatmate|ex|ex-wife|ex-husband|stepson|stepdaughter|nephew|niece|grandson|granddaughter|mentor|investor|contractor|plumber|employer)(?:,)?\s+(${NAME})`, 'gu'),
+  // "reply to Gwendolyn:", "meeting with Priyanka Venkataraman", "sign it as Rufus T. Firefly"
+  new RegExp(String.raw`\b(?:(?:[Rr]eply|[Ww]rite|[Ee]mail|[Mm]essage|[Tt]ext|[Ll]etter|[Nn]ote|[Aa]pology|[Ii]nvitation|[Tt]hank-you note|[Ss]ay sorry|[Ss]ay thanks|[Tt]alked|[Ss]poke|[Ss]peak|[Tt]alk|[Rr]espond)\s+to|(?:[Mm]eeting|[Mm]eet|[Mm]et|[Cc]all|[Ll]unch|[Dd]inner|[Cc]offee|[Ii]nterview|[Aa]ppointment|[Dd]ate|[Cc]hat)\s+with|[Ss]ign(?:ed)?(?: it| this| the letter| off)?\s+as|[Ff]rom my (?:friend|colleague))\s+(${NAME})(?=[\s,.!?:;'’)]|$)`, 'gu'),
 ];
+// U-shieldcues: a date of birth after a cue ("DOB: 1985-03-12", "born 4 May 1972", "my birthday is March 3, 1990")
+const MONTH = String.raw`(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|Ocak|Subat|Mart|Nisan|Mayis|Haziran|Temmuz|Agustos|Eylul|Ekim|Kasim|Aralik)\.?`;
+const DATE = String.raw`(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH},?(?:\s+\d{4})?|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|(?:19|20)\d\d)`;
+const BIRTH = new RegExp(String.raw`\b(?:date of birth|birth ?date|d\.?o\.?b\.?|born(?: on| in)?|birthday(?: is)?|geburtsdatum|geboren(?: am)?|date de naissance|n[ée]e? le|fecha de nacimiento|dogum tarihi(?:m)?|dogum gunu(?:m)?)\s*(?:is|:|=|-|olarak)?\s*(${DATE})(?![\d\p{L}])`, 'giu');
+// U-shieldcues: account names. A profile link, an @name (not an email, not code: not at the start of a line, not
+// "@types/node" or "@media"), or a value after "username is".
+const PROFILE = /\b(?:https?:\/\/)?(?:www\.|m\.)?(?:linkedin\.com\/in|(?:x|twitter|instagram|facebook|fb|threads|tiktok|youtube|reddit\.com\/u(?:ser)?|t\.me|telegram\.me|medium|substack|github|gitlab|bsky\.app\/profile)(?:\.com|\.net|\.app)?)\/@?[A-Za-z0-9_.-]{2,60}(?:\/[^\s)]*)?/gi;
+const AT_HANDLE = /(?<=[^\S\n]|^[^\n@]*[(,:;"'][^\S\n]?)@[A-Za-z0-9_](?:[A-Za-z0-9_.]{0,38}[A-Za-z0-9_])?(?![A-Za-z0-9_@\/(.-]|\.[A-Za-z])/gm;
+const CODE_AT = new Set('param params return returns type typedef property throws example see link deprecated author since version media import keyframes font-face supports charset tailwind apply layer override inject component injectable input output viewchild ngmodule pytest app router property staticmethod classmethod dataclass decorator interface end implementation protocol synchronized objc selector everyone here channel'.split(' '));
+const USERNAME = /\b(?:(?:my|his|her|their|our)\s+)?(?:user ?name|login|handle|gamertag|discord|telegram|instagram|twitter|tiktok|snapchat|skype|kullanici adi(?:m)?)\s*(?:is|:|=|-)\s*@?([A-Za-z0-9_.#-]{3,40})/gi;
+const AT_W = String.raw`(?:\s*[\[({]\s*at\s*[\])}]\s*|\s+at\s+)`, DOT_W = String.raw`(?:\s*[\[({]\s*dot\s*[\])}]\s*|\s+dot\s+|\.)`;
+const SPELLED_EMAIL = new RegExp(String.raw`(?<![\w.-])[A-Za-z0-9_-]+(?:${DOT_W}[A-Za-z0-9_-]+)*${AT_W}[A-Za-z0-9-]+(?:${DOT_W}[A-Za-z0-9-]+)*${DOT_W.replace('|\\.', '')}(?:com|net|org|io|co|uk|de|fr|nl|it|es|tr|edu|gov|me|app|dev|ai|info|biz|ch|at|be|se|no|dk|pl|ru|in|jp|cn|br|ca|au|us|eu|xyz)\b`, 'gi');
+function handles(text: string): Span[] {
+  const out: Span[] = [];
+  // "john dot smith at gmail dot com", "ann[at]example[dot]org": an email written so that programs miss it
+  for (const m of text.matchAll(SPELLED_EMAIL)) out.push({ kind: 'email', start: m.index, end: m.index + m[0].length, text: m[0] });
+  for (const m of text.matchAll(PROFILE)) {
+    let v = m[0].replace(/[.,;:!?]+$/, '');
+    if (/github|gitlab/i.test(v) && /\/[^/\s]+\/[^/\s]+\/[^/\s]+/.test(v.replace(/^https?:\/\//i, ''))) { /* a repository link: only the user part */ v = v.replace(/^((?:https?:\/\/)?(?:www\.)?[^/]+\/[^/\s]+).*/i, '$1'); }
+    out.push({ kind: 'handle', start: m.index, end: m.index + v.length, text: v });
+  }
+  for (const m of text.matchAll(AT_HANDLE)) if (!CODE_AT.has(m[0].slice(1).toLowerCase())) out.push({ kind: 'handle', start: m.index, end: m.index + m[0].length, text: m[0] });
+  for (const m of text.matchAll(USERNAME)) {
+    const v = m[1].replace(/[.]+$/, ''), at = m.index + m[0].length - m[1].length;
+    if (STOP.has(v.toLowerCase()) || /^(?:required|taken|wrong|incorrect|invalid|correct|same|different|available|not)$/i.test(v)) continue;
+    out.push({ kind: 'handle', start: at, end: at + v.length, text: v });
+  }
+  return out;
+}
 // S1-open: names in other languages, in lower case, and without a cue.
 // Turkish letters are folded to ASCII first (one code unit each, so positions do not move): the cues and name lists
 // below are written in ASCII and match "Ay\u015fe" as "Ayse". Folding is only for finding: the original text is hidden.
@@ -186,6 +233,7 @@ function cueSpans(text: string, folded: string, res: RegExp[], kind: ShieldKind)
       const words = value.split(' ');
       while (words.length && NOT_NAMES.has(words[words.length - 1])) words.pop();
       if (!words.length || NOT_NAMES.has(words[0])) continue;
+      if (words.some((w) => ORG_WORDS.has(w.toLowerCase()))) continue;
       words[words.length - 1] = baseWord(words[words.length - 1]);
       const v = words.join(' ');
       out.push({ kind, start: at, end: at + v.length, text: text.slice(at, at + v.length) });
@@ -207,7 +255,7 @@ export interface FindOptions {
 export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   const found: Span[] = scan(text).map((f) => ({ kind: f.kind, start: f.start, end: f.end, text: text.slice(f.start, f.end) }));
   const folded = foldText(text);
-  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...moreNames(text, folded));
+  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH], 'birthdate'), ...handles(text), ...moreNames(text, folded));
   const literal = (list: { kind: ShieldKind; value: string }[]) => {
     for (const { kind, value: term } of list) {
       const t = term.trim();
@@ -284,7 +332,7 @@ export function unshield(text: string, map: ShieldMap): string {
  */
 export function unshieldStream(map: ShieldMap): { push(piece: string): string; end(): string } {
   let held = '';
-  const maxTok = 16; // "[ID_NUMBER_9999]"
+  const maxTok = 18; // "[BIRTH_DATE_9999]"
   return {
     push(piece: string) {
       held += piece;
@@ -312,6 +360,6 @@ export function looksSensitive(text: string, spans: Span[]): boolean {
 export function summary(spans: Span[]): string {
   const counts = new Map<ShieldKind, number>();
   for (const s of spans) counts.set(s.kind, (counts.get(s.kind) ?? 0) + 1);
-  const parts = [...counts].map(([k, n]) => (n > 1 ? `${n} ${KIND_WORD[k]}${KIND_WORD[k].endsWith('s') ? 'es' : 's'}` : `${/^[aeiouAEIOU]/.test(KIND_WORD[k]) ? 'an' : 'a'} ${KIND_WORD[k]}`));
+  const parts = [...counts].map(([k, n]) => (n > 1 ? `${n} ${k === 'birthdate' ? 'dates of birth' : `${KIND_WORD[k]}${KIND_WORD[k].endsWith('s') ? 'es' : 's'}`}` : `${/^[aeiouAEIOU]/.test(KIND_WORD[k]) ? 'an' : 'a'} ${KIND_WORD[k]}`));
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? 'nothing';
 }

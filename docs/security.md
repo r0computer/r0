@@ -388,4 +388,10 @@ user removes the text, edits it or chooses to send it anyway.
   token formats, passwords in links or next to their name, and r0's own sync codes were not known.
 - Not found: recovery phrases in languages other than English, a password with nothing that names it, a base58 Solana
   key (it looks the same as a transaction signature), and text inside pictures.
+- Added on 2026-12-23 (U-shieldcues): values the user labels themselves were missed. "my password is hunter2" and "my
+  PIN is 4821" (shorter than the 8-character rule), "driver licence", NHS numbers (check digit), "MRN", "patient ID",
+  "account number", "sort code", "VIN", "licence plate". Shielded only: a date of birth after a cue, profile links,
+  @names and "my username is", e-mails written as "ann at example dot com", and names in "To:"/"Patient:" lines, after
+  a role ("our CEO"), after "meeting with"/"reply to"/"sign it as", and with a middle initial. Company and team words
+  after "meeting with" are left alone, so "Google Cloud" stays readable.
 - It is a pattern check, not a guarantee.
