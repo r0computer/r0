@@ -239,7 +239,8 @@ describe('W-suite A1: hashes, simulation, ownership changes', () => {
     expect(e.mined?.block).toBe(16n);
     expect(e.facts[0]).toMatch(/hash of a transaction on Base, in block 16/);
     await simulate(e, rd);
-    expect(e.moves?.[0]).toMatch(/Approval on USDC.*0x9999.*may now take unlimited from your account/);
+    expect(e.moves?.[0]).toBe(`Sent by ${ME}.`);
+    expect(e.moves?.[1]).toMatch(/Approval on USDC.*0x9999.*may now take unlimited from your account/);
     expect(explainText(e, { code: {}, source: {} })).toMatch(/## What it did \(from its receipt\)/);
     // not found anywhere: stays a blind hash
     const none: Reader = async (_c, cs) => cs.map(() => ({}));
@@ -255,11 +256,11 @@ describe('W-suite A1: hashes, simulation, ownership changes', () => {
     await simulate(e, ok);
     expect(sent[0].method).toBe('eth_simulateV1');
     expect(sent[0].params[0]).toMatchObject({ traceTransfers: true, validation: false });
-    expect(e.moves).toEqual([`0.1 ETH: from your account to ${DRAIN.toLowerCase()}`, `5 USDC: from your account to ${DRAIN.toLowerCase()}`]);
+    expect(e.moves).toEqual([`Run as ${ME}, the sender the request names. Your wallet sends from the account you pick: for another account this result does not apply.`, `0.1 ETH: from your account to ${DRAIN.toLowerCase()}`, `5 USDC: from your account to ${DRAIN.toLowerCase()}`]);
     const rev: Reader = async () => [{ result: [{ status: '0x0', error: 'execution reverted', logs: [] }] }];
     const e2 = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
     await simulate(e2, rev);
-    expect(e2.moves?.[0]).toMatch(/simulation reverted/);
+    expect(e2.moves?.[1]).toMatch(/simulation reverted/);
     expect(sortedFlags(e2).some((f) => /simulation of this transaction failed/.test(f.text))).toBe(true);
     const e3 = parseInput(JSON.stringify({ to: DRAIN, data: '0x12345678', chainId: 8453 }));
     await simulate(e3, ok);
@@ -267,6 +268,58 @@ describe('W-suite A1: hashes, simulation, ownership changes', () => {
     const e4 = parseInput('Sign in to example.com');
     await simulate(e4, ok);
     expect(e4.moves?.[0]).toMatch(/^I can't tell/);
+  });
+  it('U-simlogs: filler events cannot hide a move from the account; cut events are flagged; the sender is named with its label', async () => {
+    const { simulate } = await import('../src/lib/txExplain.ts');
+    const OTHER = '0x2222222222222222222222222222222222222222';
+    const filler = Array.from({ length: 60 }, () => ({ address: USDC_B, topics: [T, pad(OTHER), pad(DRAIN)], data: toHex(1n, { size: 32 }) }));
+    const steal = { address: USDC_B, topics: [T, pad(ME), pad(DRAIN)], data: toHex(7_000_000n, { size: 32 }) };
+    const rd = (total?: number): Reader => async () => [{ result: [{ status: '0x1', logs: [...filler, steal], ...(total ? { logsTotal: total } : {}) }] }];
+    const e = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(e, rd(), { [ME]: 'savings' });
+    expect(e.moves?.[0]).toMatch(/^Run as 0x1111.*\("savings"\), the sender the request names/);
+    expect(e.moves?.[1]).toBe(`7 USDC: from your account to ${DRAIN.toLowerCase()}`);
+    expect(e.moves?.at(-1)).toMatch(/61 moves and approvals in all; those touching your account come first, the first 40 are listed/);
+    expect(sortedFlags(e).some((f) => /leaving your account/.test(f.text))).toBe(true);
+    expect(sortedFlags(e).some((f) => /more token events than r0 reads/.test(f.text))).toBe(false);
+    const cut = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(cut, rd(300));
+    expect(cut.moves?.some((m) => /239 more token events were not passed on/.test(m))).toBe(true);
+    expect(sortedFlags(cut).some((f) => f.level === 'warn' && /239 left out/.test(f.text))).toBe(true);
+    // ERC-1155 moves were invisible before
+    const TS = toEventSelector('TransferSingle(address,address,address,uint256,uint256)');
+    const nft = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(nft, async () => [{ result: [{ status: '0x1', logs: [{ address: DRAIN, topics: [TS, pad(DRAIN), pad(ME), pad(DRAIN)], data: toHex(5n, { size: 32 }) + toHex(3n, { size: 32 }).slice(2) }] }] }]);
+    expect(nft.moves?.[1]).toBe(`3 of item 5 of collection ${DRAIN.toLowerCase()}: from your account to ${DRAIN.toLowerCase()}`);
+    // an unreadable amount is said so, never read as 0
+    const odd = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(odd, async () => [{ result: [{ status: '0x1', logs: [{ address: USDC_B, topics: [T, pad(ME), pad(DRAIN)], data: '0xzz' }] }] }]);
+    expect(odd.moves?.[1]).toMatch(/^an unreadable amount of token/);
+  });
+  it('U-simlogs: a batch is simulated as one, in order, from its sender; too many calls or mixed senders mean "I can\'t tell"', async () => {
+    const { simulate } = await import('../src/lib/txExplain.ts');
+    const tf = encodeFunctionData({ abi: parseAbi(['function transferFrom(address,address,uint256)']), args: [ME, DRAIN, 9n] });
+    const req = (calls: any[], from = ME) => JSON.stringify({ method: 'wallet_sendCalls', params: [{ version: '1.0', chainId: '0x2105', from, calls }] });
+    const sent: any[] = [];
+    const ok: Reader = async (_c, cs) => { sent.push(...cs); const n = (cs[0].params[0] as any).blockStateCalls[0].calls.length; return [{ result: Array.from({ length: n }, (_, i) => ({ status: '0x1', logs: i === 1 ? [{ address: USDC_B, topics: [T, pad(ME), pad(DRAIN)], data: toHex(9n, { size: 32 }) }] : [] })) }]; };
+    const e = parseInput(req([{ to: USDC_B, data: approveData }, { to: DRAIN, data: tf }]));
+    expect(e.from).toBe(ME);
+    await simulate(e, ok);
+    expect(sent[0].params[0].blockStateCalls[0].calls.map((c: any) => [c.from, c.to])).toEqual([[ME, USDC_B], [ME, DRAIN]]);
+    expect(e.moves?.[1]).toBe(`Call 2: 0.000009 USDC: from your account to ${DRAIN.toLowerCase()}`);
+    const rev = parseInput(req([{ to: USDC_B, data: approveData }, { to: DRAIN, data: tf }]));
+    await simulate(rev, async () => [{ result: [{ status: '0x1', logs: [] }, { status: '0x0', error: 'nope', logs: [] }] }]);
+    expect(rev.moves?.[1]).toMatch(/reverted at call 2 of 2 \("nope"\): sent now, this batch would fail/);
+    const big = parseInput(req(Array(5).fill({ to: USDC_B, data: approveData })));
+    await simulate(big, ok);
+    expect(big.moves?.[0]).toMatch(/5 calls and r0 simulates at most 4 together/);
+    const mixed = parseInput(JSON.stringify([{ from: ME, to: USDC_B, data: approveData, chainId: 8453 }, { from: DRAIN, to: DRAIN, data: tf, chainId: 8453 }]));
+    await simulate(mixed, ok);
+    expect(mixed.moves?.[0]).toMatch(/name different senders/);
+    expect(sortedFlags(mixed).some((f) => /different sending accounts/.test(f.text))).toBe(true);
+    const short = parseInput(JSON.stringify({ from: ME, to: DRAIN, data: '0x12345678', chainId: 8453 }));
+    await simulate(short, async () => [{ result: [] }]);
+    expect(short.moves?.[0]).toMatch(/^I can't tell/);
   });
   it('ownership and upgrade calls are loud', () => {
     const abi = parseAbi(['function transferOwnership(address)', 'function renounceOwnership()', 'function upgradeTo(address)', 'function swapOwner(address,address,address)']);

@@ -56,11 +56,13 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
       // W-suite A1: a transaction hash becomes that transaction; then what would move (or what moved)
       const rd = tx.asReader(reader ?? relayReader(cfg));
       x = await tx.resolveTxHash(x, text, rd);
-      await tx.simulate(x, rd);
-      const f = await tx.lookUp(x, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
       const book = await import('../lib/addressBook.ts');
-      f.labels = await book.labels().catch(() => ({}));
-      await tx.flagImitations(x, await book.known());
+      const own = await book.known().catch(() => []);
+      const labels: Record<string, string> = Object.fromEntries(own.map((o) => [o.address.toLowerCase(), o.label]));
+      await tx.simulate(x, rd, labels);
+      const f = await tx.lookUp(x, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
+      f.labels = labels;
+      await tx.flagImitations(x, own);
       if (id !== run.current) return;
       const flags = tx.sortedFlags(x);
       setRes({ report: { name: `check ${x.kind === 'typed-data' || x.kind === 'message' || x.kind === 'blind-hash' ? 'signature' : 'transaction'}`, text: tx.explainText(x, f), summary: tx.explainSummary(x), kind: 'tx' },

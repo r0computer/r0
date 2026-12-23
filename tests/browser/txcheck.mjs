@@ -103,6 +103,7 @@ try {
     assert.match(t, /A name says who set it up, not that it is safe/);
     assert.match(t, /Simulation \(latest state, nothing sent\)[\s\S]*Approval on USDC[\s\S]*may now take unlimited from your account/);
     assert.doesNotMatch(t, /leaving your account/); // an approval moves nothing yet
+    assert.match(t, /Run as 0x[0-9a-fA-F]{40}, the sender the request names/); // U-simlogs: which account it ran as
     await p.screenshot({ path: `${out}/w2-txcheck-${name}.png`, caret: 'initial' });
 
     await p.getByRole('button', { name: 'Attach and ask the model' }).click();

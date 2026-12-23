@@ -5,7 +5,7 @@ import { MockUpstream } from '../src/upstream/mock.ts';
 import { CreditIssuer } from '../src/credits.ts';
 import { loadOrCreateGatewayKey } from '../src/ohttpLayer.ts';
 import { setLogSink } from '../src/log.ts';
-import { chainReadRoutes, checkCall, chainSpecs } from '../src/chainRead.ts';
+import { chainReadRoutes, checkCall, chainSpecs, trimSimulation, SIM_MAX_LOGS } from '../src/chainRead.ts';
 import { inProcessFetch } from './helpers.ts';
 import { ohttpJson } from '../../attest/src/client.ts';
 
@@ -36,6 +36,20 @@ beforeAll(async () => {
 const opts = () => ({ relayUrl: 'http://gw/api/relay', gatewayKeyConfig: cfg.gatewayKeyConfig, gatewayKeyConfigs: cfg.gatewayKeyConfigs, fetchImpl: f });
 
 describe('chain reads (W1/W3)', () => {
+  it('U-simlogs: a simulation passes on only token moves and approvals, counts them, and filler cannot push them out', () => {
+    const T = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', X = '0x' + '12'.repeat(32), A = '0x' + 'ab'.repeat(20);
+    const filler = Array.from({ length: 500 }, () => ({ address: A, topics: [X], data: '0x' }));
+    const [c] = trimSimulation([{ status: '0x1', logs: [...filler, { address: A, topics: [T.toUpperCase().replace('0X', '0x'), X, X], data: '0x01' }] }]) as any[];
+    expect(c.logs).toHaveLength(1);
+    expect(c.logsTotal).toBe(1);
+    const [d] = trimSimulation([{ status: '0x1', logs: Array.from({ length: 250 }, () => ({ address: A, topics: [T, X, X, X, X, X], data: '0x' + '0'.repeat(3000) })) }]) as any[];
+    expect(d.logs).toHaveLength(SIM_MAX_LOGS);
+    expect(d.logsTotal).toBe(250);
+    expect(d.logs[0].topics).toHaveLength(4);
+    expect(d.logs[0].data.length).toBe(1026);
+    expect(trimSimulation(undefined)).toEqual([]);
+    expect((trimSimulation([{ status: '0x1', logs: [null, { topics: 'x' }] }]) as any[])[0].logs).toEqual([]);
+  });
   it('allows only well-shaped read methods', () => {
     expect(checkCall({ method: 'eth_getBalance', params: [A, 'latest'] })).toBeUndefined();
     expect(checkCall({ method: 'eth_call', params: [{ to: A, data: '0x70a08231' }, 'latest'] })).toBeUndefined();

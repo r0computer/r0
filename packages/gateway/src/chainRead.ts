@@ -29,6 +29,27 @@ const isTag = (t: unknown) => t === 'latest' || (typeof t === 'string' && QTY.te
 
 export interface Call { method: string; params: unknown[] }
 
+/** The events the app reads from a simulation: ERC-20/721 Transfer and Approval, ApprovalForAll, and ERC-1155
+ *  TransferSingle/TransferBatch (ETH moves come as Transfer events of 0xeeee...eeee with traceTransfers on). */
+export const SIM_TOPICS = new Set([
+  '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', // Transfer
+  '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925', // Approval
+  '0x17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31', // ApprovalForAll
+  '0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62', // TransferSingle
+  '0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb', // TransferBatch
+]);
+export const SIM_MAX_LOGS = 200;
+/** U-simlogs: only the events above are passed on, in order, at most SIM_MAX_LOGS per call, with `logsTotal` (how many
+ *  of them there were). Before, the first 64 events of any kind were passed on, so a contract could emit 64 filler
+ *  events before the transfer that empties the account and the check showed nothing moving. */
+export function trimSimulation(calls: unknown): unknown[] {
+  return (Array.isArray(calls) ? calls : []).map((c: any) => {
+    const moves = (Array.isArray(c?.logs) ? c.logs : []).filter((l: any) => l && Array.isArray(l.topics) && SIM_TOPICS.has(String(l.topics[0]).toLowerCase()));
+    return { status: c?.status, returnData: String(c?.returnData ?? '0x').slice(0, 2050), error: c?.error ? String(c.error.message ?? c.error).slice(0, 200) : undefined,
+      logsTotal: moves.length, logs: moves.slice(0, SIM_MAX_LOGS).map((l: any) => ({ address: l.address, topics: l.topics.slice(0, 4), data: String(l.data ?? '0x').slice(0, 1026) })) };
+  });
+}
+
 /** Returns an error sentence, or undefined when the call is an allowed read with well-shaped parameters. */
 export function checkCall(c: unknown): string | undefined {
   if (!c || typeof c !== 'object') return 'call must be an object';
@@ -119,7 +140,7 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
       if (calls[i].method === 'eth_getBlockByNumber') return x.result ? { result: { number: x.result.number, timestamp: x.result.timestamp } } : { error: 'no such block' };
       // W-suite: only what the explainer needs, so a large answer cannot fill the page
       if (calls[i].method === 'eth_getTransactionByHash') { const t = x.result; return t ? { result: { hash: t.hash, from: t.from, to: t.to, value: t.value, input: t.input, nonce: t.nonce, blockNumber: t.blockNumber, chainId: t.chainId } } : { error: 'no such transaction' }; }
-      if (calls[i].method === 'eth_simulateV1') { const blk = Array.isArray(x.result) ? x.result[0] : undefined; return blk ? { result: (blk.calls ?? []).map((c: any) => ({ status: c.status, returnData: String(c.returnData ?? '0x').slice(0, 2050), error: c.error ? String(c.error.message ?? c.error).slice(0, 200) : undefined, logs: (c.logs ?? []).slice(0, 64).map((l: any) => ({ address: l.address, topics: l.topics, data: String(l.data ?? '0x').slice(0, 1026) })) })) } : { error: 'no simulation result' }; }
+      if (calls[i].method === 'eth_simulateV1') { const blk = Array.isArray(x.result) ? x.result[0] : undefined; return blk ? { result: trimSimulation(blk.calls) } : { error: 'no simulation result' }; }
       return { result: x.result };
     });
   }

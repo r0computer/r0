@@ -88,6 +88,8 @@ export interface Explained {
   /** approve() on contracts that are not in the token list: an amount for a token, an item number for an NFT
    *  collection. lookUp() asks the contract which of the two it is. */ unsure?: { token: string; spender: string; amount: bigint; arg: [string, string] }[];
   /** W-suite A1: the call itself, for the simulation. */ call?: { to?: string; data: string; value: bigint };
+  /** U-simlogs: a batch (EIP-5792 or a list of transactions): every call, in order, for one simulation. `mixed` when
+   *  the calls name different senders. */ batch?: { calls: { to?: string; data: string; value: bigint }[]; mixed?: boolean };
   /** W-suite A1: the transaction is already on the chain (named by its hash). */ mined?: { hash: string; block?: bigint };
   /** W-suite A1: what the simulation (or the receipt) says moved; filled by simulate(). */ moves?: string[];
 }
@@ -203,7 +205,16 @@ function fromCalls(x: any, fb: Chain, intro?: string): Explained {
   if (!all.length) throw new Error('This batch has no calls.');
   const e = blank('transaction', chain);
   e.facts.push(intro ?? `A batch of ${all.length} calls sent together (EIP-5792).`);
-  for (const c of firstOf(e, all, 10, 'calls')) merge(e, fromTx({ ...c, chainId: c?.chainId ?? x?.chainId }, fb));
+  if (isAddr(x?.from)) { e.from = x.from; e.facts.push(`From: ${x.from}`); }
+  const calls: NonNullable<Explained['call']>[] = [], froms = new Set<string>(e.from ? [lc(e.from)] : []);
+  for (const c of firstOf(e, all, 10, 'calls')) {
+    const one = fromTx({ ...c, chainId: c?.chainId ?? x?.chainId }, fb);
+    if (one.call) calls.push(one.call);
+    if (one.from) froms.add(lc(one.from));
+    merge(e, one);
+  }
+  e.batch = { calls: all.length === calls.length ? calls : [], mixed: froms.size > 1 };
+  if (froms.size > 1) e.flags.push({ level: 'warn', text: 'The calls in this batch name different sending accounts. A wallet sends a batch from one account only.' });
   return e;
 }
 function merge(into: Explained, x: Explained) {
@@ -557,7 +568,7 @@ const TRANSFER_TOPIC = toEventSelector('Transfer(address,address,uint256)');
 const APPROVAL_TOPIC = toEventSelector('Approval(address,address,uint256)');
 const APPROVAL_ALL_TOPIC = toEventSelector('ApprovalForAll(address,address,bool)');
 const ETH_PSEUDO = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
-const topicAddr = (t: unknown) => (typeof t === 'string' && t.length === 66 ? '0x' + t.slice(26) : '');
+const topicAddr = (t: unknown) => (typeof t === 'string' && t.length === 66 ? '0x' + t.slice(26).toLowerCase() : '');
 
 /** W-suite A1: a bare 32-byte value that is the hash of a transaction on Base or Ethereum becomes that transaction. */
 export async function resolveTxHash(e: Explained, hash: string, read?: Reader): Promise<Explained> {
@@ -578,49 +589,103 @@ export async function resolveTxHash(e: Explained, hash: string, read?: Reader): 
   return e;
 }
 
-/** W-suite A1: what moves. For a transaction not yet sent, one simulation on a copy of the latest state (nothing is
- *  signed or sent); for one already sent, its receipt. Token names come from the fixed list only. Says plainly when it
- *  cannot tell. */
-export async function simulate(e: Explained, read?: Reader): Promise<void> {
+/** W-suite A1: what moves. For a transaction (or a batch of up to 4 calls) not yet sent, one simulation on a copy of
+ *  the latest state (nothing is signed or sent); for one already sent, its receipt. Token names come from the fixed
+ *  list only. Says plainly when it cannot tell.
+ *  U-simlogs: every event received is read (moves from the user's account listed first), events the gateway left out
+ *  are flagged, and the list starts with the account the simulation ran as: a request can name any sender, and the
+ *  wallet sends from the account the user picks. */
+export const SIM_MAX_CALLS = 4;
+const SIM_SHOWN = 40;
+const TRANSFER_SINGLE = toEventSelector('TransferSingle(address,address,address,uint256,uint256)');
+const TRANSFER_BATCH = toEventSelector('TransferBatch(address,address,address,uint256[],uint256[])');
+/** The i-th 32-byte word of an event's data. A first word shorter than 32 bytes is read as it is (some nodes and old
+ *  tokens send it unpadded); data that is not hex is unreadable, never 0. */
+const word = (d: unknown, i = 0): bigint | undefined => {
+  if (typeof d !== 'string' || !/^0x[0-9a-fA-F]*$/.test(d)) return undefined;
+  const h = d.slice(2 + i * 64, 2 + (i + 1) * 64);
+  return h.length === 64 || (i === 0 && d.length <= 66) ? BigInt('0x' + (h || '0')) : undefined;
+};
+
+export async function simulate(e: Explained, read?: Reader, labels: Record<string, string> = {}): Promise<void> {
   const cant = (why: string) => { e.moves = [`I can't tell what would move: ${why}.`]; };
   if (!read || !e.chain) return cant('no chain read');
-  if (e.kind !== 'transaction' || !e.call) return cant(e.kind === 'calldata' ? 'calldata alone has no sender and no target contract' : 'only transactions can be simulated, not signatures or messages');
-  if (!e.call.to) return cant('it creates a contract');
-  let status: string | undefined, logs: any[] = [], why = '';
+  if (e.kind !== 'transaction' || (!e.call && !e.batch)) return cant(e.kind === 'calldata' ? 'calldata alone has no sender and no target contract' : 'only transactions can be simulated, not signatures or messages');
+  const calls = e.batch ? e.batch.calls : [e.call!];
+  if (e.batch && !calls.length) return cant('some calls in this batch could not be read');
+  if (e.batch?.mixed) return cant('the calls in this batch name different senders');
+  if (!e.mined && calls.length > SIM_MAX_CALLS) return cant(`this batch has ${calls.length} calls and r0 simulates at most ${SIM_MAX_CALLS} together`);
+  if (calls.some((c) => !c.to)) return cant('it creates a contract');
+  let results: { status?: string; error?: string; logs: any[]; total?: number }[];
   try {
     if (e.mined) {
       const [r] = await read(e.chain, [{ method: 'eth_getTransactionReceipt', params: [e.mined.hash] }]);
       const rc: any = r?.result;
       if (!rc) return cant('the transaction has no receipt yet');
-      status = rc.status; logs = Array.isArray(rc.logs) ? rc.logs : [];
+      results = [{ status: rc.status, logs: Array.isArray(rc.logs) ? rc.logs : [] }];
     } else {
       if (!e.from) return cant('the request does not say which account sends it');
-      const call = { from: e.from, to: e.call.to, data: e.call.data, value: '0x' + e.call.value.toString(16) };
-      const [r] = await read(e.chain, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: [call] }], traceTransfers: true, validation: false }, 'latest'] }]);
-      if (r?.error || !Array.isArray(r?.result) || !r.result[0]) return cant(`the simulation did not run (${quote(r?.error ?? 'no answer', 80)})`);
-      const c: any = r.result[0]; status = c.status; logs = Array.isArray(c.logs) ? c.logs : []; why = c.error ? quote(c.error, 100) : '';
+      const sc = calls.map((c) => ({ from: e.from, to: c.to, data: c.data, value: '0x' + c.value.toString(16) }));
+      const [r] = await read(e.chain, [{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: sc }], traceTransfers: true, validation: false }, 'latest'] }]);
+      if (r?.error || !Array.isArray(r?.result) || r.result.length !== sc.length) return cant(`the simulation did not run (${quote(r?.error ?? 'no answer', 80)})`);
+      results = (r.result as any[]).map((c) => ({ status: c?.status, error: c?.error, logs: Array.isArray(c?.logs) ? c.logs : [], total: typeof c?.logsTotal === 'number' ? c.logsTotal : undefined }));
     }
   } catch (x) { return cant(`the chain read failed (${quote((x as Error).message, 80)})`); }
-  const me = lc(e.from), out: string[] = [];
-  const who = (a: string) => (lc(a) === me ? 'your account' : a);
-  if (status !== '0x1') {
-    e.moves = [e.mined ? 'The transaction failed onchain (reverted): nothing it tried moved, but the fee was paid.' : `The simulation reverted${why ? ` (${why})` : ''}: sent now, this transaction would fail and only cost the fee.`];
-    if (!e.mined) e.flags.push({ level: 'warn', text: 'The simulation of this transaction failed. A wallet would still let you send it and pay the fee.' });
+  const me = lc(e.from), many = results.length > 1;
+  const who = (a: string) => (a && a === me ? 'your account' : a || 'an unreadable address');
+  const asLine = e.from ? `${e.mined ? 'Sent by' : 'Run as'} ${e.from}${labels[me] ? ` (${quote(labels[me], 40)})` : ''}${e.mined ? '.' : ', the sender the request names. Your wallet sends from the account you pick: for another account this result does not apply.'}` : undefined;
+  const bad = results.findIndex((c) => c.status !== '0x1');
+  if (bad >= 0) {
+    const why = results[bad].error ? ` (${quote(results[bad].error, 100)})` : '';
+    e.moves = [...(asLine ? [asLine] : []), e.mined ? 'The transaction failed onchain (reverted): nothing it tried moved, but the fee was paid.' : `The simulation reverted${many ? ` at call ${bad + 1} of ${results.length}` : ''}${why}: sent now, this ${many ? 'batch' : 'transaction'} would fail and only cost the fee.`];
+    if (!e.mined) e.flags.push({ level: 'warn', text: `The simulation of this ${many ? 'batch' : 'transaction'} failed. A wallet would still let you send it and pay the fee.` });
     return;
   }
-  for (const l of logs.slice(0, 40)) {
-    const t0 = lc(l.topics?.[0]), addr = lc(l.address);
-    if (t0 === TRANSFER_TOPIC && l.topics.length === 3) {
-      const v = BigInt(l.data && l.data !== '0x' ? l.data : 0);
-      const what = addr === ETH_PSEUDO ? `${formatUnits(v, 18)} ETH` : amountText(e.chain, addr, v) + (tokenInfo(e.chain, addr) ? '' : ` of token ${addr}`);
-      out.push(`${what}: from ${who(topicAddr(l.topics[1]))} to ${who(topicAddr(l.topics[2]))}`);
-    } else if (t0 === TRANSFER_TOPIC && l.topics.length === 4) out.push(`NFT item ${BigInt(l.topics[3])} of ${addr}: from ${who(topicAddr(l.topics[1]))} to ${who(topicAddr(l.topics[2]))}`);
-    else if (t0 === APPROVAL_TOPIC && l.topics.length === 3) out.push(`Approval on ${tokenLabel(e.chain, addr)}: ${who(topicAddr(l.topics[2]))} may now take ${amountText(e.chain, addr, BigInt(l.data && l.data !== '0x' ? l.data : 0))} from ${who(topicAddr(l.topics[1]))}`);
-    else if (t0 === APPROVAL_ALL_TOPIC) out.push(`Approval for ALL items of ${addr}: ${who(topicAddr(l.topics[2]))} ${BigInt(l.data || 0) ? 'may now take every item' : 'may no longer take items'} of ${who(topicAddr(l.topics[1]))}`);
+  const mine: string[] = [], others: string[] = [];
+  let unread = 0, leaves = false;
+  results.forEach((c, ci) => {
+    const pre = many ? `Call ${ci + 1}: ` : '';
+    for (const l of c.logs) {
+      const t = Array.isArray(l?.topics) ? l.topics : [], t0 = lc(t[0]), addr = lc(l?.address);
+      let line: string | undefined, from = '', to = '', approval = false;
+      if (t0 === TRANSFER_TOPIC && t.length === 3) {
+        const v = word(l.data);
+        from = topicAddr(t[1]); to = topicAddr(t[2]);
+        const what = v === undefined ? `an unreadable amount of token ${addr}` : addr === ETH_PSEUDO ? `${formatUnits(v, 18)} ETH` : amountText(e.chain, addr, v) + (tokenInfo(e.chain, addr) ? '' : ` of token ${addr}`);
+        line = `${what}: from ${who(from)} to ${who(to)}`;
+      } else if (t0 === TRANSFER_TOPIC && t.length === 4) {
+        from = topicAddr(t[1]); to = topicAddr(t[2]);
+        line = `NFT item ${BigInt(/^0x[0-9a-fA-F]{64}$/.test(String(t[3])) ? t[3] : 0)} of ${addr}: from ${who(from)} to ${who(to)}`;
+      } else if (t0 === TRANSFER_SINGLE && t.length === 4) {
+        const id = word(l.data, 0), v = word(l.data, 1);
+        from = topicAddr(t[2]); to = topicAddr(t[3]);
+        line = `${v ?? 'an unreadable number of'} of item ${id ?? '(unreadable)'} of collection ${addr}: from ${who(from)} to ${who(to)}`;
+      } else if (t0 === TRANSFER_BATCH && t.length === 4) {
+        from = topicAddr(t[2]); to = topicAddr(t[3]);
+        line = `Several items at once (a batch) of collection ${addr}: from ${who(from)} to ${who(to)}`;
+      } else if (t0 === APPROVAL_TOPIC && t.length === 3) {
+        const v = word(l.data);
+        from = topicAddr(t[1]); approval = true;
+        line = `Approval on ${tokenLabel(e.chain, addr)}: ${who(topicAddr(t[2]))} may now take ${v === undefined ? 'an unreadable amount' : amountText(e.chain, addr, v)} from ${who(from)}`;
+      } else if (t0 === APPROVAL_ALL_TOPIC && t.length === 3) {
+        from = topicAddr(t[1]); approval = true;
+        line = `Approval for ALL items of ${addr}: ${who(topicAddr(t[2]))} ${word(l.data) ? 'may now take every item' : 'may no longer take items'} of ${who(from)}`;
+      }
+      if (!line) continue;
+      const touches = !!me && (from === me || to === me);
+      if (touches && from === me && !approval) leaves = true;
+      (touches ? mine : others).push(pre + line);
+    }
+    if (c.total !== undefined && c.total > c.logs.length) unread += c.total - c.logs.length;
+  });
+  const all = [...mine, ...others], out = all.slice(0, SIM_SHOWN);
+  if (all.length > SIM_SHOWN) out.push(`(${all.length} moves and approvals in all; ${mine.length ? 'those touching your account come first, ' : ''}the first ${SIM_SHOWN} are listed.)`);
+  if (unread) {
+    out.push(`(${unread} more token events were not passed on to this device.)`);
+    e.flags.push({ level: 'warn', text: `The simulation produced more token events than r0 reads (${unread} left out), so some moves are not shown. Do not sign unless your wallet's own preview shows every one.` });
   }
-  if (logs.length > 40) out.push(`(${logs.length} events; the first 40 are read.)`);
-  e.moves = out.length ? out : [e.mined ? 'It moved no tokens and no ETH that this check can see.' : 'The simulation succeeded and moves no tokens and no ETH that this check can see.'];
-  if (!e.mined && out.some((x) => !x.startsWith('Approval') && x.includes(': from your account'))) e.flags.push({ level: 'info', text: 'The simulation shows tokens or ETH leaving your account: compare the amounts with what the site told you.' });
+  e.moves = [...(asLine ? [asLine] : []), ...(out.length ? out : [e.mined ? 'It moved no tokens and no ETH that this check can see.' : 'The simulation succeeded and moves no tokens and no ETH that this check can see.'])];
+  if (!e.mined && leaves) e.flags.push({ level: 'info', text: 'The simulation shows tokens or ETH leaving your account: compare the amounts with what the site told you.' });
 }
 
 /** Flags addresses in the request that imitate one of the user's own (or the sender, from the request itself). */
