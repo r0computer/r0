@@ -60,6 +60,8 @@ export function checkCall(c: unknown): string | undefined {
       }
       return undefined;
     }
+    case 'eth_getStorageAt': // W-suite A2: the standard proxy slots (who can change a token's code)
+      return params.length === 3 && ADDR.test(String(params[0])) && TOPIC.test(String(params[1])) && isTag(params[2]) ? undefined : 'expected [address, slot, block]';
     case 'eth_getBalance': case 'eth_getTransactionCount': case 'eth_getCode':
       return params.length === 2 && ADDR.test(String(params[0])) && isTag(params[1]) ? undefined : 'expected [address, block]';
     case 'eth_call': {

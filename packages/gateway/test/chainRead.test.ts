@@ -45,6 +45,8 @@ describe('chain reads (W1/W3)', () => {
     expect(checkCall({ method: 'eth_getBlockByNumber', params: ['0x10', false] })).toBeUndefined();
     // W-suite: a transaction by hash, and a simulation (validation off, at most 4 calls, no state overrides)
     expect(checkCall({ method: 'eth_getTransactionByHash', params: ['0x' + 'ab'.repeat(32)] })).toBeUndefined();
+    expect(checkCall({ method: 'eth_getStorageAt', params: [A, '0x' + 'ab'.repeat(32), 'latest'] })).toBeUndefined();
+    expect(checkCall({ method: 'eth_getStorageAt', params: [A, '0x1', 'latest'] })).toBeTypeOf('string');
     const sim = (o: any) => ({ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: [{ from: A, to: A, data: '0x095ea7b3', value: '0x0' }] }], traceTransfers: true, validation: false, ...o }, 'latest'] });
     expect(checkCall(sim({}))).toBeUndefined();
     expect(checkCall(sim({ validation: true }))).toBeTypeOf('string');

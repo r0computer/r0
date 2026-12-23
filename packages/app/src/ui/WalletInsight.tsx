@@ -8,19 +8,20 @@ import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
 
-export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' }
+export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' }
 
 export function WalletSheet({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
-  const [mode, setMode] = useState<'address' | 'tx' | 'book'>('address');
+  const [mode, setMode] = useState<'address' | 'tx' | 'token' | 'book'>('address');
   const [pre, setPre] = useState<string>();
   const tab = (m: typeof mode, label: string) => <button role="tab" class={`seg ${mode === m ? 'on' : ''}`} aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>;
   return (
     <div class="wallet-sheet">
       <div class="seg-row" role="tablist" aria-label="What to check">
-        {tab('address', 'An address')}{tab('tx', 'A transaction or signature')}{tab('book', 'Address book')}
+        {tab('address', 'An address')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('book', 'Address book')}
       </div>
       {mode === 'address' ? <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
         : mode === 'tx' ? <TxForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
+        : mode === 'token' ? <TokenForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : <BookTab onCheck={(a) => { setPre(a); setMode('address'); }} />}
     </div>
   );
@@ -96,8 +97,62 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
       <ul class="small muted plain-list">
         <li>Decoding happens on your device with a fixed list of well-known functions; nothing is looked up in outside signature databases.</li>
         <li>Your device asks through r0's relay whether the addresses involved are contracts and whether their source is published. The relay sees your IP but not the addresses; the node and the source registry see r0's server, not you.</li>
-        <li>A single 32-byte value (hash or private key) and recovery phrases are refused before anything is read. Never paste a key.</li>
+        <li>A single 32-byte value is refused unless you tick that it is a transaction hash (a private key looks the same), and recovery phrases are always refused before anything is read. Never paste a key.</li>
         <li>Requests from a connected wallet: wallets do not pass another site's pending request to r0, so copy it from the site or the wallet's details view.</li>
+      </ul>
+    </form>
+  );
+}
+
+// W-suite A2: facts about a token contract, read on this device through r0's relay; the sell is only simulated.
+function TokenForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
+  const [text, setText] = useState('');
+  const [chain, setChain] = useState<'base' | 'ethereum'>('base');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [res, setRes] = useState<{ report: WalletReport; r: import('../lib/tokenCheck.ts').TokenReport }>();
+  const run = useRef(0);
+  useEffect(() => () => { run.current = -1; }, []);
+  const changed = () => { run.current++; setBusy(false); setErr(''); setRes(undefined); };
+  async function check(e?: Event) {
+    e?.preventDefault();
+    const id = ++run.current;
+    setErr(''); setRes(undefined);
+    const [tc, tx] = await Promise.all([import('../lib/tokenCheck.ts'), import('../lib/txExplain.ts')]);
+    let a: string;
+    try { a = tc.parseToken(text); } catch (y: any) { setErr(y.message); return; }
+    setBusy(true);
+    try {
+      const r = await tc.checkToken(chain, a, tx.asReader(reader ?? relayReader(cfg)), source ?? tx.relaySource(cfg));
+      if (id !== run.current) return;
+      setRes({ r, report: { name: `token ${r.symbol ?? short(a)}`, text: tc.tokenText(r), summary: tc.tokenSummary(r), kind: 'token' } });
+    } catch (y: any) { if (id === run.current) setErr(y.message || 'Checking failed.'); }
+    finally { if (id === run.current) setBusy(false); }
+  }
+  const order = { danger: 0, warn: 1, info: 2 } as const;
+  return (
+    <form class="tx-form token-form" onSubmit={check}>
+      <p class="small">Paste a token's contract address. Your device reads public facts about it: who controls it, whether its code can change, its published source, its age, its pools, and whether a small sell works in a simulation. Facts only: r0 does not say whether to buy or sell.</p>
+      <label for="tok-in">Token contract address</label>
+      <input id="tok-in" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" value={text}
+        onInput={(e) => { setText((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'tok-err' : undefined} />
+      <label for="tok-chain">Network</label>
+      <Select id="tok-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); changed(); }} options={[{ value: 'base', label: 'Base' }, { value: 'ethereum', label: 'Ethereum' }]} />
+      {err && <p id="tok-err" class="error" role="alert">{err}</p>}
+      {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !text.trim()}><Icon name="shield" size={14} />{busy ? 'Checking\u2026' : 'Check on this device'}</button></div>}
+      {res && (
+        <div class="tx-result" role="status">
+          <p><b>{res.report.summary}</b></p>
+          {res.r.flags.length ? <ul class="tx-flags">{[...res.r.flags].sort((x, y) => order[x.level] - order[y.level]).map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : f.level === 'warn' ? 'Caution' : 'Note'}</span> {f.text}</li>)}</ul>
+            : <p class="small muted">Nothing flagged by the device checks. They cover a few known patterns only.</p>}
+          <ul class="tx-facts small">{res.r.facts.map((f) => <li><span class="muted">{f.label}:</span> <span class={/^0x[0-9a-fA-F]{40}$/.test(f.value) ? 'mono' : ''}>{f.value}</span></li>)}</ul>
+          <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>
+        </div>
+      )}
+      <ul class="small muted plain-list">
+        <li>The sell is a simulation on a copy of the latest state: a small amount is moved out of the token's own pool to an address no one holds and sold back. Nothing is signed or sent.</li>
+        <li>Holders, locked liquidity and other exchanges are not checked and stay "unknown". A clean result does not make a token safe.</li>
+        <li>The relay sees your IP but not the token; the node and the source registry see r0's server, not you.</li>
       </ul>
     </form>
   );

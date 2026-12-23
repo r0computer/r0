@@ -103,7 +103,7 @@ try {
     assert.match(t, /A name says who set it up, not that it is safe/);
     assert.match(t, /Simulation \(latest state, nothing sent\)[\s\S]*Approval on USDC[\s\S]*may now take unlimited from your account/);
     assert.doesNotMatch(t, /leaving your account/); // an approval moves nothing yet
-    await p.screenshot({ path: `${out}/w2-txcheck-${name}.png` });
+    await p.screenshot({ path: `${out}/w2-txcheck-${name}.png`, caret: 'initial' });
 
     await p.getByRole('button', { name: 'Attach and ask the model' }).click();
     await sheet.waitFor({ state: 'detached', timeout: 10000 });
@@ -111,7 +111,7 @@ try {
     await chip.getByText('check transaction').waitFor();
     assert.match(await chip.innerText(), /1 danger/);
     assert.match(await p.locator('textarea').inputValue(), /^What does this do if I sign it/);
-    await p.screenshot({ path: `${out}/w2-txcheck-attached-${name}.png` });
+    await p.screenshot({ path: `${out}/w2-txcheck-attached-${name}.png`, caret: 'initial' });
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
     await p.keyboard.press('Enter');
     await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
