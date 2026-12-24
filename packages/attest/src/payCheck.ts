@@ -14,6 +14,9 @@ export const MAIN_NETWORK = 'eip155:8453';
 export const MAIN_ASSET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 export const R0_MAIN_PAY_TO = '';
 
+/** r0's own hosts: a payment request from any of them must pay r0's pinned address. */
+export const R0_HOSTS = new Set(['app.r0.computer', 'api.r0.computer', 'r0.computer']);
+
 /** Throws unless the payment request is exactly the one for this pack. `host`: whose API sent it. */
 export function checkPaymentRequest(pr: any, packId: string, host: string, net: 'test' | 'main' = 'test'): void {
   const no = (why: string): never => { throw new Error(`the payment request does not fit the pack (${why}); nothing was signed`); };
@@ -26,5 +29,6 @@ export function checkPaymentRequest(pr: any, packId: string, host: string, net: 
   if (String(a.amount) !== pack.units) no('another amount');
   if (!(Number.isInteger(a.maxTimeoutSeconds) && a.maxTimeoutSeconds > 0 && a.maxTimeoutSeconds <= MAX_PAY_SECONDS)) no('valid for too long');
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(a.payTo))) no('no valid address');
-  if (host === 'app.r0.computer' && (!payTo || a.payTo.toLowerCase() !== payTo.toLowerCase())) no("not r0's address");
+  // SEC-self: any spelling of r0's own hosts (case, a trailing dot, the API host) pins r0's address
+  if (R0_HOSTS.has(host.toLowerCase().replace(/\.+$/, '')) && (!payTo || a.payTo.toLowerCase() !== payTo.toLowerCase())) no("not r0's address");
 }

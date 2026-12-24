@@ -29,6 +29,14 @@ export const MAIN2_ORIGIN = ['credits-base.r0.computer'];
 /** Launch limits (MAIN-all): the owner reviews them two weeks after MAIN2 GO. */
 export const LIMITS = { purchaseUsdMax: 10, walletUsdPerDay: 10, totalUsdPerDay: 100 } as const;
 export interface Limits { purchaseUsdMax?: number; walletUsdPerDay: number; totalUsdPerDay: number }
+/** SEC-self: test-network sales (Base Sepolia). Test USDC costs nothing (a faucet gives 10 per captcha, 10,000 credits),
+ *  while the credits spend real provider balance, so these limits are what holds that spend. Env overrides:
+ *  R0_TEST_SALES_WALLET_USD, R0_TEST_SALES_DAY_USD (each 0.1 to 1000). */
+export const TEST_LIMITS = { purchaseUsdMax: 1, walletUsdPerDay: 3, totalUsdPerDay: 10 } as const;
+export function testSalesLimits(env: Record<string, string | undefined>): Limits {
+  const n = (k: string, d: number) => { const v = Number(env[k]); return env[k] !== undefined && Number.isFinite(v) && v >= 0.1 && v <= 1000 ? v : d; };
+  return { purchaseUsdMax: TEST_LIMITS.purchaseUsdMax, walletUsdPerDay: n('R0_TEST_SALES_WALLET_USD', TEST_LIMITS.walletUsdPerDay), totalUsdPerDay: n('R0_TEST_SALES_DAY_USD', TEST_LIMITS.totalUsdPerDay) };
+}
 export const GO_LINE = 'MAIN2 GO';
 
 export interface CdpKey { id: string; secret: string }
@@ -99,9 +107,13 @@ export interface Reservation { id: string; from: string; usd: number }
 export class Main2Guard {
   private d: Day;
   private held = new Map<string, Reservation>();
-  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: Limits = LIMITS) {
+  /** SEC-self: transactions already in the ledger. A purchase is booked once, whatever path finds it paid (the device
+   *  asking again after a restart, the hold sweep, a crash between the ledger and settled.txt): a second line for the
+   *  same transaction would read as a mismatch and stop sales. */
+  private bookedTx = new Set<string>();
+  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: Limits = LIMITS, private what = 'Mainnet purchases') {
     this.d = { day: this.today(), wallets: {}, total: 0 };
-    for (const b of this.ledger()) if (b.at.slice(0, 10) === this.d.day) this.add(b.from, b.usd);
+    for (const b of this.ledger()) { if (b.tx) this.bookedTx.add(b.tx.toLowerCase()); if (b.at.slice(0, 10) === this.d.day) this.add(b.from, b.usd); }
   }
   private today() { return new Date(this.now()).toISOString().slice(0, 10); }
   private roll() { const t = this.today(); if (t !== this.d.day) this.d = { day: t, wallets: {}, total: 0 }; }
@@ -115,7 +127,7 @@ export class Main2Guard {
   /** Taken before settlement; refused (with the reason a buyer may see) when a limit or the stop says no. Synchronous,
    *  so two purchases at the same moment cannot both pass a limit. */
   reserve(from: string, usd: number): Reservation | string {
-    if (this.stopped()) return 'Mainnet purchases are paused. Nothing was charged.';
+    if (this.stopped()) return `${this.what} are paused. Nothing was charged.`;
     this.roll();
     const f = from.toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(f) || !(usd > 0)) return 'bad purchase';
@@ -130,6 +142,8 @@ export class Main2Guard {
   /** Books a settled purchase. A ledger that cannot be written stops sales (the payment itself already went through). */
   commit(r: Reservation, tx: string, credits: number) {
     if (!this.held.delete(r.id)) return;
+    if (tx && this.bookedTx.has(tx.toLowerCase())) return; // already booked (see bookedTx)
+    if (tx) this.bookedTx.add(tx.toLowerCase());
     this.roll(); this.add(r.from, r.usd);
     const b: Booked = { at: new Date(this.now()).toISOString(), from: r.from, usd: r.usd, tx, credits };
     try { fs.mkdirSync(path.dirname(this.ledgerFile), { recursive: true }); fs.appendFileSync(this.ledgerFile, JSON.stringify(b) + '\n', { mode: 0o600 }); }
@@ -161,30 +175,39 @@ const round = (x: number) => Math.round(x * 1e6) / 1e6;
 
 /** A USDC transfer to the payee, read from the chain. */
 export interface Received { tx: string; from: string; usd: number }
-export interface Recon { ok: boolean; booked: number; received: number; missing: string[]; unbooked: string[]; mismatched: string[] }
+export interface Recon { ok: boolean; booked: number; received: number; missing: string[]; unbooked: string[]; mismatched: string[]; /** SEC-self: unbooked transfers smaller than the cheapest pack */ small: string[]; /** SEC-self (review B3): booked transactions that brought MORE than booked (refund list, no stop) */ overpaid: string[] }
+/** SEC-self: the cheapest pack. An unbooked transfer below it cannot be a lost purchase (a purchase pays exactly a pack
+ *  price), so it is listed but does not stop sales: otherwise anyone could stop them with a zero or dust transfer. */
+export const MIN_PACK_USD = 0.1;
 
 /** Paid and booked must match transaction by transaction. `missing`: booked but not onchain (credits given without
  *  payment: stop). `unbooked`: received but not booked (paid, not delivered: goes to the refund list, and stops sales
  *  while unexplained; any transfer to the payee counts, as r0 cannot tell a lost purchase from a gift). `mismatched`:
  *  amounts differ. */
-export function reconcile(booked: Booked[], received: Received[]): Recon {
+export function reconcile(booked: Booked[], received: Received[], minUsd = MIN_PACK_USD): Recon {
   const on = new Map<string, number>();
   for (const r of received) on.set(r.tx.toLowerCase(), round((on.get(r.tx.toLowerCase()) ?? 0) + r.usd));
   const bk = new Map<string, number>();
   for (const b of booked) bk.set(b.tx.toLowerCase(), round((bk.get(b.tx.toLowerCase()) ?? 0) + b.usd));
   const missing = [...bk.keys()].filter((t) => !on.has(t));
-  const unbooked = [...on.keys()].filter((t) => !bk.has(t));
-  const mismatched = [...bk.keys()].filter((t) => on.has(t) && Math.abs(on.get(t)! - bk.get(t)!) > 1e-6);
+  const notBooked = [...on.keys()].filter((t) => !bk.has(t));
+  const small = notBooked.filter((t) => on.get(t)! < minUsd - 1e-9), unbooked = notBooked.filter((t) => !small.includes(t));
+  // SEC-self (review B3): only less than booked is a loss for r0 and stops sales; more (a buyer adding a transfer to the
+  // payee in their own settlement transaction) goes to the refund list
+  const mismatched = [...bk.keys()].filter((t) => on.has(t) && on.get(t)! < bk.get(t)! - 1e-6);
+  const overpaid = [...bk.keys()].filter((t) => on.has(t) && on.get(t)! > bk.get(t)! + 1e-6);
   const sum = (m: Map<string, number>) => round([...m.values()].reduce((a, b) => a + b, 0));
-  return { ok: !missing.length && !unbooked.length && !mismatched.length, booked: sum(bk), received: sum(on), missing, unbooked, mismatched };
+  return { ok: !missing.length && !unbooked.length && !mismatched.length, booked: sum(bk), received: sum(on), missing, unbooked, mismatched, small, overpaid };
 }
 
 /** One reconciliation run: stops sales on any mismatch and writes the refund list (paid, not delivered). */
 export function runReconcile(g: Main2Guard, received: Received[], refundFile: string, since?: string, alert?: (line: string) => void): Recon {
   const booked = g.ledger().filter((b) => !since || b.at >= since);
   const r = reconcile(booked, received);
-  if (r.unbooked.length) {
-    const lines = received.filter((x) => r.unbooked.includes(x.tx.toLowerCase())).map((x) => `${x.tx} ${x.from} ${x.usd}`);
+  if (r.unbooked.length || r.overpaid.length) {
+    const over = new Map(booked.map((b) => [b.tx.toLowerCase(), b.usd]));
+    const lines = [...received.filter((x) => r.unbooked.includes(x.tx.toLowerCase())).map((x) => `${x.tx} ${x.from} ${x.usd}`),
+      ...r.overpaid.map((t) => `${t} overpaid ${Math.round((received.filter((x) => x.tx.toLowerCase() === t).reduce((a, x) => a + x.usd, 0) - (over.get(t) ?? 0)) * 1e6) / 1e6}`)];
     let cur = ''; try { cur = fs.readFileSync(refundFile, 'utf8'); } catch { /* new */ }
     const add = lines.filter((l) => !cur.includes(l.split(' ')[0]));
     if (add.length) fs.appendFileSync(refundFile, add.join('\n') + '\n', { mode: 0o600 });

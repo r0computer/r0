@@ -55,7 +55,7 @@ import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
 import { openApiDoc } from './openapi.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
-import { main2Gate, Main2Guard, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
+import { main2Gate, Main2Guard, testSalesLimits, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
 import { HTTPFacilitatorClient } from '@x402/core/server';
 import { CodeBook } from './creditCodes.ts';
 import { AnchorSchedule } from './anchorSchedule.ts';
@@ -208,7 +208,10 @@ async function main() {
     ear: { publicKey: earKey, sign: (v, iat) => signEar(earFromVerification(v, { build: `r0-status-watch (app build ${appRoot})`, iat, ttlS: 3600 }), earSecret) },
   });
   const payTo = testnet.TESTNET_ADDRESS ?? '0x0000000000000000000000000000000000000000';
-  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), shielded: () => (shielded ? shieldCredits : undefined), ...(pk ? { smart: pk } : {}) });
+  // SEC-self: test USDC is free from a faucet, but the credits it buys spend real provider balance; daily limits per
+  // paying wallet and in total (the agent demo needs 2 USD a day from its own wallet). tools/test-sales-off.sh stops them.
+  const testCap = new Main2Guard(path.join(DATA, 'test-sales-ledger.jsonl'), path.join(DATA, 'test-sales-off'), Date.now, testSalesLimits(process.env), 'Test-network purchases');
+  const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), shielded: () => (shielded ? shieldCredits : undefined), cap: testCap, ...(pk ? { smart: pk } : {}) });
 
   // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
   // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
@@ -286,6 +289,7 @@ async function main() {
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
+    ...(Number(process.env.R0_FREE_DAILY_TOTAL) > 0 ? { freeTotalPerDay: Number(process.env.R0_FREE_DAILY_TOTAL) } : {}), // SEC-self
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),

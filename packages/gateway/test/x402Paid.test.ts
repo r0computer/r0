@@ -45,7 +45,7 @@ describe('U-settleunknown', () => {
   });
   it('mined only after the answer, gateway restarted meanwhile: the next try finds it, without settling again', async () => {
     const w = world(() => { throw new Error('timeout'); });
-    expect((await w.shop()(bodies[0])).status).toBe(402);
+    expect((await w.shop()(bodies[0])).status).toBe(503); // SEC-self (F8): a timeout is "not known yet", never "failed"
     w.used = true;
     const r = await w.shop()(bodies[0]);
     expect(r.status).toBe(200); expect(w.settles).toBe(1);

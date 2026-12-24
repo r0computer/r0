@@ -48,6 +48,12 @@ export function usesFor(c: Config, root?: string): KeyLogUse[] {
   // S1f: the Shielded blind keys, only while Shielded is listed. A key made for one device would link its messages.
   if (c.shielded?.ticketKey) u.push({ kind: 'shielded-ticket-key', value: c.shielded.ticketKey, label: 'Shielded invite ticket key', required: true, newest: BLIND_NEWEST });
   if (c.shielded?.creditKey) u.push({ kind: 'shielded-credit-key', value: c.shielded.creditKey, label: 'Shielded credit key', required: true, newest: BLIND_NEWEST });
+  // SEC-self (review B2): the free trial key; /config is fetched directly, so a trial key made for one address would
+  // single out that address's trial messages
+  if (c.shielded?.trial?.key) u.push({ kind: 'shielded-trial-key', value: c.shielded.trial.key, label: 'Shielded trial key', required: true, newest: BLIND_NEWEST });
+  // SEC-self (F9): the mainnet credit key too, while mainnet purchases are open (MAIN2): a key made for one buyer would
+  // link that buyer's messages to the purchase.
+  if (c.main2?.key) u.push({ kind: 'main2-credit-key', value: c.main2.key, label: 'mainnet credit key', required: true, newest: BLIND_NEWEST });
   if (root) u.push({ kind: 'app-build', value: root, label: 'this app build', required: false });
   return u;
 }

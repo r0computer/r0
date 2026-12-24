@@ -104,7 +104,8 @@ describe('MAIN2 limits, stop and ledger', () => {
     const b = (tx: string, usd: number) => ({ at: '2027-01-05T00:00:00Z', from: A, usd, tx, credits: usd * 1000 });
     expect(reconcile([b('0x1', 0.1), b('0x2', 0.5)], [{ tx: '0x1', from: A, usd: 0.1 }, { tx: '0X2', from: A, usd: 0.5 }]).ok).toBe(true);
     const r = reconcile([b('0x1', 0.1), b('0x3', 1)], [{ tx: '0x1', from: A, usd: 0.5 }, { tx: '0x4', from: B, usd: 0.1 }]);
-    expect(r).toMatchObject({ ok: false, missing: ['0x3'], unbooked: ['0x4'], mismatched: ['0x1'] });
+    expect(r).toMatchObject({ ok: false, missing: ['0x3'], unbooked: ['0x4'], mismatched: [], overpaid: ['0x1'] }); // SEC-self: more than booked is refunded, not a stop
+    expect(reconcile([b('0x1', 0.5)], [{ tx: '0x1', from: A, usd: 0.1 }])).toMatchObject({ ok: false, mismatched: ['0x1'] }); // less than booked: stop
     const d = tmp(), g = new Main2Guard(path.join(d, 'l'), path.join(d, 'off'));
     g.paidLate(A, 0.1, '0x1', 100);
     const rf = path.join(d, 'refunds.txt');
@@ -135,7 +136,9 @@ describe('a mainnet purchase through the guard (fake facilitator, nothing onchai
     const d = tmp(), issuer = await CreditIssuer.create({ origin: MAIN2_ORIGIN });
     const guard = new Main2Guard(path.join(d, 'l'), path.join(d, 'off'), Date.now, { walletUsdPerDay: 0.1, totalUsdPerDay: 1 });
     let chain: 'down' | 'none' = 'down';
-    const f = { ...fac(), async settle() { throw new Error('facilitator down'); } };
+    // SEC-self (F8): a dropped call is an unknown outcome; only a clear refusal (a 4xx answer) means "not settled"
+    const { SettleError } = await import('@x402/core/types');
+    const f = { ...fac(), async settle() { if (chain === 'none') throw new SettleError(400, { success: false, errorReason: 'invalid_exact_evm_payload_signature', transaction: '', network: BASE_MAINNET } as any); throw new Error('facilitator down'); } };
     const lookup = { height: async () => 100n, paid: async () => { if (chain === 'down') throw new Error('rpc down'); return undefined; } };
     const { routes } = createPayments(issuer, { payTo: PAYTO, network: BASE_MAINNET, allowMainnet: true, facilitator: f as any, guard, lookup });
     const pend = await Promise.all(Array.from({ length: PACKS[0].credits }, () => prepareToken(issuer.publicKeyBytes, MAIN2_ORIGIN)));
@@ -244,7 +247,7 @@ describe('MAIN2-b: spending credits of several keys', () => {
     const r = await spend.redeem([m1, m2]);
     expect(r.ok).toBe(true);
     expect((await spend.redeem([m1])).ok).toBe(false); // spent
-    spend.release(r.ids!);
+    spend.release(r.ids!, r.key);
     expect((await spend.redeem([m1])).ok).toBe(true);
     expect((await spend.redeem([t1])).ok).toBe(true);
     expect((await spend.redeem([s1])).ok).toBe(false); // Shielded credits never pay Verified answers

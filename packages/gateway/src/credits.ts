@@ -142,6 +142,10 @@ export class SpendKeys {
     }
     return found ?? this.main;
   }
-  async redeem(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[] }> { const k = this.pick(tokens); return k ? k.redeem(tokens) : { ok: false, reason: 'credits of two kinds in one message' }; }
-  release(ids: string[]) { for (const k of [this.main, ...this.extra()]) k.release(ids); }
+  /** `key`: the one key that burned these tokens; release() un-burns them there only. */
+  async redeem(tokens: string[]): Promise<{ ok: boolean; reason?: string; ids?: string[]; key?: CreditIssuer }> { const k = this.pick(tokens); return k ? { ...(await k.redeem(tokens)), key: k } : { ok: false, reason: 'credits of two kinds in one message' }; }
+  /** SEC-self (review B1): only on the key that redeemed. Token ids are sha256 of a nonce the client picks, so the same
+   *  id can exist under two keys; un-burning on every key let a refused message with a free credit revive an already
+   *  spent mainnet credit of the same nonce, again and again. */
+  release(ids: string[], key: CreditIssuer | undefined) { key?.release(ids); }
 }

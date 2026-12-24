@@ -26,7 +26,12 @@ export const MAX_TOKENS_PER_REQUEST = 1000;
 /** X-402known: the signed EIP-3009 authorization itself must pay this pack to r0, checked here before any facilitator
  *  call. The x402 matching step compares only the requirements the buyer echoes back (`accepted`), not the signed
  *  values, so without this a wrong or hostile facilitator would be trusted on amount, payee and time window. */
-export function authorizationError(auth: any, req: { amount: string; payTo: string }, nowMs = Date.now()): string | undefined {
+/** SEC-self: the longest time window r0 accepts beyond the 402's maxTimeoutSeconds (clients sign now + maxTimeoutSeconds;
+ *  the margin covers a fast clock). Without an upper bound an authorization valid for years could be settled long after
+ *  the onchain lookup window (LOOK_BLOCKS), so a late settlement would take the money without credits, and a held
+ *  reservation would never be swept. */
+export const AUTH_SLACK_SECONDS = 600;
+export function authorizationError(auth: any, req: { amount: string; payTo: string; maxTimeoutSeconds?: number }, nowMs = Date.now()): string | undefined {
   const hex = (v: unknown, n: number) => typeof v === 'string' && new RegExp(`^0x[0-9a-fA-F]{${n}}$`).test(v);
   const int = (v: unknown) => (typeof v === 'string' && /^\d{1,78}$/.test(v)) || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
   if (!auth || typeof auth !== 'object') return 'no authorization';
@@ -38,6 +43,7 @@ export function authorizationError(auth: any, req: { amount: string; payTo: stri
   const now = BigInt(Math.floor(nowMs / 1000));
   if (BigInt(auth.validAfter) > now + 5n) return 'not valid yet';
   if (BigInt(auth.validBefore) <= now + 5n) return 'expired';
+  if (BigInt(auth.validBefore) > now + BigInt((req.maxTimeoutSeconds ?? 300) + AUTH_SLACK_SECONDS)) return 'valid for too long';
   return undefined;
 }
 
@@ -46,6 +52,8 @@ export interface X402Opts { payTo: string; network: string; facilitatorUrl?: str
   /** U-payresume: file that remembers settled purchases (a hash of payment and token requests, and the transaction) */ settledFile?: string;
   /** U-settleunknown: looks a payment up onchain when the facilitator's answer is missing or unclear */ lookup?: PaidLookup;
   /** MAIN2 (switched off): launch limits, stop switch and ledger for Base mainnet purchases */ guard?: Main2Guard;
+  /** SEC-self: daily limits for test-network sales (test USDC is free from a faucet, the credits are not); the same
+   *  reservations and ledger as `guard`, without its mainnet-only chain confirmation */ cap?: Main2Guard;
   /** S1f: the issuer of bought Shielded credits (POST /credits/buy?pack=..&kind=shielded); absent while Shielded is off */ shielded?: () => CreditIssuer | undefined;
   /** X-openapi: public path prefix of these routes in the 402 resource URL ('/credits/base' for mainnet); default '/credits' */ prefix?: string;
   /** MAIN-all: how often and how long to wait for a settlement to show on the chain (mainnet) */ confirmTries?: number; confirmWaitMs?: number }
@@ -56,6 +64,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   const pub = o.facilitator ?? new HTTPFacilitatorClient({ url: o.facilitatorUrl ?? 'https://x402.org/facilitator' });
   const smart = typeof o.smart === 'string' ? smartFacilitator(o.smart) : o.smart;
   const fac = smart && o.network === 'eip155:84532' ? routeSmartPayments(pub, smart) : pub;
+  const lim = o.guard ?? o.cap; // limits and ledger (mainnet: guard; test network: cap)
   const server = new x402ResourceServer(fac).register(o.network as any, new ExactEvmScheme());
   // U-payresume: the same payment with the same blinded requests gets the same signatures again (blind signing is
   // deterministic), so a device that lost the answer can ask once more. Never more credits than were paid for.
@@ -73,17 +82,17 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   // asks the chain after the authorization expired: not paid -> released, paid -> booked (and not booked again later).
   const holds = new Map<string, { r: Reservation; until: number; q: { from: string; nonce: string; asset: string; payTo: string; amount: string }; credits: number; booked?: string }>();
   async function sweepHolds(now = Date.now()) {
-    if (!o.guard || !o.lookup) return;
+    if (!lim || !o.lookup) return;
     for (const [k, h] of holds) {
       if (h.booked) { if (now > h.until + 7 * 86_400_000) holds.delete(k); continue; }
       if (now < h.until + 10 * 60_000) continue; // the authorization may still be used until validBefore
       let tx: string | undefined;
       try { tx = await o.lookup.paid({ ...h.q, block: tried.get(k)?.block ?? 0n }); } catch { continue; } // unknown: ask again later
-      if (tx) { o.guard.commit(h.r, tx, h.credits); h.booked = tx; log({ event: 'x402_hold_booked' }); }
-      else { o.guard.release(h.r); holds.delete(k); log({ event: 'x402_hold_released' }); }
+      if (tx) { lim.commit(h.r, tx, h.credits); h.booked = tx; log({ event: 'x402_hold_booked' }); }
+      else { lim.release(h.r); holds.delete(k); log({ event: 'x402_hold_released' }); }
     }
   }
-  if (o.guard && o.lookup) setInterval(() => { sweepHolds().catch(() => {}); }, 60_000).unref();
+  if (lim && o.lookup) setInterval(() => { sweepHolds().catch(() => {}); }, 60_000).unref();
   // Verified purchases keep the id they always had (settled.txt of earlier days stays valid).
   const purchaseId = (sig: string, body: Uint8Array, kind: string) => { const h = createHash('sha256'); if (kind !== 'verified') h.update(kind + '\n'); return h.update(sig).update('\n').update(body).digest('hex'); };
   let ready: Promise<void> | undefined;
@@ -149,11 +158,11 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       };
       let held: Reservation | undefined;
       const issued = async (tx: string, paymentResponse?: string): Promise<Res> => {
-        if (o.guard) {
+        if (lim) {
           const h = authKey ? holds.get(authKey) : undefined;
-          if (h) { if (!h.booked) o.guard.commit(h.r, tx, pack.credits); if (authKey) holds.delete(authKey); }
-          else if (held) o.guard.commit(held, tx, pack.credits);
-          else o.guard.paidLate(String(auth.from), pack.usd, tx, pack.credits);
+          if (h) { if (!h.booked) lim.commit(h.r, tx, pack.credits); if (authKey) holds.delete(authKey); }
+          else if (held) lim.commit(held, tx, pack.credits);
+          else lim.paidLate(String(auth.from), pack.usd, tx, pack.credits);
           held = undefined;
         }
         const resps = await issuer.issue(reqs.map(b64urlDecode));
@@ -185,22 +194,29 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       }
       // MAIN2: limits are taken before any money moves; refused means nothing was settled.
       const prior = authKey ? holds.get(authKey) : undefined;
-      if (o.guard && prior && !prior.booked) held = prior.r; // asked again: the reservation it already holds
-      else if (o.guard) {
-        const g = o.guard.reserve(String(auth.from ?? ''), pack.usd);
+      // SEC-self (review B5): the stop switch also holds for a device asking again with a reservation it already holds
+      // (the reservation stays held: the earlier attempt may still settle, and the chain decides it later)
+      if (lim && prior && !prior.booked && lim.stopped()) return json(429, { error: (lim.reserve(String(auth.from ?? ''), pack.usd) as string) });
+      if (lim && prior && !prior.booked) held = prior.r; // asked again: the reservation it already holds
+      else if (lim) {
+        const g = lim.reserve(String(auth.from ?? ''), pack.usd);
         if (typeof g === 'string') return json(429, { error: g });
         held = g;
         if (authKey) holds.set(authKey, { r: g, until: Number(auth.validBefore) * 1000, credits: pack.credits, q: { from: String(auth.from), nonce: String(auth.nonce), asset: req.asset, payTo: req.payTo, amount: String(req.amount) } });
       }
-      let s: any;
-      try { s = await server.settlePayment(payload, req); } catch (e: any) { s = { success: false, errorReason: String(e?.name ?? 'error') }; }
+      let s: any, clear = true;
+      // SEC-self (F8): only a facilitator's clear refusal (an answer with success false, or a 4xx SettleError) means "not
+      // settled". A timeout, a dropped connection or a 5xx may still land onchain while the authorization is valid; the
+      // device drops a purchase it is told failed, so that would take the money without credits.
+      try { s = await server.settlePayment(payload, req); } catch (e: any) { clear = e?.name === 'SettleError' && Number(e?.statusCode) >= 400 && Number(e?.statusCode) < 500; s = { success: false, errorReason: String(e?.errorReason ?? e?.name ?? 'error') }; }
       if (!s.success) {
         let tx: string | undefined;
         // unknown outcome: the reservation stays held (counts against the limits) until the device asks again or
         // sweepHolds() finds out after the authorization expired
         try { tx = await onchain(); } catch { log({ event: 'x402_lookup_fail' }); return unknown(); }
         if (tx) return issued(tx);
-        if (held) { o.guard!.release(held); held = undefined; if (authKey) holds.delete(authKey); }
+        if (!clear) { log({ event: 'x402_settle_unknown', reason: String(s.errorReason).slice(0, 80) }); return json(503, { error: 'the payment\'s outcome is not known yet; ask again in a minute (nothing is charged twice)' }); }
+        if (held) { lim!.release(held); held = undefined; if (authKey) holds.delete(authKey); }
         log({ event: 'x402_settle_fail', reason: String(s.errorReason ?? '').slice(0, 80) });
         return json(402, { error: 'payment settlement failed' });
       }

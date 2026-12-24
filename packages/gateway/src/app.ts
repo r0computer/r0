@@ -38,6 +38,9 @@ export interface AppDeps {
   /** Rotating keys (keyRing.ts). When set, it replaces gatewayKey for what is offered and accepted. */
   keyRing?: { current(): ServerKey[]; accepted(): ServerKey[]; info(): { id: number; kem: string; notBefore: string; currentUntil: string; expires: string }[] };
   freeCreditsPerDay: number;
+  /** SEC-self: free credits for everyone together per UTC day (the per-address limit alone has no ceiling: many
+   *  addresses, many credits). Default FREE_TOTAL_PER_DAY. */
+  freeTotalPerDay?: number;
   relayLimitPerMin: number;
   /** Requests per IP per minute on /gateway (third-party relays send many users from one IP). Default 1200. */
   gatewayLimitPerMin?: number;
@@ -117,11 +120,33 @@ export class AnsweredClaims {
 
 /** U-identity-a: the deploy repositories whose files the gateway fetches (the one NEAR's measured compose-manager names). */
 /** U-codes (3): the same sentence in the app, the API and the SDKs. */
+/** SEC-self: about five times the busiest day so far (2,240 free credits on 2026-12-21). */
+export const FREE_TOTAL_PER_DAY = 10_000;
+export const FREE_ALL_USED_UP = "Today's free credits for everyone are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
+/** SEC-self: the key the free tier counts by. An IPv6 user usually holds a whole /64 (2^64 addresses), so it is counted
+ *  as one; IPv4 (also IPv4-mapped IPv6) per address. */
+export function freeKey(ip: string): string {
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (v4 || !ip.includes(':')) return v4 ? v4[1] : ip;
+  const [head, tail = ''] = ip.toLowerCase().split('%')[0].split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const full = ip.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
+  return full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+/** SEC-self: free credits signed today for everyone together. Memory only (a restart starts the day again). */
+export class FreeTotal {
+  private day = ''; private n = 0;
+  constructor(private max: number, private now = () => Date.now()) {}
+  private roll() { const d = new Date(this.now()).toISOString().slice(0, 10); if (d !== this.day) { this.day = d; this.n = 0; } }
+  take(k: number): boolean { this.roll(); if (this.n + k > this.max) return false; this.n += k; return true; }
+  give(k: number) { this.roll(); this.n = Math.max(0, this.n - k); }
+}
 export const FREE_USED_UP = "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
 export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);
 
 export function createApp(d: AppDeps) {
   const free = new RateLimiter(d.freeCreditsPerDay, 24 * 3600 * 1000);
+  const freeAll = new FreeTotal(d.freeTotalPerDay ?? FREE_TOTAL_PER_DAY);
   const answered = new AnsweredClaims();
   const relayLimit = new RateLimiter(d.relayLimitPerMin, 60 * 1000);
   const gatewayLimit = new RateLimiter(d.gatewayLimitPerMin ?? 1200, 60 * 1000);
@@ -180,8 +205,10 @@ export function createApp(d: AppDeps) {
       try { reqs = JSON.parse(new TextDecoder().decode(r.body)).requests; } catch { return json(400, { error: 'bad json' }); }
       if (!Array.isArray(reqs) || reqs.length < 1 || reqs.length > d.freeCreditsPerDay) return json(400, { error: 'bad request count' });
       const claim = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(reqs))));
-      const left = answered.again(claim) ? Math.max(0, free.remaining(r.ip)) : free.hit(r.ip, reqs.length);
-      if (left < 0) return json(429, { error: FREE_USED_UP, remaining: free.remaining(r.ip) });
+      const who = freeKey(r.ip), again = answered.again(claim);
+      if (!again && !freeAll.take(reqs.length)) return json(429, { error: FREE_ALL_USED_UP, remaining: 0 });
+      const left = again ? Math.max(0, free.remaining(who)) : free.hit(who, reqs.length);
+      if (left < 0) { freeAll.give(reqs.length); return json(429, { error: FREE_USED_UP, remaining: free.remaining(who) }); }
       try {
         const resps = await d.issuer.issue(reqs.map(b64urlDecode));
         answered.add(claim);
@@ -362,7 +389,7 @@ export function createApp(d: AppDeps) {
       const t0 = Date.now();
       try {
         const up = await d.upstream.chat(model, e2eeHeaders, r.body);
-        if (up.status >= 400) spend.release(red.ids!);
+        if (up.status >= 400) spend.release(red.ids!, red.key);
         log({ event: 'chat', model, status: up.status, credits: tokens.length });
         const ids = red.ids!;
         let bytes = 0, events = 0;
@@ -374,13 +401,13 @@ export function createApp(d: AppDeps) {
             if (events > cap || (m.e2ee === 'ehbp' && bytes > m.maxOutput * 600 + 65_536)) { log({ event: 'chat_cap', model }); return; }
             yield c;
           }
-          if (search && up.status < 400 && up.searches?.() === 0) spend.release(ids.slice(base)); // the model did not search: that part is good again
+          if (search && up.status < 400 && up.searches?.() === 0) spend.release(ids.slice(base), red.key); // the model did not search: that part is good again
           log({ event: 'chat_done', model, ms: Date.now() - t0, bytes });
         })();
         const nonce = up.headers?.['ehbp-response-nonce'];
         return { status: up.status, headers: { 'content-type': up.contentType, ...(nonce && /^[0-9a-f]{64}$/.test(nonce) ? { 'ehbp-response-nonce': nonce } : {}) }, stream: counted };
       } catch (e: any) {
-        spend.release(red.ids!);
+        spend.release(red.ids!, red.key);
         log({ event: 'chat_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: 'provider unavailable, your credits were not used' });
       }
@@ -413,12 +440,12 @@ export function createApp(d: AppDeps) {
       const t0 = Date.now();
       try {
         const up = await d.upstream.audio(model, { 'ehbp-encapsulated-key': ek, 'x-r0-enclave-host': (r.headers['x-r0-enclave-host'] ?? '').toLowerCase(), 'x-r0-content-type': ctype }, r.body);
-        if (up.status >= 400) spend.release(red.ids!);
+        if (up.status >= 400) spend.release(red.ids!, red.key);
         log({ event: 'audio', model, status: up.status, credits: tokens.length, ms: Date.now() - t0 });
         const nonce = up.headers?.['ehbp-response-nonce'];
         return { status: up.status, headers: { 'content-type': up.contentType, ...(nonce && /^[0-9a-f]{64}$/.test(nonce) ? { 'ehbp-response-nonce': nonce } : {}) }, body: up.body };
       } catch (e: any) {
-        spend.release(red.ids!);
+        spend.release(red.ids!, red.key);
         log({ event: 'audio_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: 'provider unavailable, your credits were not used' });
       }
@@ -447,11 +474,11 @@ export function createApp(d: AppDeps) {
       const t0 = Date.now();
       try {
         const up = await d.upstream.image(model, e2eeHeaders, fwd);
-        if (up.status >= 400) spend.release(red.ids!);
+        if (up.status >= 400) spend.release(red.ids!, red.key);
         log({ event: 'image', model, status: up.status, credits: tokens.length, ms: Date.now() - t0, bytes: up.body.length });
         return { status: up.status, headers: { 'content-type': up.contentType }, body: up.body };
       } catch (e: any) {
-        spend.release(red.ids!);
+        spend.release(red.ids!, red.key);
         log({ event: 'image_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: e?.name === 'TooLarge' ? 'the image was too large, your credits were not used' : 'provider unavailable, your credits were not used' });
       }
