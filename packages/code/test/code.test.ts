@@ -26,7 +26,8 @@ describe('r0 code workspace', () => {
     const d = tmp(), ws = new Workspace(d, yes);
     expect(() => ws.resolve('../x')).toThrow(/outside the project/);
     expect(() => ws.resolve('/etc/passwd')).toThrow(/outside the project/);
-    fs.symlinkSync('/etc', path.join(d, 'out'));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'r0code-etc-')); fs.writeFileSync(path.join(outside, 'passwd'), 'x');
+    fs.symlinkSync(outside, path.join(d, 'out'), process.platform === 'win32' ? 'junction' : 'dir'); // a junction needs no admin rights on Windows
     expect(() => ws.resolve('out/passwd')).toThrow(/outside the project/);
     expect(ws.resolve('new/dir/file.ts')).toBe(path.join(fs.realpathSync(d), 'new/dir/file.ts'));
     expect(ws.resolve('')).toBe(fs.realpathSync(d));
@@ -96,7 +97,7 @@ describe('r0 code workspace', () => {
   });
   it('secrets: asked before reading, never searched', async () => {
     const d = tmp(); fs.writeFileSync(path.join(d, '.env'), 'KEY=supersecret'); fs.mkdirSync(path.join(d, 'k')); fs.writeFileSync(path.join(d, 'k/id_ed25519'), 'supersecret');
-    for (const f of ['.env', '.env.local', 'k/id_ed25519', 'server.pem', 'credentials.json', '.npmrc', '.secrets/npm.env', 'secrets/x.txt', 'deploy/prod.env', '.secrets']) expect(SECRETISH.test(f), f).toBe(true);
+    for (const f of ['.env', '.env.local', 'k/id_ed25519', 'server.pem', 'credentials.json', '.npmrc', '.secrets/npm.env', 'secrets/x.txt', 'deploy/prod.env', '.secrets', 'k\\id_ed25519', 'a\\.secrets\\npm.env', 'secrets\\x.txt']) expect(SECRETISH.test(f), f).toBe(true); // Windows separators too
     for (const f of ['src/env.ts', 'keys.md', 'README.md', 'src/secretsView.tsx', 'environment.ts']) expect(SECRETISH.test(f), f).toBe(false);
     const ws = new Workspace(d, no);
     expect(await ws.read('.env')).toMatch(/did not allow/);
@@ -105,7 +106,7 @@ describe('r0 code workspace', () => {
   });
   it('runs a command after a yes, in the folder', async () => {
     const d = tmp(), ws = new Workspace(d, yes);
-    expect(await ws.run('pwd')).toContain(fs.realpathSync(d));
+    expect(await ws.run('node -e "console.log(process.cwd())"')).toContain(fs.realpathSync(d)); // node, not pwd: the same on Windows
   });
 });
 
@@ -238,7 +239,8 @@ describe('cli', () => {
     const run = runCli({ root: d, client: script([]), input, output, credits: { kind: 'saved' } });
     input.write('/quit\n'); await run;
     expect(text).not.toContain('Free:');
-    expect(homeShort('/h/u/cart', '/h/u')).toBe('~/cart'); expect(homeShort('/h/user2/x', '/h/u')).toBe('/h/user2/x'); expect(homeShort('/h/u', '/h/u')).toBe('~');
+    const H = path.join(path.sep, 'h', 'u');
+    expect(homeShort(path.join(H, 'cart'), H)).toBe('~' + path.sep + 'cart'); expect(homeShort(path.join(path.sep, 'h', 'user2', 'x'), H)).toBe(path.join(path.sep, 'h', 'user2', 'x')); expect(homeShort(H, H)).toBe('~');
     expect(untilReset(new Date('2026-12-24T22:30:00Z'))).toBe('1 h 30 min');
     expect(untilReset(new Date('2026-12-24T23:59:30Z'))).toBe('1 min');
     expect(FREE_USED_UP(new Date('2026-12-24T20:00:00Z'))).toContain('in 4 h 0 min');

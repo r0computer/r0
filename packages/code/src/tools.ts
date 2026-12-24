@@ -19,7 +19,7 @@ export interface ToolDef { name: string; description: string; parameters: Record
 const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
 /** Files that usually hold secrets: read only after a yes. */
-export const SECRETISH = /(^|\/)(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.?secrets?(\.[a-z]+)?|.*\.secrets?)$|(^|\/)\.?secrets?\//i;
+export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.?secrets?(\.[a-z]+)?|.*\.secrets?)$|(^|[\\/])\.?secrets?[\\/]/i; // both separators (Windows)
 
 export const TOOLS: ToolDef[] = [
   { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules and build output.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },
@@ -55,7 +55,8 @@ export class Workspace {
     if (!this.inside(real)) throw new Error(`"${p}" is outside the project folder ${this.root}`);
     return real;
   }
-  rel(abs: string) { return path.relative(this.root, abs) || '.'; }
+  /** Relative path with '/' on every system (Windows too), so the secret-file rules and what is shown are the same. */
+  rel(abs: string) { return path.relative(this.root, abs).split(path.sep).join('/') || '.'; }
   private relOf(abs: string) { return this.inside(abs) ? this.rel(abs) : abs; }
   /** True for the root and paths below it (a name like "..notes" inside the root is fine). */
   inside(abs: string) { const r = path.relative(this.root, abs); return !path.isAbsolute(r) && r !== '..' && !r.startsWith('..' + path.sep); }
