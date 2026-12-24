@@ -1,4 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
+import * as fs from 'node:fs';
 import { pickDefault } from './defaultModel.ts';
 import type { ShieldedService } from './shielded.ts';
 import type { SeenSignatures } from './sigSeen.ts';
@@ -41,6 +42,8 @@ export interface AppDeps {
   /** SEC-self: free credits for everyone together per UTC day (the per-address limit alone has no ceiling: many
    *  addresses, many credits). Default FREE_TOTAL_PER_DAY. */
   freeTotalPerDay?: number;
+  /** SA-restart: file that keeps today's free total across restarts ({day, n} only). */
+  freeTotalFile?: string;
   relayLimitPerMin: number;
   /** Requests per IP per minute on /gateway (third-party relays send many users from one IP). Default 1200. */
   gatewayLimitPerMin?: number;
@@ -133,20 +136,26 @@ export function freeKey(ip: string): string {
   const full = ip.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
   return full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
 }
-/** SEC-self: free credits signed today for everyone together. Memory only (a restart starts the day again). */
+/** SEC-self: free credits signed today for everyone together. SA-restart: with `file`, the day's total survives a
+ *  gateway restart (it holds only {day, n}, no address); without it a restart started the day again, so every deploy
+ *  refilled the ceiling. An unreadable file counts as nothing signed yet (the per-address limit still holds). */
 export class FreeTotal {
   private day = ''; private n = 0;
-  constructor(private max: number, private now = () => Date.now()) {}
+  constructor(private max: number, private now = () => Date.now(), private file?: string) {
+    if (file) try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); if (typeof j?.day === 'string' && Number.isSafeInteger(j?.n) && j.n >= 0) { this.day = j.day; this.n = j.n; } } catch { /* none yet */ }
+  }
   private roll() { const d = new Date(this.now()).toISOString().slice(0, 10); if (d !== this.day) { this.day = d; this.n = 0; } }
-  take(k: number): boolean { this.roll(); if (this.n + k > this.max) return false; this.n += k; return true; }
-  give(k: number) { this.roll(); this.n = Math.max(0, this.n - k); }
+  private save() { if (!this.file) return; try { fs.writeFileSync(this.file + '.tmp', JSON.stringify({ day: this.day, n: this.n }), { mode: 0o600 }); fs.renameSync(this.file + '.tmp', this.file); } catch { /* the in-memory count still holds */ } }
+  take(k: number): boolean { this.roll(); if (this.n + k > this.max) return false; this.n += k; this.save(); return true; }
+  give(k: number) { this.roll(); this.n = Math.max(0, this.n - k); this.save(); }
+  get used() { this.roll(); return this.n; }
 }
 export const FREE_USED_UP = "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
 export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);
 
 export function createApp(d: AppDeps) {
   const free = new RateLimiter(d.freeCreditsPerDay, 24 * 3600 * 1000);
-  const freeAll = new FreeTotal(d.freeTotalPerDay ?? FREE_TOTAL_PER_DAY);
+  const freeAll = new FreeTotal(d.freeTotalPerDay ?? FREE_TOTAL_PER_DAY, undefined, d.freeTotalFile);
   const answered = new AnsweredClaims();
   const relayLimit = new RateLimiter(d.relayLimitPerMin, 60 * 1000);
   const gatewayLimit = new RateLimiter(d.gatewayLimitPerMin ?? 1200, 60 * 1000);
@@ -214,7 +223,7 @@ export function createApp(d: AppDeps) {
         answered.add(claim);
         log({ event: 'credits_free', count: reqs.length });
         return json(200, { responses: resps.map(b64url), remaining: left });
-      } catch { return json(400, { error: 'invalid token request' }); }
+      } catch { if (!again) freeAll.give(reqs.length); return json(400, { error: 'invalid token request' }); }
     },
 
     'GET /attest/report': async (r) => {

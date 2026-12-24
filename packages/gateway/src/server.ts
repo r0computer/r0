@@ -297,6 +297,7 @@ async function main() {
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     ...(Number(process.env.R0_FREE_DAILY_TOTAL) > 0 ? { freeTotalPerDay: Number(process.env.R0_FREE_DAILY_TOTAL) } : {}), // SEC-self
+    freeTotalFile: path.join(DATA, 'free-total.json'), // SA-restart
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),

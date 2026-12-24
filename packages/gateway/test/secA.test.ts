@@ -295,6 +295,40 @@ describe('SEC-self F5: the free tier has a ceiling for everyone together, and an
   }, 30_000);
 });
 
+describe('SA-restart: the free total for everyone survives a gateway restart', () => {
+  it('keeps the day across a restart, starts again the next UTC day, and holds no address', () => {
+    const f = path.join(tmp(), 'free-total.json');
+    let now = Date.parse('2026-12-24T10:00:00Z');
+    const a = new FreeTotal(30, () => now, f);
+    expect(a.take(20)).toBe(true);
+    const b = new FreeTotal(30, () => now, f); // the restarted gateway
+    expect(b.used).toBe(20); expect(b.take(20)).toBe(false); expect(b.take(10)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(f, 'utf8'))).toEqual({ day: '2026-12-24', n: 30 });
+    expect((fs.statSync(f).mode & 0o777).toString(8)).toBe('600');
+    b.give(5); expect(new FreeTotal(30, () => now, f).used).toBe(25);
+    now = Date.parse('2026-12-25T00:00:01Z');
+    expect(new FreeTotal(30, () => now, f).take(30)).toBe(true);
+  });
+  it('treats a broken or hostile file as nothing used and never throws', () => {
+    const d = tmp();
+    for (const [i, body] of ['{', '{"day":"2026-12-24","n":-5}', '{"day":"2026-12-24","n":1e400}', '[]', 'null'].entries()) {
+      const f = path.join(d, `f${i}.json`); fs.writeFileSync(f, body);
+      const t = new FreeTotal(30, () => Date.parse('2026-12-24T10:00:00Z'), f);
+      expect(t.used).toBe(0); expect(t.take(30)).toBe(true); expect(t.take(1)).toBe(false);
+    }
+    expect(new FreeTotal(30, () => Date.now(), path.join(d, 'missing', 'x.json')).take(1)).toBe(true); // unwritable: memory still counts
+  });
+  it('the app refuses after a restart once the day total was reached before it', async () => {
+    const f = path.join(tmp(), 'free-total.json');
+    const issuer = await CreditIssuer.create();
+    const mk = async () => createApp({ upstream: await MockUpstream.create(0), issuer, freeCreditsPerDay: 20, freeTotalPerDay: 30, freeTotalFile: f, maxBody: 1_000_000 } as any);
+    const claim = async (app: any, ip: string) => { const { body } = await blinded(issuer, 20); return app.handle({ method: 'POST', path: '/credits/free', query: new URLSearchParams(), headers: {}, body: new TextEncoder().encode(JSON.stringify(body)), ip, via: 'direct' }) as any; };
+    expect((await claim(await mk(), '198.51.100.1')).status).toBe(200);
+    const r = await claim(await mk(), '198.51.100.2');
+    expect(r.status).toBe(429); expect(r.body.error).toBe(FREE_ALL_USED_UP);
+  }, 30_000);
+});
+
 describe('SEC-self Q4: the client refuses a payment request that redirects the payment', () => {
   const ok = { x402Version: 2, accepts: [{ scheme: 'exact', network: SEPOLIA, asset: PAY_ASSET, amount: '100000', payTo: R0_PAY_TO, maxTimeoutSeconds: 300 }] };
   const tweak = (a: object) => ({ ...ok, accepts: [{ ...ok.accepts[0], ...a }] });
