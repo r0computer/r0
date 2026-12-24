@@ -10,7 +10,7 @@ import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice } from './mcp.ts';
 import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING } from './r0client.ts';
 
-export const VERSION = '0.2.9';
+export const VERSION = '0.2.10';
 const tty = process.stdout.isTTY;
 const col = (c: number, s: string) => (tty ? `\x1b[${c}m${s}\x1b[0m` : s);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
