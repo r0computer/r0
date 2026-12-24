@@ -82,6 +82,24 @@ node examples/azzle/dist/r0-azzle.mjs deliver --task-id v2:nano:12 --worker 0xYo
 
 `task.md` must hold the task exactly as posted, byte for byte; the verifier compares it exactly.
 
+## Azzle Nano bounty: prepare a submit (never sent)
+
+```sh
+node examples/azzle/dist/r0-azzle.mjs nano-open
+node examples/azzle/dist/r0-azzle.mjs nano-prepare --task-id v2:nano:N --worker 0xYourAddress --out nano-N
+```
+
+`nano-open` lists Bounty tasks on Base that still take submissions. `nano-prepare` loads Azzle's Nano deployment
+manifest at run time, reads the task and its public scope, writes the scope to `nano-N/task.md` (the posted task, byte
+for byte), does the work into `nano-N/delivery`, and writes `nano-N/unsigned.json`: the unsigned transactions (an
+approval of exactly the bond, then `submit(taskId, receiptHash)` on the Bounty contract) with the exact USDC and an ETH
+estimate the worker wallet needs, and what it is short of. It only reads from the chain: it loads no key and signs or
+sends nothing. `--delivery DIR` uses a delivery made earlier; `--plan-only` shows the transactions and amounts with a
+zero placeholder hash, without doing the work. Sign and send only after checking the delivery with `verify`.
+
+Only some tasks fit: the work must be text a model can write from the scope alone. A task that needs access to a
+repository, a running site or a workspace cannot be done this way, and its poster may expect a different `workHash`.
+
 Tests: `npx vitest run examples/azzle` (honest delivery, work changed, task changed, other task id, other worker,
 extra system message, extra fields, duplicate keys, own key instead of the enclave's, changed quote, mock evidence,
-wrong opening, receipt removed).
+wrong opening, receipt removed; Nano: exact-bond approval and calldata).
