@@ -7,6 +7,7 @@
 //   R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/launchcard.mjs <appUrl> [shotsDir]
 import { chromium } from './_browser.mjs';
+import { audit as sharedAudit } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -80,6 +81,9 @@ async function ctxOf(name) {
 }
 
 let cur;
+// SA-newa11y (2026-12-24): the shared accessibility, contrast and layout audit on every step of these screens
+const a11y = [];
+const audit = (p, where) => sharedAudit(p, where, a11y);
 const noSeal = async (p, where) => assert.doesNotMatch(await p.locator('body').innerText(), /\bseal/i, `no "seal" wording on ${where}`);
 const noOverflow = async (p, where) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `no sideways scrolling on ${where}`);
 const IDEA = 'A token for a small harbour town that funds its lighthouse museum.';
@@ -99,6 +103,7 @@ try {
   await A.p.locator('.lcv .tag', { hasText: 'Sample' }).waitFor();
   await noSeal(A.p, 'the landing page'); await noOverflow(A.p, 'the landing page');
   await shot(A.p, 'lcard-1-start');
+  await audit(A.p, 'launch start');
   await A.p.getByRole('button', { name: 'Plan a token' }).click();
 
   // 2. One box. An answer that says nothing is caught before the model.
@@ -113,6 +118,7 @@ try {
   await A.p.locator('.lc-tile').first().waitFor({ timeout: 60000 });
   assert.equal(await A.p.locator('.lc-tile').count(), 6);
   await shot(A.p, 'lcard-2-suggest');
+  await audit(A.p, 'launch tiles');
 
   // 3. Tiles: another name, use the rest, raise the share (warned once, kept), refuse a picture idea that says nothing
   const tile = (h) => A.p.locator('.lc-tile').filter({ has: A.p.locator('h3', { hasText: new RegExp(`^${h}$`) }) });
@@ -131,6 +137,7 @@ try {
   await tile('Creator share').locator('.lc-warn').waitFor({ timeout: 60000 });
   assert.match(await tile('Creator share').locator('.lc-warn').innerText(), /30% share/);
   await shot(A.p, 'lcard-3-warning');
+  await audit(A.p, 'launch warning');
 
   // 4. Last details, then the AI's check of the whole plan
   await A.p.getByRole('button', { name: 'Nothing promised' }).click();
@@ -142,6 +149,7 @@ try {
   assert.match(await A.p.locator('.lc-points').innerText(), /Large share, small lock/);
   await noSeal(A.p, 'the plan page'); await noOverflow(A.p, 'the plan page');
   await shot(A.p, 'lcard-4-check');
+  await audit(A.p, 'launch check');
 
   // 5. Lock in this plan
   assert.match(await A.p.locator('.lc-lockin').innerText(), /gets a time on Base that nobody can change; the plan itself stays on your device/);
@@ -152,6 +160,7 @@ try {
   await A.p.locator('h2', { hasText: 'Locked' }).waitFor({ timeout: 30000 });
   await noSeal(A.p, 'the locked plan');
   await shot(A.p, 'lcard-5-locked');
+  await audit(A.p, 'launch locked');
 
   // 6. Someone else's token, another wallet's signature, a token older than the plan, then the honest token
   const signFor = async (token, who = creator) => {
@@ -171,6 +180,7 @@ try {
   await signFor(HONEST);
   await A.p.locator('#lc-link').waitFor({ timeout: 60000 });
   const link = await A.p.locator('#lc-link').inputValue();
+  await audit(A.p, 'launch made');
   assert.match(link, /\/#\/lc\/[A-Za-z0-9_-]+$/);
   const [pic] = await Promise.all([A.p.waitForEvent('download'), A.p.getByRole('button', { name: 'Save as picture' }).click()]);
   assert.match(pic.suggestedFilename(), /^r0-launch-card-tide\.png$/);
@@ -212,6 +222,7 @@ try {
   assert.ok(await B.p.evaluate(() => document.querySelector('.lcv').getBoundingClientRect().width <= 362), 'the card is about 360 px wide');
   await noOverflow(B.p, 'the card page');
   await shot(B.p, 'lcard-6-card');
+  await audit(B.p, 'card 390');
 
   // 8. The compact view for a token page, and the sample
   const E = await ctxOf('embed');
@@ -220,11 +231,13 @@ try {
   await E.p.locator('.lc-embed .lcv').waitFor({ timeout: 60000 });
   assert.equal(await E.p.locator('.share-top').count(), 0, 'nothing around the card');
   await shot(E.p, 'lcard-7-embed');
+  await audit(E.p, 'card embed');
   await E.p.goto(new URL('#/lc/sample', url).href);
   await E.p.reload();
   await E.p.locator('.lcv .tag', { hasText: 'Sample' }).waitFor({ timeout: 30000 });
   assert.match(await E.p.locator('.callout').innerText(), /invented token/);
   await E.p.getByRole('link', { name: 'Plan a token' }).waitFor();
+  await audit(E.p, 'sample card');
 
   // 9. A changed link: nothing of the plan is shown
   const C = await ctxOf('tampered');
@@ -233,6 +246,7 @@ try {
   await C.p.locator('.share-verdict h2').waitFor({ timeout: 60000 });
   assert.match(await C.p.locator('.share-verdict h2').innerText(), /Not verified/);
   assert.equal(await C.p.locator('.lcv').count(), 0, 'no plan drawn');
+  await audit(C.p, 'changed card');
 
   // 10. Desktop width
   const D = await b.newContext({ viewport: { width: 1280, height: 900 } });
@@ -242,9 +256,11 @@ try {
   await dp.locator('.lcv').waitFor({ timeout: 60000 });
   await noOverflow(dp, 'the card page at 1280 px');
   await shot(dp, 'lcard-8-card-1280');
+  await audit(dp, 'card 1280');
 
   assert.ok(seenNode.includes('eth_getCode'), 'the simulated Base node was read');
   assert.deepEqual(direct, [], 'the viewer talks only to the app origin (chain reads go through the relay)');
+  assert.deepEqual(a11y, [], 'accessibility:\n' + a11y.join('\n'));
   assert.deepEqual(errors, [], errors.join('\n'));
   console.log('launchcard: ok');
 } catch (e) {

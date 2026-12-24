@@ -126,6 +126,7 @@ export function LaunchCardPage() {
   if (sample) return (
     <div class="page share-page launch-card">
       <div class="share-top"><a href="/" class="back"><Mark size={16} />r0</a><span class="tag">Launch card</span></div>
+      <h1 class="sr-only">Sample launch card</h1>
       <p class="small callout" role="note">Sample: an invented token. Nothing on this card was checked; a real card is checked on your device when it opens.</p>
       {smp && <CardView o={smp.o} lines={smp.lines} anchored={smp.anchored} token={smp.token} created={smp.created} sample />}
       <p><a class="btn" href="#/launch">Plan a token</a></p>
@@ -139,6 +140,7 @@ export function LaunchCardPage() {
   </div>;
   if (embed && o) return (
     <div class="lc-embed">
+      <h1 class="sr-only">Launch card</h1>
       <CardView o={o} lines={res!.lines} anchored={res!.anchored} token={res!.token} created={res!.created} checks={res!.checks} />
       <p class="small muted lc-embed-foot">{TITLE[res!.verdict]} by this device · <a href={location.href.replace('#/lc/~', '#/lc/')} target="_blank" rel="noopener noreferrer">open on r0</a></p>
     </div>
@@ -146,6 +148,7 @@ export function LaunchCardPage() {
   return (
     <div class="page share-page launch-card">
       <div class="share-top"><a href="/" class="back"><Mark size={16} />r0</a><span class="tag">Launch card</span></div>
+      {fromLink && <h1 class="sr-only">Launch card</h1>}
       {busy && <p class="small muted" role="status">Checking on this device…</p>}
       {(!o || res?.verdict !== 'verified') && verdict}
       {o && res?.verdict === 'verified' && <p class="small lc-ok" role="status">Checked on this device: the receipts, the AI's answers{res.token ? ', the launch wallet and the chain' : ''}.</p>}

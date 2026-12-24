@@ -4,6 +4,7 @@
 // Refused: an outsider wallet, a card whose wallet was changed, a changed proof.
 // Usage: node tests/browser/track.mjs <appUrl> [shotsDir]   (any app build: demo stack or vite preview)
 import { chromium, browserName } from './_browser.mjs';
+import { audit as sharedAudit } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -28,6 +29,9 @@ const index = JSON.stringify({ v: 1, source: { chainId: 8453, factory: '0x' + '0
 
 const b = await chromium.launch();
 const reqs = [];
+// SA-newa11y (2026-12-24): the shared accessibility, contrast and layout audit on every state of these screens
+const a11y = [];
+const audit = (p, where) => sharedAudit(p, where, a11y);
 async function device() {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   await ctx.route('**/track/lists/index.json', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: index }));
@@ -56,6 +60,7 @@ page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(url + '#/track');
 await page.getByText('Test list on this computer only').waitFor({ timeout: 30_000 });
 await page.getByRole('heading', { name: 'Prove a track record without showing the wallet' }).waitFor();
+await audit(page, 'track start');
 if (shots) await page.screenshot({ path: `${shots}/track-make.png`, fullPage: true });
 
 // an outsider wallet is refused before any proof
@@ -63,21 +68,25 @@ current = outsider;
 await page.getByRole('button', { name: "Sign with this browser's wallet: old wallet" }).click();
 await page.getByText('It is not in this list').waitFor({ timeout: 30_000 });
 assert.equal(await page.getByRole('button', { name: 'Make the proof on this device' }).count(), 0);
+await audit(page, 'track outsider');
 
 // the old wallet signs; the page finds it in the list (on screen only)
 current = oldAcct;
 await page.getByRole('button', { name: "Sign with this browser's wallet: old wallet" }).click();
 await page.getByText('It is in the list.').waitFor({ timeout: 30_000 });
+await audit(page, 'track in list');
 await page.getByLabel('New wallet address (shown on the card)').fill(newAcct.address.toLowerCase());
 const t0 = Date.now();
 await page.getByRole('button', { name: 'Make the proof on this device' }).click();
 await page.getByText(/Proof made and checked on this device in/).waitFor({ timeout: 300_000 }).catch(async (e) => { console.log('page says:', await page.locator('.error, [role=alert]').allInnerTexts(), errors); throw e; });
 const proveSecs = (Date.now() - t0) / 1000;
+await audit(page, 'track proved');
 current = newAcct;
 await page.getByRole('button', { name: "Sign with this browser's wallet: new wallet" }).click();
 await page.getByRole('button', { name: 'Make the track card' }).click();
 const link = await page.locator('#track-link').inputValue();
 assert.match(link, /\/#\/tc\/[A-Za-z0-9_-]+$/);
+await audit(page, 'track made');
 if (shots) await page.screenshot({ path: `${shots}/track-made.png`, fullPage: true });
 
 // a fresh phone checks the card
@@ -86,6 +95,7 @@ const p2 = await ctx2.newPage();
 await p2.goto(link);
 await p2.getByRole('heading', { name: 'Checked on this device' }).waitFor({ timeout: 120_000 });
 await p2.getByText(`The holder of ${newAcct.address.toLowerCase()} also controls one address that is one of 1,000 test keys.`).waitFor();
+await audit(p2, 'track card');
 if (shots) await p2.screenshot({ path: `${shots}/track-card.png`, fullPage: true });
 
 // tampered cards do not check
@@ -99,6 +109,7 @@ const pr = Buffer.from(card.proof, 'base64url'); pr[2000] ^= 1;
 const p4 = await ctx2.newPage();
 await p4.goto(enc({ ...card, proof: pr.toString('base64url') }));
 await p4.getByRole('heading', { name: 'Does not check' }).waitFor({ timeout: 120_000 });
+await audit(p4, 'track card changed');
 
 // network: nothing about the old wallet, nothing off this origin
 const oldAddr = oldAcct.address.toLowerCase().slice(2);
@@ -112,6 +123,7 @@ for (const r of reqs) {
 }
 // the page checks the prover file, then the proof worker fetches it itself: both must be in the record
 assert.ok(reqs.filter((r) => r.url.includes('/track/bb/barretenberg.gzbin')).length >= 2, 'worker requests are recorded too');
+assert.deepEqual(a11y, [], 'accessibility:\n' + a11y.join('\n'));
 assert.deepEqual(errors, []);
 await b.close();
 console.log(`track: ok (${browserName}; proof + self-check ${proveSecs.toFixed(1)} s; ${reqs.length} requests, none with old-wallet data, all same-origin)`);
