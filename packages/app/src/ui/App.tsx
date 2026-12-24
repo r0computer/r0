@@ -487,7 +487,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [note, setNote] = useState('');
   const [howKnow, setHowKnow] = useState(false);
   useEffect(() => onClipResult((r) => { if (r === 'failed') setNote('Could not clear the clipboard: this browser does not let a page write to it without a click. Clear it yourself if the copied text was sensitive.'); }), []);
-  const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
+  const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setUntyped(true); /* SEC-swapsrc S4: dictated text is not typed */ setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
   const [announce, setAnnounce] = useState('');
   const [booted, setBooted] = useState(false);
   const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished

@@ -112,7 +112,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const [slip, setSlip] = useState(50);
   const [cap, setCap] = useState<number>();
   // W-trade-easy (5): an order above the limit (Settings, Trades) asks once on this card
-  const [allowOnce, setAllowOnce] = useState(false);
+  // SEC-swapsrc (S3): the order's value when the user allowed it; a new quote of a higher value asks again
+  const [allowed, setAllowed] = useState<number>();
   // W-trade-easy (3): ETH's price (Chainlink on Base) for the fee in dollars; (2) whether the wallet runs approve + swap as one
   const [usd, setUsd] = useState<number>();
   const [atomic, setAtomic] = useState<boolean>();
@@ -128,9 +129,10 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   // builder code (on by default, said on the card, can be turned off).
   const [sim, setSim] = useState<{ ok: boolean; why?: string; key: string }>();
   // W-trade-easy (7): the pool's price against Chainlink's feeds on Base, for the quote with this `key`
-  const [pc, setPc] = useState<{ ok: boolean; text?: string; key: string }>();
+  const [pc, setPc] = useState<{ ok: boolean; text?: string; usd?: Record<string, number>; key: string }>();
   const [delegateOk, setDelegateOk] = useState(false);
-  const [builder, setBuilder] = useState(true);
+  // SEC-swapsrc (S6): off unless the user ticks it: the code tags the user's own public transaction
+  const [builder, setBuilder] = useState(false);
   // The refs change at once, the state only with the next render: a double click must not start two swaps, and a
   // closed card must not open another wallet prompt.
   const running = useRef(false), open = useRef(true);
@@ -231,7 +233,11 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       // Mainnet: the fresh plan is simulated again; it must work before the wallet is asked.
       const fsim = N.test ? undefined : await S.simulatePlan(await reader(), fresh, plan, owner).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));
       const fpc = N.test ? undefined : await checkPrice(fresh).catch(() => ({ ok: false }));
-      const stop = S.blockers(fresh, { capUsdc: cap, capOk: allowOnce, slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }), price: fpc });
+      // SEC-swapsrc: on Base, a second party (the wallet's own node) checks the prices and the swap before signing
+      const SS = N.test ? undefined : await import('../lib/secondSource.ts');
+      const second = SS && await SS.secondCheck(SS.walletReader(eth), { q: fresh, plan, owner, slippageBps: slip, relayUsd: fpc && 'usd' in fpc ? (fpc.usd as Record<string, number> | undefined) : undefined });
+      const usdNow = second?.usd;
+      const stop = S.blockers(fresh, { capUsdc: cap, capOk: S.allowCovers(allowed, fresh, slip, usdNow), slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }), price: fpc, usd: usdNow, needSecond: !N.test, second });
       if (stop.length) { setQ(fresh); setQAt(Date.now()); keepChecks(fresh, fsim, fpc); throw new Error(stop.join(' ')); }
       setQ(fresh); setQAt(Date.now()); keepChecks(fresh, fsim, fpc);
       const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait' }));
@@ -283,7 +289,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
         const moved = S.movedText(fresh, plan, q, S.buildPlan(q, owner, slip, undefined, builder));
         if (moved) { setQ(fresh); setQAt(Date.now()); recheckPrice(fresh); throw new Error(`The price moved since this card was shown: ${moved}. Nothing was sent. Check the new card, then sign again if you agree.`); }
-        const stop = S.blockers(fresh, { capUsdc: cap, capOk: allowOnce, slippageBps: slip, walletChainId: N.chainId, ageMs: 0, delegateOk });
+        const stop = S.blockers(fresh, { capUsdc: cap, capOk: S.allowCovers(allowed, fresh, slip), slippageBps: slip, walletChainId: N.chainId, ageMs: 0, delegateOk });
         if (stop.length) { setQ(fresh); setQAt(Date.now()); recheckPrice(fresh); throw new Error(stop.join(' ')); }
         setQ(fresh); setQAt(Date.now()); recheckPrice(fresh);
         // How the device sees that it landed (Coinbase's own status service is not asked): the bought token arrives, or
@@ -303,16 +309,17 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   }
   /** A fresh quote shown in a signing path gets its own price check (the card's checks are keyed by quote). */
   function recheckPrice(x: Quote) { setPc(undefined); checkPrice(x).then((c) => setPc({ ...c, key: x.at })).catch(() => setPc({ ok: false, key: x.at })); }
-  function keepChecks(x: Quote, fsim?: { ok: boolean; why?: string }, fpc?: { ok: boolean; text?: string }) {
+  function keepChecks(x: Quote, fsim?: { ok: boolean; why?: string }, fpc?: { ok: boolean; text?: string; usd?: Record<string, number> }) {
     if (fsim) setSim({ ...(fsim.ok ? { ok: true } : { ok: false, why: fsim.why }), key: x.at });
     if (fpc) setPc({ ...fpc, key: x.at }); else recheckPrice(x);
   }
   /** The pool's price against the second source, as { ok, text } for blockers and the card. */
-  async function checkPrice(x: Quote): Promise<{ ok: boolean; text?: string }> {
+  async function checkPrice(x: Quote): Promise<{ ok: boolean; text?: string; usd?: Record<string, number> }> {
     const P = await import('../lib/priceCheck.ts');
     const t = (await import('../lib/swap.ts')).NETS[NET].tokens; // not N: on the first quote the card's copy is not loaded yet
-    const c = P.comparePrices(x, await P.feedPrices(await reader(), [x.intent.pay, x.intent.receive]), { pay: t[x.intent.pay].decimals, receive: t[x.intent.receive].decimals });
-    return { ok: c.ok, text: P.gapText(c, N.test) };
+    const usd = await P.feedPrices(await reader(), [x.intent.pay, x.intent.receive]);
+    const c = P.comparePrices(x, usd, { pay: t[x.intent.pay].decimals, receive: t[x.intent.receive].decimals });
+    return { ok: c.ok, text: P.gapText(c, N.test), usd };
   }
   async function tokenBalance(t: import('../lib/swap.ts').Tok, who: string): Promise<bigint> {
     const call = t.native ? { method: 'eth_getBalance', params: [who, 'latest'] } : { method: 'eth_call', params: [{ to: t.address, data: '0x70a08231' + who.slice(2).toLowerCase().padStart(64, '0') }, 'latest'] };
@@ -358,7 +365,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   // The wallet's network is not a blocker here: signing asks the wallet to switch, and checks again after.
   const curSim = sim && q && sim.key === q.at ? sim : undefined;
   const curPc = pc && q && pc.key === q.at ? pc : undefined;
-  const over = q ? S.overLimit(q, cap, slip) : undefined;
+  const over = q ? S.overLimit(q, cap, slip, curPc?.usd) : undefined;
+  const allowOnce = !!q && S.allowCovers(allowed, q, slip, curPc?.usd);
   // The limit is asked on its own (with "Allow this order"), not in the list of blockers.
   const stop = q ? S.blockers(q, { capUsdc: cap, capOk: true, slippageBps: slip, ageMs: age, delegateOk, sim: curSim, price: curPc }).filter((x) => owner || !/^Simulating/.test(x)) : [];
   // W-trade-easy (6): not enough of the paying token: the button becomes a way to get some.
@@ -395,11 +403,11 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       {/* Warnings stay here, never inside Details. */}
       {flags.length > 0 && <ul class="tx-flags">{flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : 'Caution'}</span> {f.text}</li>)}</ul>}
       {!N.test && q?.ownerDelegate && <label class="small check warn-text"><input type="checkbox" checked={delegateOk} onChange={(e) => setDelegateOk((e.target as HTMLInputElement).checked)} /> <span>My account's delegation to <span class="mono">{q.ownerDelegate}</span> is my own setup. (A delegation signed on a phishing site lets its contract move what this swap sends you.)</span></label>}
-      {!N.test && q && owner && <p class="small muted" role="status">{!curSim ? 'Simulating the trade on the latest Base state\u2026' : curSim.ok ? 'Simulated on the latest Base state: it works and delivers at least the minimum. Nothing was sent.' : 'Simulation: it would not work. See below.'}</p>}
+      {!N.test && q && owner && <p class="small muted" role="status">{!curSim ? 'Simulating the trade on the latest Base state\u2026' : curSim.ok ? 'Simulated on the latest Base state: it works and delivers at least the minimum. Nothing was sent. When you tap the button, your wallet\u2019s own connection to Base checks the prices and the trade again before it asks you to sign.' : 'Simulation: it would not work. See below.'}</p>}
       {N.test && curPc && !curPc.ok && curPc.text && <p class="small warn-text swap-gap">{curPc.text}</p>}
       {over && q && plan && !finished && <div class="swap-over small warn-text" role="group" aria-label="Per-trade limit">
         <p>{over}</p>
-        {allowOnce ? <p class="muted">Allowed for this order only.</p> : <button class="btn ghost" onClick={() => setAllowOnce(true)}>Allow this order</button>}
+        {allowOnce ? <p class="muted">Allowed for this order only.</p> : <button class="btn ghost" onClick={() => setAllowed(S.allowedValue(q, slip, curPc?.usd))}>{allowed !== undefined ? 'Allow this order at its new value' : 'Allow this order'}</button>}
       </div>}
       {shortStop.length > 0 && q && <ul class="small warn-text plain-list">{shortStop.map((x) => <li>{x}</li>)}</ul>}
       {short && payTok && <p class="small warn-text">{`Your wallet has ${S.sig(q!.balance!, payTok.decimals, 'down')} ${payTok.symbol}, not enough for this order.`}</p>}

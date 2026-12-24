@@ -288,29 +288,62 @@ export function buildPlan(q: Quote, owner: string, slippageBps: number, now = Ma
   return { txs, minOut, deadline, maxIn };
 }
 
-/** The trade's size in USDC, for the user's per-trade cap (the USDC side of the trade). */
-export const usdcValue = (q: Quote, slippageBps = 0) => (q.intent.pay === 'USDC' ? maxInFor(q, slippageBps) : q.intent.receive === 'USDC' ? q.amountOut : undefined);
+/** The trade's size in USDC, for the user's per-trade cap. SEC-swapsrc (S2): it is what the user pays at most, never
+ *  what the quote says comes back. USDC paid counts as is. Another token paid is valued with Chainlink's USD prices
+ *  (`usd`, from lib/priceCheck.ts) when they are known; the signing path on Base always passes prices read through the
+ *  user's own wallet. Without prices (test network, or before the feed answered) the USDC side of the quote is used, as
+ *  before; undefined when neither side is USDC. */
+export function usdcValue(q: Quote, slippageBps = 0, usd?: Record<string, number>): bigint | undefined {
+  const { pay, receive } = q.intent, paid = maxInFor(q, slippageBps);
+  if (pay === 'USDC') return paid;
+  const N = net(q.intent), p = usd?.[pay];
+  if (!N.test && p !== undefined && p > 0) {
+    const dec = tok(q.intent, pay).decimals, perUsdc = usd?.USDC && usd.USDC > 0 ? usd.USDC : 1;
+    // paid * price / 10^dec in USDC units (6 decimals); the price is kept to 8 digits like the feed
+    return (paid * BigInt(Math.round((p / perUsdc) * 1e8)) * 10n ** 6n) / (10n ** BigInt(dec) * 100_000_000n);
+  }
+  return receive === 'USDC' ? q.amountOut : undefined;
+}
 
 /** W-trade-easy (5): the per-trade limit when the user has not set one (Settings, Trades). Not a forced step: an order
  *  above it asks once on the card. */
 export const DEFAULT_CAP_USDC = 250;
 
 /** The sentence asking about an order above the limit (or one r0 cannot value in USDC); undefined when it is within. */
-export function overLimit(q: Quote, capUsdc: number | undefined, slippageBps: number): string | undefined {
+export function overLimit(q: Quote, capUsdc: number | undefined, slippageBps: number, usd?: Record<string, number>): string | undefined {
   const cap = capUsdc !== undefined && capUsdc > 0 ? capUsdc : DEFAULT_CAP_USDC;
-  const u = usdcValue(q, slippageBps);
+  const u = usdcValue(q, slippageBps, usd);
   if (u === undefined) return 'Neither side of this order is USDC, so r0 cannot compare it with your per-trade limit.';
   const v = Number(fmt(u, 6));
   return v > cap ? `This order is about ${v.toFixed(2)} USDC, above your per-trade limit of ${cap} USDC (Settings, Trades).` : undefined;
+}
+
+/** SEC-swapsrc (S3): what "Allow this order" allowed, kept as the order's value at that moment (UNVALUED for an order
+ *  r0 could not value). A new quote of a higher value asks again. */
+export const UNVALUED = -1;
+export function allowedValue(q: Quote, slippageBps: number, usd?: Record<string, number>): number {
+  const u = usdcValue(q, slippageBps, usd);
+  return u === undefined ? UNVALUED : Number(fmt(u, 6));
+}
+export function allowCovers(allowed: number | undefined, q: Quote, slippageBps: number, usd?: Record<string, number>): boolean {
+  if (allowed === undefined) return false;
+  const v = allowedValue(q, slippageBps, usd);
+  // 1% room: the card values the order with r0's relay prices, signing with the wallet's (they may differ that much)
+  return v === UNVALUED ? allowed === UNVALUED : allowed !== UNVALUED && v <= allowed * 1.01;
 }
 
 /** Everything that stops the swap button, as plain sentences. Empty when the user may sign. `capOk`: the user allowed
  *  this one order above the limit on the card. */
 export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slippageBps: number; walletChainId?: number; ageMs?: number; /** mainnet: the user confirmed the delegation is theirs */ delegateOk?: boolean; sim?: { ok: boolean; why?: string };
   /** W-trade-easy (7), mainnet: the pool against a second price source (lib/priceCheck.ts); undefined while it runs */
-  price?: { ok: boolean; text?: string } }): string[] {
+  price?: { ok: boolean; text?: string };
+  /** SEC-swapsrc: Chainlink USD prices for the per-trade limit (on Base, read through the user's wallet when signing) */
+  usd?: Record<string, number>;
+  /** SEC-swapsrc (S1), signing on Base: the check through the user's own wallet connection (lib/secondSource.ts). When
+   *  `needSecond` is set, a missing or failed check stops the trade. */
+  needSecond?: boolean; second?: { ok: boolean; text?: string } }): string[] {
   const out: string[] = [], N = net(q.intent);
-  const over = overLimit(q, p.capUsdc, p.slippageBps);
+  const over = overLimit(q, p.capUsdc, p.slippageBps, p.usd);
   if (over && !p.capOk) out.push(over);
   if (p.slippageBps > MAX_SLIPPAGE_BPS) out.push(`Slippage above ${MAX_SLIPPAGE_BPS / 100}% is not allowed.`);
   const need = p.slippageBps >= 1 && p.slippageBps <= MAX_SLIPPAGE_BPS ? maxInFor(q, p.slippageBps) : q.intent.amountIn, pt = tok(q.intent, q.intent.pay);
@@ -327,6 +360,8 @@ export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slipp
     else if (!p.price.ok) out.push(p.price.text ?? 'Price check: the price could not be compared with a second source. The trade is stopped.');
     if (!p.sim) out.push('Simulating the trade first.');
     else if (!p.sim.ok) out.push(`The simulation says this trade would not work: ${p.sim.why}. Nothing was sent.`);
+    if (p.needSecond && !p.second) out.push('Checking the price through your wallet\'s own connection to Base.');
+    else if (p.second && !p.second.ok) out.push(p.second.text ?? 'Your wallet\'s own connection to Base could not confirm r0\'s numbers. The trade is stopped.');
   }
   return out;
 }

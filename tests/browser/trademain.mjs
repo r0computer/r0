@@ -34,7 +34,7 @@ const rate = (amt) => (drop ? (rate0(amt) * 95n) / 100n : rate0(amt));
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/drop') { drop = true; FEED_USD.ETH = 2600; res.end('{}'); return; } // the market moved too (pool now about 2,632)
+    if (req.url === '/drop') { drop = true; FEED_USD.ETH = 2600; res.end('{}'); return; } // the wallet's node is told in the page // the market moved too (pool now about 2,632)
     if (req.url === '/feedfar') { FEED_USD.ETH = 2000; res.end('{}'); return; }
     if (req.url === '/feednear') { FEED_USD.ETH = 2480; res.end('{}'); return; }
     const calls = JSON.parse(b);
@@ -68,12 +68,16 @@ const errors = [], direct = [];
 try {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   await ctx.addInitScript((me) => {
-    window.__wallet = { calls: [], chain: '0x14a34' }; // starts on Base Sepolia: must be asked to switch to Base
+    window.__wallet = { calls: [], chain: '0x14a34', usd: { ETH: 2480, USDC: 1 } }; // starts on Base Sepolia: must be asked to switch to Base
+    // SEC-swapsrc: the wallet's own node answers Chainlink's feeds (latestRoundData), separately from r0's relay
+    const FEEDS = { '0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70': 'ETH', '0x7e860098f58bbfc8648a4311b374b1d669a2bc6b': 'USDC' };
+    const w = (n) => BigInt(n).toString(16).padStart(64, '0');
     window.ethereum = { request: async ({ method, params }) => {
       window.__wallet.calls.push({ method, params });
       if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [me];
       if (method === 'eth_chainId') return window.__wallet.chain;
       if (method === 'wallet_switchEthereumChain') { window.__wallet.chain = params[0].chainId; return null; }
+      if (method === 'eth_call' && FEEDS[String(params[0].to).toLowerCase()]) { if (window.__wallet.chain !== '0x2105') throw new Error('wrong chain'); return '0x' + w(1) + w(Math.round(window.__wallet.usd[FEEDS[params[0].to.toLowerCase()]] * 1e8)) + w(0) + w(Math.floor(Date.now() / 1000) - 60) + w(1); }
       if (method === 'eth_sendTransaction') return '0x' + String(window.__wallet.calls.length).padStart(64, '0');
       throw new Error('unsupported ' + method);
     } };
@@ -147,11 +151,24 @@ try {
   assert.ok(await signBtn.isDisabled(), 'sign enabled for a delegated account without confirmation');
   await sheet.getByLabel(/is my own setup/).check();
   await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 10000 });
-  assert.ok(await sheet.getByLabel(/Mark this trade as made through r0/).isChecked());
+  // SEC-swapsrc S6: the builder code tags the user's own transaction, so it is off until the user ticks it
+  assert.ok(!(await sheet.getByLabel(/Mark this trade as made through r0/).isChecked()), 'builder code on by default');
+  await sheet.getByLabel(/Mark this trade as made through r0/).check();
+  await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 30000 });
   await p.screenshot({ path: `${out}/trade-card-mobile.png`, fullPage: true, caret: 'initial' });
   assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0);
+  // SEC-swapsrc S1: r0's relay and the wallet's own node disagree on ETH's price: signing stops before the wallet is asked
+  await p.evaluate(() => { window.__wallet.usd.ETH = 3100; });
+  await signBtn.click();
+  await sheet.getByText(/Second check through your wallet: r0's relay says 1 ETH is about 2480\.0 USD, your wallet's connection says 3100\.0 USD .*The trade is stopped and nothing was sent/).waitFor({ timeout: 30000 });
+  assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0, 'sent although the wallet disagreed');
+  assert.ok(await p.evaluate(() => window.__wallet.calls.some((c) => c.method === 'eth_call')), 'the wallet was not asked');
+  await p.screenshot({ path: `${out}/trade-secondcheck-mobile.png`, fullPage: true, caret: 'initial' });
+  await p.evaluate(() => { window.__wallet.usd.ETH = 2480; });
+  await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 30000 });
   // The price moves after the card was shown: signing stops, nothing is sent, the card shows the new numbers.
   await fetch('http://127.0.0.1:18545/drop');
+  await p.evaluate(() => { window.__wallet.usd.ETH = 2600; });
   await signBtn.click();
   await sheet.getByText(/The price moved since this card was shown: you would now get at least 0\.0378\d* ETH instead of 0\.0398 ETH\. Nothing was sent/).waitFor({ timeout: 30000 });
   assert.equal(await p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction').length), 0, 'sent after the price moved');

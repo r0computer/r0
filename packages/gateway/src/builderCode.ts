@@ -3,7 +3,8 @@
 // the 16-byte marker 0x8021...8021. Contracts read only the bytes their ABI asks for, so anchor(bytes32,uint32) and
 // recordOffchain(...) decode exactly as before; the anchor checks (SDK, verifier, Proof Explorer) read events and
 // storage, never the calldata. The code is public (bc_92a85pxr). R0_BUILDER_CODE=off turns it off, another value
-// replaces it. It is never added to a user's own transaction (the MAIN2 payment path waits for an owner decision).
+// replaces it. On a user's own transaction only when the user ticks it on the mainnet trade card (off by default,
+// SEC-swapsrc S6); never on the MAIN2 payment path (waits for an owner decision).
 import type { Hex } from 'viem';
 
 export const R0_BUILDER_CODE = 'bc_92a85pxr';
