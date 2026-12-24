@@ -1,6 +1,7 @@
 // Verifier for NEAR AI Cloud attestation reports (dstack CVMs on Intel TDX + NVIDIA confidential GPUs).
 // Report: GET https://cloud-api.near.ai/v1/attestation/report?model=<id>&signing_algo=ed25519&nonce=<64 hex>
 import { checkWeights, composeRepoOf, deployedFiles, weightsIn, type FetchComposeFile } from './weightsPin.ts';
+import { noteClockOnDateErrors, throwingWithClockSlack } from './clockSlack.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { engineAdvisoryCheck } from './engineAdvisories.ts';
 import { auditAppConfig, composeAuditCheck } from './composeAudit.ts';
@@ -87,6 +88,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
   const checks: Check[] = [];
   const add = (id: string, label: string, status: Check['status'], detail?: string, by = BY) => checks.push({ id, label, status, detail, by });
   const done = (identity?: EnclaveIdentity): VerificationResult => {
+    if (o.now === undefined) noteClockOnDateErrors(checks); // SA-clock: a wrong device clock is named, not read as a bad enclave
     const state = summarize(checks);
     return {
       state, provider: 'near-ai', model: o.model, nonce: o.nonce, verifiedAt: new Date().toISOString(), checks, identity,
@@ -344,7 +346,7 @@ async function verifySnpModel(ma: any, o: NearVerifyOptions, s: SharedSteps): Pr
     const paths = kdsPaths(rep, platform.family);
     const [vcekDer, chain, crlDer] = await traced('amd kds', Promise.all([o.fetchAmd(paths.vcek), o.fetchAmd(paths.chain), o.fetchAmd(paths.crl)]));
     const { authenticateSev } = await import('@r0computer/verifier/sev');
-    await traced('cpu amd sev', authenticateSev({ report: rep, vcekDer, certChainPem: b64ToText(chain), crlDer }, o.now ? new Date(o.now * 1000) : new Date()));
+    await traced('cpu amd sev', throwingWithClockSlack((t) => authenticateSev({ report: rep, vcekDer, certChainPem: b64ToText(chain), crlDer }, new Date(t * 1000)), o.now ?? Date.now() / 1000));
     const v = amdVerdict(platform);
     add('amd', AMD_LABEL, v.status, `${describeSnp(platform)}; ${v.detail}`);
   } catch (e: any) {

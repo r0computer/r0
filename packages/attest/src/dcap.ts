@@ -4,6 +4,7 @@
 import { getCollateral, verify } from '@phala/dcap-qvl';
 import { bytesToHex } from './bytes.ts';
 import { traced } from './trace.ts';
+import { withClockSlack } from './clockSlack.ts';
 
 export const DEFAULT_PCCS = 'https://pccs.phala.network';
 
@@ -53,6 +54,11 @@ export async function verifyDcap(quote: Uint8Array, fetchCollateral: CollateralF
   } catch (e: any) {
     return { ok: false, advisories: [], error: `could not fetch Intel collateral: ${e?.message ?? e}` };
   }
+  // SA-clock: a CRL or TCB statement dated after this device's clock is checked once more with the clock 24 h ahead.
+  return withClockSlack(async (t) => verifyDcapAt(quote, collateral, t), (r) => (r.ok ? undefined : r.error ?? 'failed'), nowSecs);
+}
+
+function verifyDcapAt(quote: Uint8Array, collateral: unknown, nowSecs: number): DcapResult & { collateral?: unknown } {
   try {
     const t0 = performance.now();
     const r: any = verify(quote as any, collateral as any, nowSecs);

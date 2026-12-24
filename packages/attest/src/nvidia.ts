@@ -4,6 +4,7 @@
 // Trust anchor: pinned "NVIDIA Attestation Service GPU Intermediate 004" certificate (issued by
 // "NVIDIA Attestation Service CA 001", valid until 2029-12-08), sha256 2df8907c...5175.
 import { parseCert, verifyCertSignature } from './der.ts';
+import { NOT_BEFORE_SLACK_S } from './clockSlack.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { b64decode, b64urlDecode, bytesToHex, dec, enc, equalBytes } from './bytes.ts';
 import type { GpuVerdict, GpuFirmware } from './near.ts';
@@ -25,14 +26,21 @@ async function verifyJwt(token: string, jwks: { keys: Jwk[] }, pinned: Uint8Arra
   if (chain.length !== 2) throw new Error('unexpected NVIDIA certificate chain length');
   const leaf = parseCert(chain[0]);
   const issuer = parseCert(chain[1]);
-  if (!(await verifyCertSignature(leaf, issuer.spki, new Date(now * 1000)))) throw new Error('NVIDIA key certificate signature/validity invalid');
+  // SA-clock: NVIDIA mints a short-lived key every few minutes, so a device clock a few minutes slow saw it as "not yet
+  // valid". Expiry is judged at the device's time; the start date may be up to NOT_BEFORE_SLACK_S after it (the nonce
+  // proves the token is fresh).
+  const nowMs = now * 1000;
+  if (nowMs > leaf.notAfter.getTime()) throw new Error('NVIDIA key certificate expired');
+  if (nowMs + NOT_BEFORE_SLACK_S * 1000 < leaf.notBefore.getTime()) throw new Error('NVIDIA key certificate not yet valid');
+  const at = new Date(Math.max(nowMs, leaf.notBefore.getTime()));
+  if (!(await verifyCertSignature(leaf, issuer.spki, at))) throw new Error('NVIDIA key certificate signature/validity invalid');
   const pub = await crypto.subtle.importKey('spki', leaf.spki.slice() as any, { name: 'ECDSA', namedCurve: 'P-384' }, false, ['verify']);
   const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-384' }, pub, b64urlDecode(s) as any, enc.encode(h + '.' + p) as any);
   if (!ok) throw new Error('NVIDIA token signature invalid');
   const claims = JSON.parse(dec.decode(b64urlDecode(p)));
   if (claims.iss !== 'https://nras.attestation.nvidia.com') throw new Error('unexpected issuer');
   if (typeof claims.exp === 'number' && now > claims.exp + 60) throw new Error('NVIDIA token expired');
-  if (typeof claims.nbf === 'number' && now + 300 < claims.nbf) throw new Error('NVIDIA token not yet valid');
+  if (typeof claims.nbf === 'number' && now + NOT_BEFORE_SLACK_S < claims.nbf) throw new Error('NVIDIA token not yet valid');
   return claims;
 }
 

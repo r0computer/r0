@@ -5,6 +5,7 @@
 //   3. the hardware quote is signed by the CPU vendor,
 //   4. the measured VM matches that signed release and endorses the HPKE keys we encrypt to.
 // Only then is a message sealed (EHBP, hybrid X-Wing preferred) to the endorsed key.
+import { throwingWithClockSlack, noteClockOnDateErrors } from './clockSlack.ts';
 import { Verifier, VerificationError, CRYPTO_MATERIAL_ID_HPKE_PQ, KEY_MLKEM768_X25519_HPKE_V1_FORMAT, CRYPTO_MATERIAL_ID_HPKE, KEY_X25519_HPKE_V1_FORMAT, fromHex } from '@r0computer/verifier';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from './bytes.ts';
@@ -33,6 +34,7 @@ export interface TinfoilReport { host: string; document: string /* the raw docum
 export async function verifyTinfoilDocument(rep: TinfoilReport, nonceHex: string, model: string, at?: Date): Promise<VerificationResult> {
   const now = new Date();
   const base = { provider: TINFOIL_PROVIDER, model, nonce: nonceHex, verifiedAt: now.toISOString() };
+  const nowSecs = now.getTime() / 1000;
   const checks: Check[] = [];
   if (!rep || typeof rep.document !== 'string' || typeof rep.host !== 'string') {
     checks.push({ id: 'envelope', label: LABELS.envelope, status: 'fail', detail: 'no attestation document', by: BY });
@@ -46,7 +48,9 @@ export async function verifyTinfoilDocument(rep: TinfoilReport, nonceHex: string
   try {
     const v = await getVerifier();
     const pin = { repo: TINFOIL_ROUTER_REPO, project: TINFOIL_ROUTER_REPO };
-    report = at ? await v.verifyV3At(doc, fromHex(nonceHex), pin, at) : await v.verifyV3(doc, fromHex(nonceHex), pin);
+    // SA-clock: checked now on this device, a document dated after the device clock is checked once more 24 h ahead.
+    report = at ? await v.verifyV3At(doc, fromHex(nonceHex), pin, at)
+      : await throwingWithClockSlack((t) => (t === nowSecs ? v.verifyV3(doc, fromHex(nonceHex), pin) : v.verifyV3At(doc, fromHex(nonceHex), pin, new Date(t * 1000))), nowSecs);
     facts = report.verifiedFacts;
   } catch (e: any) {
     report = e instanceof VerificationError ? e.report : undefined;
@@ -83,6 +87,7 @@ export async function verifyTinfoilDocument(rep: TinfoilReport, nonceHex: string
   if (facts) {
     checks.push({ id: 'pq', label: 'The endorsed encryption key is hybrid post-quantum (X25519 + ML-KEM-768)', status: pq ? 'pass' : 'warn', detail: pq ? undefined : 'only an X25519 key is endorsed', by: BY });
   }
+  if (!at) noteClockOnDateErrors(checks); // SA-clock
   const state = facts ? summarize(checks) : 'failed';
   const m = facts?.enclaveMeasurement;
   const platform = m?.platform === 'tdx' ? 'Intel TDX' : m?.platform === 'sev-snp' ? 'AMD SEV-SNP' : String(m?.platform ?? '');
