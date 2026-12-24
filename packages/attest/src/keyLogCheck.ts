@@ -68,9 +68,13 @@ export async function checkKeyLog(p: {
   if (p.entries.length !== h.size) return fail(`log has ${p.entries.length} entries, head says ${h.size}`);
   const root = (e: KeyLogEntry[]) => { try { return logRoot(e); } catch { return undefined; } };
   if (root(p.entries) !== h.root) return fail('entries do not match the signed root');
-  if (p.previous) {
-    if (p.previous.size > h.size) return fail(`log shrank from ${p.previous.size} to ${h.size} entries since this device last checked`);
-    if (p.previous.size > 0 && root(p.entries.slice(0, p.previous.size)) !== p.previous.root) return fail('log history was rewritten since this device last checked');
+  // SA-logfuzz: a remembered state that cannot be read (size not a whole number, root not 64 hex) used to skip the
+  // rollback check without a word. It is still checked as a first visit (only this device writes it, and failing
+  // forever would lock the user out), but the detail now says so.
+  const prev = p.previous, prevOk = !prev || (typeof prev === 'object' && Number.isSafeInteger(prev.size) && prev.size >= 0 && typeof prev.root === 'string' && /^[0-9a-f]{64}$/.test(prev.root));
+  if (prev && prevOk) {
+    if (prev.size > h.size) return fail(`log shrank from ${prev.size} to ${h.size} entries since this device last checked`);
+    if (prev.size > 0 && root(p.entries.slice(0, prev.size)) !== prev.root) return fail('log history was rewritten since this device last checked');
   }
   const missing = p.uses.filter((u) => !p.entries.some((e) => e.kind === u.kind && e.value.toLowerCase() === u.value.toLowerCase()));
   const hard = missing.filter((u) => u.required);
@@ -79,6 +83,6 @@ export async function checkKeyLog(p: {
   const staleFail = stale.filter((x) => x.use.newest!.level === 'fail');
   if (staleFail.length) return fail(staleFail.map((x) => x.detail).join('; '));
   const listed = p.uses.filter((u) => !missing.includes(u)).map((u) => u.label);
-  const detail = `log of ${h.size} entries, root ${h.root.slice(0, 16)}…${listed.length ? `; listed: ${listed.join(', ')}` : ''}${missing.length ? `; not listed yet: ${missing.map((u) => u.label).join(', ')}` : ''}${stale.length ? `; ${stale.map((x) => x.detail).join('; ')}` : ''}`;
+  const detail = `log of ${h.size} entries, root ${h.root.slice(0, 16)}…${listed.length ? `; listed: ${listed.join(', ')}` : ''}${missing.length ? `; not listed yet: ${missing.map((u) => u.label).join(', ')}` : ''}${stale.length ? `; ${stale.map((x) => x.detail).join('; ')}` : ''}${prevOk ? '' : '; the log state this device remembered was unreadable, so growth since the last visit was not checked'}`;
   return { ok: true, accept: { size: h.size, root: h.root }, check: { id: 'keylog', label: KEYLOG_LABEL, status: missing.length || stale.length ? 'warn' : 'pass', detail, by } };
 }
