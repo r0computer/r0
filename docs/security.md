@@ -343,10 +343,10 @@ ignores the provider's own `verified`, `tcb_status` and `gpu_verdict` fields:
 - report_data[0:32] = SHA-256(our nonce in hex || the enclave's ML-KEM-768 key in base64): the quote is fresh and
   the post-quantum key is bound to it. report_data[32:64] = SHA-256 of the enclave certificate's public key.
 - VM image: MRTD and RTMR0-3 must equal one entry of the provider's published measurements, pinned in r0's code
-  (`chutesMeasurements.ts`, read 2026-12-20, refreshed 2026-12-23 with VM image 1.6.1, regenerated for review by
+  (`chutesMeasurements.ts`, read 2026-12-20, refreshed 2026-12-23 with VM image 1.6.1 and 2026-12-24 with 1.6.2, regenerated for review by
   `tools/chutes-measurements.py`). That list is not signed, so r0 never fetches it at run time, and r0 pins only
   versions that have a public release in the provider's image repository (1.6.2 was listed on 2026-12-23 without
-  one and is left out). When an instance's quote is signed by Intel but its image matches no pin, the gateway logs
+  one and left out until its release the same evening; pinned 2026-12-24 after reading its notes). When an instance's quote is signed by Intel but its image matches no pin, the gateway logs
   `chutes_unknown_image` and keeps the register prefixes in `.data/chutes-models.json.unknown-images.json`, so a
   provider image change is reviewed and pinned instead of models silently dropping off the list. The model stays
   unlisted until then. It covers firmware, kernel, initramfs and the measured file

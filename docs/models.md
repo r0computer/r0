@@ -109,6 +109,7 @@ Gemma 4 26B A4B was added on 2026-12-23: its catalog id starts with `google/`, w
 closed Google model, although Google publishes the Gemma weights. The policy now lets plain `google/gemma-*` names
 through (never Gemini or another closed name); listing still needs the full check above. The same day r0 pinned the
 provider's VM image 1.6.1 (its instance runs it, and the provider asks every server to move to 1.6.1 by 2026-12-31).
+On 2026-12-24 r0 also pinned 1.6.2 (released 2026-12-23, now the upgrade target; a Kimi K3 instance was already on it).
 `google/gemma-4-31B-turbo-TEE` and `Amazon-FMR/Ergo-TEE` are not listed: no published weights.
 
 
