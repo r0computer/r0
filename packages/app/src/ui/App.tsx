@@ -555,6 +555,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   streamingRef.current = streaming;
   const chatRef = useRef(chat);
   chatRef.current = chat;
+  /** SA-upgrade: the chat being opened from the list (its records are read and decrypted first). While it is, the
+   *  old chat is still shown: a message sent then went into the chat the user had just left, and a slower first
+   *  click could finish after a later one. The ref is set at once (Enter can come before the next render). */
+  const [opening, setOpening] = useState('');
+  const openingRef = useRef('');
+  const openSeq = useRef(0);
   // U-speed: the open chat's check is renewed before it runs out, so a message does not wait for a full new check.
   useEffect(() => keepWarm({
     model: () => (isShielded(cfg, modelNow.current) ? undefined : modelNow.current),
@@ -760,7 +766,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   };
   async function send(force = false, stock?: 'check' | 'skip') {
     const text = draft.trim();
-    if ((!text && !docs.length && !imgs.length) || streaming || stockBusy) return;
+    if ((!text && !docs.length && !imgs.length) || streaming || stockBusy || openingRef.current) return;
     if (reading.length) { setNote(`Still reading ${nameList(reading)}. Send the message when it is attached.`); return; }
     // W-trade-chat: a typed order opens its filled quote card instead of going to the model; a half order waits for
     // the one missing part in the chip above the box. Pasted or spoken text and messages with files never do.
@@ -1098,8 +1104,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   /** The chat that is shown now; undefined when it stayed as it was. */
   async function open(id: string): Promise<chats.Chat | undefined> {
     if (id === chat.id || !leaveOk()) return undefined;
-    const c = await chats.load(id);
-    if (!c) return undefined;
+    const seq = ++openSeq.current, from = chatRef.current.id;
+    openingRef.current = id; setOpening(id);
+    let c: chats.Chat | undefined;
+    try { c = await chats.load(id); } finally { if (seq === openSeq.current) { openingRef.current = ''; setOpening(''); } }
+    // a later click, New chat or anything else that changed the shown chat meanwhile wins
+    if (!c || seq !== openSeq.current || chatRef.current.id !== from) return undefined;
     const u = unsaved.find((x) => x.chat.id === id);
     const next = live.current?.id === id ? { ...c, messages: live.current.messages } : u ? { ...c, messages: u.chat.messages } : c;
     setChat(next); setDrawer(false);
@@ -1407,7 +1417,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
                 if (plainEnter(e)) { e.preventDefault(); send(); }
                 else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }
               }} />
-            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !imgs.length) || !!held || reading.length > 0} aria-label="Send"><Icon name="send" size={18} /></button>}
+            {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !imgs.length) || !!held || reading.length > 0 || !!opening} aria-label="Send"><Icon name="send" size={18} /></button>}
           </div>
           <OptsRow>
             {(cmpAny || compare) && <>

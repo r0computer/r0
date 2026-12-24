@@ -1,7 +1,7 @@
 #!/bin/bash
 # Local demo stack for the browser tests: mock-upstream gateway on 127.0.0.1:$R0_GW_PORT (default 18787) and the built
 # app on 127.0.0.1:$R0_PV_PORT (default 14173; vite preview proxies the API to the gateway).
-# Usage: scripts/demo-stack.sh start|stop. Refuses to start when a port is already taken (an old stack still running
+# Usage: scripts/demo-stack.sh start|stop (R0_KEEP_DATA=1: see below). Refuses to start when a port is already taken (an old stack still running
 # would otherwise answer the tests while the new build is never served).
 # The servers are fully detached (setsid, no inherited output), so piping this script's output never hangs.
 # Data and secrets live in /tmp/r0t-*; nothing here touches production.
@@ -16,7 +16,10 @@ case "${1:-start}" in
     for p in $GW $PV; do if busy $p; then echo "port $p is already in use (an old demo stack?); not starting" >&2; exit 1; fi; done
     (cd packages/app && npx vite build --logLevel error >/tmp/r0t-build$S.log 2>&1 </dev/null)
     node scripts/bundle-node.mjs packages/gateway/src/server.ts dist/gateway-test/server.mjs >/dev/null
-    rm -rf "$DATA" && mkdir -p /tmp/r0t-sec$S "$DATA" && chmod 700 /tmp/r0t-sec$S
+    # R0_KEEP_DATA=1 keeps the gateway's data (key log, credits) from the last stack on these ports: tests/browser/upgrade.mjs
+    # swaps an old build for the current one, and a fresh key log would rightly read as a rewritten one on the device.
+    [ "${R0_KEEP_DATA:-0}" = 1 ] || rm -rf "$DATA"
+    mkdir -p /tmp/r0t-sec$S "$DATA" && chmod 700 /tmp/r0t-sec$S
     R0_SECRETS=/tmp/r0t-sec$S R0_DATA=$DATA R0_DEPLOYMENTS=/tmp/r0t-none R0_AUTO_DEPLOY=0 \
       R0_APP_MANIFEST=$PWD/packages/app/dist/build-manifest.json PORT=$GW R0_ANCHOR_MS=99999999 \
       setsid nohup sh -c 'echo $$ >"$0"; exec node dist/gateway-test/server.mjs' /tmp/r0t-gw$S.pid >/tmp/r0t-gw$S.log 2>&1 </dev/null &
