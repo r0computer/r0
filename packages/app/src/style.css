@@ -3,7 +3,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
-body { font: 400 var(--fs-md)/var(--lh) var(--font-sans); /* not on html: rem must stay the browser's text size */ -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+body { font: 400 var(--fs-md)/var(--lh) var(--font-sans); overflow-wrap: break-word; /* SA-zoom: html/body clip sideways overflow, so a long word (a link, an address) at a large text size would be cut off unseen; break-word only breaks words that would overflow and leaves min-content sizes alone */ /* not on html: rem must stay the browser's text size */ -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
 #app { height: 100dvh; }
 .screen { display: contents; }
 .screen[hidden] { display: none; }
@@ -1068,6 +1068,7 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .lcv-title { font-size: var(--fs-lg); }
 .lcv-about { margin: var(--sp-1) 0; }
 .lcv-time, .lcv-sum { margin: var(--sp-1) 0; color: var(--mut); }
+.lcv-time.mono { word-break: normal; overflow-wrap: anywhere; } /* SA-zoom: words stay whole ('created'); the short address still breaks if it must */
 .lcv-sum { color: var(--warn); }
 .lcv-rows { list-style: none; padding: 0; margin: var(--sp-2) 0; }
 .lcv-row { border-top: var(--bw) solid var(--line); padding: var(--sp-2) 0; }
