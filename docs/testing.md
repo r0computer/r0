@@ -22,3 +22,23 @@ every input, which r0's page watch rightly reports as a change from outside.
 Last run: 2026-12-24, build of 2026-12-20 (cce156f) to the current one: all checks pass. The run found one bug that
 has nothing to do with upgrades (T73 in security.md: a message sent right after tapping another chat went into the
 chat left behind), now covered by `tests/browser/chatswitch.mjs`.
+
+## Rollback drill (an older gateway on today's data)
+
+Every deploy keeps the build it replaces in `~/work/releases/<utc-time>/` (the last 10): the app, the gateway, the
+pages of the proof, api and agents hosts, and a `contents` file naming the app commit, its root and the gateway
+commit. `scripts/rollback.sh <dir>` puts them back, reloads the gateway, checks the public `/api/config` and says
+whether the restored root is in the published list (Verify this app). It never takes back data the gateway wrote
+(`.data`, the proof host's `batches*.json`).
+
+A rollback only helps if the older gateway still reads the data today's gateway wrote. `scripts/rollback-drill.sh
+[release dir ...]` checks that without touching production: each snapshot's gateway runs where `rollback.sh` puts it
+(`dist/gateway/`, so with today's packages) on a copy of `.data`, on 127.0.0.1:18899, with an empty secrets folder
+(no provider or chain key, so no model request and no transaction) and no anchoring; then today's gateway runs on what
+it left. It fails when a gateway does not answer health, config, status and receipts/batches, when a package is
+missing, when a data file disappears, or when the key log loses or changes an entry. `tools/ship.sh` runs it on the
+snapshot each deploy makes (a warning, never undoes the deploy).
+
+Last run: 2026-12-24, all 10 snapshots (05:05 to 09:19 UTC) pass. It found that the snapshot's `prev-commit` file
+named the build deployed after it, not the one inside (now `contents`; older snapshots: read the commit from
+`app/build-manifest.json`), and that the proof, api and agents pages were not kept at all.

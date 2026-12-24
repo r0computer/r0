@@ -13,9 +13,17 @@ REL="$HOME/work/releases/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$REL/gateway"
 rsync -a /var/www/r0-app/ "$REL/app/"
 cp -p dist/gateway/server.mjs.deployed "$REL/gateway/server.mjs" 2>/dev/null || true
-git rev-parse HEAD > "$REL/prev-commit" 2>/dev/null || true
+# SA-rollback: name what the snapshot holds (until 2026-12-24 a file 'prev-commit' held the commit being deployed instead).
+{ node -e "const m=require('/var/www/r0-app/build-manifest.json');console.log('app '+m.commit+(m.dirty?'+changes':'')+' root '+m.root)" 2>/dev/null || echo "app unknown"
+  echo "gateway $(cat dist/gateway/server.mjs.deployed.commit 2>/dev/null || echo unknown)"; } > "$REL/contents"
+# The pages of the other hosts (their script files are never deleted, so the old pages still find theirs).
+# Not the proof host's batches*.json: the gateway writes those, a rollback must not take them back.
+for p in r0-proof:index.html r0-proof:check/index.html r0-api-home:index.html r0-agents:index.html r0-agents:agent.md r0-agents:llms.txt; do
+  f="/var/www/${p%%:*}/${p#*:}"; if [ -f "$f" ]; then install -D -p -m 644 "$f" "$REL/pages/${p%%:*}/${p#*:}"; fi
+done
 ls -1dt "$HOME"/work/releases/*/ | tail -n +11 | xargs -r rm -rf   # keep the last 10
 cp -p dist/gateway/server.mjs dist/gateway/server.mjs.deployed
+git rev-parse HEAD > dist/gateway/server.mjs.deployed.commit 2>/dev/null || echo unknown > dist/gateway/server.mjs.deployed.commit
 rsync -a --delete packages/app/dist/ /var/www/r0-app/
 # X1: the Proof Explorer. New files first, the page last; older script files stay for pages that are open.
 if [ -d /var/www/r0-proof ] && [ -f packages/proof/dist/index.html ]; then

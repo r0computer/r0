@@ -156,7 +156,11 @@ for (const r of reqs) {
     const ct = (h['content-type'] ?? '').toLowerCase();
     // What may leave the page outside OHTTP (review 120: exact paths): free credits and buying credits (blinded tokens,
     // no message; buying also carries the paying wallet's payment signature, which is not linked to chats).
-    const plainOk = /^\/api\/credits\/(free|buy)$/.test(u.pathname);
+    // SA-upgrade (2026-12-24): the free Shielded trial asks for its blinded tokens the same way (direct: the address
+    // is the daily counter); its body may hold nothing but { requests: [base64url, ...] }.
+    const trialOk = u.pathname === '/api/credits/shielded-trial' && (() => { try { const j = JSON.parse(body.toString('utf8')); return Object.keys(j).join() === 'requests' && Array.isArray(j.requests) && j.requests.length > 0 && j.requests.every((x) => typeof x === 'string' && /^[A-Za-z0-9_-]+$/.test(x)); } catch { return false; } })();
+    if (u.pathname === '/api/credits/shielded-trial' && !trialOk) problems.push('unexpected body to /api/credits/shielded-trial');
+    const plainOk = /^\/api\/credits\/(free|buy)$/.test(u.pathname) || trialOk;
     if (!OHTTP.test(ct) && !plainOk) problems.push(`non-OHTTP body to ${u.pathname} (${ct || 'no type'})`);
   }
 }
