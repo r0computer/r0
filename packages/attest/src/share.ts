@@ -145,7 +145,9 @@ export function sealedError(x: Record<string, unknown>, open: number | [number, 
   const r = x.receipt;
   if (!isObj(r) || !onlyKeys(r, ['format', 'core', 'receiptHash', 'r0', 'r0pq']) || !isReceipt(r)) return 'no receipt';
   if (r.format !== undefined && r.format !== 2) return 'unknown receipt format';
-  if (!/^0x[0-9a-f]{64}$/.test(r.receiptHash) || !onlyKeys(r.r0 as any, ['signer', 'signature']) || r.r0.signer.length > 64 || r.r0.signature.length > 200) return 'malformed receipt';
+  if (!/^0x[0-9a-f]{64}$/.test(r.receiptHash) || !onlyKeys(r.r0 as any, ['signer', 'signature']) || r.r0.signer.length > 64
+    // r0's receipt key is a plain key: its signature is exactly 65 bytes, so one receipt has one form (SA-lcardfuzz).
+    || typeof r.r0.signature !== 'string' || !/^0x[0-9a-f]{130}$/i.test(r.r0.signature)) return 'malformed receipt';
   if (r.r0pq !== undefined) {
     const q = r.r0pq as unknown;
     if (!isObj(q) || !onlyKeys(q, ['alg', 'publicKey', 'signature']) || typeof q.alg !== 'string' || q.alg.length > 40

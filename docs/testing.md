@@ -42,3 +42,16 @@ snapshot each deploy makes (a warning, never undoes the deploy).
 Last run: 2026-12-24, all 10 snapshots (05:05 to 09:19 UTC) pass. It found that the snapshot's `prev-commit` file
 named the build deployed after it, not the one inside (now `contents`; older snapshots: read the commit from
 `app/build-manifest.json`), and that the proof, api and agents pages were not kept at all.
+
+## Launch card fuzz (SA-lcardfuzz)
+
+`packages/attest/test/launchCardFuzz.test.ts` builds an honest launch card (suggestions, another name, a change with a
+warning, a check, the lock), then makes 3,000 seeded random changes of 1 to 3 edits each (flip or cut a string, change a
+number, swap in another value from the card, drop, duplicate or swap entries) and 400 changed links. Each changed card
+must either be refused (shape check, the offline check, or a receipt verdict other than "verified") or show exactly what
+the honest card shows, with the same signed receipts. A failure prints the seed that repeats it.
+
+First run, 2026-12-24: no changed card showed other content. 2,973 of 3,000 were refused; the 27 accepted were harmless
+(a duplicated opened message, the unsigned receipt format number, and one r0 signature with its last hex digit cut,
+which the signature library read as the same signature). The shape check now takes r0's signature only as exactly 65
+bytes, so a receipt in a link or card has one form.
