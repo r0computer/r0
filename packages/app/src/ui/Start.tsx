@@ -11,10 +11,13 @@ import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 export const isShareRoute = (h: string) => /^#\/s(?:\/|$)/.test(h);
 // LCARD: a launch card (#/lc/...) is checked on the same kind of small page.
 export const isCardRoute = (h: string) => /^#\/lc(?:\/|$)/.test(h);
-const kind = (h: string) => (isShareRoute(h) ? 's' : isCardRoute(h) ? 'lc' : '');
+// TRACK-zk: making (#/track) and checking (#/tc/...) a track card are small pages too (no vault, no model).
+export const isTrackRoute = (h: string) => /^#\/(track|tc)(?:\/|$)/.test(h);
+const kind = (h: string) => (isShareRoute(h) ? 's' : isCardRoute(h) ? 'lc' : isTrackRoute(h) ? (/^#\/track/.test(h) ? 'tm' : 'tc') : '');
 const share = !!kind(location.hash);
 const load = () => isShareRoute(location.hash) ? import('./Share.tsx').then((m) => m.SharePage)
-  : isCardRoute(location.hash) ? import('./LaunchCard.tsx').then((m) => m.LaunchCardPage) : import('./App.tsx').then((m) => m.App);
+  : isCardRoute(location.hash) ? import('./LaunchCard.tsx').then((m) => m.LaunchCardPage)
+  : isTrackRoute(location.hash) ? import('./Track.tsx').then((m) => (/^#\/track/.test(location.hash) ? m.TrackMakePage : m.TrackCheckPage)) : import('./App.tsx').then((m) => m.App);
 let first: ReturnType<typeof load> | undefined = load(); // at once, not after the first render
 first.catch(() => {});
 // Switching between a shared answer and the app in the same tab (address bar, back button) loads the page again.

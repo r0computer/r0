@@ -1028,3 +1028,11 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .account .wallet-qr .qr-dark { fill: var(--qr-dark); }
 .account .wallet-qr figcaption { flex: 1 1 12rem; margin: 0; }
 .swap-sheet .plain-list, .swap-sheet .warn-text { overflow-wrap: anywhere; }
+
+/* TRACK-zk (experimental track card) */
+.track-exp { border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); }
+.track-lists { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); }
+.track-lists label { display: block; line-height: 1.45; }
+.track-page .lc-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.track-page .share-limits ul { padding-left: 1.2em; }
+.track-page .share-verdict p, .track-page p { overflow-wrap: anywhere; }

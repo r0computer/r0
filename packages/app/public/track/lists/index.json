@@ -1,0 +1,41 @@
+{
+ "v": 1,
+ "source": {
+  "chainId": 8453,
+  "factory": "0xE85A59c628F7d27878ACeB4bf3b35733630083a9",
+  "event": "TokenCreated(address,address,address,string,string,string,string,string,int24,address,bytes32,address,address,address,uint256,address[])",
+  "topic0": "0x9299d1d1a88d8e1abdc591ae7a167a6bc63a8f17d695804e9091ee33aa89fb67",
+  "firstBlock": 31526699,
+  "fixedBlock": 74700000
+ },
+ "minSize": 1000,
+ "lists": [
+  {
+   "id": "launch-a-3plus",
+   "text": "was named admin of 3 or more tokens launched through one token-launch contract on Base",
+   "size": 41370,
+   "published": true,
+   "root": "0x0eb70075e83f69ed3848bd07601efc27cf09a5d23944f59a64324a474673213d",
+   "sha256": "104a1d599564e70c5ecb01b48c90cb804db0925431e47735af64075e3017b5b0",
+   "nodesSha256": "6b911397c61906631111037d77e5a61547c4e05bd05be3f71c6cb8ee395e3ef6"
+  },
+  {
+   "id": "launch-a-10plus",
+   "text": "was named admin of 10 or more tokens launched through one token-launch contract on Base",
+   "size": 16343,
+   "published": true,
+   "root": "0x0eb6331363b2c7f350690ef7cf287cd73712a8995983377c2576c2f79c0d5ac2",
+   "sha256": "9a083f2681e55f5dc5ffe0500d7f2c2dc8bc874b835dd150dd960da079f6d244",
+   "nodesSha256": "cf041568232eeff94f1bdb7b7e44d629067f00aba338d2cf605b3e0e950ec4d2"
+  },
+  {
+   "id": "launch-a-before-2026",
+   "text": "was named admin of a token launched through one token-launch contract on Base before 2026",
+   "size": 40010,
+   "published": true,
+   "root": "0x0513cc45c5d18e0e060d4bbffdd1b594c4fc3fe0a1694724ae81511bfd3a6327",
+   "sha256": "26a81f4e3fb1b38d8e900c43424f2d53da0f397657bd2a2806688ec8fd7859f3",
+   "nodesSha256": "6dbc9acaf40952060f9c15a50ac65aa07f7f0e46d6d8af8d2629fc02015c01cd"
+  }
+ ]
+}

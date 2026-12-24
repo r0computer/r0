@@ -15,3 +15,5 @@ mobile/android/app/src/main/assets/capacitor.config.json
 mobile/android/app/src/main/assets/capacitor.plugins.json
 contracts/deployments/*.lock
 contracts/deployments/*.tmp
+tools/.track-cache/
+packages/app/track/circuit/target/

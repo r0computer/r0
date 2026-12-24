@@ -34,7 +34,9 @@ function swManifest() {
     name: 'r0-sw-manifest',
     apply: 'build' as const,
     writeBundle(opts: any, bundle: Record<string, any>) {
-      const files = Object.keys(bundle).filter((f) => !f.endsWith('.map') && f !== 'sw.js').map((f) => '/' + f);
+      // TRACK-zk: the proof engine (about 4 MB) loads only on the track page, so it stays out of the precache.
+      const track = (f: string) => { const c = bundle[f]; return /(acvm_js_bg|noirc_abi_wasm_bg|main\.worker|thread\.worker)/.test(f) || (c?.type === 'chunk' && Object.keys(c.modules).some((id) => /[\\/]@(aztec[\\/]bb\.js|noir-lang)[\\/]/.test(id))); };
+      const files = Object.keys(bundle).filter((f) => !f.endsWith('.map') && f !== 'sw.js' && !track(f)).map((f) => '/' + f);
       // Self-hosted fonts are copied from public/, not emitted by the bundler; cache them for the offline shell too.
       const fontDir = path.join(opts.dir, 'fonts');
       if (fs.existsSync(fontDir)) files.push(...fs.readdirSync(fontDir).filter((f) => f.endsWith('.woff2')).map((f) => '/fonts/' + f));
@@ -78,6 +80,27 @@ function voiceAssets() {
         fs.mkdirSync(path.dirname(dst), { recursive: true });
         fs.copyFileSync(path.join(pkg(name), from), dst);
       }
+    },
+  };
+}
+
+// TRACK-zk: the prover's WebAssembly, taken out of the pinned npm package (where it is inlined as a data: URL) and
+// served as /track/bb/barretenberg.gzbin; its SHA-256 is pinned in src/lib/trackPins.ts. The circuit, keys and
+// lists live in public/track/. None of it is in the offline precache: only the track page loads it.
+function trackAssets() {
+  const here = path.dirname(new URL(import.meta.url).pathname);
+  const src = ['node_modules', '../../node_modules'].map((d) => path.join(here, d, '@aztec/bb.js/dest/browser/barretenberg_wasm/fetch_code/browser/barretenberg.js')).find((f) => fs.existsSync(f));
+  return {
+    name: 'r0-track-assets',
+    apply: 'build' as const,
+    writeBundle(opts: any) {
+      if (!src) throw new Error('@aztec/bb.js is not installed (npm install)');
+      const js = fs.readFileSync(src, 'utf8');
+      const m = /"data:application\/gzip;base64,([A-Za-z0-9+/=]+)"/.exec(js);
+      if (!m) throw new Error('track: the prover WebAssembly was not found in its package');
+      const dst = path.join(opts.dir, 'track/bb/barretenberg.gzbin');
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      fs.writeFileSync(dst, Buffer.from(m[1], 'base64'));
     },
   };
 }
@@ -165,7 +188,7 @@ function apiCsp() {
 }
 
 export default defineConfig({
-  plugins: [preact(), licences(), swManifest(), apiCsp(), voiceAssets(), buildManifest(), previewAssetCache()],
+  plugins: [preact(), licences(), swManifest(), apiCsp(), voiceAssets(), trackAssets(), buildManifest(), previewAssetCache()],
   build: {
     target: 'es2022', sourcemap: false, chunkSizeWarningLimit: 2000, outDir: process.env.R0_OUT_DIR || 'dist', emptyOutDir: true,
     // The production web server sends .mjs as application/octet-stream, which browsers refuse for module scripts
@@ -175,7 +198,14 @@ export default defineConfig({
   // U-tokenworker: the token worker is an ES module from the same build (assets/tokenWorker-[hash].js)
   worker: { format: 'es' },
   define: { global: 'globalThis' },
-  resolve: { alias: { buffer: 'buffer/' } },
+  resolve: {
+    alias: [
+      { find: 'buffer', replacement: 'buffer/' },
+      // TRACK-zk: see src/shims/
+      { find: /^pako$/, replacement: path.join(import.meta.dirname, 'src/shims/pako.ts') },
+      { find: /^\.\/barretenberg(-threads)?\.js$/, replacement: path.join(import.meta.dirname, 'src/shims/bbInlineWasm.ts') },
+    ],
+  },
   server: { proxy: { '/api': { target: process.env.R0_GW ?? 'http://127.0.0.1:8787', rewrite: (p) => p.replace(/^\/api/, '') } } },
   preview: { proxy: { '/api': { target: process.env.R0_GW ?? 'http://127.0.0.1:8787', rewrite: (p) => p.replace(/^\/api/, '') } } },
 });
