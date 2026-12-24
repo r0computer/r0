@@ -1036,3 +1036,57 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .track-page .lc-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 .track-page .share-limits ul { padding-left: 1.2em; }
 .track-page .share-verdict p, .track-page p { overflow-wrap: anywhere; }
+
+/* LCARD v2: tiles on the creator page, and the card itself (about 360 px, also embedded on a token page) */
+.lc-tiles { list-style: none; padding: 0; margin: var(--sp-4) 0; display: grid; gap: var(--sp-3); }
+.lc-tile { border: var(--bw) solid var(--line); border-radius: var(--radius); padding: var(--sp-3); overflow-wrap: anywhere; min-width: 0; }
+.lc-tile.done { border-color: var(--line-strong); }
+.lc-tile h3 { font-size: var(--fs-sm); color: var(--mut); font-weight: 500; margin: 0 0 var(--sp-2); }
+.lc-tile p { margin: 0 0 var(--sp-1); }
+.lc-sug p:first-child { font-size: var(--fs-md); }
+.lc-opts { list-style: none; padding: 0; margin: 0 0 var(--sp-2); display: grid; gap: var(--sp-2); }
+.lc-opts li { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-2); border-top: var(--bw) solid var(--line); padding-top: var(--sp-2); }
+.lc-opts li:first-child { border-top: 0; padding-top: 0; }
+.lc-opts li.on b { color: var(--accent); }
+.lc-acts { gap: var(--sp-2); margin-top: var(--sp-2); }
+.btn.sm { min-height: 36px; padding: 4px 12px; font-size: var(--fs-sm); }
+.lc-mine { color: var(--fg); }
+.lc-warn { border-left: 3px solid var(--warn); padding: var(--sp-1) var(--sp-2); margin: var(--sp-2) 0; }
+.lc-warn p { margin: 0 0 var(--sp-1); }
+.lc-editor { margin-top: var(--sp-2); }
+.lc-idea, .lc-model { overflow-wrap: anywhere; }
+.lc-points ol { padding-left: 1.2em; margin: 0 0 var(--sp-3); }
+.lc-points li { margin-bottom: var(--sp-2); }
+.lc-points li p { margin: 0; }
+.lc-points.stale { opacity: .7; }
+.lc-showcheck { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); }
+.lc-lockin { margin-top: var(--sp-5); }
+.lc-lockin p { margin-top: var(--sp-2); }
+.lc-sample-note { margin: var(--sp-3) 0 var(--sp-2); }
+.lcv { max-width: 360px; border: var(--bw) solid var(--line-strong); border-radius: var(--radius-lg); padding: var(--sp-3); margin: var(--sp-3) 0; background: var(--bg); overflow-wrap: anywhere; min-width: 0; }
+.lcv-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); }
+.lcv-title { font-size: var(--fs-lg); }
+.lcv-about { margin: var(--sp-1) 0; }
+.lcv-time, .lcv-sum { margin: var(--sp-1) 0; color: var(--mut); }
+.lcv-sum { color: var(--warn); }
+.lcv-rows { list-style: none; padding: 0; margin: var(--sp-2) 0; }
+.lcv-row { border-top: var(--bw) solid var(--line); padding: var(--sp-2) 0; }
+.lcv-head { display: flex; justify-content: space-between; gap: var(--sp-2); }
+.lcv-label { font-size: var(--fs-sm); color: var(--mut); }
+.lcv-state { font-size: var(--fs-xs); border: var(--bw) solid var(--line); border-radius: var(--radius); padding: 0 6px; }
+.lcv-state.as-planned { color: var(--accent); border-color: var(--accent); }
+.lcv-state.changed { color: var(--warn); border-color: var(--warn); }
+.lcv-state.unknown { color: var(--mut); }
+.lcv-val { margin: 2px 0; font-size: var(--fs-sm); }
+.lcv-warn { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); border-left: 3px solid var(--warn); padding-left: var(--sp-2); }
+.lcv-warn.heeded { border-left-color: var(--line-strong); }
+.lcv-foot { border-top: var(--bw) solid var(--line); padding-top: var(--sp-2); margin: var(--sp-2) 0 0; }
+.lcv-more summary { cursor: pointer; padding: var(--sp-2) 0; min-height: 44px; display: flex; align-items: center; }
+.lcv-more h3 { font-size: var(--fs-sm); margin: var(--sp-3) 0 var(--sp-1); }
+.lcv-more ul, .lcv-more ol { padding-left: 1.2em; }
+.lc-embed { padding: var(--sp-2); max-width: 380px; }
+.lc-embed .lcv { margin: 0; }
+.lc-embed-foot { margin: var(--sp-1) 0 0; }
+.lc-ok { color: var(--accent); }
+.lc-compare { margin: var(--sp-4) 0; max-width: 360px; }
+.lc-compare summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }

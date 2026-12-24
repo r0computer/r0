@@ -70,15 +70,41 @@ export const templateError = (body: any): string | undefined => {
   if (roles.lastIndexOf('system') > 0) return 'System message must be at the beginning.';
   return roles.some((r, i) => r === 'user' && roles[i - 1] === 'user') ? 'Conversation roles must alternate user/assistant.' : undefined;
 };
+function demoLaunchCard(text: string): string | undefined {
+  const lock = /^LOCK \(r0 launch card v2\)\. Answer only with the read-back\.\n\n(\{.*\})$/.exec(text);
+  if (lock) { try { const p = JSON.parse(lock[1]); return JSON.stringify({ r0_readback: 2, plan: /#badreadback/.test(p.promises ?? '') ? { ...p, wallet: '0x' + '9'.repeat(40) } : p }); } catch { return undefined; } }
+  if (text.startsWith('SUGGEST (r0 launch card v2)')) return /#badsuggest/.test(text) ? 'Here are some ideas for your token!' : JSON.stringify({
+    names: [{ name: 'Harbor Light', ticker: 'HARB', why: 'Short and tied to the lighthouse.' }, { name: 'Beacon Fund', ticker: 'BCN', why: 'Says what the fees pay for.' }, { name: 'Keeper', ticker: 'KEEP', why: 'Easy to remember.' }],
+    about: { text: 'A community token whose fees help fund a lighthouse museum.', why: 'Plain and promises nothing.' },
+    picture: { text: 'A white lighthouse on dark water, drawn in thin lines.', why: 'Matches the name and reads well small.' },
+    share: { percent: 5, why: 'A small share leaves most tokens with buyers.' },
+    lock: { percent: 5, months: 12, why: 'Locking the whole share for a year shows long-term intent.' },
+    fees: { text: 'Half to the museum wallet, half to the creator.', why: 'Buyers can see where fees go.' },
+  });
+  if (text.startsWith('ANOTHER (r0 launch card v2)')) {
+    if (/for the name and ticker/.test(text)) return JSON.stringify({ name: 'Tidewatch', ticker: 'TIDE', why: 'Tied to the harbour.' });
+    if (/for the creator share/.test(text)) return JSON.stringify({ percent: 3, why: 'An even smaller share.' });
+    if (/for the lock/.test(text)) return JSON.stringify({ percent: 5, months: 24, why: 'Two years shows more commitment.' });
+    return JSON.stringify({ text: 'All fees go to the museum wallet.', why: 'Simplest for buyers to follow.' });
+  }
+  if (text.startsWith('CHANGED (r0 launch card v2)')) {
+    const m = /changed the creator share from "[^"]*" to "(\d+(?:\.\d+)?)% of the supply"/.exec(text);
+    return JSON.stringify({ warning: m && Number(m[1]) >= 20 ? `A ${m[1]}% share with only a small lock lets the creator sell a large part at any time.` : '' });
+  }
+  if (text.startsWith('CHECK (r0 launch card v2)')) return /keeps (\d+)%/.exec(text) && Number(/keeps (\d+)%/.exec(text)![1]) >= 20
+    ? JSON.stringify({ points: [{ title: 'Large share, small lock', why: 'The creator could sell most of the share at any time.', fix: 'Lock the whole share or lower it.', part: 'share' }], ok: '' })
+    : JSON.stringify({ points: [], ok: 'Nothing in this plan needs changing.' });
+  return undefined;
+}
 export function demoAnswer(body: any): string {
   const msgs = Array.isArray(body?.messages) ? body.messages : [];
   const last = msgs.filter((m: any) => m.role === 'user').pop();
   const text = textOf(last).replace(/^The user attached (?:a document|\d+ documents)\.[\s\S]*<\/document>\s*/, ''); // the question without the attached document
   const words = text.trim().split(/\s+/).filter(Boolean).length;
-  // LCARD (tests): a launch plan gets a short review, the final plan its fixed read-back ("#badreadback": a wrong one).
-  const final = /^FINAL launch plan \(r0 launch card v1\)\. Answer only with the read-back\.\n\n(\{.*\})$/.exec(text);
-  if (final) { try { const p = JSON.parse(final[1]); return JSON.stringify({ r0_readback: 1, plan: /#badreadback/.test(p.promises ?? '') ? { ...p, ticker: 'OTHER' } : p }); } catch { /* not JSON */ } }
-  if (text.startsWith('Launch plan for review (r0 launch card v1):')) return 'Demo review. Risks for buyers: check the creator share and the lock. Promises: "go up" sounds like promised returns; cut it.';
+  // LCARD v2 (tests): fixed JSON answers for each kind of launch-plan message ("#badreadback" in what the creator tells
+  // buyers: a wrong read-back; "#badsuggest" in the idea: an answer that is not JSON).
+  const lc = demoLaunchCard(text);
+  if (lc !== undefined) return lc;
   // P2 (tests): images that reached the simulated model, by size and SHA-256 of the JPEG bytes.
   const imgs = msgs.flatMap((m: any) => Array.isArray(m.content) ? m.content.filter((p: any) => p?.type === 'image_url' && typeof p.image_url?.url === 'string') : []);
   const imageDemo = imgs.length ? `\n\nImages received: ${imgs.map((p: any) => { const b = Buffer.from(p.image_url.url.replace(/^data:[^,]*,/, ''), 'base64'); return `${b.length} bytes, sha256 ${bytesToHex(sha256(b))}`; }).join('; ')}.` : '';

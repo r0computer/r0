@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { encodeFunctionResult, parseAbi, decodeFunctionData, type Hex } from 'viem';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { findCreation, readToken, signedByPlanWallet, walletRole, compareLines, timeLine, WINDOW_BLOCKS, type ChainFacts } from '../src/lib/launchChain.ts';
-import { signText, type Plan } from '../../attest/src/launchCard.ts';
+import { signText, NOTHING_PROMISED, type Plan } from '../../attest/src/launchCard.ts';
 import type { Reader } from '../src/lib/walletInsight.ts';
 
 const ABI = parseAbi([
@@ -17,8 +17,9 @@ const creator = privateKeyToAccount(generatePrivateKey()), other = privateKeyToA
 const W = creator.address.toLowerCase(), LOCK = '0x' + '2'.repeat(40), TOKEN = '0x' + 'ab'.repeat(20);
 const HEAD = 30_000_000, BORN = 29_999_123, T0 = 1_800_000_000;
 const E18 = 10n ** 18n;
-const plan: Plan = { v: 1, wallet: W, name: 'Harbor Light', ticker: 'HARB', image: 'ipfs://bafyharbor', links: ['https://harbor.example'], supply: '1000000',
-  share: { percent: 10, at: [W, LOCK] }, lock: { percent: 8, until: '2099-06-30', at: LOCK }, fees: 'Half to grants.', promises: '' };
+const plan: Plan = { v: 2, wallet: W, image: 'ipfs://bafyharbor', links: ['https://harbor.example'], shareAt: [W, LOCK], lockAt: LOCK, promises: NOTHING_PROMISED,
+  name: { chosen: { name: 'Harbor Light', ticker: 'HARB' } }, about: { chosen: 'A harbour token.' }, picture: { chosen: 'A lighthouse.' },
+  share: { chosen: 10 }, lock: { chosen: { percent: 8, months: 24 } }, fees: { chosen: 'Half to grants.' } };
 
 interface World { born?: number; deployer?: string; name?: string; image?: string; meta?: string; bal?: Record<string, bigint>; owner?: string; archiveFrom?: number; noLogs?: boolean }
 function fakeBase(w: World = {}): { read: Reader; calls: string[] } {
@@ -76,8 +77,8 @@ describe('launch card chain reads', () => {
     const f = await readToken(fakeBase().read, TOKEN, plan);
     const lines = compareLines(plan, f, new Date('2027-01-10T00:00:00Z'));
     expect(lines.map((l) => [l.label, l.state])).toEqual([
-      ['Name', 'as planned'], ['Ticker', 'as planned'], ['Supply', 'as planned'], ['Picture', 'as planned'], ['Links', 'as planned'],
-      ['Creator share', 'as planned'], ['Lock', 'as planned'], ['Fee use', 'unknown'],
+      ['Name', 'as planned'], ['Ticker', 'as planned'], ['Picture', 'as planned'], ['Links', 'as planned'],
+      ['Creator share', 'as planned'], ['Lock', 'as planned'], ['Fee split', 'unknown'],
     ]);
     expect(lines.find((l) => l.label === 'Lock')!.source).toMatch(/rules are not read/);
     expect(walletRole(plan, f)).toBe('deployed the token');
@@ -93,8 +94,16 @@ describe('launch card chain reads', () => {
     expect(by['Creator share'].chain).toBe('1% there now');
     expect(by['Creator share'].state).toBe('changed');
     expect(by.Lock.state).toBe('changed');
-    const after = compareLines({ ...plan, lock: { ...plan.lock!, until: '2027-01-01' } }, f, new Date('2027-01-10T00:00:00Z')).find((l) => l.label === 'Lock')!;
+    // the lock end counts from the token's creation (fake chain: year 2028)
+    const after = compareLines({ ...plan, lock: { chosen: { percent: 8, months: 1 } } }, f, new Date('2031-01-10T00:00:00Z')).find((l) => l.label === 'Lock')!;
     expect(after.state).toBe('unknown');
+    expect(after.chain).toMatch(/lock time ended 2029-/);
+    // words to buyers are never compared with the chain
+    expect(compareLines({ ...plan, promises: 'Monthly updates.' }, f).at(-1)).toMatchObject({ label: 'What buyers were told', state: 'unknown' });
+    // no address named: the launch wallet holds the share
+    const w = compareLines({ ...plan, shareAt: [], lockAt: undefined, lock: { chosen: { percent: 0, months: 0 } } }, f);
+    expect(w.find((l) => l.label === 'Creator share')).toMatchObject({ chain: '0% there now', state: 'changed' });
+    expect(w.find((l) => l.label === 'Lock')).toBeUndefined();
   });
   it('accepts only a signature from the plan wallet, and that wallet only if it deployed or administers the token', async () => {
     const rh = '0x' + 'ee'.repeat(32);

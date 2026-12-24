@@ -1,4 +1,5 @@
-// LCARD live check on production (2 live requests: one review, one seal), with operator credits restored from
+// LCARD v2 live check on production (4 live requests: suggestions, one change with its possible warning, the check,
+// the lock; default model unless one is given), with operator credits restored from
 // tools/operator-credits.ts (the public free claim is blocked). Makes a plan card and opens it on a fresh phone; then
 // asks for a token card for a real Base token the test wallet never launched, which must be refused before a card is
 // made (real chain reads through the relay).
@@ -9,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 
-const [url, restore, shots, model = 'Qwen/Qwen3.6-35B-A3B-FP8', token = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'] = process.argv.slice(2);
+const [url, restore, shots, model = '', token = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'] = process.argv.slice(2);
 fs.mkdirSync(shots, { recursive: true });
 const wallet = privateKeyToAccount(generatePrivateKey()), W = wallet.address.toLowerCase();
 const b = await chromium.launch();
@@ -44,26 +45,28 @@ try {
   await p.keyboard.press('Escape');
   await p.goto(url + '#/launch');
   await p.locator('h1', { hasText: 'Launch card' }).waitFor({ timeout: 60000 });
-  const fill = (id, v) => p.locator(`#lc-${id}`).fill(v);
-  await fill('wallet', W); await fill('name', 'Test Harbor'); await fill('ticker', 'TSTH');
-  await fill('links', 'https://example.com'); await fill('supply', '1000000000');
-  await fill('share', '5'); await fill('shareAt', W);
-  await fill('fees', 'All fees go to the creator wallet.'); await fill('promises', 'Holders will earn rewards.');
-  await fill('q', 'What should I fix first?');
-  await p.locator('#lc-model').selectOption(model);
-  const t0 = Date.now();
-  await p.getByRole('button', { name: 'Ask the AI to review' }).click();
-  await p.locator('.lc-round').first().waitFor({ timeout: 180000 });
-  const review = await p.locator('.lc-round').first().innerText();
-  console.log(`review in ${((Date.now() - t0) / 1000).toFixed(1)} s:\n${review.slice(0, 900)}\n`);
-  await shot(p, 'lcard-plan');
-  await fill('promises', 'No promises of returns. A monthly update on where the fees went.');
-  const t1 = Date.now();
-  await p.getByRole('button', { name: 'Seal the final plan' }).click();
-  await p.locator('h2', { hasText: 'Sealed' }).or(p.locator('.error')).first().waitFor({ timeout: 180000 });
-  if (await p.locator('.error').count()) throw new Error('seal: ' + await p.locator('.error').innerText());
-  console.log(`sealed in ${((Date.now() - t1) / 1000).toFixed(1)} s`);
-  await p.getByRole('button', { name: 'Make the plan card' }).click();
+  await p.getByRole('button', { name: 'Plan a token' }).click();
+  if (model) { await p.getByRole('button', { name: 'Change model' }).click(); await p.locator('#lc-model').selectOption(model); }
+  const timed = async (what, fn) => { const t = Date.now(); await fn(); console.log(`${what} in ${((Date.now() - t) / 1000).toFixed(1)} s`); };
+  const tile = (h) => p.locator('.lc-tile').filter({ has: p.locator('h3', { hasText: new RegExp(`^${h}$`) }) });
+  await p.locator('#lc-idea').fill('A small token for a neighbourhood book swap; fees buy new books for the shelf.');
+  await timed('suggestions', async () => { await p.getByRole('button', { name: 'Suggest a plan' }).click(); await p.locator('.lc-tile').first().or(p.locator('.error')).first().waitFor({ timeout: 180000 }); });
+  if (await p.locator('.error').count()) throw new Error('suggest: ' + await p.locator('.error').innerText());
+  console.log('suggested:\n' + (await p.locator('.lc-tiles').innerText()).slice(0, 1500));
+  await tile('Name and ticker').getByRole('button', { name: 'Use it' }).first().click();
+  for (const h of ['Description', 'Picture idea', 'Lock', 'Fee split']) await tile(h).getByRole('button', { name: 'Use it' }).click();
+  await tile('Creator share').getByRole('button', { name: 'Change it' }).click();
+  await p.locator('#lc-ed-share').fill('30');
+  await timed('change answered', async () => { await tile('Creator share').getByRole('button', { name: 'Save' }).click(); await tile('Creator share').getByRole('button', { name: 'Change it' }).or(p.locator('.error')).first().waitFor({ timeout: 180000 }); });
+  console.log('share tile:', (await tile('Creator share').innerText()).replace(/\s+/g, ' '));
+  await p.getByRole('button', { name: 'Nothing promised' }).click();
+  await p.locator('#lc-wallet').fill(W); await p.locator('#lc-wallet').blur();
+  await timed('check', async () => { await p.getByRole('button', { name: 'Ask the AI to check it' }).click(); await p.locator('.lc-points').or(p.locator('.error')).first().waitFor({ timeout: 180000 }); });
+  console.log('check:\n' + await p.locator('.lc-points').innerText().catch(async () => 'ERROR ' + await p.locator('.error').innerText()));
+  await shot(p, 'live-plan');
+  await timed('locked', async () => { await p.getByRole('button', { name: 'Lock in this plan' }).click(); await p.locator('h2', { hasText: 'Locked' }).or(p.locator('.error')).first().waitFor({ timeout: 180000 }); });
+  if (await p.locator('.error').count()) throw new Error('lock: ' + await p.locator('.error').innerText());
+  await p.getByRole('button', { name: 'Make the card' }).click();
   await p.locator('#lc-link').waitFor({ timeout: 60000 });
   const link = await p.locator('#lc-link').inputValue();
   fs.writeFileSync(`${shots}/plan-card-link.txt`, link + '\n');
@@ -81,13 +84,13 @@ try {
   const direct = [];
   B.p.on('request', (q) => { if (!q.url().startsWith(new URL(url).origin)) direct.push(q.url()); });
   await B.p.goto(link);
-  await B.p.locator('.share-verdict h2').waitFor({ timeout: 120000 });
-  const verdict = await B.p.locator('.share-verdict').innerText();
+  await B.p.locator('.lc-ok, .share-verdict').first().waitFor({ timeout: 120000 });
+  const verdict = await B.p.locator('.lc-ok, .share-verdict').first().innerText();
   console.log('viewer:', verdict.replace(/\s+/g, ' '));
   assert.match(verdict, /Checked on this device/);
-  assert.equal(await B.p.locator('.lc-round').count(), 1);
+  console.log('card:\n' + (await B.p.locator('.lcv').innerText()).slice(0, 1500));
   assert.deepEqual(direct, []);
-  await shot(B.p, 'lcard-card');
+  await shot(B.p, 'live-card');
   assert.deepEqual(errors, [], errors.join('\n'));
   console.log('launchcard-live: ok, link', link.length, 'chars');
 } catch (e) {

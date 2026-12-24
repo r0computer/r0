@@ -1,9 +1,9 @@
-// LCARD: what a launch card reads from Base, on the viewer's device, through r0's relay (lib/chainRelay.ts): when the
+// LCARD v2: what a launch card reads from Base, on the viewer's device, through r0's relay (lib/chainRelay.ts): when the
 // token was created and by whom, who administers it, and the facts a plan can be compared with. Every line says where
 // it was read; what cannot be read is "unknown", never guessed. Nothing here rates a token.
 import { decodeFunctionResult, encodeFunctionData, hashMessage, parseAbi, recoverMessageAddress, type Hex } from 'viem';
 import type { Reader } from './walletInsight.ts';
-import { signText, type Plan } from '../../../attest/src/launchCard.ts';
+import { signText, NOTHING_PROMISED, type Plan } from '../../../attest/src/launchCard.ts';
 
 /** How far back the creation search goes. The public Base node behind the relay keeps state for at least 5 million
  *  blocks (measured 2026-12-24; older reads need an archive key); 4 million blocks is about 92 days. */
@@ -22,6 +22,9 @@ function dec<T>(fn: string, data: unknown): T | undefined {
   try { return decodeFunctionResult({ abi: ABI, functionName: fn as any, data: data as Hex }) as T; } catch { return undefined; }
 }
 const hex = (n: number) => '0x' + n.toString(16);
+/** Where the plan says the creator's tokens sit: the named addresses (or the launch wallet), and the lock address. */
+export const shareAddrs = (p: Plan) => (p.shareAt.length ? p.shareAt : [p.wallet]);
+export const holdersOf = (p: Plan) => [...new Set([...shareAddrs(p), ...(p.lockAt ? [p.lockAt] : [])])];
 const ZERO = '0x0000000000000000000000000000000000000000';
 const lc = (a: string) => a.toLowerCase();
 
@@ -103,7 +106,7 @@ function jsonOf(s: string | undefined): unknown {
 /** Reads the token's public facts and the balances of the plan's addresses at the latest block. */
 export async function readToken(read: Reader, token: string, plan: Plan): Promise<ChainFacts> {
   const t = lc(token);
-  const holders = [...new Set([...plan.share.at, ...(plan.lock ? [plan.lock.at] : [])])];
+  const holders = holdersOf(plan);
   const getters = ['name', 'symbol', 'decimals', 'totalSupply', 'owner', 'admin', 'originalAdmin', 'imageUrl', 'image', 'metadata', 'contractURI'];
   const rs = await read('base', [
     { method: 'eth_blockNumber', params: [] }, { method: 'eth_getCode', params: [t, 'latest'] },
@@ -165,7 +168,7 @@ const fmtPct = (x: number) => `${x.toFixed(2).replace(/\.?0+$/, '')}%`;
 const normUrl = (u: string) => u.trim().replace(/\/+$/, '').replace(/^https:\/\/([^/]+)/i, (_, h: string) => 'https://' + h.toLowerCase());
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-/** The plan against the chain now, one line per field. */
+/** The plan against the chain now, one line per promise. */
 export function compareLines(plan: Plan, f: ChainFacts, now = new Date()): Line[] {
   const at = `public Base node via r0's relay, block ${f.block}`;
   const src = (what: string) => `${what} on the token, ${at}`;
@@ -173,12 +176,8 @@ export function compareLines(plan: Plan, f: ChainFacts, now = new Date()): Line[
   const same = (label: string, p: string, c: string | undefined, what: string) => out.push(c === undefined
     ? { label, plan: p, chain: 'not readable', state: 'unknown', source: `the token has no readable ${what}` }
     : { label, plan: p, chain: c, state: c === p ? 'as planned' : 'changed', source: src(what) });
-  same('Name', plan.name, f.name, 'name()');
-  same('Ticker', plan.ticker, f.symbol, 'symbol()');
-  if (plan.supply) {
-    const whole = f.supply !== undefined && f.decimals !== undefined && f.supply % 10n ** BigInt(f.decimals) === 0n ? (f.supply / 10n ** BigInt(f.decimals)).toString() : undefined;
-    same('Supply', plan.supply, f.supply === undefined || f.decimals === undefined ? undefined : whole ?? 'not a whole number of tokens', 'totalSupply() and decimals()');
-  }
+  same('Name', plan.name.chosen.name, f.name, 'name()');
+  same('Ticker', plan.name.chosen.ticker, f.symbol, 'symbol()');
   if (plan.image) out.push(f.image === undefined
     ? { label: 'Picture', plan: plan.image, chain: 'not on the chain', state: 'unknown', source: 'the token publishes no picture address that this card can read; the picture itself is never loaded' }
     : { label: 'Picture', plan: plan.image, chain: f.image, state: normUrl(f.image) === normUrl(plan.image) ? 'as planned' : 'changed', source: `${src(f.imageFrom!)}; the address is compared, the picture is never loaded` });
@@ -190,34 +189,47 @@ export function compareLines(plan: Plan, f: ChainFacts, now = new Date()): Line[
       out.push({ label: 'Links', plan: plan.links.join(' ') || 'none', chain: f.links.join(' ') || 'none', state: missing.length || extra.length ? 'changed' : 'as planned', source: src(f.linksFrom!) });
     }
   }
-  const holders = [...new Set([...plan.share.at, ...(plan.lock ? [plan.lock.at] : [])])];
-  if (!holders.length) out.push({ label: 'Creator share', plan: fmtPct(plan.share.percent), chain: 'no address in the plan', state: 'unknown', source: 'the plan names no address where the share sits' });
-  else if (f.supply === undefined || holders.some((a) => f.balances[a] === undefined)) out.push({ label: 'Creator share', plan: fmtPct(plan.share.percent), chain: 'not readable', state: 'unknown', source: 'balanceOf() or totalSupply() did not answer' });
+  const share = plan.share.chosen, holders = holdersOf(plan), where = plan.shareAt.length ? holders.map(short).join(', ') : `the launch wallet${plan.lockAt ? ` and ${short(plan.lockAt)}` : ''}`;
+  if (f.supply === undefined || holders.some((a) => f.balances[a] === undefined)) out.push({ label: 'Creator share', plan: fmtPct(share), chain: 'not readable', state: 'unknown', source: 'balanceOf() or totalSupply() did not answer' });
   else {
-    const now = pctOf(holders.reduce((s, a) => s + f.balances[a], 0n), f.supply);
-    out.push({ label: 'Creator share', plan: `${fmtPct(plan.share.percent)} at ${holders.map(short).join(', ')}`, chain: `${fmtPct(now)} there now`, state: Math.abs(now - plan.share.percent) < 0.01 ? 'as planned' : 'changed', source: src('balanceOf() of the plan\'s addresses and totalSupply()') });
+    const x = pctOf(holders.reduce((s, a) => s + f.balances[a], 0n), f.supply);
+    out.push({ label: 'Creator share', plan: `${fmtPct(share)} at ${where}`, chain: `${fmtPct(x)} there now`, state: Math.abs(x - share) < 0.01 ? 'as planned' : 'changed',
+      source: `${src("balanceOf() of the plan's addresses and totalSupply()")}${plan.shareAt.length ? '' : '; the plan names no other address, so tokens moved to another wallet of the creator count as changed'}` });
   }
-  if (plan.lock) {
-    const l = plan.lock, end = Date.parse(l.until + 'T00:00:00Z'), b = f.balances[l.at];
-    const label = 'Lock', p = `${fmtPct(l.percent)} at ${short(l.at)} until ${l.until}`;
-    if (b === undefined || f.supply === undefined) out.push({ label, plan: p, chain: 'not readable', state: 'unknown', source: 'balanceOf() of the lock address did not answer' });
-    else if (now.getTime() >= end) out.push({ label, plan: p, chain: `the planned lock time is over; ${fmtPct(pctOf(b, f.supply))} at the lock address now`, state: 'unknown', source: `${src('balanceOf() of the lock address')}; whether it held until the end date is not read` });
+  const l = plan.lock.chosen;
+  if (l.percent > 0) {
+    const p = `${fmtPct(l.percent)} for ${l.months} month${l.months === 1 ? '' : 's'}${plan.lockAt ? ` at ${short(plan.lockAt)}` : ''}`;
+    const c = f.created && 'block' in f.created ? f.created : undefined;
+    const end = c ? addMonths(c.time * 1000, l.months) : undefined;
+    const b = plan.lockAt ? f.balances[plan.lockAt] : undefined;
+    if (!plan.lockAt) out.push({ label: 'Lock', plan: p, chain: 'no lock address in the plan', state: 'unknown', source: 'the plan names no address where the lock sits' });
+    else if (b === undefined || f.supply === undefined) out.push({ label: 'Lock', plan: p, chain: 'not readable', state: 'unknown', source: 'balanceOf() of the lock address did not answer' });
+    else if (end === undefined) out.push({ label: 'Lock', plan: p, chain: `${fmtPct(pctOf(b, f.supply))} at the lock address now`, state: 'unknown', source: `${src('balanceOf() of the lock address')}; the token's creation time is not known, so the end of the lock is not known` });
+    else if (now.getTime() >= end) out.push({ label: 'Lock', plan: p, chain: `the planned lock time ended ${new Date(end).toISOString().slice(0, 10)}; ${fmtPct(pctOf(b, f.supply))} at the lock address now`, state: 'unknown', source: `${src('balanceOf() of the lock address')}; whether it held until the end is not read` });
     else {
       const x = pctOf(b, f.supply);
-      out.push({ label, plan: p, chain: `${fmtPct(x)} at the lock address now`, state: x + 0.01 > l.percent ? 'as planned' : 'changed', source: `${src('balanceOf() of the lock address')}; the lock contract's own rules are not read` });
+      out.push({ label: 'Lock', plan: p, chain: `${fmtPct(x)} at the lock address now, planned until ${new Date(end).toISOString().slice(0, 10)}`, state: x + 0.01 > l.percent ? 'as planned' : 'changed', source: `${src('balanceOf() of the lock address')}; the lock contract's own rules are not read` });
     }
   }
-  out.push({ label: 'Fee use', plan: plan.fees || 'not stated', chain: 'not read', state: 'unknown', source: 'where fees go depends on the launch contract, which this card does not interpret' });
+  out.push({ label: 'Fee split', plan: plan.fees.chosen, chain: 'not read', state: 'unknown', source: 'where fees go depends on the launch contract, which this card does not interpret' });
+  if (plan.promises !== NOTHING_PROMISED) out.push({ label: 'What buyers were told', plan: plan.promises, chain: 'not on the chain', state: 'unknown', source: 'words to buyers are not something the chain shows' });
   return out;
 }
 
+/** The same day of the month, `months` later (the last day if that month is shorter), in UTC. */
+export function addMonths(ms: number, months: number): number {
+  const d = new Date(ms), y = d.getUTCFullYear(), m = d.getUTCMonth() + months;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return Date.UTC(y, m, Math.min(d.getUTCDate(), last), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds());
+}
+
 /** The plan must be older than the token: r0's signed time of the read-back against the creation block's time. */
-export function timeLine(sealedAt: string, f: ChainFacts): { status: 'pass' | 'fail' | 'warn'; detail: string } {
-  const sealed = Date.parse(sealedAt) / 1000;
+export function timeLine(lockedAt: string, f: ChainFacts): { status: 'pass' | 'fail' | 'warn'; detail: string } {
+  const at = Date.parse(lockedAt) / 1000;
   const day = (s: number) => new Date(s * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
   if (!f.code) return { status: 'fail', detail: 'there is no contract at this address on Base' };
   if (!f.created) return { status: 'warn', detail: `the token's creation could not be found (${f.createdWhy ?? 'no answer'}), so the order is not known` };
-  if ('before' in f.created) return { status: 'fail', detail: `made after launch: the token already existed on ${day(f.created.before)}, and the plan is from ${day(sealed)}` };
-  if (sealed < f.created.time) return { status: 'pass', detail: `the plan was sealed ${day(sealed)}, the token was created ${day(f.created.time)} (block ${f.created.block})` };
-  return { status: 'fail', detail: `made after launch: the token was created ${day(f.created.time)} (block ${f.created.block}), the plan was sealed later, ${day(sealed)}` };
+  if ('before' in f.created) return { status: 'fail', detail: `made after launch: the token already existed on ${day(f.created.before)}, and the plan is from ${day(at)}` };
+  if (at < f.created.time) return { status: 'pass', detail: `the plan was locked ${day(at)}, the token was created ${day(f.created.time)} (block ${f.created.block})` };
+  return { status: 'fail', detail: `made after launch: the token was created ${day(f.created.time)} (block ${f.created.block}), the plan was locked later, ${day(at)}` };
 }
