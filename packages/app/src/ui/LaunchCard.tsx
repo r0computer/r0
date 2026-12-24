@@ -27,7 +27,7 @@ export async function checkLaunch(card: LaunchCard, cfg?: Config): Promise<Launc
   const checks: Check[] = [...off.checks];
   let anchored: string | undefined;
   const parts = [card.lock, ...card.turns];
-  const bad: string[] = [];
+  const bad: string[] = [], partly: string[] = [];
   for (let i = 0; i < parts.length; i++) {
     const p = asShare(parts[i]);
     const res = await verifyReceipt(p.receipt as Receipt);
@@ -36,9 +36,9 @@ export async function checkLaunch(card: LaunchCard, cfg?: Config): Promise<Launc
     if (i === 0) {
       checks.push({ id: 'lcard-receipt', label: "The plan's receipt is r0's, for an answer from a checked enclave", status: ok ? 'pass' : v.verdict === 'partly' ? 'warn' : 'fail', detail: v.why.replace(/\.$/, ''), by });
       if (res.anchor?.state === 'anchored') anchored = new Date(res.anchor.time * 1000).toISOString();
-    } else if (!ok) bad.push(`answer ${i}: ${v.why.replace(/\.$/, '')}`);
+    } else if (!ok) (v.verdict === 'partly' ? partly : bad).push(`answer ${i}: ${v.why.replace(/\.$/, '')}`);
   }
-  if (card.turns.length) checks.push({ id: 'lcard-turns', label: "Every AI answer on the card has r0's receipt from a checked enclave", status: bad.length ? 'fail' : 'pass', detail: bad.length ? bad[0] : `${card.turns.length} answer${card.turns.length === 1 ? '' : 's'}`, by });
+  if (card.turns.length) checks.push({ id: 'lcard-turns', label: "Every AI answer on the card has r0's receipt from a checked enclave", status: bad.length ? 'fail' : partly.length ? 'warn' : 'pass', detail: bad.length ? bad[0] : partly.length ? partly[0] : `${card.turns.length} answer${card.turns.length === 1 ? '' : 's'}`, by });
   const plan = off.opened.plan;
   checks.push(anchored
     ? { id: 'lcard-anchor', label: "The plan's receipt is anchored on Base", status: 'pass', detail: `in a batch at ${day(anchored)}`, by }

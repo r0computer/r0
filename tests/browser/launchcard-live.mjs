@@ -67,7 +67,8 @@ try {
   await timed('locked', async () => { await p.getByRole('button', { name: 'Lock in this plan' }).click(); await p.locator('h2', { hasText: 'Locked' }).or(p.locator('.error')).first().waitFor({ timeout: 180000 }); });
   if (await p.locator('.error').count()) throw new Error('lock: ' + await p.locator('.error').innerText());
   await p.getByRole('button', { name: 'Make the card' }).click();
-  await p.locator('#lc-link').waitFor({ timeout: 60000 });
+  await p.locator('#lc-link').or(p.locator('.lc-make .error')).or(p.getByText(/too long for a link/)).first().waitFor({ timeout: 120000 });
+  if (!await p.locator('#lc-link').count()) throw new Error('make card: ' + await p.locator('.lc-make').innerText());
   const link = await p.locator('#lc-link').inputValue();
   fs.writeFileSync(`${shots}/plan-card-link.txt`, link + '\n');
   // a real Base token this wallet never launched: refused before a card is made

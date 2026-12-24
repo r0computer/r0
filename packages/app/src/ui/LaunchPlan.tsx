@@ -27,7 +27,7 @@ import { saveFile, sizeLabel } from '../lib/download.ts';
 const KEY = 'lcard-v2';
 /** The default model for plans, picked by the LCARD-review test (research/lcard/review-test.md); the first one this
  *  app lists wins, else the app's own default. */
-export const LCARD_MODELS: string[] = ['deepseek-ai/DeepSeek-V4.1-Flash-1214', 'tinfoil/deepseek-v4-1-flash-1214', 'chutes/deepseek-ai/DeepSeek-V4.1-Flash-1214-TEE'];
+export const LCARD_MODELS: string[] = ['deepseek-ai/DeepSeek-V4.1-Flash-1017', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'tinfoil/deepseek-v4-1-flash', 'tinfoil/deepseek-v4-1-flash-1214'];
 
 interface Sug<K extends FieldKey> { v: Vals[K]; why: string; r: string }
 interface FState<K extends FieldKey> { sug?: Sug<K>; shown: Vals[K][]; chosen?: Vals[K]; warn?: { text: string; on: Vals[K]; wr: string } }
@@ -79,7 +79,7 @@ export function planOf(st: St): { plan?: Plan; why?: string } {
 
 export function LaunchPlan({ cfg }: { cfg: Config }) {
   const models = useMemo(() => openModelsOnly(cfg.models), [cfg]);
-  const defModel = models.find((m) => LCARD_MODELS.includes(m.id))?.id ?? startModel(cfg, models)?.id ?? '';
+  const defModel = LCARD_MODELS.find((id) => models.some((m) => m.id === id)) ?? startModel(cfg, models)?.id ?? '';
   const [st, setSt] = useState<St>();
   const [started, setStarted] = useState(false);
   const [loaded, setLoaded] = useState(false);

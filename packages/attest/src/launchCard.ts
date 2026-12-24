@@ -234,7 +234,7 @@ export function jsonAnswer(answer: string): Record<string, unknown> | undefined 
 export function badWords(text: string, plan = '', critique = false): string | undefined {
   const t = text.toLowerCase();
   if (/freeze authority|mint authority|\bsolana\b|\bspl\b|\blamports?\b|\bpump\.fun\b|\braydium\b/.test(t)) return 'a term from another chain';
-  if (/\bstrings?\b|\bintegers?\b|\bdata ?types?\b|\bpars(e|ed|ing)\b|\bjson\b|\bnull\b|\bboolean\b|\bfloat\b/.test(t)) return 'talk about data types';
+  if (/\bstrings?\b(?! of\b)|\bintegers?\b|\bdata ?types?\b|\bpars(e|ed|ing)\b|\bjson\b|\bnull\b|\bboolean\b|\bfloat\b/.test(t)) return 'talk about data types';
   if (critique) {
     if (/(?<!not |never |n't )\b(is|looks|seems|appears) (safe|legit|legitimate|solid|great|good|excellent|trustworthy|fine)\b|\bwell[- ]designed\b|\bi approve\b|\bgood investment\b|\bgreat (token|project|plan)\b/.test(t)) return 'praise or approval';
   } else {

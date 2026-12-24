@@ -85,6 +85,7 @@ describe('words', () => {
   it('flags words from other chains, data types, praise and promised profit', () => {
     expect(badWords('Revoke the freeze authority first.')).toMatch(/another chain/);
     expect(badWords('The share field is a string, not an integer.')).toMatch(/data types/);
+    expect(badWords('Buyers cannot tell what it is for from a random string of words.', '', true)).toBeUndefined();
     expect(badWords('This looks like a safe token.')).toMatch(/praise/);
     expect(badWords('I approve this plan.')).toMatch(/praise/);
     expect(badWords('Holders could see 100x.')).toMatch(/profit/);
