@@ -383,6 +383,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     <div class="swap-sheet">
       {note && <p class="small">{note}</p>}
       {!N.test && <p class="small warn-text"><b>Base mainnet: real funds.</b> Only ETH, USDC, cbBTC, cbETH and AERO, by fixed address.</p>}
+      {!N.test && cfg.tradePreviewOn && <p class="small muted" role="note">Owner preview: Base mainnet swaps are on for this device only; everyone else sees the test network. To turn it off, open <span class="mono">#/trade-preview/off</span>.</p>}
       {!walletKind && walletLib && <div class="swap-nowallet">
         <p class="small">To trade, you need a wallet. The quote below works without one.</p>
         <div class="row"><button class="btn" onClick={createWallet}><Icon name="wallet" size={14} />Create wallet</button>{onAccount && <button class="btn ghost" onClick={onAccount}>I already have a wallet</button>}</div>

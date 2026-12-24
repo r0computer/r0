@@ -1,4 +1,5 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
+import { createHash } from 'node:crypto';
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, DEMO_SHIELDED_MANY, demoShieldedFetch } from './shielded.ts';
 
 /** S1-seal (prepared, off): the sealed Shielded path needs R0_SHIELDED_SEAL=1 and .secrets/forwarder.env (written by
@@ -93,6 +94,9 @@ const testnet = readEnv(path.join(SECRETS, 'testnet.env'));
 const mainnetKey = process.env.NODE_ENV === 'production' ? readEnv(path.join(SECRETS, 'mainnet.env')).MAINNET_ANCHOR_KEY as Hex | undefined : undefined;
 const OWNER_TODO = process.env.R0_OWNER_TODO ?? path.join(HOME, 'work/OWNER_TODO.md');
 const MAX_BODY = 1_500_000;
+/** MAIN-test (1): SHA-256 (hex) of the owner's preview token (.secrets/trade-preview.env TRADE_PREVIEW_TOKEN, or
+ *  R0_TRADE_PREVIEW_TOKEN for tests); undefined when there is none. Read at start. */
+const tradePreview = ((t) => (t && /^[A-Za-z0-9_-]{20,100}$/.test(t) ? createHash('sha256').update(t).digest('hex') : undefined))(process.env.R0_TRADE_PREVIEW_TOKEN ?? readEnv(path.join(SECRETS, 'trade-preview.env')).TRADE_PREVIEW_TOKEN);
 
 async function main() {
   // Each provider is demo (or idle) until ~/work/.secrets/provider.env has its key; re-read every minute, no restart.
@@ -303,6 +307,8 @@ async function main() {
       ...(remote ? { remoteMcp: { url: remoteIssuer + '/mcp' } } : {}),
       // W-trade: swaps on Base mainnet in the app. OFF until the owner writes "TRADE GO" in TASK.md and the operator sets it.
       ...(process.env.R0_TRADE_MAINNET === '1' ? { tradeMainnet: true } : {}),
+      // MAIN-test (1): the owner's one-device preview of mainnet swaps; only the token's SHA-256 is public
+      ...(tradePreview ? { tradePreview } : {}),
     }),
   });
 

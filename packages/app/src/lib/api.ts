@@ -1,3 +1,4 @@
+import { withPreview } from './tradePreview.ts';
 import type { OhttpClientOpts } from '../../../attest/src/client.ts';
 import { plainNetError } from './netError.ts';
 
@@ -16,7 +17,7 @@ export interface ChainInfo { network: 'base' | 'base-sepolia' | 'anvil-fork' | '
 export interface Config {
   mode: 'demo' | 'live'; provider: string; models: Model[]; issuerKey: string; gatewayKeyConfig: string; gatewayKeyConfigs?: string; gatewayKeys?: { id: number; kem: string; notBefore: string; currentUntil: string; expires: string }[]; /** item 85: application/ohttp-keys-ext-00, hex */ gatewayKeysExt?: string; freeCreditsPerDay: number;
   chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];
-  paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean; /** W-trade: swaps on Base mainnet (off until TRADE GO) */ tradeMainnet?: boolean;
+  paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean; /** W-trade: swaps on Base mainnet (off until TRADE GO) */ tradeMainnet?: boolean; /** MAIN-test: SHA-256 (hex) of the owner's preview token, while a preview is open */ tradePreview?: string; /** set on this device only (lib/tradePreview.ts), never by the gateway */ tradePreviewOn?: boolean;
   /** M1: r0's remote MCP server for web assistants, when switched on. */ remoteMcp?: { url: string };
   /** U-speed: the model a new chat starts with (fastest fully checked model measured); else the first listed. */ defaultModel?: string;
   providers?: ProviderInfo[];
@@ -38,10 +39,10 @@ async function fetchConfig(): Promise<Config> {
 function keepConfig(n: Config): Config {
   cfg = n;
   try { localStorage.setItem('r0-config', JSON.stringify(cfg)); } catch { /* storage blocked */ } // non-secret, for offline shell
-  return n;
+  return withPreview(n);
 }
 export async function loadConfig(force = false): Promise<Config> {
-  if (cfg && !force) return cfg;
+  if (cfg && !force) return withPreview(cfg);
   return keepConfig(await fetchConfig());
 }
 /** Self-audit 2026-12-22: the gateway re-checks provider catalogs every hour, but an open tab read /config once, so
@@ -52,11 +53,11 @@ export async function refreshModels(): Promise<Config | undefined> {
   if (!cfg) return undefined;
   const n = await fetchConfig();
   const pick = (c: Config) => ({ models: c.models, audioModels: c.audioModels, imageModels: c.imageModels, providers: c.providers });
-  if (!cfg || JSON.stringify(pick(n)) === JSON.stringify(pick(cfg))) return cfg;
+  if (!cfg || JSON.stringify(pick(n)) === JSON.stringify(pick(cfg))) return withPreview(cfg);
   return keepConfig({ ...cfg, ...pick(n) });
 }
 export function cachedConfig(): Config | undefined {
-  try { return cfg ?? JSON.parse(localStorage.getItem('r0-config') ?? 'null') ?? undefined; } catch { return undefined; }
+  try { const c: Config | undefined = cfg ?? JSON.parse(localStorage.getItem('r0-config') ?? 'null') ?? undefined; return c && withPreview(c); } catch { return undefined; }
 }
 let rotation: Promise<Config> | undefined;
 /** OHTTP options for this configuration. `retry: false` is for the key log check of a rotated key itself, which must
