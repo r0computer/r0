@@ -12,6 +12,7 @@ import { witnessCheck, TRUSTED_WITNESSES, KEYLOG_ORIGIN } from '../../../attest/
 import { type Config, ohttp } from './api.ts';
 import { devicesCheck } from './deviceHeads.ts';
 import { isUnlocked } from './vault.ts';
+import { storeImportant } from './composeCache.ts';
 
 const SEEN = 'r0-keylog-head';
 const MAX_AGE = 10 * 60_000;
@@ -94,7 +95,7 @@ function cachedEntries(): KeyLogEntry[] {
   try { const v = JSON.parse(localStorage.getItem(ENTRIES_KEY) ?? 'null'); return v?.v === 1 && Array.isArray(v.entries) ? v.entries : []; } catch { return []; }
 }
 function keepEntries(entries: KeyLogEntry[]): void {
-  try { localStorage.setItem(ENTRIES_KEY, JSON.stringify({ v: 1, entries })); } catch { /* full or private mode: download in full next time */ }
+  storeImportant(ENTRIES_KEY, JSON.stringify({ v: 1, entries })); // full or private mode: download in full next time
 }
 
 async function run(c: Config, retry = true, useCache = true): Promise<Check> {
@@ -141,7 +142,7 @@ async function run(c: Config, retry = true, useCache = true): Promise<Check> {
     witness = witnessCheck({ head, entries, cosigs, trusted: TRUSTED_WITNESSES, origin: KEYLOG_ORIGIN }); // pinned, not from config (review 69a)
   }
   // Remember this head as the baseline only if no witness contradicts it (a contradicted head must not become "previous").
-  if (res.ok && res.accept && witness?.status !== 'fail') try { localStorage.setItem(SEEN, JSON.stringify(res.accept)); } catch { /* private mode */ }
+  if (res.ok && res.accept && witness?.status !== 'fail') storeImportant(SEEN, JSON.stringify(res.accept)); // private mode: not kept
   // Your other devices' heads (from encrypted sync) must be states of this same log.
   let devices: Check | undefined, devicesSkipped = false;
   if (res.ok && witness?.status !== 'fail') {

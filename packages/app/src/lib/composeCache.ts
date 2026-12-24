@@ -46,3 +46,11 @@ export function keepCompose(sha: string | undefined, bytes: Uint8Array): void {
 function save(k: Kept): void {
   try { localStorage.setItem(COMPOSE_KEY, JSON.stringify(k)); } catch { /* full or private mode: download next time */ }
 }
+
+/** SA-quota: writes r0 relies on for safety (logged blocks, key log baseline and copy, recheck time) must not lose
+ *  their place to this cache. On a full store the kept compose files (only a saved download) are dropped and the
+ *  write is tried once more. Returns whether the value was stored; never throws. */
+export function storeImportant(key: string, value: string): boolean {
+  try { localStorage.setItem(key, value); return true; } catch { /* full: make room below */ }
+  try { localStorage.removeItem(COMPOSE_KEY); localStorage.setItem(key, value); return true; } catch { return false; }
+}

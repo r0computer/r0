@@ -6,7 +6,7 @@ const store = new Map<string, string>();
 vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
 const sent: unknown[] = [];
 vi.mock('../../attest/src/client.ts', async (orig) => ({ ...(await orig<any>()), ohttpJson: async (_o: unknown, _m: string, _p: string, body: any) => { sent.push(body); return { status: 200, data: { data: Buffer.from(`file ${body.file}`).toString('base64url') } }; } }));
-const { keptCompose, keepCompose, COMPOSE_KEY, MAX_FILES, MAX_FILE_BYTES } = await import('../src/lib/composeCache.ts');
+const { keptCompose, keepCompose, storeImportant, COMPOSE_KEY, MAX_FILES, MAX_FILE_BYTES } = await import('../src/lib/composeCache.ts');
 const { composeFetcher } = await import('../src/lib/verify.ts');
 const { R0_STORAGE_PREFIX } = await import('../src/lib/panic.ts');
 
@@ -70,5 +70,35 @@ describe('SA-firstload: compose files kept on the device by their signed hash', 
     const got = await Promise.all([1, 2, 3].map(() => f('r/x', 'd'.repeat(40), 'c.yml', h(want))));
     for (const g of got) expect(g).toEqual(want);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('SA-quota: safety writes win over kept compose files', () => {
+  beforeEach(() => { store.clear(); });
+
+  it('drops the kept compose files when the store is full, then stores the value', () => {
+    const b = enc('services: {}\n');
+    keepCompose(h(b), b);
+    const real = localStorage.setItem;
+    // a store that is full while the compose copy is in it
+    (localStorage as any).setItem = (k: string, v: string) => { if (store.has(COMPOSE_KEY)) throw new Error('QuotaExceededError'); store.set(k, v); };
+    try {
+      expect(storeImportant('r0-logged-blocks', '[1]')).toBe(true);
+      expect(store.get('r0-logged-blocks')).toBe('[1]');
+      expect(store.has(COMPOSE_KEY)).toBe(false);
+    } finally { (localStorage as any).setItem = real; }
+  });
+
+  it('reports false and never throws when nothing can be stored', () => {
+    const real = localStorage.setItem;
+    (localStorage as any).setItem = () => { throw new Error('QuotaExceededError'); };
+    try { expect(storeImportant('r0-keylog-head', 'x')).toBe(false); } finally { (localStorage as any).setItem = real; }
+  });
+
+  it('a plain write leaves the kept compose files alone', () => {
+    const b = enc('kept');
+    keepCompose(h(b), b);
+    expect(storeImportant('r0-revocation-at', '1')).toBe(true);
+    expect(keptCompose(h(b))).toEqual(b);
   });
 });

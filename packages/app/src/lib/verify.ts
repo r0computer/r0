@@ -12,7 +12,7 @@ import { CHECK_MAX_AGE_MS } from './freshness.ts';
 import { rememberCheck } from './lastChecks.ts';
 import { traced } from '../../../attest/src/trace.ts';
 import { plainNetError } from './netError.ts';
-import { keptCompose, keepCompose } from './composeCache.ts';
+import { keptCompose, keepCompose, storeImportant } from './composeCache.ts';
 
 /** U-identity-a: a deployed compose file through r0's relay; the verifier accepts it only when its SHA-256 is the signed one. */
 /** SA-firstload: a copy kept on this device is used when it has the signed hash (composeCache.ts). */
@@ -79,7 +79,7 @@ async function servedBlocks(o: ReturnType<typeof ohttp>): Promise<EngineBlock[] 
 /** The log only grows, so the blocks from the last verified log stay in force on this device until a verified log
  *  shows their unblock, even when the log cannot be loaded. */
 const KEPT_BLOCKS = 'r0-logged-blocks';
-export function keepLoggedBlocks(b: EngineBlock[]): EngineBlock[] { try { localStorage.setItem(KEPT_BLOCKS, JSON.stringify(b)); } catch { /* private mode */ } return b; }
+export function keepLoggedBlocks(b: EngineBlock[]): EngineBlock[] { storeImportant(KEPT_BLOCKS, JSON.stringify(b)); return b; }
 export function keptLoggedBlocks(): EngineBlock[] | undefined {
   try { const v = localStorage.getItem(KEPT_BLOCKS); return v === null ? undefined : parseBlocks(JSON.parse(v)); } catch { return undefined; }
 }

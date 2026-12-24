@@ -11,6 +11,7 @@ import { keepLoggedBlocks, keptLoggedBlocks } from './verify.ts';
 import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../../attest/src/enginePolicy.ts';
 import { type Config, ohttp } from './api.ts';
 import { loadEvidence } from './evidence.ts';
+import { storeImportant } from './composeCache.ts';
 
 const RESULTS = 'revocation-results';
 const LAST = 'r0-revocation-at';
@@ -74,7 +75,7 @@ async function run(c: Config, force: boolean): Promise<RecheckState> {
   }
   const state: RecheckState = { checkedAt: new Date().toISOString(), results };
   await vault.put(RESULTS, state);
-  localStorage.setItem(LAST, String(Date.now()));
+  storeImportant(LAST, String(Date.now())); // SA-quota: a full store no longer throws after the results are saved
   return state;
 }
 
