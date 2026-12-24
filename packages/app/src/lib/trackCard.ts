@@ -8,6 +8,10 @@ export const CARD_V = 1;
 export const MAX_CARD_BYTES = 40_000;
 export const PROOF_BYTES = 14_656; // UltraHonk with zero knowledge, this circuit (458 field elements)
 const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n; // secp256k1 order
+/** BN254 scalar field: the proof's public inputs live here. A 32-byte value at or above it is another spelling of a
+ *  smaller value, so the card refuses it (the proof engine refuses it as well; this does not rely on that). */
+export const FIELD = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001n;
+const inField = (s: string) => BigInt(s) < FIELD;
 
 export interface ListInfo { id: string; text: string; size: number; root: string; source?: unknown }
 export interface TrackCard { v: 1; kind: 'r0-track'; list: { id: string; root: string }; wallet: string; tag: string; proof: string; sig: string }
@@ -64,12 +68,14 @@ export function parseTrackCard(text: string): TrackCard {
   const keys = j && typeof j === 'object' && !Array.isArray(j) ? Object.keys(j).sort().join(',') : '';
   if (keys !== 'kind,list,proof,sig,tag,v,wallet' || j.v !== CARD_V || j.kind !== 'r0-track') throw new Error('This is not an r0 track card of a version this app reads.');
   const l = j.list;
-  if (!l || typeof l !== 'object' || Object.keys(l).sort().join(',') !== 'id,root' || typeof l.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(l.id) || typeof l.root !== 'string' || !hex32(l.root)) throw new Error('The card names its list in a form this app does not read.');
+  if (!l || typeof l !== 'object' || Object.keys(l).sort().join(',') !== 'id,root' || typeof l.id !== 'string' || !/^[a-z0-9-]{1,64}$/.test(l.id) || typeof l.root !== 'string' || !hex32(l.root) || !inField(l.root)) throw new Error('The card names its list in a form this app does not read.');
   if (typeof j.wallet !== 'string' || !addr(j.wallet)) throw new Error('The card\'s wallet is not an address (0x and 40 lower-case hex characters).');
   if (typeof j.tag !== 'string' || !hex32(j.tag)) throw new Error('The card\'s repeat tag is not 32 bytes of hex.');
+  if (!inField(j.tag)) throw new Error('The card\'s repeat tag is not a value a proof can hold (another spelling of a smaller tag).');
   if (typeof j.proof !== 'string' || j.proof.length > 30_000) throw new Error('The card\'s proof is missing or too long.');
   const p = unb64u(j.proof);
   if (p.length !== PROOF_BYTES) throw new Error(`The card's proof has ${p.length} bytes; this proof kind has ${PROOF_BYTES}.`);
+  if (b64u(p) !== j.proof) throw new Error('The card\'s proof is not written in its one exact form.');
   if (typeof j.sig !== 'string' || !/^0x[0-9a-f]{130}$/.test(j.sig)) throw new Error('The new wallet\'s signature is missing or not 65 bytes.');
   return { v: 1, kind: 'r0-track', list: { id: l.id, root: l.root }, wallet: j.wallet, tag: j.tag, proof: j.proof, sig: j.sig };
 }

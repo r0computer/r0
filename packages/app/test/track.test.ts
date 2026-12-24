@@ -9,7 +9,7 @@ import { Noir } from '@noir-lang/noir_js';
 import { privateKeyToAccount, generatePrivateKey } from 'viem/accounts';
 import { hashMessage, hexToBytes, recoverPublicKey, keccak256, bytesToHex, type Hex } from 'viem';
 import { pathFromNodes, rootHex } from '../src/lib/trackTree.ts';
-import { oldWalletText, newWalletText, publicInputs, lowS, parseTrackCard, decodeTrackCard, encodeTrackCard, newWalletSigned, proofToB64, sha256Hex, parseList, PROOF_BYTES, type TrackCard } from '../src/lib/trackCard.ts';
+import { oldWalletText, newWalletText, publicInputs, lowS, parseTrackCard, decodeTrackCard, encodeTrackCard, newWalletSigned, proofToB64, sha256Hex, parseList, PROOF_BYTES, FIELD, type TrackCard } from '../src/lib/trackCard.ts';
 import { TRACK_PINS } from '../src/lib/trackPins.ts';
 // @ts-ignore plain ESM tool
 import { treeRoot, treeNodes } from '../../../tools/track-tree.mjs';
@@ -76,6 +76,7 @@ describe('track files', () => {
       const a = parseList(body, l);
       expect(a.length).toBeGreaterThanOrEqual(idx.minSize);
       expect(await treeRoot(a)).toBe(l.root);
+      expect(BigInt(l.root) < FIELD).toBe(true);
       const nd = new Uint8Array(readFileSync(P + `lists/${l.id}.nodes`));
       expect(sha(nd)).toBe(l.nodesSha256);
       expect(rootHex(pathFromNodes(nd, a.length, a.length - 1).root)).toBe(l.root);
@@ -94,11 +95,11 @@ describe('track tree', () => {
 describe('track proof', () => {
   const fresh = privateKeyToAccount(generatePrivateKey()).address.toLowerCase();
   let card: TrackCard;
+  const newAcct = privateKeyToAccount(generatePrivateKey());
   it('an honest card checks', async () => {
     const sig = await old.signMessage({ message: oldWalletText(root) });
     const m = await prove(sig, fresh);
     expect(m.proof.length).toBe(PROOF_BYTES);
-    const newAcct = privateKeyToAccount(generatePrivateKey());
     const base = { v: 1 as const, kind: 'r0-track' as const, list: { id: 'test', root }, wallet: newAcct.address.toLowerCase(), tag: m.tag, proof: proofToB64(m.proof), sig: '' };
     // proof was made for `fresh`; a card for another wallet must not check
     expect(await verify(base)).toBe(false);
@@ -133,6 +134,64 @@ describe('track proof', () => {
     const { returnValue } = await witnessFor(high, card.wallet);
     expect(rootHex(BigInt(returnValue as string))).toBe(card.tag);
   }, 60_000);
+  // SA-trackfuzz: a changed card must be refused (shape, list, signature or proof) or read as exactly the honest card.
+  it('a tag or root one field modulus higher is refused before and by the proof engine', async () => {
+    const t = BigInt(card.tag), r = BigInt(root);
+    expect(t + FIELD < 2n ** 256n && r + FIELD < 2n ** 256n).toBe(true);
+    for (const c of [{ ...card, tag: rootHex(t + FIELD) }, { ...card, list: { ...card.list, root: rootHex(r + FIELD) } }]) {
+      expect(() => parseTrackCard(JSON.stringify(c))).toThrow(/spelling|form/);
+      expect(await verify(c)).toBe(false); // the engine refuses non-canonical public inputs as well
+    }
+  }, 60_000);
+  it('fuzz: 400 changed links and 300 changed fields are refused or read as the honest card', async () => {
+    let seed = 0x5eed; const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
+    const AL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const honest = JSON.stringify(card);
+    const out = { refused: 0, failed: 0, same: 0, resigned: 0, sigOnly: 0, sameLink: 0 };
+    async function judge(get: () => TrackCard, src: 'link' | 'field' = 'field') {
+      let c: TrackCard;
+      try { c = get(); } catch { out.refused++; return; }
+      if (JSON.stringify(c) === honest) { out.same++; if (src === 'link') out.sameLink++; return; }
+      // the viewer's checks: published list (id and root), new wallet signature, proof
+      const listOk = c.list.id === card.list.id && c.list.root === card.list.root;
+      const ok = listOk && (await newWalletSigned(c)) && (await verify(c));
+      expect(ok, `a changed card checked: ${JSON.stringify(c).slice(0, 200)}`).toBe(false);
+      out.failed++;
+      // the card's maker holds the new wallet and can sign any change: then the list and the proof must still refuse it
+      if (listOk) {
+        const r: TrackCard = { ...c, sig: (await newAcct.signMessage({ message: newWalletText(c, await sha256Hex(proofFromB64Card(c))) })).toLowerCase() };
+        if (JSON.stringify(r) === honest) { out.sigOnly++; return; } // only the signature was changed: re-signing gives the honest card
+        expect(await verify(r), `a re-signed changed card checked: ${JSON.stringify(c).slice(0, 200)}`).toBe(false);
+        out.resigned++;
+      }
+    }
+    const link = encodeTrackCard(card);
+    for (let k = 0; k < 400; k++) {
+      let h = link.slice(5);
+      for (let e = 1 + rnd(3); e > 0; e--) {
+        const i = rnd(h.length), op = rnd(4);
+        h = op === 0 ? h.slice(0, i) + AL[rnd(64)] + h.slice(i + 1) : op === 1 ? h.slice(0, i) + h.slice(i + 1) : op === 2 ? h.slice(0, i) + AL[rnd(64)] + h.slice(i) : h.slice(0, i) + h.slice(i + 1, i + 2) + h[i] + h.slice(i + 2);
+      }
+      await judge(() => decodeTrackCard('#/tc/' + h), 'link');
+    }
+    const hexFlip = (x: string) => { const i = 2 + rnd(x.length - 2); const d = '0123456789abcdef'[rnd(16)]; return x.slice(0, i) + d + x.slice(i + 1); };
+    const fields = ['tag', 'root', 'wallet', 'sig', 'proof', 'proofTail', 'id'] as const;
+    for (let k = 0; k < 300; k++) {
+      const f = fields[rnd(fields.length)];
+      const c: any = JSON.parse(honest);
+      if (f === 'root') c.list.root = hexFlip(c.list.root);
+      else if (f === 'id') c.list.id = ['test2', 'launch-a-3plus', 'tes', 'Test'][rnd(4)];
+      else if (f === 'proof') { const p = proofFromCard(card); p[rnd(p.length)] ^= 1 << rnd(8); c.proof = proofToB64(p); }
+      else if (f === 'proofTail') c.proof = c.proof.slice(0, -1) + AL[rnd(64)]; // other spellings of the last bits
+      else c[f] = hexFlip(c[f]);
+      await judge(() => parseTrackCard(JSON.stringify(c)));
+    }
+    console.log('SA-trackfuzz', JSON.stringify(out));
+    expect(out.refused + out.failed + out.same).toBe(700);
+    expect(out.refused).toBeGreaterThan(100);
+    expect(out.failed).toBeGreaterThan(100);
+    expect(out.resigned).toBeGreaterThan(40);
+  }, 900_000);
   it('a wallet outside the list cannot make a witness', async () => {
     const outsider = privateKeyToAccount(generatePrivateKey());
     await expect(witnessFor(await outsider.signMessage({ message: oldWalletText(root) }), card.wallet)).rejects.toThrow();
@@ -142,6 +201,7 @@ describe('track proof', () => {
   }, 60_000);
 });
 
+function proofFromB64Card(c: TrackCard) { return proofFromCard(c); }
 function proofFromCard(c: TrackCard) { return new Uint8Array(Buffer.from(c.proof.replace(/-/g, '+').replace(/_/g, '/'), 'base64')); }
 
 describe('track card parsing (hostile input)', () => {
@@ -157,6 +217,9 @@ describe('track card parsing (hostile input)', () => {
     ['short proof', { ...ok, proof: proofToB64(new Uint8Array(100)) }],
     ['proof not base64url', { ...ok, proof: '!!!' }],
     ['short signature', { ...ok, sig: '0x12' }],
+    ['tag at the field modulus', { ...ok, tag: '0x' + FIELD.toString(16).padStart(64, '0') }],
+    ['list root above the field modulus', { ...ok, list: { ...ok.list, root: '0x' + 'f'.repeat(64) } }],
+    ['proof with other trailing bits', { ...ok, proof: proofToB64(new Uint8Array(PROOF_BYTES)).slice(0, -1) + 'B' }],
   ] as const) it(`refuses: ${name}`, () => { expect(() => parseTrackCard(JSON.stringify(bad))).toThrow(); });
   it('refuses oversize input and bad links', () => {
     expect(() => parseTrackCard('x'.repeat(50_000))).toThrow();
