@@ -63,6 +63,20 @@ describe('W6 agent API', () => {
     expect(typeof j.data[0].id).toBe('string');
   });
 
+  it('SA-apiedges: GET /v1/models/{model} returns the listed model (raw slash or %2F), refuses others without repeating them', async () => {
+    const h = agentHandler({ api: API, fetchImpl: f });
+    const list: any = await (await h(new Request('http://127.0.0.1/v1/models'))).json();
+    const id: string = list.data[0].id;
+    for (const p of ['/v1/models/' + id, '/v1/models/' + encodeURIComponent(id), '/models/' + id]) {
+      const r = await h(new Request('http://127.0.0.1' + p));
+      expect(r.status).toBe(200); expect((await r.json()).id).toBe(id);
+    }
+    for (const p of ['/v1/models/anthropic/my-secret', '/v1/models/%E0%A4%A']) {
+      const r = await h(new Request('http://127.0.0.1' + p)); const t = await r.text();
+      expect(r.status).toBe(404); expect(JSON.parse(t).error.code).toBe('model_not_found'); expect(t).not.toContain('secret');
+    }
+  });
+
   it('answers a conversation end-to-end encrypted, paid by an x402 credit pack (Base Sepolia), with a receipt that verifies', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0agent-pool-'));
     const pool = new TokenPool(path.join(dir, 'credits.json'), fs);

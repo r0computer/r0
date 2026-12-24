@@ -272,7 +272,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       }
       const s = await serve({ ...net, port, tokens, token, strict, onReceipt, shielded, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
       const a = s.address() as { port: number };
-      out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models)${token ? '; send Authorization: Bearer <token>' : ''}`);
+      out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models, GET /v1/models/{model})${token ? '; send Authorization: Bearer <token>' : ''}`);
       out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : havePool && !process.env.R0_CODE ? 'paying with the blind credits in the pool file' : tokens ? 'paying with the blind credits from your code' : 'using the public free tier (limited per day)');
       if (ep) {
         out(`local key: in ${path.join(r0dir, 'local-key')} (send it as the API key; only programs on this computer can use it)`);

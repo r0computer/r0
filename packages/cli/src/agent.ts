@@ -385,16 +385,26 @@ export function agentHandler(o: ServeOptions) {
   return async (req: Request): Promise<Response> => {
     const url = new URL(req.url);
     if (o.token && req.headers.get('authorization') !== `Bearer ${o.token}`) return err(401, 'missing or wrong bearer token', 'authentication_error');
-    if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models')) {
+    // SA-apiedges: GET /v1/models/{model} (OpenAI "retrieve model"; r0 ids hold a slash, raw or %2F) reads the same list
+    const one = /^\/(?:v1\/)?models\/(.+)$/.exec(url.pathname);
+    if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models' || one)) {
       let cfg: any;
       try { const r = await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config'); cfg = r.ok ? await r.json() : undefined; } catch { /* no network, or not JSON */ }
       if (!Array.isArray(cfg?.models)) return err(502, 'r0 could not be reached: the model list did not load', 'r0_error');
       const now = Math.floor(Date.now() / 1000);
       // S1-dev: Shielded models only when asked for by name (?shielded=1), never mixed into the default list
-      if (url.searchParams.get('shielded') === '1') return Response.json({ object: 'list', data: (cfg.shielded?.programs ? cfg.shielded.models ?? [] : []).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: 'shielded', r0: { shielded: true, note: SHIELDED_LABEL, name: m.name, family: m.family, context: m.context, tools: (cfg.shielded.programs.tools ?? []).includes(m.id) } })) });
-      return Response.json({ object: 'list', data: cfg.models.filter(sendable).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: m.provider, r0: { credits: m.credits, context: m.context, images: !!m.images, note: 'listed only after r0\'s attestation check; checked again on every call' } })) });
+      const shieldedList = () => (cfg.shielded?.programs ? cfg.shielded.models ?? [] : []).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: 'shielded', r0: { shielded: true, note: SHIELDED_LABEL, name: m.name, family: m.family, context: m.context, tools: (cfg.shielded.programs.tools ?? []).includes(m.id) } }));
+      const verifiedList = () => cfg.models.filter(sendable).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: m.provider, r0: { credits: m.credits, context: m.context, images: !!m.images, note: 'listed only after r0\'s attestation check; checked again on every call' } }));
+      if (one) {
+        let id: string | undefined;
+        try { id = decodeURIComponent(one[1]); } catch { /* bad %-escape */ }
+        const hit = id === undefined ? undefined : [...verifiedList(), ...(sh ? shieldedList() : [])].find((m: any) => m.id === id);
+        return hit ? Response.json(hit) : new Response(JSON.stringify({ error: { message: 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models.', type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.searchParams.get('shielded') === '1') return Response.json({ object: 'list', data: shieldedList() });
+      return Response.json({ object: 'list', data: verifiedList() });
     }
-    if (req.method !== 'POST' || !(url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) return err(404, 'unknown route: use POST /v1/chat/completions or GET /v1/models', 'not_found');
+    if (req.method !== 'POST' || !(url.pathname === '/v1/chat/completions' || url.pathname === '/chat/completions')) return err(404, 'unknown route: use POST /v1/chat/completions, GET /v1/models or GET /v1/models/{model}', 'not_found');
     const raw = await req.text();
     if (raw.length > MAX_BODY) return err(413, 'request too large');
     let b: Json;

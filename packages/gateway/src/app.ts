@@ -24,7 +24,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { pccsFetcher } from '../../attest/src/dcap.ts';
 import { KDS_PATH } from '../../attest/src/dstackSnp.ts';
 import { kdsFetcher, type KdsFetcher } from './amdKds.ts';
-import { v1Routes } from './v1Api.ts';
+import { v1Fallback, v1Routes } from './v1Api.ts';
 import { creditsFor } from '../../attest/src/client.ts';
 /** Review 127: plain OHTTP answers held in memory at once, at most. */
 const PLAIN_CONCURRENCY = 8;
@@ -505,7 +505,7 @@ export function createApp(d: AppDeps) {
 
   async function inner(req: Req): Promise<Res> {
     const h = routes[`${req.method} ${req.path}`];
-    if (!h) return json(404, { error: 'not found' });
+    if (!h) return v1Fallback(d.upstream, req, (k) => k in routes) ?? json(404, { error: 'not found' });
     // U5: GPU evidence may arrive gzipped (a phone uploads ~4x fewer bytes); bounded so a small body cannot expand without limit.
     if (req.path === '/attest/nras' && /^gzip$/i.test(req.headers['content-encoding'] ?? '')) {
       try { req = { ...req, body: new Uint8Array(gunzipSync(req.body, { maxOutputLength: NRAS_MAX })) }; } catch { return json(413, { error: 'bad or too large gzip body' }); }

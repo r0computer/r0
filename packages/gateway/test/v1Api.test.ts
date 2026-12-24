@@ -33,4 +33,29 @@ describe('api.r0.computer/v1 (X3)', () => {
     const codes = []; for (let i = 0; i < 5; i++) codes.push((await app.handle(req('GET', '/v1/models', { ip: 'api-host' }))).status);
     expect(codes).toEqual([200, 200, 200, 429, 429]);
   });
+  it('SA-apiedges: GET /v1/models/{model} answers from the listed models, raw slash or %2F; others get OpenAI-shaped errors', async () => {
+    let list = models();
+    const app = createApp({ upstream: { models: () => list, mode: 'live', name: 'x' } as any, issuer: { publicKeyB64: '' } as any, gatewayKey: {} as any, freeCreditsPerDay: 1, relayLimitPerMin: 5, maxBody: 1e6 } as any);
+    const whole: any = await app.handle(req('GET', '/v1/models'));
+    for (const p of ['/v1/models/Qwen/Q', '/v1/models/Qwen%2FQ']) {
+      const one: any = await app.handle(req('GET', p));
+      expect(one.status).toBe(200); expect(one.body).toEqual(whole.body.data[0]); expect(one.headers['access-control-allow-origin']).toBe('*');
+    }
+    const secret = 'Qwen/my-secret-%ZZ';
+    for (const p of ['/v1/models/nope', '/v1/models/' + secret, '/v1/models/%E0%A4%A']) {
+      const no: any = await app.handle(req('GET', p));
+      expect(no.status).toBe(404); expect(no.body.error.code).toBe('model_not_found'); expect(JSON.stringify(no.body)).not.toContain('secret');
+    }
+    list = []; // stopped verifying: gone from retrieve too, without a deploy
+    expect((await app.handle(req('GET', '/v1/models/Qwen/Q'))).status).toBe(404);
+    const wrong: any = await app.handle(req('GET', '/v1/chat/completions'));
+    expect(wrong.status).toBe(405); expect(wrong.headers.allow).toBe('POST'); expect(wrong.body.error.code).toBe('method_not_allowed');
+    const post: any = await app.handle(req('POST', '/v1/models/Qwen/Q'));
+    expect(post.status).toBe(405); expect(post.headers.allow).toBe('GET');
+    const unknown: any = await app.handle(req('GET', '/v1/tinfoil/gpt-oss-120b'));
+    expect(unknown.status).toBe(404); expect(unknown.body.error).toMatchObject({ type: 'invalid_request_error', code: 'not_found' }); expect(unknown.body.error.message).toMatch(/GET \/v1\/models\/\{model\}/);
+    const outside: any = await app.handle(req('GET', '/nowhere'));
+    expect(outside.body).toEqual({ error: 'not found' }); // outside /v1/: unchanged
+  });
 });
+
