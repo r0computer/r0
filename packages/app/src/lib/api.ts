@@ -64,7 +64,7 @@ let rotation: Promise<Config> | undefined;
  *  not trigger another rotation. */
 export function ohttp(c: Config, retry = true): OhttpClientOpts {
   return {
-    relayUrl: API + '/relay', gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live',
+    relayUrl: API + '/relay', gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live',
     // The gateway rotates its relay keys daily. A rejected key means this tab's configuration is old: reload it and
     // retry once, but only after the new key is found in r0's public key log (item 75). Otherwise a gateway could
     // reject the key to move one user onto a key of its own for that message.

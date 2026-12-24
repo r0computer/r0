@@ -73,7 +73,7 @@ export async function config(o: Options) {
 /** OHTTP options. When the gateway rejects the key (daily rotation), the new configuration is used only after its
  *  keys are found in r0's public key log (item 75); the check itself never retries, so it cannot loop. */
 export const relayOpts = (o: Options, c: any, retry = true): OhttpClientOpts => ({
-  relayUrl: o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', fetchImpl: o.fetchImpl,
+  relayUrl: o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live', fetchImpl: o.fetchImpl,
   onKeyRejected: retry ? async () => {
     if (o.savedConfig) throw new Error('the saved configuration\'s relay key is no longer accepted (r0 replaces it every day), so nothing was sent. Save a fresh one with "r0 save-config FILE", ideally at another time or from another network.');
     const n = await config(o);

@@ -1,6 +1,7 @@
 // Browser client for the r0 relay/gateway: wraps API calls in Oblivious HTTP so the relay sees only an opaque blob
 // and the gateway never sees the client IP. Chat bodies are additionally encrypted to the attested enclave key.
 import { encapsulateRequest, parseKeyConfig, parseKeyConfigList, pickKeyConfig, pfsKeyPair, pfsHeaderValue, PFS_HEADER, PFS_CHUNKED_RES, type KeyConfig } from './ohttp.ts';
+import { KEM_XWING } from './hpke.ts';
 import { encodeRequest, decodeResponse, padToBucket, StreamResponseDecoder } from './bhttp.ts';
 import { encryptRequest, E2eeSseDecoder, type AnswerKey } from './e2ee.ts';
 import { PadStripper, PAD_HEADER, PACE_HEADER, PACE_MODE_HEADER, answerClass } from './ssePad.ts';
@@ -97,6 +98,10 @@ export interface OhttpClientOpts {
   gatewayKeysExt?: string;
   /** Review 97b: refuse to send when the gateway states no key lifetimes (live gateways always do). */
   requireLifetimes?: boolean;
+  /** SA-pqdown: refuse to send unless the hybrid post-quantum (X-Wing) key is offered and readable. Live gateways
+   *  always offer it; the X25519 key exists only for older app versions, so a list that is missing, damaged or
+   *  X25519-only is a downgrade, not something to fall back to quietly. */
+  requirePq?: boolean;
   /** Clock for the lifetime check (ms since 1970); tests only. */
   now?: () => number;
   /** Forward-secret answers (draft-schinazi-httpbis-ohttp-pfs-01). Default on; a gateway that answers without it is refused. */
@@ -117,8 +122,11 @@ const unsent = (e: any) => Object.assign(e instanceof Error ? e : new Error(Stri
 
 /** The gateway key a request will use: X-Wing when the gateway offers it. */
 export function gatewayKeyFor(o: OhttpClientOpts): KeyConfig {
-  if (o.gatewayKeyConfigs) { try { return pickKeyConfig(parseKeyConfigList(hexToBytes(o.gatewayKeyConfigs))); } catch { /* fall back */ } }
-  return parseKeyConfig(hexToBytes(o.gatewayKeyConfig));
+  let k: KeyConfig | undefined;
+  if (o.gatewayKeyConfigs) { try { k = pickKeyConfig(parseKeyConfigList(hexToBytes(o.gatewayKeyConfigs))); } catch { /* fall back */ } }
+  k ??= parseKeyConfig(hexToBytes(o.gatewayKeyConfig));
+  if (o.requirePq && k.kemId !== KEM_XWING) throw unsent('r0 did not offer its post-quantum relay key (X25519 + ML-KEM-768), so nothing was sent');
+  return k;
 }
 
 export async function ohttpFetch(o: OhttpClientOpts, method: string, path: string, headers: [string, string][] = [], body: Uint8Array = new Uint8Array(), retried = false, signal?: AbortSignal): Promise<OhttpResponse> {
