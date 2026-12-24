@@ -3,6 +3,7 @@
 // explainer; a label is the user's own text and goes to the model only inside the encrypted message, as "your label".
 // Notes never leave the vault except through encrypted sync and backups.
 import * as vault from './vault.ts';
+import * as tombs from './tombstones.ts';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
 import { cleanName } from './organize.ts';
 
@@ -88,4 +89,4 @@ export async function remove(id: string): Promise<void> {
   await vault.update<Entry[]>(KEY, (old) => (old ?? []).filter((x) => x.id !== id));
   await markRemoved([id]);
 }
-async function markRemoved(ids: string[]) { await vault.update<string[]>(KEY + '-removed', (old) => [...new Set([...(old ?? []), ...ids])].slice(-1000)); }
+const markRemoved = (ids: string[]) => tombs.markRemoved(KEY, ids);

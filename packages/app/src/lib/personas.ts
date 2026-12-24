@@ -2,6 +2,7 @@
 // A chat keeps a copy of the persona it started with, so editing a persona later never rewrites past chats,
 // and the receipt's conversation hash covers exactly the system prompt that was sent.
 import * as vault from './vault.ts';
+import * as tombs from './tombstones.ts';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
 import { cleanName } from './organize.ts';
 import { guidePersona } from './r0guide.ts';
@@ -56,7 +57,7 @@ export async function save(p: { id?: string; name: string; prompt: string }): Pr
 
 export async function remove(id: string): Promise<void> {
   await vault.update<Persona[]>(KEY, (old) => (old ?? []).filter((x) => x.id !== id));
-  await vault.update<string[]>(KEY + '-removed', (old) => [...new Set([...(old ?? []), id])].slice(-500));
+  await tombs.markRemoved(KEY, [id]);
 }
 
 export async function putList(list: Persona[]): Promise<void> { await vault.update<Persona[]>(KEY, () => list); }

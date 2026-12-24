@@ -16,6 +16,7 @@ import { validFolder, type Folder } from './organize.ts';
 import { myHead, others, updateOthers, validDeviceHead, type DeviceHead } from './deviceHeads.ts';
 const HEAD_SLOT = 'keylog-head:';
 import { forgetKeyLog } from './keyLog.ts';
+import * as tombs from './tombstones.ts';
 import { cleanChat, okDate } from './chatSchema.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
@@ -27,27 +28,32 @@ export interface SyncInfo { code: string; state: SyncState; since: string; lastA
 export async function info(): Promise<SyncInfo | undefined> { return vault.get<SyncInfo>(KEY); }
 
 const byId = <T extends { id: string }>(a: T[]) => [...a].sort((x, y) => x.id.localeCompare(y.id));
-const listData = <T extends { id: string }>(items: T[], removed: string[]) => ({ items: byId(items), removed: [...new Set(removed)].sort() });
+/** A merged list on the wire. `removedAt` (SA-syncreplay): when each id was deleted; older app versions ignore it. */
+const listData = <T extends { id: string }>(items: T[], removed: string[], at: tombs.When = {}) => {
+  const k = tombs.keepNewest(removed, at);
+  return { items: byId(items), removed: k.ids, ...(Object.keys(k.at).length ? { removedAt: k.at } : {}) };
+};
 
-/** Union by id (the newer entry wins), minus ids deleted on any device. Undefined when nothing changes here. */
-export function mergeLists<T extends { id: string }>(items: T[], removed: string[], remote: unknown, valid: (x: unknown) => boolean, time: (x: T) => string): { items: T[]; removed: string[] } | undefined {
-  const r = remote as { items?: unknown[]; removed?: unknown[] };
+/** Union by id (the newer entry wins), minus ids deleted on any device. Undefined when nothing changes here.
+ *  SA-syncreplay: the ids of deleted items are bounded by deletion time (tombstones.ts), never alphabetically. */
+export function mergeLists<T extends { id: string }>(items: T[], removed: string[], remote: unknown, valid: (x: unknown) => boolean, time: (x: T) => string, at: tombs.When = {}): { items: T[]; removed: string[]; removedAt: tombs.When } | undefined {
+  const r = remote as { items?: unknown[]; removed?: unknown[]; removedAt?: unknown };
   if (!r || !Array.isArray(r.items) || !Array.isArray(r.removed)) return undefined;
-  const gone = new Set([...removed, ...r.removed.filter((x): x is string => typeof x === 'string')]);
+  const gone = new Set([...removed, ...r.removed.filter((x): x is string => typeof x === 'string' && x.length <= 64)]);
+  const when = tombs.joinWhen(at, tombs.cleanWhen(r.removedAt));
   const map = new Map(items.map((x) => [x.id, x]));
   for (const x of r.items.filter(valid) as T[]) { const h = map.get(x.id); if (!h || time(x) > time(h)) map.set(x.id, x); }
-  const next = listData([...map.values()].filter((x) => !gone.has(x.id)), [...gone].slice(-500));
-  return JSON.stringify(next) === JSON.stringify(listData(items, removed)) ? undefined : next;
+  const next = listData([...map.values()].filter((x) => !gone.has(x.id)), [...gone], when);
+  return JSON.stringify(next) === JSON.stringify(listData(items, removed, at)) ? undefined : { items: next.items, removed: next.removed, removedAt: next.removedAt ?? {} };
 }
 
 const itemTime = (x: chats.ChatIndexItem) => (x.metaAt && x.metaAt > x.updatedAt ? x.metaAt : x.updatedAt);
 /** U-listrace: merges a list from another device in one read-and-write step. True when something changed here. */
 async function applyList<T extends { id: string }>(key: string, remote: unknown, valid: (x: unknown) => boolean, time: (x: T) => string, max = Infinity): Promise<boolean> {
-  const removed = (await vault.get<string[]>(key + '-removed')) ?? [];
-  let m: { items: T[]; removed: string[] } | undefined;
-  await vault.update<T[]>(key, (old) => { m = mergeLists<T>(old ?? [], removed, remote, valid, time); return m?.items.slice(0, max); });
-  const gone = m?.removed;
-  if (gone) await vault.update<string[]>(key + '-removed', (old) => [...new Set([...(old ?? []), ...gone])].sort().slice(-500));
+  const removed = (await vault.get<string[]>(tombs.removedKey(key))) ?? [], at = await tombs.removedAt(key);
+  let m: { items: T[]; removed: string[]; removedAt: tombs.When } | undefined;
+  await vault.update<T[]>(key, (old) => { m = mergeLists<T>(old ?? [], removed, remote, valid, time, at); return m?.items.slice(0, max); });
+  if (m) await tombs.store(key, m.removed, m.removedAt);
   return !!m;
 }
 
@@ -74,10 +80,10 @@ export const store: LocalStore = {
       if (c) out.push({ name: 'chat:' + x.id, updatedAt: itemTime(x), data: { chat: c, pinned: !!x.pinned, folder: x.folder, title: x.title } });
     }
     // lists are merged, not versioned: no updatedAt, the engine compares content
-    out.push({ name: 'folders', data: listData(await chats.folders(), await chats.removedFolders()) });
-    out.push({ name: 'personas', data: listData((await vault.get<personas.Persona[]>('personas')) ?? [], await personas.removedIds()) });
-    out.push({ name: 'addressbook', data: listData((await vault.get<book.Entry[]>('addressbook')) ?? [], await book.removedIds()) });
-    out.push({ name: 'memories', data: listData((await vault.get<memory.Memory[]>('memories')) ?? [], await memory.removedIds()) });
+    out.push({ name: 'folders', data: listData(await chats.folders(), await chats.removedFolders(), await tombs.removedAt('folders')) });
+    out.push({ name: 'personas', data: listData((await vault.get<personas.Persona[]>('personas')) ?? [], await personas.removedIds(), await tombs.removedAt('personas')) });
+    out.push({ name: 'addressbook', data: listData((await vault.get<book.Entry[]>('addressbook')) ?? [], await book.removedIds(), await tombs.removedAt('addressbook')) });
+    out.push({ name: 'memories', data: listData((await vault.get<memory.Memory[]>('memories')) ?? [], await memory.removedIds(), await tombs.removedAt('memories')) });
     const mine = await myHead();
     const heads = (await others()).filter((x) => x.id !== mine?.id);
     out.push({ name: 'keylog-heads', data: listData(mine ? [...heads, mine] : heads, []) }); // older app versions read this

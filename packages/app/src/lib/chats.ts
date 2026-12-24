@@ -2,6 +2,7 @@
 import type { MsgDoc } from './msgDocs.ts';
 import type { ImageAttachment } from './images.ts';
 import * as vault from './vault.ts';
+import * as tombs from './tombstones.ts';
 import { forgetEvidence } from './evidence.ts';
 import { forgetReplies } from './replies.ts';
 import type { RelayView } from '../../../attest/src/client.ts';
@@ -284,7 +285,7 @@ export function branchAt(c: Chat, i: number, titles: string[] = [], folder?: { i
 /** Deletes the folder only; its chats move back to the main list. */
 export async function removeFolder(id: string): Promise<void> {
   await changeFolders((l) => l.filter((f) => f.id !== id));
-  await vault.update<string[]>('folders-removed', (old) => [...new Set([...(old ?? []), id])].slice(-500));
+  await tombs.markRemoved('folders', [id]);
   await updateIndex((l) => l.map((x) => { if (x.folder !== id) return x; const y = { ...x }; delete y.folder; return y; }));
 }
 

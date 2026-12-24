@@ -5,6 +5,7 @@
 // network) and the chat keeps a copy, sent as one labelled block inside the encrypted system message. Never in
 // incognito or disappearing chats. A note can belong to a folder: then only chats in that folder use it.
 import * as vault from './vault.ts';
+import * as tombs from './tombstones.ts';
 import { bytesToHex, randomBytes } from '../../../attest/src/bytes.ts';
 import type { Chat } from './chats.ts';
 
@@ -57,9 +58,7 @@ export async function save(p: { id?: string; text: string; folder?: string }): P
   return next;
 }
 
-async function markRemoved(ids: string[]): Promise<void> {
-  if (ids.length) await vault.update<string[]>(KEY + '-removed', (old) => [...new Set([...(old ?? []), ...ids])].slice(-500));
-}
+const markRemoved = (ids: string[]) => tombs.markRemoved(KEY, ids);
 export async function remove(id: string): Promise<void> {
   await vault.update<Memory[]>(KEY, (old) => (old ?? []).filter((x) => x.id !== id));
   await markRemoved([id]);
