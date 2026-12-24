@@ -90,7 +90,17 @@ if (!noSend) {
 }
 // The badge panel, search, settings, how it works, verify page.
 await p.locator('.badge').click(); await p.waitForTimeout(500); await noteTitle(); await p.keyboard.press('Escape');
-for (const h of ['#/settings', '#/how', '#/verify', '#/']) { await p.goto(url + h); await p.waitForTimeout(1200); await noteTitle(); }
+// SA-routes: every screen the app has, also the unlisted ones and the card/share readers (their sample or index views).
+// Those pages have their own fixed title (never content); the chat's title must be back after them.
+const PAGE_TITLES = new Set(['Launch card · r0', 'Track card · r0']);
+const pageTitle = async () => { const t = await p.title(); if (!PAGE_TITLES.has(t)) titles.add(t); };
+for (const h of ['#/settings', '#/how', '#/verify', '#/integrity', '#/status', '#/intro', '#/launch', '#/lc/sample', '#/track', '#/']) { await p.goto(url + h); await p.waitForTimeout(h === '#/status' || h === '#/integrity' ? 3000 : 1200); await pageTitle(); }
+// Leaving the launch planner inside the app (no reload) gives the chat its own title back.
+await p.evaluate(() => { location.hash = '#/launch'; }); await p.waitForTimeout(1500);
+const onLaunch = await p.title();
+await p.evaluate(() => { location.hash = '#/'; }); await p.waitForTimeout(800);
+const afterLaunch = await p.title();
+await noteTitle();
 const search = p.locator('input[type=search]').first();
 if (await search.count()) { await search.fill(SECRET_WORD); await p.waitForTimeout(800); await noteTitle(); await search.fill(''); }
 await p.waitForTimeout(1500);
@@ -167,6 +177,7 @@ for (const r of reqs) {
 if (cookies.length) problems.push(`cookies set: ${cookies.map((c) => c.name).join(', ')}`);
 if (setCookies.length) problems.push(`Set-Cookie answered by ${setCookies.length} responses`);
 if (titles.size !== 1) problems.push(`page title changed: ${[...titles].join(' | ')}`);
+if (onLaunch !== 'Launch card · r0' || PAGE_TITLES.has(afterLaunch)) problems.push(`title after the launch planner: ${onLaunch} -> ${afterLaunch}`);
 for (const t of titles) if (t.includes(SECRET_WORD) || (chatTitle && t.includes(chatTitle))) problems.push('chat text in page title');
 if (!noSend && !chatTitle) problems.push('chat title not found in the history list');
 if (!noSend && !chatIds.length) problems.push('no chat id found in the vault');

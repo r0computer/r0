@@ -90,9 +90,12 @@ export function LaunchPlan({ cfg }: { cfg: Config }) {
   const [noCredits, setNoCredits] = useState(false);
   useEffect(() => { void import('../lib/credits.ts').then((c) => c.balance(cfg)).then((n) => setNoCredits(n === 0)).catch(() => {}); }, [st?.receipts]);
   useEffect(() => {
+    // SA-routes: this page lives inside the chat app, so the chat's tab title comes back when the user leaves it.
+    const before = document.title;
     document.title = 'Launch card · r0';
     void vault.get<St>(KEY).then((s) => { if (s?.f) { setSt(s); setStarted(true); setModel(s.model); } setLoaded(true); })
       .catch((e) => { setErr(`Could not read the plan on this device: ${e?.message ?? e}`); setLoaded(true); });
+    return () => { document.title = before; };
   }, []);
   async function save(next: St) {
     setSt(next);
