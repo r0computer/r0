@@ -76,6 +76,15 @@ describe('S1-trial', () => {
     expect(r.status).toBe(400); await collectBody(r);
   });
 
+  it('SA-memsoak: counted per IPv6 /64, and a junk request does not use up the address', async () => {
+    expect((await ask('2001:db8:7:7::1', 5)).status).toBe(200);
+    expect((await ask('2001:db8:7:7:ffff:1:2:3', 1)).status).toBe(429); // same /64, another address
+    expect((await ask('2001:db8:7:8::1', 1)).status).toBe(200); // another /64
+    const junk = await inProcessFetch(app.handle, '198.51.100.8')('/api/credits/shielded-trial', { method: 'POST', body: JSON.stringify({ requests: ['a', 'b', 'c', 'd', 'e'] }) });
+    expect(junk.status).toBe(400);
+    expect((await ask('198.51.100.8', 5)).status).toBe(200);
+  });
+
   it('one token pays for one message on a trial model, the answer is capped at 800 tokens, a token works once', async () => {
     const { tokens } = await ask('198.51.100.4', 2);
     sent = [];

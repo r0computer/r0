@@ -7,7 +7,7 @@
 // spend cap (shielded.ts) covers trial and invited messages together.
 import { createHash } from 'node:crypto';
 import { json, type Req, type Res } from './types.ts';
-import { RateLimiter } from './ratelimit.ts';
+import { freeKey, RateLimiter } from './ratelimit.ts';
 import type { CreditIssuer } from './credits.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
@@ -32,13 +32,17 @@ export class ShieldedTrial {
     const t = this.now();
     for (const [k, at] of this.answered) if (t - at > 24 * 3600_000 || this.answered.size > 50_000) this.answered.delete(k); else break;
     const again = this.answered.has(claim);
-    const left = again ? Math.max(0, this.limit.remaining(r.ip)) : this.limit.hit(r.ip, reqs.length);
-    if (left < 0) return json(429, { error: `Today's free Shielded messages are used up. They reset at 00:00 UTC.`, remaining: Math.max(0, this.limit.remaining(r.ip)) });
+    // SA-memsoak: counted per IPv6 /64 like the free credits (per address, one IPv6 user could take 5 messages per
+    // address and use up the visitors' shared daily cap); a full table answers busy, not "used up".
+    const who = freeKey(r.ip);
+    if (!again && this.limit.full(who)) return json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
+    const left = again ? Math.max(0, this.limit.remaining(who)) : this.limit.hit(who, reqs.length);
+    if (left < 0) return json(429, { error: `Today's free Shielded messages are used up. They reset at 00:00 UTC.`, remaining: Math.max(0, this.limit.remaining(who)) });
     try {
       const resps = await this.issuer.issue((reqs as string[]).map(b64urlDecode));
       this.answered.set(claim, t);
       log({ event: 'shielded_trial_tokens', count: reqs.length });
       return json(200, { responses: resps.map(b64url), remaining: left });
-    } catch { return json(400, { error: 'invalid token request' }); }
+    } catch { if (!again) this.limit.give(who, reqs.length); return json(400, { error: 'invalid token request' }); }
   }
 }

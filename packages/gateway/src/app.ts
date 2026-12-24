@@ -13,7 +13,8 @@ import { json } from './types.ts';
 import type { Upstream } from './upstream/types.ts';
 import { SpendKeys, type CreditIssuer } from './credits.ts';
 import { serializeKeyConfigList, KEM_X25519, PFS_CHUNKED_RES, type ServerKey } from '../../attest/src/ohttp.ts';
-import { RateLimiter, Gate } from './ratelimit.ts';
+import { freeKey, RateLimiter, Gate } from './ratelimit.ts';
+export { freeKey } from './ratelimit.ts';
 import { serializeExtKeyConfigList, EXT_KEYS_TYPE } from '../../attest/src/ohttpExt.ts';
 import { handleOhttp, handleOhttpPlain, gatewayKeys, OHTTP_KEY_PROBLEM, PfsKeyError } from './ohttpLayer.ts';
 import { log } from './log.ts';
@@ -126,16 +127,6 @@ export class AnsweredClaims {
 /** SEC-self: about five times the busiest day so far (2,240 free credits on 2026-12-21). */
 export const FREE_TOTAL_PER_DAY = 10_000;
 export const FREE_ALL_USED_UP = "Today's free credits for everyone are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
-/** SEC-self: the key the free tier counts by. An IPv6 user usually holds a whole /64 (2^64 addresses), so it is counted
- *  as one; IPv4 (also IPv4-mapped IPv6) per address. */
-export function freeKey(ip: string): string {
-  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
-  if (v4 || !ip.includes(':')) return v4 ? v4[1] : ip;
-  const [head, tail = ''] = ip.toLowerCase().split('%')[0].split('::');
-  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
-  const full = ip.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
-  return full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
-}
 /** SEC-self: free credits signed today for everyone together. SA-restart: with `file`, the day's total survives a
  *  gateway restart (it holds only {day, n}, no address); without it a restart started the day again, so every deploy
  *  refilled the ceiling. An unreadable file counts as nothing signed yet (the per-address limit still holds). */
@@ -151,6 +142,8 @@ export class FreeTotal {
   get used() { this.roll(); return this.n; }
 }
 export const FREE_USED_UP = "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
+/** SA-memsoak: compose files kept in memory: each at most 512 KB (base64), 16 MB together. */
+export const COMPOSE_KEEP_MAX = 700_000, COMPOSE_KEEP_TOTAL = 16_000_000;
 export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);
 
 export function createApp(d: AppDeps) {
@@ -168,6 +161,7 @@ export function createApp(d: AppDeps) {
   const redeemCode = d.codes ? codeRoute(d.codes, d.issuer) : undefined;
   const amdKds = d.amdKds ?? kdsFetcher(fetchImpl);
   const composeCache = new Map<string, string>(); // U-identity-a: deployed compose files by repo@commit:path
+  let composeBytes = 0;
   let jwksCache: { at: number; body: Uint8Array; kids: Set<string> } | undefined;
   const getCollateral = d.getCollateral ?? pccsFetcher();
   const collateralCache = new Map<string, { at: number; collateral: unknown }>();
@@ -215,6 +209,7 @@ export function createApp(d: AppDeps) {
       if (!Array.isArray(reqs) || reqs.length < 1 || reqs.length > d.freeCreditsPerDay) return json(400, { error: 'bad request count' });
       const claim = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(reqs))));
       const who = freeKey(r.ip), again = answered.again(claim);
+      if (!again && free.full(who)) return busy(); // SA-memsoak: too many addresses today; not this address's own count
       if (!again && !freeAll.take(reqs.length)) return json(429, { error: FREE_ALL_USED_UP, remaining: 0 });
       const left = again ? Math.max(0, free.remaining(who)) : free.hit(who, reqs.length);
       if (left < 0) { freeAll.give(reqs.length); return json(429, { error: FREE_USED_UP, remaining: free.remaining(who) }); }
@@ -223,7 +218,7 @@ export function createApp(d: AppDeps) {
         answered.add(claim);
         log({ event: 'credits_free', count: reqs.length });
         return json(200, { responses: resps.map(b64url), remaining: left });
-      } catch { if (!again) freeAll.give(reqs.length); return json(400, { error: 'invalid token request' }); }
+      } catch { if (!again) { freeAll.give(reqs.length); free.give(who, reqs.length); } return json(400, { error: 'invalid token request' }); }
     },
 
     'GET /attest/report': async (r) => {
@@ -288,8 +283,12 @@ export function createApp(d: AppDeps) {
         } catch { return json(502, { error: 'GitHub unreachable' }); }
         if (bytes.length > 2_000_000) return json(502, { error: 'file too large' });
         const data = b64url(bytes);
-        if (composeCache.size >= 64) composeCache.delete(composeCache.keys().next().value!);
-        composeCache.set(key, data);
+        // SA-memsoak: bounded by bytes too (64 files near 2 MB each were about 170 MB); a big file is served, not kept.
+        if (data.length <= COMPOSE_KEEP_MAX) {
+          composeBytes += data.length;
+          while (composeCache.size >= 64 || composeBytes > COMPOSE_KEEP_TOTAL) { const [k, v] = composeCache.entries().next().value!; composeCache.delete(k); composeBytes -= v.length; }
+          composeCache.set(key, data);
+        }
         return json(200, { data }, { 'cache-control': 'no-store' });
       }, busy);
     },
