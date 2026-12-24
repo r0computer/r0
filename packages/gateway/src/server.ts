@@ -61,6 +61,7 @@ import { HTTPFacilitatorClient } from '@x402/core/server';
 import { CodeBook } from './creditCodes.ts';
 import { AnchorSchedule } from './anchorSchedule.ts';
 import { log } from './log.ts';
+import { startLogTrim } from './logTrim.ts';
 import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
 import { SpendGuard, ownerNote, ethText, MAINNET_LOW_BALANCE_WEI } from './spendGuard.ts';
 import { EngineBlocks } from './engineBlocks.ts';
@@ -240,6 +241,8 @@ async function main() {
   const hold = process.env.R0_SYNC_HOLD_MS;
   if (hold !== undefined) { const n = Number(hold); if (Number.isInteger(n) && n >= 0 && n <= 3_600_000) sync.holdMs = n; else console.error(`r0 gateway: R0_SYNC_HOLD_MS=${hold.slice(0, 20)} is not a whole number from 0 to 3600000; using ${sync.holdMs}`); }
   sync.sweep();
+  // SA-logkeep: keep the gateway's own pm2 log to 13 days (privacy policy: 14 days or less)
+  startLogTrim(undefined, undefined, (bytes) => log({ event: 'log_trim', bytes }));
   setInterval(() => { try { sync.sweep(); } catch { /* next time */ } }, 24 * 3600_000).unref();
   // S1d: off unless .secrets/shielded.env exists and R0_SHIELDED=1 (owner confirmation)
   // S1d part 2: a separate blind issuer for invite tickets (own key, own origin, own spent list); codes in .data
