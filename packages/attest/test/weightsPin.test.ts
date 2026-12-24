@@ -78,6 +78,13 @@ describe('U-identity-a: the check', () => {
   const up = (commit: string, text: string, services: string[] = []) => ({ action: 'compose_up', commit, file: 'prod/m.yaml', file_sha256: h(text), services });
   const files = (m: Record<string, string>) => async (_r: string, c: string) => { if (!(c in m)) throw new Error('404'); return new TextEncoder().encode(m[c]); };
 
+  it('SA-firstload: the fetcher is given the signed SHA-256 of each file, so a device copy can be matched to it', async () => {
+    const asked: [string, string | undefined][] = [];
+    const fetchFile = async (_r: string, c: string, _f: string, sha?: string) => { asked.push([c, sha]); return new TextEncoder().encode(VLLM); };
+    await checkWeights('org-a/Model-One', { repo: 'acme/x', actions: [up(C1, VLLM), up(C2, VLLM, ['proxy'])], fetchFile });
+    expect(asked.sort()).toEqual([[C1, h(VLLM)], [C2, h(VLLM)]]);
+  });
+
   it('boot compose first; else every logged version must agree; a LoRA is a warning; never a failure', async () => {
     expect((await checkWeights('org-d/big', { boot: LIST })).status).toBe('pass');
     const ok = await checkWeights('org-a/Model-One', { repo: 'acme/x', actions: [up(C1, VLLM), up(C2, VLLM, ['proxy'])], fetchFile: files({ [C1]: VLLM, [C2]: VLLM }) });

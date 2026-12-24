@@ -13,7 +13,8 @@ import { composeServices } from './composeAudit.ts';
 import type { Check } from './types.ts';
 
 export interface DeployedFile { commit: string; file: string; fileSha256: string; /** services this entry started (empty: all) */ services: string[]; at: number }
-export type FetchComposeFile = (repo: string, commit: string, file: string) => Promise<Uint8Array>;
+/** `sha256`: the hex SHA-256 the signed log gives for this file, so a fetcher may answer from a copy with that hash. */
+export type FetchComposeFile = (repo: string, commit: string, file: string, sha256?: string) => Promise<Uint8Array>;
 export type Weights = ({ kind: 'base'; repo: string; revision: string } | { kind: 'lora'; repo: string; revision?: string }) & { service: string };
 
 /** "owner/repo" of the deploy repository named in the measured compose (compose-manager's GITHUB_REPO), or undefined. */
@@ -114,7 +115,7 @@ export async function checkWeights(model: string, src: { boot?: string; repo?: s
   const seenW: { w: Weights; f: DeployedFile }[] = [];
   // U-speed: all versions are fetched at once (one after another took about 0.8 s on a phone), then read in log order.
   const files = deployedFiles(actions);
-  const got = await Promise.allSettled(files.map((f) => src.fetchFile!(src.repo!, f.commit, f.file)));
+  const got = await Promise.allSettled(files.map((f) => src.fetchFile!(src.repo!, f.commit, f.file, f.fileSha256)));
   for (const [i, f] of files.entries()) {
     const g = got[i];
     if (g.status !== 'fulfilled') continue;

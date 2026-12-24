@@ -78,7 +78,7 @@ function prefetchCompose(ma: any, o: NearVerifyOptions): Map<string, Promise<Uin
     const boot = JSON.parse(app)?.docker_compose_file;
     const repo = typeof boot === 'string' ? composeRepoOf(boot) : undefined;
     if (!repo || weightsIn(boot, o.model)) return early; // the boot compose names the weights: nothing to read
-    for (const f of deployedFiles(cm.actions)) { const p = o.fetchComposeFile(repo, f.commit, f.file); p.catch(() => {}); early.set(`${repo}:${f.commit}:${f.file}`, p); }
+    for (const f of deployedFiles(cm.actions)) { const p = o.fetchComposeFile(repo, f.commit, f.file, f.fileSha256); p.catch(() => {}); early.set(`${repo}:${f.commit}:${f.file}`, p); }
   } catch { /* not readable: the check fetches what it needs itself */ }
   return early;
 }
@@ -252,7 +252,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
   let deployLog: EnclaveIdentity['deployLog'];
   const bootRepo = bootCompose ? composeRepoOf(bootCompose) : undefined;
   // U-speed: looked up under the verified repository only (prefetched at the start; see early)
-  const fetchComposeFile: FetchComposeFile | undefined = o.fetchComposeFile && ((r, c, f) => early.get(`${r}:${c}:${f}`) ?? o.fetchComposeFile!(r, c, f));
+  const fetchComposeFile: FetchComposeFile | undefined = o.fetchComposeFile && ((r, c, f, h) => early.get(`${r}:${c}:${f}`) ?? o.fetchComposeFile!(r, c, f, h));
   if (cm?.quote && Array.isArray(cm.actions)) {
     const sorted = (v: any): any => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
     const ah = sha256Hex(JSON.stringify(sorted(cm.actions)));
