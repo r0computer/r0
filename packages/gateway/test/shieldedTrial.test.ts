@@ -67,7 +67,7 @@ describe('S1-trial', () => {
     expect(b.status).toBe(200); expect(b.j.remaining).toBe(0);
     const again = await inProcessFetch(app.handle, '198.51.100.1')('/api/credits/shielded-trial', { method: 'POST', body: JSON.stringify({ requests: [b64url((await prepareToken(trial.issuer.publicKeyBytes, SHIELDED_TRIAL_ORIGIN)).request)] }) });
     expect(again.status).toBe(429);
-    expect((await again.json()).error).toMatch(/used up\. They reset at 00:00 UTC/);
+    expect((await again.json()).error).toMatch(/^Today.s free Shielded messages are used up\. They are counted per network address.*They reset at 00:00 UTC/);
     expect((await ask('198.51.100.2', 5)).status).toBe(200); // another address, its own count
     expect((await ask('198.51.100.3', 6)).status).toBe(400); // more than a day's worth at once
     // through the relay the IP is unknown: refused

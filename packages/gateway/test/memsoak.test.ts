@@ -71,3 +71,16 @@ describe('SA-memsoak: free credits', () => {
     expect(r2.status).toBe(429); expect(r2.body.error).toBe(FREE_USED_UP);
   }, 30_000);
 });
+
+describe('SA-sharedip: refusals say the count is per network address', () => {
+  it('the free-credit and trial texts name shared addresses and keep the prefixes clients match', async () => {
+    const { TRIAL_USED_UP_GW } = await import('../src/shieldedTrial.ts');
+    for (const t of [FREE_USED_UP, TRIAL_USED_UP_GW]) {
+      expect(t).toMatch(/counted per network address/);
+      expect(t).toMatch(/phone networks, offices and VPNs/);
+      expect(t).toMatch(/00:00 UTC/);
+    }
+    expect(FREE_USED_UP).toMatch(/^Today's free credits are used up\./); // SDK, CLI and r0 code match this start
+    expect(TRIAL_USED_UP_GW).toMatch(/^Today's free Shielded messages are used up\./);
+  });
+});

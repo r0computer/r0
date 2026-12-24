@@ -141,7 +141,10 @@ export class FreeTotal {
   give(k: number) { this.roll(); this.n = Math.max(0, this.n - k); this.save(); }
   get used() { this.roll(); return this.n; }
 }
-export const FREE_USED_UP = "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits.";
+// SA-sharedip: counted per network address, which phone networks, offices and VPNs share; a first-time visitor can be
+// refused although this device never had any, so the text says why.
+export const SHARED_ADDRESS = 'They are counted per network address, and phone networks, offices and VPNs often share one, so someone else on yours may have taken them.';
+export const FREE_USED_UP = `Today's free credits are used up. ${SHARED_ADDRESS} They reset at 00:00 UTC. You can also use a code or buy credits.`;
 /** SA-memsoak: compose files kept in memory: each at most 512 KB (base64), 16 MB together. */
 export const COMPOSE_KEEP_MAX = 700_000, COMPOSE_KEEP_TOTAL = 16_000_000;
 export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);

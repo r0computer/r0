@@ -112,6 +112,9 @@ import { Select } from './Select.tsx';
 import { ShieldPanel, ShieldHide, ShieldInvite, preview as shieldPreview } from './ShieldPanel.tsx';
 import { policyAccepted, acceptPolicy } from '../lib/shieldPolicy.ts';
 import { trialOpen, claimTrial, inTrial } from '../lib/shieldTrial.ts';
+/** SA-sharedip: localStorage key prefix (+ UTC day) for a free-credit claim refused at start. */
+const FREE_REFUSED = 'r0-free-refused-';
+const SHARED_FREE_NOTE = "Today's free credits for your network address were already taken. Phone networks, offices and VPNs often share one address.";
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
@@ -503,6 +506,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setUntyped(true); /* SEC-swapsrc S4: dictated text is not typed */ setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
   const [announce, setAnnounce] = useState('');
   const [booted, setBooted] = useState(false);
+  const [freeRefused, setFreeRefused] = useState(false); // SA-sharedip
   const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished
   const drawerRef = useRef<HTMLElement>(null);
   useSwipeClose(drawerRef, drawer && isPhone(), () => setDrawer(false), 'left'); // U-dismiss: swipe the side menu away on phones
@@ -527,9 +531,12 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
       await refresh();
       loadPersonas().catch(() => {}); void loadMemCount();
       loadSpeeds().then(setSpeeds).catch(() => {});
-      if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + new Date().toISOString().slice(0, 10))) {
-        try { await claimToday(); setBal(await credits.balance(cfg)); } catch { /* limit reached, or no answer: settle() asks again */ }
-      }
+      const day = new Date().toISOString().slice(0, 10);
+      if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + day) && !localStorage.getItem(FREE_REFUSED + day)) {
+        // SA-sharedip: refused (429) means this network address had today's free credits, maybe through another
+        // device on a shared address; remembered for the day so the notice can say so and reloads do not ask again.
+        try { await claimToday(); setBal(await credits.balance(cfg)); } catch (e: any) { if (e?.status === 429) { localStorage.setItem(FREE_REFUSED + day, '1'); setFreeRefused(true); } /* no answer: settle() asks again */ }
+      } else if (localStorage.getItem(FREE_REFUSED + day)) setFreeRefused(true);
     })().catch(() => {}).finally(() => setBooted(true));
     // P3e: only the current model's row is checked at start; the others when the picker or Compare is opened (checkRest).
     verifyAll(cfg, [checkRows(models).find((g) => g.includes(chat.model)) ?? [chat.model]], note1, chat.model);
@@ -1366,7 +1373,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
           {streaming && live.current && !answeringHere && <div class="chip live-chip"><span>Still answering in "{list.find((x) => x.id === live.current!.id)?.title ?? 'another chat'}".</span><button class="link" onClick={() => open(live.current!.id)}>Open</button></div>}
           {dragging && <div class="drop-hint" aria-hidden="true">Drop a document{curModel?.images ? ' or an image' : ''}. It is read on this device.</div>}
           {booted && !streaming && isLow(bal, (models.find((m) => m.id === chat.model)?.credits ?? 1) + (cmpModel ? models.find((m) => m.id === cmpModel)?.credits ?? 0 : 0)) && <div class="chip notice low short" role="status"><span>{bal} credit{bal === 1 ? '' : 's'} left.</span><button class="link" onClick={() => setSheet('credits')}>Credits</button></div>}
-          {booted && bal === 0 && !streaming && <div class="chip notice short" role="status"><span>You are out of credits.</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>}
+          {booted && bal === 0 && !streaming && <div class="chip notice short" role="status"><span>{freeRefused ? SHARED_FREE_NOTE : 'You are out of credits.'}</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>}
           {unsaved.length > 0 && !streaming && <div class="chip notice unsaved" role="alert"><span>{unsaved.length === 1 ? `"${unsaved[0].chat.title}" is` : `${unsaved.length} chats are`} not saved. {unsaved[0].why.replace(/[.\s]*$/, '.')} The newest messages exist only in this tab. Delete old chats or free some space, then save again.
             {' '}<button class="link" onClick={saveAgain}>Save again</button>{unsaved[0].chat.id !== chat.id && <> <button class="link" onClick={() => { if (leaveOk()) setChat(unsaved[0].chat); }}>Open</button></>}</span></div>}
           {noNew?.chat === chat.id && !streaming && <div class="chip notice kept-chip"><span>{noNew.error ? <>No new answer: {noNew.error.replace(/[.\s]*$/, '.')}{errorDoc(noNew.error) && <> <DocLink href={errorDoc(noNew.error)} what="why this message was not sent" /></>}</> : 'Stopped before any text arrived.'} Your earlier answer is kept{noNew.edit ? '; your edited text is back in the box' : ''}.</span><button class="x" onClick={() => setNoNew(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
@@ -1515,7 +1522,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <Usage bal={bal} modelName={modelName} />
       <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {span(cfg.models.map((m) => m.credits))} per message. Long chats, documents and images cost more: {span(cfg.models.map((m) => m.creditsPer64k ?? 1))} for each further 64 KB, depending on the model.</p>
       <h3>Free</h3>
-      <p class="small">{cfg.freeCreditsPerDay} free credits per day per connection, new ones from 00:00 UTC ({untilUtcMidnight()}).</p>
+      <p class="small">{cfg.freeCreditsPerDay} free credits per day per network address, new ones from 00:00 UTC ({untilUtcMidnight()}). Phone networks, offices and VPNs often share one address, so its credits may already be taken.</p>
       <button class="btn" disabled={busy} onClick={free}>Get today's free credits</button>
       <CodeCredits cfg={cfg} busy={busy} setBusy={setBusy} onChange={onChange} />
       <h3>Buy with USDC (Base Sepolia testnet)</h3>

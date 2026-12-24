@@ -14,7 +14,7 @@ import { withLocalReset } from './utcReset.ts';
 const KEY = 'shield-trial';
 interface TrialState { key: string; tokens: string[]; /** UTC day of the last answered claim */ day?: string; pending?: { body: string; saved: SavedPending[] } }
 
-export const TRIAL_USED_UP = "Today's free Shielded messages are used up. They reset at 00:00 UTC. With an invite code (Settings, under Shielded) you can go on. Nothing was sent.";
+export const TRIAL_USED_UP = "Today's free Shielded messages are used up. They are counted per network address, which phone networks, offices and VPNs often share. They reset at 00:00 UTC. With an invite code (Settings, under Shielded) you can go on. Nothing was sent.";
 export const NOT_IN_TRIAL = 'This Shielded model is not in the free trial. Pick a model marked "Free trial", or add an invite code in Settings, under Shielded. Nothing was sent.';
 
 const locked = <T>(f: () => Promise<T>) => oneAtATime('shield-trial', f);

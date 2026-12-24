@@ -11,6 +11,9 @@ import { freeKey, RateLimiter } from './ratelimit.ts';
 import type { CreditIssuer } from './credits.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
+
+/** SA-sharedip: per network address, which phone networks, offices and VPNs share. */
+export const TRIAL_USED_UP_GW = "Today's free Shielded messages are used up. They are counted per network address, and phone networks, offices and VPNs often share one, so someone else on yours may have taken them. They reset at 00:00 UTC.";
 import { TRIAL_PER_DAY, TRIAL_MAX_CREDITS } from '../../attest/src/shieldedTrial.ts';
 
 export class ShieldedTrial {
@@ -37,7 +40,7 @@ export class ShieldedTrial {
     const who = freeKey(r.ip);
     if (!again && this.limit.full(who)) return json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
     const left = again ? Math.max(0, this.limit.remaining(who)) : this.limit.hit(who, reqs.length);
-    if (left < 0) return json(429, { error: `Today's free Shielded messages are used up. They reset at 00:00 UTC.`, remaining: Math.max(0, this.limit.remaining(who)) });
+    if (left < 0) return json(429, { error: TRIAL_USED_UP_GW, remaining: Math.max(0, this.limit.remaining(who)) });
     try {
       const resps = await this.issuer.issue((reqs as string[]).map(b64urlDecode));
       this.answered.set(claim, t);

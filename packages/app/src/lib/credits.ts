@@ -188,7 +188,7 @@ function pocket(P: Pocket) {
       } catch { throw new Error('No complete answer from r0. Your free credits are asked for again on their own.'); }
       if (!r.ok) {
         if (r.status < 500) await vault.del(FREE_KEY); // refused: nothing of this claim is waiting
-        throw new Error(withLocalReset(j?.error ?? 'could not get free credits'));
+        throw Object.assign(new Error(withLocalReset(j?.error ?? 'could not get free credits')), { status: r.status }); // SA-sharedip: 429 = refused today
       }
       const { finalizeTokens } = await import('./tokenWork.ts');
       const tokens = await finalizeTokens(b64urlDecode(claim.issuerKey), claim.saved, j.responses.map((x: string) => b64urlDecode(x)))
