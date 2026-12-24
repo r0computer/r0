@@ -13,8 +13,19 @@ self.addEventListener('install', (e) => {
     .then((c) => fetch('/asset-manifest.json', { cache: 'no-store' }).then((r) => r.json()).then((files) => c.addAll(['/', '/build-manifest.json', ...files].map((f) => new Request(f, { cache: 'no-store' })))))
     .then(pinned).then((p) => (p ? undefined : self.skipWaiting())));
 });
+// SA-staletab: a deploy removes the old build's files from the server, but a tab opened before it still runs the old
+// build and loads parts of it on demand. So the shell caches of the last KEEP builds stay (oldest dropped first; the
+// cache list keeps creation order) and serve /assets/ files the current build does not have. Those names carry a hash
+// of their content, so an old name can only ever mean the old file.
+const KEEP = 3;
+const older = () => caches.keys().then((ks) => ks.filter((k) => k.startsWith('r0-shell-') && k !== CACHE));
+const old = (req) => older().then((ks) => ks.reverse().reduce((p, k) => p.then((hit) => hit || caches.open(k).then((c) => c.match(req))), Promise.resolve(undefined)));
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== PIN && !k.startsWith('r0-voice-')).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((ks) => {
+    const shells = ks.filter((k) => k.startsWith('r0-shell-') && k !== CACHE);
+    const keep = new Set(shells.slice(-KEEP));
+    return Promise.all(ks.filter((k) => k !== CACHE && k !== PIN && !k.startsWith('r0-voice-') && !keep.has(k)).map((k) => caches.delete(k)));
+  }).then(() => self.clients.claim()));
 });
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'r0-use-waiting-build') self.skipWaiting();
@@ -32,5 +43,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(pinned().then((p) => (p ? mine('/build-manifest.json').then((hit) => hit || fetch(e.request)) : fetch(e.request))));
     return;
   }
-  e.respondWith((u.pathname.startsWith('/voice/') ? voice(e.request) : mine(e.request)).then((hit) => hit || fetch(e.request)));
+  e.respondWith((u.pathname.startsWith('/voice/') ? voice(e.request) : mine(e.request))
+    .then((hit) => hit || (u.pathname.startsWith('/assets/') && !u.search ? old(e.request) : undefined))
+    .then((hit) => hit || fetch(e.request)));
 });

@@ -55,3 +55,19 @@ First run, 2026-12-24: no changed card showed other content. 2,973 of 3,000 were
 (a duplicated opened message, the unsigned receipt format number, and one r0 signature with its last hex digit cut,
 which the signature library read as the same signature). The shape check now takes r0's signature only as exactly 65
 bytes, so a receipt in a link or card has one form.
+
+## A tab left open across a deploy (SA-staletab)
+
+A deploy replaces the whole app folder, and the web server answers a missing file with the app page, so the old
+build's files are gone the moment a new build is live. A tab opened before the deploy still runs the old build and
+loads some parts on demand (the launch planner, PDF reading, wallet parts, backups, the receipt check on Base).
+`node tests/browser/staletab.mjs <demo stack url> <out dir>` serves a copy of the build the way production does, opens
+the app with the offline worker, deploys a build without the files the tab has not loaded yet, lets a second tab
+bring in the new worker, and then uses the first tab: every on-demand screen opens and a message is answered and
+checked. Then it removes the older build caches as well: a screen not opened yet must say that r0 was updated, with
+a Reload button (not "check the connection").
+
+Found 2026-12-24: the new worker deleted the old build's cache as soon as it took over, so the launch planner in an
+open tab said "This page could not be loaded. Check the connection and reload." The worker now keeps the caches of
+the last three builds and serves `/assets/` files from them (those names carry a hash of their content), and a part
+that still cannot load says whether r0 was updated or the connection is down. Passes on Chromium and WebKit (iPhone).

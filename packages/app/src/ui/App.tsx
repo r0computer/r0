@@ -1,4 +1,5 @@
 import { dirOf } from '../lib/bidi.ts';
+import { isLoadError, whyNotLoaded, UPDATED as STALE_UPDATED, OFFLINE as STALE_OFFLINE } from '../lib/stale.ts';
 import { paced } from '../lib/paced.ts';
 import { Brand } from './Brand.tsx';
 import { isPhone, useBackClose, useSwipeClose } from './dismiss.ts';
@@ -161,10 +162,11 @@ function lazyPage<P>(title: string, load: () => Promise<(p: P) => any>) {
   let loaded: ((p: P) => any) | undefined;
   return function Lazy(props: P & {}) {
     const [C, setC] = useState(() => loaded);
-    const [failed, setFailed] = useState(false);
-    useEffect(() => { if (!C) load().then((c) => { loaded = c; setC(() => c); }).catch(() => setFailed(true)); }, []);
+    const [failed, setFailed] = useState<'updated' | 'offline'>();
+    useEffect(() => { if (!C) load().then((c) => { loaded = c; setC(() => c); }).catch(async () => setFailed(await whyNotLoaded())); }, []);
     if (C) return <C {...props} />;
-    return <div class="page" aria-busy={!failed}><h1>{title}</h1><p class="muted" role="status">{failed ? 'This page could not be loaded. Check the connection and reload.' : 'Loading…'}</p></div>;
+    return <div class="page" aria-busy={!failed}><h1>{title}</h1><p class="muted" role="status">{failed === 'updated' ? STALE_UPDATED : failed ? 'This page could not be loaded. Check the connection and reload.' : 'Loading…'}</p>
+      {failed && <button type="button" onClick={() => location.reload()}>Reload</button>}</div>;
   };
 }
 const VerifyPage = lazyPage<{}>('Verify an answer receipt', () => import('./VerifyPage.tsx').then((m) => m.VerifyPage as any));
@@ -718,7 +720,11 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     return () => removeEventListener('beforeunload', f);
   }, [unsaved.length > 0]);
   useEffect(() => { // renaming, pins, folders and the like on a full disk: say why nothing changed
-    const f = (e: PromiseRejectionEvent) => { if (e.reason instanceof vault.StorageFull) { e.preventDefault(); setNote(`Not saved. ${e.reason.message} Delete old chats or free some space.`); } };
+    const f = (e: PromiseRejectionEvent) => {
+      if (e.reason instanceof vault.StorageFull) { e.preventDefault(); setNote(`Not saved. ${e.reason.message} Delete old chats or free some space.`); }
+      // SA-staletab: a part that loads on demand failed with nobody to catch it: say why and how to fix it
+      else if (isLoadError(e.reason)) { e.preventDefault(); void whyNotLoaded().then((w) => setNote(w === 'updated' ? STALE_UPDATED : STALE_OFFLINE)); }
+    };
     addEventListener('unhandledrejection', f);
     return () => removeEventListener('unhandledrejection', f);
   }, []);
