@@ -2,6 +2,7 @@
 // Small pages like a shared answer: no account, no vault, no credits, no model. The proof is made and checked on
 // the device; the old wallet's address, public key and signature stay in this tab. Network: only this origin's
 // static files under /track/ (the same bytes for everyone), never anything about a wallet.
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useState } from 'preact/hooks';
 import type { Hex } from 'viem';
 import { Mark } from './Brand.tsx';
@@ -159,14 +160,14 @@ export function TrackMakePage() {
             {(window as any).ethereum && <button class="btn" disabled={!!busy} onClick={() => walletSign(msg).then((r) => setOldSig(r.sig), (e) => setErr(e.message))}>Sign with this browser's wallet: old wallet</button>}
             <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(msg)) ? 'Message copied.' : 'Could not copy.'); }}>Copy message</button>
           </div>
-          <div class="lc-field"><label for="track-oldsig">Old wallet's signature</label><textarea id="track-oldsig" class="mono" rows={3} value={oldSig} disabled={!!busy} onInput={(e) => setOldSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
+          <div class="lc-field"><label for="track-oldsig">Old wallet's signature</label><textarea id="track-oldsig" {...CODE_FIELD} class="mono" rows={3} value={oldSig} disabled={!!busy} onInput={(e) => setOldSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
           {oldAddr?.why && <p class="error small" role="alert">{oldAddr.why}</p>}
           {oldAddr?.addr && <p class={`small ${oldAddr.inList ? '' : 'error'}`} role="status">Signed by {oldAddr.addr} (shown on this screen only). {oldAddr.inList ? 'It is in the list.' : 'It is not in this list, so no proof can be made with it.'}</p>}
         </section>}
         {oldAddr?.inList && <section>
           <h2>3. The new wallet</h2>
           <div class="lc-field"><label for="track-new">New wallet address (shown on the card)</label>
-            <input id="track-new" class="mono" value={wallet} maxLength={42} disabled={!!busy} placeholder="0x…" autocomplete="off" onInput={(e) => setWallet((e.target as HTMLInputElement).value)} /></div>
+            <input id="track-new" {...CODE_FIELD} class="mono" value={wallet} maxLength={42} disabled={!!busy} placeholder="0x…" autocomplete="off" onInput={(e) => setWallet((e.target as HTMLInputElement).value)} /></div>
           {validW && w === oldAddr.addr && <p class="error small" role="alert">This is the old wallet. The card would show it.</p>}
           <button class="btn block" disabled={!validW || w === oldAddr.addr || !!busy || !!made} onClick={prove}>{busy ? `${busy} ${secs} s` : made ? 'Proof made' : 'Make the proof on this device'}</button>
           {!busy && !made && <p class="small muted">About 10 to 30 seconds on a phone; it downloads about 12 MB the first time.</p>}
@@ -180,14 +181,14 @@ export function TrackMakePage() {
             {(window as any).ethereum && <button class="btn" onClick={() => walletSign(cardText, w).then((r) => setNewSig(r.sig), (e) => setErr(e.message))}>Sign with this browser's wallet: new wallet</button>}
             <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(cardText)) ? 'Message copied.' : 'Could not copy.'); }}>Copy message</button>
           </div>
-          <div class="lc-field"><label for="track-newsig">New wallet's signature</label><textarea id="track-newsig" class="mono" rows={3} value={newSig} onInput={(e) => setNewSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
+          <div class="lc-field"><label for="track-newsig">New wallet's signature</label><textarea id="track-newsig" {...CODE_FIELD} class="mono" rows={3} value={newSig} onInput={(e) => setNewSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
           <button class="btn block" disabled={!/^0x[0-9a-fA-F]{130}$/.test(newSig.trim())} onClick={makeCard}>Make the track card</button>
         </section>}
         {note && <p class="small" role="status">{note}</p>}
         {card && <div class="share-made">
           {card.link
             ? <><label class="small muted" for="track-link">Link ({sizeLabel(card.link.length)})</label>
-                <input id="track-link" class="share-link mono" readOnly value={card.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
+                <input id="track-link" {...CODE_FIELD} class="share-link mono" readOnly value={card.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
                 <div class="row wrap">
                   <button class="btn" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(card.link!)) ? 'Link copied.' : 'Could not copy: select the link and copy it.'); }}>Copy link</button>
                   <a class="btn ghost" href={card.link} target="_blank" rel="noopener noreferrer">Open</a>

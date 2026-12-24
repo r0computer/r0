@@ -1,3 +1,4 @@
+import { CODE_FIELD } from '../lib/typing.ts';
 import { Mark } from './Brand.tsx';
 // "Verify this app": re-hashes the files this browser loaded and compares them with the build manifest.
 import { useEffect, useState } from 'preact/hooks';
@@ -48,7 +49,7 @@ function HeadCompare({ cfg, head, entries }: { cfg: Config; head: KeyLogHead; en
       <p class="mono wrap small head-code">{mine}</p>
       <button class="btn ghost" onClick={async () => { if (await copyText(mine)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } }}>{copied ? 'Copied' : 'Copy your head code'}</button>
       <label class="small" for="head-other">Their head code</label>
-      <textarea id="head-other" rows={3} class="mono small" value={code} onInput={(e) => setCode((e.target as HTMLTextAreaElement).value)} placeholder="r0head1:…" />
+      <textarea id="head-other" {...CODE_FIELD} rows={3} class="mono small" value={code} onInput={(e) => setCode((e.target as HTMLTextAreaElement).value)} placeholder="r0head1:…" />
       <button class="btn" disabled={busy || !code.trim()} onClick={compare}>{busy ? 'Comparing…' : 'Compare'}</button>
       {res && <p class={`compare-result ${cls}`} role="status"><b>{word[res.status]}.</b> {res.detail}</p>}
     </div>

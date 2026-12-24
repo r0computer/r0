@@ -3,6 +3,7 @@
 // input: it is decoded with hard limits, every receipt is checked here, the chain is read here through r0's relay, and
 // the plan is drawn only after the checks passed. Text from the creator and from the token is drawn as text; links are
 // not made clickable and pictures are never loaded.
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useState } from 'preact/hooks';
 import { Mark } from './Brand.tsx';
 import { FilePick } from './FilePick.tsx';
@@ -91,7 +92,7 @@ function Compare({ mine, cfg }: { mine: LaunchResult; cfg?: Config }) {
     <details class="lc-compare">
       <summary>Another card uses this name?</summary>
       <p class="small">Paste its link. This device checks it and says which plan has the earlier record, nothing more.</p>
-      <div class="lc-field"><label for="lc-other">Other card link</label><input id="lc-other" class="mono" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} autocomplete="off" /></div>
+      <div class="lc-field"><label for="lc-other">Other card link</label><input id="lc-other" {...CODE_FIELD} class="mono" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} autocomplete="off" /></div>
       <button class="btn ghost" disabled={busy || !text.trim()} onClick={run}>{busy ? 'Checking…' : 'Compare records'}</button>
       {out && <p class="small" role="status">{out}</p>}
     </details>

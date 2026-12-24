@@ -1,6 +1,7 @@
 // P6g: "Image" tool. The prompt is encrypted on this device to the checked image-model enclave; the picture comes back
 // sealed and is shown and saved from this device only. Not stored in the chat. U-unfinished: the pictures of a chat stay
 // in this tab until they are removed, so closing the tool or making another one does not lose one that was paid for.
+import { useTextField } from './useTyping.ts';
 import { plainEnter } from '../lib/shortcuts.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { nCredits, providerName, type Config } from '../lib/api.ts';
@@ -24,6 +25,7 @@ function roomFor(chat: string, size: string): Room {
 }
 
 export function ImagePanel({ cfg, chat, incognito, disabled, onSpent, onClose }: { cfg: Config; chat: string; incognito: boolean; disabled?: boolean; onSpent: () => void; onClose: () => void }) {
+  const tf = useTextField();
   const m = imageModel(cfg);
   const [room] = useState(() => roomFor(chat, m?.sizes[0] ?? ''));
   const [, setN] = useState(0);
@@ -65,7 +67,7 @@ export function ImagePanel({ cfg, chat, incognito, disabled, onSpent, onClose }:
         <span class="small muted">{m.name} at {providerName(cfg, m.provider)}, {nCredits(m.credits)} per image. {demo
           ? 'Demo mode: a simulator on r0\'s server draws a colour pattern and could read the prompt. Do not use real prompts.'
           : 'The prompt is encrypted on this device to the model\'s checked enclave; r0 cannot read it or see the image. Images are not saved in the chat: they stay in this tab until you close or lock r0, so download the ones you want to keep.'}</span>
-        <textarea ref={box} class="image-prompt" rows={2} maxLength={MAX_PROMPT} value={prompt} placeholder="Describe the image" aria-label="Image description" disabled={busy}
+        <textarea ref={box} class="image-prompt" {...tf} rows={2} maxLength={MAX_PROMPT} value={prompt} placeholder="Describe the image" aria-label="Image description" disabled={busy}
           onInput={(e) => { setPrompt((e.target as HTMLTextAreaElement).value); setFound([]); }}
           onKeyDown={(e) => { if (plainEnter(e)) { e.preventDefault(); void go(); } }} />
         <span class="row image-gen-actions">

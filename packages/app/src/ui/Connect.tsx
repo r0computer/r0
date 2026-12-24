@@ -1,4 +1,5 @@
 // M1b: the consent page of r0's remote MCP server (#/connect/<id>) and Settings > Connected assistants.
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { nCredits } from '../lib/api.ts';
@@ -50,7 +51,7 @@ export function ConnectPage({ cfg, id, onDone }: { cfg: Config; id: string; onDo
           <h3>Credits for this connection</h3>
           <p class="small muted">The assistant pays for each message with credits you move to it now. Unspent ones come back when you take them back or disconnect, in Settings, Connected assistants. You have {have === undefined ? '…' : nCredits(have)} on this device.</p>
           <label for="cn">Credits to move</label>
-          <input id="cn" type="number" inputMode="numeric" min={0} max={Math.min(connect.MAX_MOVE, have ?? 0)} value={n}
+          <input id="cn" {...CODE_FIELD} type="number" inputMode="numeric" min={0} max={Math.min(connect.MAX_MOVE, have ?? 0)} value={n}
             onInput={(e) => setN(Math.max(0, Math.min(connect.MAX_MOVE, have ?? 0, Math.floor(Number((e.target as HTMLInputElement).value) || 0))))} />
           {have === 0 && <p class="small muted">You have no credits on this device. You can connect now and add credits later; until then the assistant's messages are refused.</p>}
           {err && <p class="error" role="alert">{err}</p>}

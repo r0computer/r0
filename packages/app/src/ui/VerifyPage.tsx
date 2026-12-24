@@ -1,3 +1,4 @@
+import { CODE_FIELD } from '../lib/typing.ts';
 import { Mark } from './Brand.tsx';
 import { Icon } from './icons.tsx';
 import { FilePick } from './FilePick.tsx';
@@ -48,7 +49,7 @@ export function VerifyPage() {
       <h1>Verify an answer receipt</h1>
       <p>Drop a receipt file from r0. Everything is checked on your device: the r0 signature, the enclave signature, the conversation hash (if the file includes it), what your device had checked before sending, and the Merkle proof against the root anchored onchain.</p>
       <FilePick label="Choose receipt file" accept="application/json,.json" onFile={async (f) => check(await f.text())} />
-      <details><summary class="small">or paste JSON</summary><textarea class="paste" aria-label="Receipt JSON" onChange={(e) => check((e.target as HTMLTextAreaElement).value)} /></details>
+      <details><summary class="small">or paste JSON</summary><textarea class="paste" {...CODE_FIELD} aria-label="Receipt JSON" onChange={(e) => check((e.target as HTMLTextAreaElement).value)} /></details>
       <p class="small">You can also drop a chat's audit file (every answer of a chat, from the chat's menu), a full proof file (receipt and evidence, from an answer's receipt) or an attestation evidence file (from an answer's checks). Your device then redoes that attestation check offline, as at the time of the answer, using only what is in the file.</p>
       <h2 id="download">Check a downloaded r0 file</h2>
       <p class="small">The command line (<code>r0.mjs</code>), the relay (<code>r0-relay.mjs</code>) and the two files of the npm package <code>@r0computer/sdk</code> (<code>node.mjs</code>, <code>browser.mjs</code>) are listed by SHA-256 in r0's public key log. Choose the file you have: your device computes its hash, checks the log, and looks for the hash there. The file does not leave this device.</p>

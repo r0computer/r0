@@ -18,3 +18,8 @@ export function onSpellcheckChange(f: () => void): () => void { subs.add(f); ret
 export function textFieldProps(spell = spellcheckOn()): Record<string, string | boolean> {
   return { spellcheck: spell, writingsuggestions: 'false', autocomplete: 'off', autocorrect: false, autocapitalize: 'sentences' };
 }
+
+/** Attributes for a field that holds code-like text (addresses, signatures, links, receipts, amounts): spell check is
+ *  always off there (SA-fields; the Settings choice is for prose, and a signature sent to a spelling server can name a
+ *  wallet). */
+export const CODE_FIELD: Record<string, string | boolean> = { spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autocorrect: false, autocapitalize: 'off' };

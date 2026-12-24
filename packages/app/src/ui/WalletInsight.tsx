@@ -1,5 +1,6 @@
 // W1: wallet insight sheet. Reads public data for one address through r0's relay and attaches a plain report to the
 // message. Read-only: nothing is signed or sent, and no key or recovery phrase is ever asked for.
+import { useTextField } from './useTyping.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { getWallet } from '../lib/wallet.ts';
@@ -351,6 +352,7 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
 // W5: address book. Kept in the encrypted vault and passed on by encrypted sync and backups. Labels appear in wallet
 // reports and transaction checks as "your label"; notes stay on your devices.
 function BookTab({ onCheck }: { onCheck: (address: string) => void }) {
+  const tf = useTextField();
   type Entry = import('../lib/addressBook.ts').Entry;
   const [items, setItems] = useState<Entry[]>();
   const [edit, setEdit] = useState<{ id?: string; address: string; label: string; note: string }>();
@@ -369,9 +371,9 @@ function BookTab({ onCheck }: { onCheck: (address: string) => void }) {
       <label for="bk-addr">Address</label>
       <input id="bk-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" maxLength={60} value={edit.address} onInput={(e) => { setEdit({ ...edit, address: (e.target as HTMLInputElement).value }); setErr(''); }} />
       <label for="bk-label">Label</label>
-      <input id="bk-label" maxLength={60} value={edit.label} placeholder="For example: cold wallet" onInput={(e) => { setEdit({ ...edit, label: (e.target as HTMLInputElement).value }); setErr(''); }} />
+      <input id="bk-label" {...tf} maxLength={60} value={edit.label} placeholder="For example: cold wallet" onInput={(e) => { setEdit({ ...edit, label: (e.target as HTMLInputElement).value }); setErr(''); }} />
       <label for="bk-note">Note (stays on your devices)</label>
-      <textarea id="bk-note" rows={3} maxLength={1000} value={edit.note} onInput={(e) => setEdit({ ...edit, note: (e.target as HTMLTextAreaElement).value })} />
+      <textarea id="bk-note" {...tf} rows={3} maxLength={1000} value={edit.note} onInput={(e) => setEdit({ ...edit, note: (e.target as HTMLTextAreaElement).value })} />
       {err && <p class="error" role="alert">{err}</p>}
       <div class="row"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" onClick={() => { setEdit(undefined); setErr(''); }}>Cancel</button></div>
     </form>

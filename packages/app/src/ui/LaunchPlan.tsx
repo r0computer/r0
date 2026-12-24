@@ -5,6 +5,8 @@
 // warning) is read back once and that answer's receipt covers it. Every AI answer is its own small chat with its own
 // receipt; all of it stays in the encrypted vault on this device (one plan at a time). r0 never creates, sells,
 // promotes or trades a token here and never signs anything: the creator's own wallet signs one message at launch.
+import { useTextField } from './useTyping.ts';
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Mark } from './Brand.tsx';
 import { Icon } from './icons.tsx';
@@ -78,6 +80,7 @@ export function planOf(st: St): { plan?: Plan; why?: string } {
 }
 
 export function LaunchPlan({ cfg }: { cfg: Config }) {
+  const tf = useTextField();
   const models = useMemo(() => openModelsOnly(cfg.models), [cfg]);
   const defModel = LCARD_MODELS.find((id) => models.some((m) => m.id === id)) ?? startModel(cfg, models)?.id ?? '';
   const [st, setSt] = useState<St>();
@@ -214,7 +217,7 @@ export function LaunchPlan({ cfg }: { cfg: Config }) {
 
       {!st && <section class="lc-start">
         <div class="lc-field"><label for="lc-idea">What's your token about?</label>
-          <textarea id="lc-idea" rows={3} maxLength={LIMITS.idea} value={idea} placeholder="One or two sentences: what it is for, and who it is for." disabled={!!busy} onInput={(e) => { setIdea((e.target as HTMLTextAreaElement).value); setErr(''); }} />
+          <textarea id="lc-idea" {...tf} rows={3} maxLength={LIMITS.idea} value={idea} placeholder="One or two sentences: what it is for, and who it is for." disabled={!!busy} onInput={(e) => { setIdea((e.target as HTMLTextAreaElement).value); setErr(''); }} />
         </div>
         <button class="btn block" disabled={!!busy || !idea.trim()} onClick={() => void suggest()}>{busy || 'Suggest a plan'}</button>
         <p class="small muted lc-model">Model: {modelName(model)} · <button class="link small" onClick={() => setPickModel(!pickModel)} aria-expanded={pickModel}>Change model</button></p>
@@ -241,7 +244,7 @@ export function LaunchPlan({ cfg }: { cfg: Config }) {
         {chosenAll && <section class="lc-last">
           <h2>Last details</h2>
           <div class="lc-field"><label for="lc-promises">What do you tell buyers?</label>
-            <textarea id="lc-promises" rows={2} maxLength={LIMITS.promises} disabled={!free} value={st.promises === NOTHING_PROMISED ? '' : st.promises} placeholder={st.promises === NOTHING_PROMISED ? 'Nothing promised.' : 'For example: monthly updates on where the fees went.'}
+            <textarea id="lc-promises" {...tf} rows={2} maxLength={LIMITS.promises} disabled={!free} value={st.promises === NOTHING_PROMISED ? '' : st.promises} placeholder={st.promises === NOTHING_PROMISED ? 'Nothing promised.' : 'For example: monthly updates on where the fees went.'}
               onChange={(e) => { const v = (e.target as HTMLTextAreaElement).value.trim(); if (v && saysNothing(v)) { setErr('Write one plain sentence, or tap "Nothing promised".'); return; } setErr(''); void save({ ...st, promises: v }); }} />
             <button class={`btn sm ${st.promises === NOTHING_PROMISED ? '' : 'ghost'}`} disabled={!free} aria-pressed={st.promises === NOTHING_PROMISED} onClick={() => void save({ ...st, promises: NOTHING_PROMISED })}>Nothing promised</button>
           </div>
@@ -297,8 +300,8 @@ function Text({ st, save, free, k, label, help, ph, area }: { st: St; save: (s: 
   return (
     <div class="lc-field">
       <label for={`lc-${k}`}>{label}</label>
-      {area ? <textarea id={`lc-${k}`} rows={2} class="mono" value={st[k]} disabled={!free} placeholder={ph} onChange={on} />
-        : <input id={`lc-${k}`} class="mono" value={st[k]} disabled={!free} placeholder={ph} autocomplete="off" maxLength={k === 'image' ? 300 : 42} onChange={on} />}
+      {area ? <textarea id={`lc-${k}`} {...CODE_FIELD} rows={2} class="mono" value={st[k]} disabled={!free} placeholder={ph} onChange={on} />
+        : <input id={`lc-${k}`} {...CODE_FIELD} class="mono" value={st[k]} disabled={!free} placeholder={ph} autocomplete="off" maxLength={k === 'image' ? 300 : 42} onChange={on} />}
       {help && <p class="small muted">{help}</p>}
     </div>
   );
@@ -317,6 +320,7 @@ function CheckView({ c, fresh }: { c: NonNullable<St['check']>; fresh: boolean }
 }
 
 function Editor<K extends FieldKey>({ k, init, onSave, onCancel }: { k: K; init?: Vals[K]; onSave: (v: Vals[K]) => Promise<boolean>; onCancel: () => void }) {
+  const tf = useTextField();
   const [a, setA] = useState(() => (init === undefined ? '' : k === 'name' ? (init as any).name : k === 'lock' ? String((init as any).percent) : String(init)));
   const [b, setB] = useState(() => (init === undefined ? '' : k === 'name' ? (init as any).ticker : k === 'lock' ? String((init as any).months) : ''));
   const [saving, setSaving] = useState(false);
@@ -326,15 +330,15 @@ function Editor<K extends FieldKey>({ k, init, onSave, onCancel }: { k: K; init?
   return (
     <div class="lc-editor">
       {k === 'name' ? <div class="lc-two">
-          <div class="lc-field"><label for={id}>Name</label><input id={id} value={a} maxLength={LIMITS.name} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
-          <div class="lc-field"><label for={`${id}-t`}>Ticker</label><input id={`${id}-t`} value={b} maxLength={11} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={id}>Name</label><input id={id} {...tf} value={a} maxLength={LIMITS.name} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={`${id}-t`}>Ticker</label><input id={`${id}-t`} {...tf} value={b} maxLength={11} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
         </div>
-        : k === 'share' ? <div class="lc-field"><label for={id}>Share you keep, % of supply</label><input id={id} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
+        : k === 'share' ? <div class="lc-field"><label for={id}>Share you keep, % of supply</label><input id={id} {...CODE_FIELD} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
         : k === 'lock' ? <div class="lc-two">
-          <div class="lc-field"><label for={id}>% of supply locked (0 for none)</label><input id={id} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
-          <div class="lc-field"><label for={`${id}-m`}>Months, from launch</label><input id={`${id}-m`} inputMode="numeric" value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={id}>% of supply locked (0 for none)</label><input id={id} {...CODE_FIELD} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={`${id}-m`}>Months, from launch</label><input id={`${id}-m`} {...CODE_FIELD} inputMode="numeric" value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
         </div>
-        : <div class="lc-field"><label for={id}>{FIELD_LABEL[k]}</label><textarea id={id} rows={2} maxLength={(LIMITS as any)[k]} value={a} onInput={(e) => setA((e.target as HTMLTextAreaElement).value)} /></div>}
+        : <div class="lc-field"><label for={id}>{FIELD_LABEL[k]}</label><textarea id={id} {...tf} rows={2} maxLength={(LIMITS as any)[k]} value={a} onInput={(e) => setA((e.target as HTMLTextAreaElement).value)} /></div>}
       <div class="row wrap">
         <button class="btn" disabled={saving} onClick={async () => { setSaving(true); const ok = await onSave(val()); setSaving(false); if (ok) onCancel(); }}>{saving ? 'Saving…' : 'Save'}</button>
         <button class="btn ghost" disabled={saving} onClick={onCancel}>Cancel</button>
@@ -456,7 +460,7 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
       <h2>Make the card</h2>
       <p class="small">Before launch, keep it to yourself if you like: until you share a card, only a fingerprint and a time are public. Sharing it before launch shows the name.</p>
       <div class="lc-field"><label for="lc-token">Token address on Base (after launch)</label>
-        <input id="lc-token" class="mono" value={token} maxLength={42} placeholder="0x…  (leave empty for a card before launch)" autocomplete="off" onInput={(e) => setToken((e.target as HTMLInputElement).value)} />
+        <input id="lc-token" {...CODE_FIELD} class="mono" value={token} maxLength={42} placeholder="0x…  (leave empty for a card before launch)" autocomplete="off" onInput={(e) => setToken((e.target as HTMLInputElement).value)} />
       </div>
       {validToken && <div class="lc-sign">
         <p class="small">Sign this message with the launch wallet {plan.wallet}. It ties the token to this plan; it is not a transaction and costs nothing.</p>
@@ -465,7 +469,7 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
           {(window as any).ethereum && <button class="btn" onClick={signHere}>Sign with this browser's wallet</button>}
           <button class="btn ghost" onClick={() => void copy(message, 'Message copied.')}><Icon name="copy" size={14} />Copy message</button>
         </div>
-        <div class="lc-field"><label for="lc-sig">Signature</label><textarea id="lc-sig" class="mono" rows={3} value={sig} onInput={(e) => setSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
+        <div class="lc-field"><label for="lc-sig">Signature</label><textarea id="lc-sig" {...CODE_FIELD} class="mono" rows={3} value={sig} onInput={(e) => setSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
       </div>}
       {note && <p class="small" role="status">{note}</p>}
       <ul class="small share-also">
@@ -477,7 +481,7 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
       {made && <div class="share-made">
         {made.link
           ? <><label class="small muted" for="lc-link">Link ({sizeLabel(made.link.length)})</label>
-              <input id="lc-link" class="share-link mono" readOnly value={made.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
+              <input id="lc-link" {...CODE_FIELD} class="share-link mono" readOnly value={made.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
               <div class="row wrap">
                 <button class="btn" onClick={() => void copy(made.link!, 'Link copied.')}><Icon name="copy" size={14} />Copy link</button>
                 <button class="btn ghost" onClick={() => void copy(`<iframe src="${made.embed}" width="380" height="640" style="border:0" title="Launch card"></iframe>`, 'Embed code copied: the card alone, about 360 px wide.')}>Copy embed code</button>

@@ -1,6 +1,7 @@
 // U-share: share one verified answer with one link, and the page that checks such a link on the viewer's device.
 // The content travels after the # (browsers never send it to a server); r0 stores nothing. The page treats the link as
 // hostile: it is decoded with hard limits (attest/src/share.ts) and its text is drawn only after every check passed.
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { Icon } from './icons.tsx';
 import { Mark } from './Brand.tsx';
@@ -103,7 +104,7 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
       </div>}
       {made?.link && <div class="share-made">
         <label class="small muted" for="share-link">{made.withProof ? 'Link without the proof' : 'Link'} ({sizeLabel(made.link.length)})</label>
-        <input id="share-link" class="share-link mono" readOnly value={made.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
+        <input id="share-link" {...CODE_FIELD} class="share-link mono" readOnly value={made.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
         <div class="row wrap">
           <button class="btn" onClick={async () => setNote((await onCopy(made.link!)) ? 'Link copied.' : 'Could not copy: select the link and copy it.')}><Icon name="copy" size={14} />Copy link</button>
           <a class="btn ghost" href={xHref(made.link)} target="_blank" rel="noopener noreferrer"><Icon name="x" size={14} />Post on X</a>

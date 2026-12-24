@@ -1,6 +1,7 @@
 // W7: swap from chat, Base Sepolia (test network) only. The chip reads a swap from what the user typed; the sheet shows
 // a quote and a confirmation card; the user signs each transaction in their own browser wallet. r0 and the model never
 // sign, never send, never choose the amount, and give no buy or sell advice.
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import type { Intent, Quote, Plan } from '../lib/swap.ts';
@@ -69,7 +70,7 @@ export function SwapChip({ draft, onOpen, mainnet, untyped }: { draft: string; o
     <form class="chip notice swap-chip swap-ask" aria-label="Complete the order" onSubmit={(e) => { e.preventDefault(); if (O && ready) go(O.finish({ ...r.draft, ...(fill.amount ? { amount: fill.amount.trim() } : {}), ...(fill.pay ? { pay: fill.pay } : {}), ...(fill.receive ? { receive: fill.receive } : {}) })); }}>
       <span><Icon name="wallet" size={14} />{r.question}</span>
       <span class="row">
-        {need('amount') && <input aria-label="Amount you pay" inputMode="decimal" placeholder="amount" size={8} value={fill.amount ?? ''} onInput={(e) => setFill({ ...fill, amount: (e.target as HTMLInputElement).value })} />}
+        {need('amount') && <input aria-label="Amount you pay" {...CODE_FIELD} inputMode="decimal" placeholder="amount" size={8} value={fill.amount ?? ''} onInput={(e) => setFill({ ...fill, amount: (e.target as HTMLInputElement).value })} />}
         {(['pay', 'receive'] as const).filter(need).map((slot) => O && <Select id={`sw-${slot}`} label={slot === 'pay' ? 'Token you pay' : 'Token you receive'} value={fill[slot] ?? ''} onChange={(v) => setFill({ ...fill, [slot]: String(v) })}
           options={[{ value: '', label: slot === 'pay' ? 'pay with' : 'receive' }, ...O.choices({ ...r.draft, ...fill }, slot).map((x) => ({ value: x, label: x }))]} />)}
         <button class="link" type="submit" disabled={!ready}>Get a quote</button>
@@ -472,7 +473,7 @@ export function TradeLimit() {
   return (
     <div class="trade-limit">
       <label class="small" for="trade-cap">Per-trade limit (USDC). An order above it asks once on its card before you can sign. Now: {cap ?? D} USDC{cap ? '' : ' (default)'}.</label>
-      <div class="row"><input id="trade-cap" inputMode="decimal" value={draft} placeholder={D ? String(D) : ''} onInput={(e) => setDraft((e.target as HTMLInputElement).value)} /><button class="btn ghost" onClick={save}>Save</button>{cap && <button class="btn ghost" onClick={reset}>Use the default</button>}</div>
+      <div class="row"><input id="trade-cap" {...CODE_FIELD} inputMode="decimal" value={draft} placeholder={D ? String(D) : ''} onInput={(e) => setDraft((e.target as HTMLInputElement).value)} /><button class="btn ghost" onClick={save}>Save</button>{cap && <button class="btn ghost" onClick={reset}>Use the default</button>}</div>
       {msg && <p class="small muted" role="status">{msg}</p>}
     </div>
   );
