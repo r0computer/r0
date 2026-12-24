@@ -303,7 +303,7 @@ export const DELETE_WAIT_MS = 5000;
 export const keyedRecord = (k: string) => k.startsWith('chat:') || k === 'chats';
 /** SA-ttldisk, shipped in two steps so the build kept for rollback always reads what the live one writes: the first
  *  release reads records with their own key and deletes their keys, the next one also writes them. */
-const KEYED_WRITES = false;
+const KEYED_WRITES = true;
 const INNER = 'rk1.';
 const innerAad = (name: string) => enc.encode('r0-record/' + name);
 async function innerKey(raw: Uint8Array, use: KeyUsage): Promise<CryptoKey> { return crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, [use]); }
