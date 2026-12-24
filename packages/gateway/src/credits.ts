@@ -109,12 +109,19 @@ export class CreditIssuer {
       try { tok = Token.deserialize(TOKEN_TYPES.BLIND_RSA, b64urlDecode(t)); } catch { return { ok: false, reason: 'malformed token' }; }
       if (!Buffer.from(tok.authInput.challengeDigest).equals(chal)) return { ok: false, reason: 'wrong challenge' };
       if (!(await origin.verify(tok, this.issuer.publicKey))) return { ok: false, reason: 'invalid token' };
-      const id = createHash('sha256').update(tok.authInput.nonce).digest('hex');
+      const id = idOfNonce(tok.authInput.nonce);
       if (this.spent.has(id) || ids.includes(id)) return { ok: false, reason: 'token already spent' };
       ids.push(id);
     }
     return { ok: true, ids };
   }
+}
+
+const idOfNonce = (nonce: Uint8Array) => createHash('sha256').update(nonce).digest('hex');
+/** The id a token is burned under (sha256 of its nonce), or undefined for a malformed token. U-count: the operator
+ *  grant writes the ids of the tokens it mints, so the gateway can tell its own test requests apart. */
+export function tokenId(t: string): string | undefined {
+  try { return idOfNonce(Token.deserialize(TOKEN_TYPES.BLIND_RSA, b64urlDecode(t)).authInput.nonce); } catch { return undefined; }
 }
 
 /** MAIN2-b: credits from several keys spend on the same routes. A spend goes to the one key all its tokens were made

@@ -11,6 +11,7 @@ import { CreditIssuer } from '../src/credits.ts';
 import { prepareToken } from '../../attest/src/credits.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { encodePaymentSignatureHeader, decodePaymentRequiredHeader } from '@x402/core/http';
+import { fullAuth } from './helpers.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'r0-main2-'));
 const PAYTO = '0x' + '11'.repeat(20);
@@ -141,14 +142,14 @@ describe('a mainnet purchase through the guard (fake facilitator, nothing onchai
     const body = { requests: pend.map((p) => b64url(p.request)) };
     const pr = decodePaymentRequiredHeader(((await routes['POST /credits/buy'](req(body))) as any).headers['payment-required']);
     const W = '0x' + 'c1'.repeat(20);
-    const h = (nonce: string) => encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from: W, nonce } }, resource: pr.resource } as any);
+    const h = (nonce: string) => encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0], { from: W, nonce }) }, resource: pr.resource } as any);
     expect(((await routes['POST /credits/buy'](req(body, { 'payment-signature': h('0x' + '0a'.repeat(32)) }))) as any).status).toBe(503);
     expect(guard.reserve(W, 0.1)).toMatch(/at most/); // still held: it may have been paid
     chain = 'none';
     const pend2 = await Promise.all(Array.from({ length: PACKS[0].credits }, () => prepareToken(issuer.publicKeyBytes, MAIN2_ORIGIN)));
     const body2 = { requests: pend2.map((p) => b64url(p.request)) };
     const W2 = '0x' + 'c2'.repeat(20);
-    const h2 = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from: W2, nonce: '0x' + '0b'.repeat(32) } }, resource: pr.resource } as any);
+    const h2 = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0], { from: W2, nonce: '0x' + '0b'.repeat(32) }) }, resource: pr.resource } as any);
     expect(((await routes['POST /credits/buy'](req(body2, { 'payment-signature': h2 }))) as any).status).toBe(402);
     expect(typeof guard.reserve(W2, 0.1)).toBe('object'); // released: nothing was paid
     expect(guard.ledger()).toEqual([]);
@@ -164,7 +165,7 @@ describe('a mainnet purchase through the guard (fake facilitator, nothing onchai
     const body = { requests: pend.map((p) => b64url(p.request)) };
     const pr = decodePaymentRequiredHeader(((await routes['POST /credits/buy'](req(body))) as any).headers['payment-required']);
     const W = '0x' + 'c3'.repeat(20);
-    const h = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from: W, nonce: '0x' + '0c'.repeat(32) } }, resource: pr.resource } as any);
+    const h = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0], { from: W, nonce: '0x' + '0c'.repeat(32) }) }, resource: pr.resource } as any);
     const r1: any = await routes['POST /credits/buy'](req(body, { 'payment-signature': h }));
     expect(r1.status).toBe(503); expect(r1.body.responses).toBeUndefined();
     expect(asked).toHaveLength(2);
@@ -193,7 +194,8 @@ describe('a mainnet purchase through the guard (fake facilitator, nothing onchai
     const pr = decodePaymentRequiredHeader(r402.headers['payment-required']);
     expect(pr.accepts[0]).toMatchObject({ network: BASE_MAINNET, amount: '100000', payTo: PAYTO });
     expect(pr.accepts[0].asset.toLowerCase()).toBe(USDC_BASE.toLowerCase());
-    const pay = (from: string, nonce: string, accepted = pr.accepts[0]) => encodePaymentSignatureHeader({ x402Version: 2, accepted, payload: { signature: '0x', authorization: { from, nonce } }, resource: pr.resource } as any);
+    const made = new Map<string, string>(); // one header per authorization: the same payment sent again is byte for byte the same
+    const pay = (from: string, nonce: string, accepted = pr.accepts[0]) => made.get(from + nonce + accepted.network + accepted.amount) ?? made.set(from + nonce + accepted.network + accepted.amount, encodePaymentSignatureHeader({ x402Version: 2, accepted, payload: { signature: '0x', authorization: fullAuth(accepted, { from, nonce }) }, resource: pr.resource } as any)).get(from + nonce + accepted.network + accepted.amount)!;
     const W1 = '0x' + 'a1'.repeat(20), W2 = '0x' + 'a2'.repeat(20);
     // two purchases from one wallet at the same moment: the wallet's day allows one
     const p2 = await pending(), body2 = { requests: p2.map((p) => b64url(p.request)) };

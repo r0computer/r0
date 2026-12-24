@@ -13,3 +13,11 @@ export function inProcessFetch(handle: (r: Req) => Promise<Res>, ip = '203.0.113
     return new Response(stream as any, { status: res.status, headers: res.headers });
   }) as any;
 }
+
+/** X-402known: a complete EIP-3009 authorization for `accepted` (payee, exact amount, open time window); the gateway
+ *  checks these signed values itself before any facilitator call. */
+export function fullAuth(accepted: { payTo: string; amount: string }, a: { from?: string; nonce?: string } = {}) {
+  // a fixed window (not "now"), so the same authorization built twice is the same header byte for byte
+  return { from: a.from ?? '0x' + '22'.repeat(20), to: accepted.payTo, value: accepted.amount, validAfter: '0', validBefore: '4102444800',
+    nonce: a.nonce ?? '0x' + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('') };
+}

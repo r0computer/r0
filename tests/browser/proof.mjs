@@ -7,8 +7,8 @@ import fs from 'node:fs';
 const [U0 = 'http://127.0.0.1:14190/', OUT = '/tmp/pf', NET = 'base'] = process.argv.slice(2);
 fs.mkdirSync(OUT, { recursive: true });
 const N = {
-  base: { A: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55', DEPLOY: 73516344, hosts: ['mainnet.base.org', 'base-rpc.publicnode.com', 'base.gateway.tenderly.co'], explorer: /^https:\/\/basescan\.org\/tx\/0x/, other: '/?net=sepolia', switch: /Earlier batches stay on Base Sepolia/ },
-  sepolia: { A: '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', DEPLOY: 74406676, hosts: ['sepolia.base.org', 'base-sepolia-rpc.publicnode.com', 'base-sepolia.gateway.tenderly.co'], explorer: /^https:\/\/sepolia\.basescan\.org\/tx\/0x/, other: '/', switch: /history on Base Sepolia, a test network/ },
+  base: { A: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55', DEPLOY: 73516344, hosts: ['mainnet.base.org', 'base-rpc.publicnode.com', 'base.gateway.tenderly.co'], explorer: /^https:\/\/basescan\.org\/tx\/0x/, other: '/?net=sepolia', switch: /Earlier batches stay on Base Sepolia/, splitNone: /^These totals include r0's own test requests\. From 24 December 2026 each new batch counts them apart; older batches keep one total\.$/ },
+  sepolia: { A: '0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023', DEPLOY: 74406676, hosts: ['sepolia.base.org', 'base-sepolia-rpc.publicnode.com', 'base-sepolia.gateway.tenderly.co'], explorer: /^https:\/\/sepolia\.basescan\.org\/tx\/0x/, other: '/', switch: /history on Base Sepolia, a test network/, splitNone: /^These totals include r0's own test requests; these older batches were not split\.$/ },
 }[NET];
 const U = NET === 'sepolia' ? new URL('?net=sepolia', U0).href : U0, UO = new URL(U0).origin;
 const { A, DEPLOY } = N, T = '0xe3a84efc575d00cb7416d7846cd945a021d9ea50abadeebe3ca430471eaf5694';
@@ -47,6 +47,10 @@ async function open(b, c, o = {}) {
     const q = JSON.parse(r.request().postData()); c.seen.push([h, q.length, q[0].method]);
     return r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(q.map((x) => ({ jsonrpc: '2.0', id: x.id, result: c.answer(x.method, x.params) }))) });
   });
+  // U-count: r0's batch list (same origin) says how many receipts per batch are own tests; no list: no split
+  await page.route((u) => u.origin === UO && /\/batches(-8453)?\.json$/.test(u.pathname), (r) => c.own
+    ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ v: 1, upTo: 0, nextAt: 0, batches: Object.entries(c.own).map(([i, k]) => ({ leaves: [], tx: w(900 + Number(i)), own: k })) }) })
+    : r.fulfill({ status: 404, body: '' }));
   await page.clock.install(); // the page's minute can be skipped
   await page.goto(U);
   return { ctx, page, errors, other };
@@ -59,6 +63,7 @@ try {
     const c = chain(), { ctx, page, errors, other } = await open(b, c);
     await status(page, /^Complete/);
     assert.equal(await text(page, '#s-batches'), '5'); assert.equal(await text(page, '#s-receipts'), '51');
+    assert.match(await text(page, '#s-split'), N.splitNone);
     assert.equal(await page.locator('#batches .row').count(), 5); // the key log head is not a batch of receipts
     assert.equal(await page.locator('.tree').count(), 5); assert.equal(await page.locator('.keylog').count(), 1);
     assert.match(await text(page, '#picked h3'), /Batch 5/);
@@ -123,6 +128,20 @@ try {
     await page.waitForFunction(() => document.querySelector('#h-roots').textContent === 'The last 24 hours', null, { timeout: 15000 });
     assert.ok(await page.locator('#span-note').isHidden()); assert.equal(await page.locator('.tree').count(), 1);
     assert.equal(await text(page, '#replay'), 'Replay 24 h');
+    assert.deepEqual(errors, []); await ctx.close();
+  }
+  { // U-count: batches 4 and 5 carry r0's count of its own tests (2 of 5, 1 of 2); older ones keep one total
+    const c = chain(); c.own = { 4: 2, 5: 1, 2: 99 }; // 99 of 40 does not fit: shown as not split
+    const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
+    await page.waitForFunction(() => /Batches since/.test(document.querySelector('#s-split').textContent), null, { timeout: 15000 });
+    assert.equal(await text(page, '#s-receipts'), '51', 'the total is unchanged');
+    assert.equal(await text(page, '#s-split'), "These totals include r0's own test requests. Batches since 24 December 2026: 3 own tests and 4 other requests; older batches keep one total.");
+    assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 1 own test/);
+    assert.match(await page.locator('#batches').innerText(), /Batch 2\s+40 receipts\s/);
+    assert.match(await text(page, '#picked'), /Own tests1, other requests 1/);
+    await page.locator('.tree[data-id="2"]').press('Enter');
+    assert.match(await text(page, '#picked'), /Own testsnot counted apart/);
+    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-owntests.png`, fullPage: true });
     assert.deepEqual(errors, []); await ctx.close();
   }
   console.log('proof: ok', browserName, NET);

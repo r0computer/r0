@@ -23,6 +23,24 @@ export const PACKS: Pack[] = [
 ];
 export const MAX_TOKENS_PER_REQUEST = 1000;
 
+/** X-402known: the signed EIP-3009 authorization itself must pay this pack to r0, checked here before any facilitator
+ *  call. The x402 matching step compares only the requirements the buyer echoes back (`accepted`), not the signed
+ *  values, so without this a wrong or hostile facilitator would be trusted on amount, payee and time window. */
+export function authorizationError(auth: any, req: { amount: string; payTo: string }, nowMs = Date.now()): string | undefined {
+  const hex = (v: unknown, n: number) => typeof v === 'string' && new RegExp(`^0x[0-9a-fA-F]{${n}}$`).test(v);
+  const int = (v: unknown) => (typeof v === 'string' && /^\d{1,78}$/.test(v)) || (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0);
+  if (!auth || typeof auth !== 'object') return 'no authorization';
+  if (!hex(auth.from, 40)) return 'bad payer';
+  if (!hex(auth.to, 40) || auth.to.toLowerCase() !== req.payTo.toLowerCase()) return 'pays another address';
+  if (!int(auth.value) || BigInt(auth.value) !== BigInt(req.amount)) return 'wrong amount';
+  if (!hex(auth.nonce, 64)) return 'bad nonce';
+  if (!int(auth.validAfter) || !int(auth.validBefore)) return 'bad time window';
+  const now = BigInt(Math.floor(nowMs / 1000));
+  if (BigInt(auth.validAfter) > now + 5n) return 'not valid yet';
+  if (BigInt(auth.validBefore) <= now + 5n) return 'expired';
+  return undefined;
+}
+
 export interface X402Opts { payTo: string; network: string; facilitatorUrl?: string; facilitator?: FacilitatorClient; allowMainnet?: boolean;
   /** P4e: r0's own settlement for passkey (smart) accounts; given only with the Base Sepolia testnet key */ smart?: FacilitatorClient | `0x${string}`;
   /** U-payresume: file that remembers settled purchases (a hash of payment and token requests, and the transaction) */ settledFile?: string;
@@ -50,6 +68,22 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
     if (k === 'try') tried.set(a, { id: b, block: BigInt(c || 0) }); else if (k) settled.set(k, a ?? '');
   }
   const running = new Map<string, Promise<Res>>();
+  // X-402known (known limit): a reservation whose payment outcome is unknown (facilitator down, settlement not visible
+  // yet) is kept here by authorization, not dropped. The device asking again books it once; otherwise sweepHolds()
+  // asks the chain after the authorization expired: not paid -> released, paid -> booked (and not booked again later).
+  const holds = new Map<string, { r: Reservation; until: number; q: { from: string; nonce: string; asset: string; payTo: string; amount: string }; credits: number; booked?: string }>();
+  async function sweepHolds(now = Date.now()) {
+    if (!o.guard || !o.lookup) return;
+    for (const [k, h] of holds) {
+      if (h.booked) { if (now > h.until + 7 * 86_400_000) holds.delete(k); continue; }
+      if (now < h.until + 10 * 60_000) continue; // the authorization may still be used until validBefore
+      let tx: string | undefined;
+      try { tx = await o.lookup.paid({ ...h.q, block: tried.get(k)?.block ?? 0n }); } catch { continue; } // unknown: ask again later
+      if (tx) { o.guard.commit(h.r, tx, h.credits); h.booked = tx; log({ event: 'x402_hold_booked' }); }
+      else { o.guard.release(h.r); holds.delete(k); log({ event: 'x402_hold_released' }); }
+    }
+  }
+  if (o.guard && o.lookup) setInterval(() => { sweepHolds().catch(() => {}); }, 60_000).unref();
   // Verified purchases keep the id they always had (settled.txt of earlier days stays valid).
   const purchaseId = (sig: string, body: Uint8Array, kind: string) => { const h = createHash('sha256'); if (kind !== 'verified') h.update(kind + '\n'); return h.update(sig).update('\n').update(body).digest('hex'); };
   let ready: Promise<void> | undefined;
@@ -58,10 +92,12 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
   const routes: Record<string, Handler> = {
     'GET /credits/packs': async () => json(200, { packs: PACKS, network: o.network, payTo: o.payTo, asset: 'USDC', smartAccounts: !!smart && o.network === 'eip155:84532' }),
     // POST /credits/buy?pack=p100  body {requests:[b64url TokenRequest...]}  header PAYMENT-SIGNATURE (x402 v2)
-    'POST /credits/buy': (r) => buy(r, r.query.get('pack')),
+    'POST /credits/buy': (r) => noStore(buy(r, r.query.get('pack'))),
     // X-openapi: one path per pack, so a directory probe without a query string gets the pack's 402 (fixed price each)
-    ...Object.fromEntries(PACKS.map((p) => [`POST /credits/buy/${p.id}`, (r: Req) => buy(r, p.id, true)])),
+    ...Object.fromEntries(PACKS.map((p) => [`POST /credits/buy/${p.id}`, (r: Req) => noStore(buy(r, p.id, true))])),
   };
+  // X-402known (FA-4): no cache or proxy may keep or replay a purchase answer (signed credits, 402 terms, errors).
+  async function noStore(p: Promise<Res>): Promise<Res> { const r = await p; return { ...r, headers: { ...(r.headers ?? {}), 'cache-control': 'no-store, private' } }; }
 
   async function buy(r: Req, packId: string | null, inPath = false): Promise<Res> {
       const pack = PACKS.find((p) => p.id === packId);
@@ -102,6 +138,8 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       const req = server.findMatchingRequirements(requirements, payload);
       if (!req) return json(402, { error: 'payment does not match this pack' });
       const auth = payload?.payload?.authorization ?? {};
+      const bad = authorizationError(auth, req);
+      if (bad) return json(402, { error: 'payment invalid: ' + bad });
       const authKey = typeof auth.from === 'string' && typeof auth.nonce === 'string' ? `${req.asset}:${auth.from}:${auth.nonce}`.toLowerCase().replace(/\s/g, '') : undefined;
       const before = authKey ? tried.get(authKey) : undefined;
       if (before && before.id !== id) return json(402, { error: 'this payment was sent with another request' });
@@ -111,7 +149,13 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       };
       let held: Reservation | undefined;
       const issued = async (tx: string, paymentResponse?: string): Promise<Res> => {
-        if (o.guard) { if (held) o.guard.commit(held, tx, pack.credits); else o.guard.paidLate(String(auth.from), pack.usd, tx, pack.credits); held = undefined; }
+        if (o.guard) {
+          const h = authKey ? holds.get(authKey) : undefined;
+          if (h) { if (!h.booked) o.guard.commit(h.r, tx, pack.credits); if (authKey) holds.delete(authKey); }
+          else if (held) o.guard.commit(held, tx, pack.credits);
+          else o.guard.paidLate(String(auth.from), pack.usd, tx, pack.credits);
+          held = undefined;
+        }
         const resps = await issuer.issue(reqs.map(b64urlDecode));
         settled.set(id, tx);
         if (o.settledFile) fs.appendFileSync(o.settledFile, `${id} ${tx}\n`, { mode: 0o600 });
@@ -140,26 +184,30 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         if (o.settledFile) fs.appendFileSync(o.settledFile, `try ${authKey} ${id} ${block}\n`, { mode: 0o600 });
       }
       // MAIN2: limits are taken before any money moves; refused means nothing was settled.
-      if (o.guard) {
+      const prior = authKey ? holds.get(authKey) : undefined;
+      if (o.guard && prior && !prior.booked) held = prior.r; // asked again: the reservation it already holds
+      else if (o.guard) {
         const g = o.guard.reserve(String(auth.from ?? ''), pack.usd);
         if (typeof g === 'string') return json(429, { error: g });
         held = g;
+        if (authKey) holds.set(authKey, { r: g, until: Number(auth.validBefore) * 1000, credits: pack.credits, q: { from: String(auth.from), nonce: String(auth.nonce), asset: req.asset, payTo: req.payTo, amount: String(req.amount) } });
       }
       let s: any;
       try { s = await server.settlePayment(payload, req); } catch (e: any) { s = { success: false, errorReason: String(e?.name ?? 'error') }; }
       if (!s.success) {
         let tx: string | undefined;
-        // unknown outcome: the reservation stays held (counts against the limits) until this process ends
+        // unknown outcome: the reservation stays held (counts against the limits) until the device asks again or
+        // sweepHolds() finds out after the authorization expired
         try { tx = await onchain(); } catch { log({ event: 'x402_lookup_fail' }); return unknown(); }
         if (tx) return issued(tx);
-        if (held) { o.guard!.release(held); held = undefined; }
+        if (held) { o.guard!.release(held); held = undefined; if (authKey) holds.delete(authKey); }
         log({ event: 'x402_settle_fail', reason: String(s.errorReason ?? '').slice(0, 80) });
         return json(402, { error: 'payment settlement failed' });
       }
       // MAIN-all: on mainnet the settlement is read from the chain before a credit is signed (a facilitator's word is not
       // enough). Not seen yet: the reservation stays held and the device asks again; that asks the chain (onchain()).
       if (o.guard && o.lookup?.confirm) {
-        const q = { from: String(auth.from), asset: req.asset, payTo: req.payTo, amount: String(req.amount) };
+        const q = { from: String(auth.from), nonce: String(auth.nonce), asset: req.asset, payTo: req.payTo, amount: String(req.amount) };
         let seen = false;
         for (let i = 0; i < (o.confirmTries ?? 5) && !seen; i++) {
           if (i) await new Promise((ok) => setTimeout(ok, o.confirmWaitMs ?? 2000));
@@ -169,5 +217,5 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
       }
       return issued(String(s.transaction ?? ''), encodePaymentResponseHeader(s));
   }
-  return { routes, server };
+  return { routes, server, sweepHolds };
 }

@@ -2,6 +2,7 @@
 import { pickDefault } from './defaultModel.ts';
 import type { ShieldedService } from './shielded.ts';
 import type { SeenSignatures } from './sigSeen.ts';
+import type { OwnTests } from './ownTests.ts';
 import { handleTickets } from './shieldedTickets.ts';
 import { codeRoute, type CodeBook } from './creditCodes.ts';
 import { TRIAL_MAX_OUTPUT } from '../../attest/src/shieldedTrial.ts';
@@ -55,6 +56,8 @@ export interface AppDeps {
   shielded?: ShieldedService;
   /** U-receiptkey: enclave signatures fetched from the provider, so receipts can only carry those (sigSeen.ts). */
   seenSignatures?: SeenSignatures;
+  /** U-count: notes requests paid with operator-grant tokens, so their receipts count as r0's own tests. */
+  ownTests?: OwnTests;
 }
 
 export const E2EE_HEADERS = ['x-signing-algo', 'x-client-pub-key', 'x-model-pub-key', 'x-encryption-version', 'x-no-aliasing'];
@@ -355,6 +358,7 @@ export function createApp(d: AppDeps) {
       if (tokens.length !== need) return json(402, { error: `this message needs ${need} credit(s)`, credits: need });
       const red = await spend.redeem(tokens);
       if (!red.ok) return json(402, { error: red.reason });
+      if (d.ownTests?.isOperator(red.ids!)) d.ownTests.noteRequest(r.body);
       const t0 = Date.now();
       try {
         const up = await d.upstream.chat(model, e2eeHeaders, r.body);

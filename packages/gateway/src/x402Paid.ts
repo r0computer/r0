@@ -6,8 +6,10 @@ import { base, baseSepolia } from 'viem/chains';
 
 export interface PaidQuery { from: string; nonce: string; asset: string; payTo: string; amount: string; /** chain height when settlement was tried */ block: bigint }
 export interface PaidLookup { height(): Promise<bigint>; paid(q: PaidQuery): Promise<string | undefined>;
-  /** MAIN-all: true when transaction `tx` succeeded and moved at least `amount` of `asset` from the payer to the payee */
-  confirm?(tx: string, q: Omit<PaidQuery, 'block' | 'nonce'>): Promise<boolean> }
+  /** MAIN-all: true when transaction `tx` succeeded, used THIS authorization (AuthorizationUsed with the payer and
+   *  nonce, X-402known: else a facilitator could point at an older payment of the same wallet) and moved at least
+   *  `amount` of `asset` from the payer to the payee */
+  confirm?(tx: string, q: Omit<PaidQuery, 'block'>): Promise<boolean> }
 
 const USED = parseAbiItem('event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)');
 const TRANSFER = parseAbi(['event Transfer(address indexed from, address indexed to, uint256 value)']);
@@ -45,7 +47,8 @@ export function paidLookup(rpc = process.env.R0_BASE_RPC ?? 'https://sepolia.bas
       const r = await client.getTransactionReceipt({ hash: tx as Hex });
       if (r.status !== 'success') return false;
       const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-      return parseEventLogs({ abi: TRANSFER, logs: r.logs }).some((t: any) => same(t.address, q.asset) && same(t.args.from, q.from) && same(t.args.to, q.payTo) && t.args.value >= BigInt(q.amount));
+      const used = parseEventLogs({ abi: [USED], logs: r.logs }).some((u: any) => same(u.address, q.asset) && same(u.args.authorizer, q.from) && same(u.args.nonce, q.nonce));
+      return used && parseEventLogs({ abi: TRANSFER, logs: r.logs }).some((t: any) => same(t.address, q.asset) && same(t.args.from, q.from) && same(t.args.to, q.payTo) && t.args.value >= BigInt(q.amount));
     },
   };
 }

@@ -10,8 +10,9 @@ import { pqKeypair, pqSign, pqKeyId } from '../../attest/src/pqsig.ts';
 import { hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { log } from './log.ts';
 import type { SeenSignatures } from './sigSeen.ts';
+import type { OwnTests } from './ownTests.ts';
 
-export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
 
 export { buildTree };
 
@@ -21,6 +22,7 @@ const networkOf = (chainId: number) => Object.keys(PUBLIC_NETWORKS).find((n) => 
 
 export class ReceiptBook {
   private pending: string[] = [];
+  private pendingOwn = new Set<string>(); // U-count: pending leaves of r0's own tests
   private known = new Set<string>(); // every leaf, pending or in a batch
   private batches: Batch[] = [];
   /** Per public network: every receipt signed up to then is anchored (on that network or an earlier one). */
@@ -29,6 +31,8 @@ export class ReceiptBook {
   nextAt: () => number = () => Date.now() + 3600_000;
   /** U-receiptkey: when set, a core's enclave signature must be one fetched from the provider through r0. */
   seenSignatures?: SeenSignatures;
+  /** U-count: tells receipts of r0's own test requests apart (ownTests.ts). */
+  ownTests?: OwnTests;
   private account;
   private pq: { publicKey: Uint8Array; secretKey: Uint8Array };
   /** pqSeedHex: 32-byte seed of the ML-DSA-65 receipt key (random if omitted, e.g. in tests). */
@@ -38,7 +42,7 @@ export class ReceiptBook {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const p = `${dir}/receipts.json`;
     if (fs.existsSync(p)) {
-      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? [];
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []);
       // Files from before MAIN1 hold one number: the Base Sepolia one.
       this.upTo = j.upToBy ?? (typeof j.upTo === 'number' ? { 'base-sepolia': j.upTo } : {});
     }
@@ -49,13 +53,13 @@ export class ReceiptBook {
   signText(message: string): Promise<string> { return this.account.signMessage({ message }); }
   get pqKeyId() { return pqKeyId(this.pq.publicKey); }
   /** Replaced in one step: a stop in the middle of writing must not leave half a file. */
-  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
+  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
 
-  async sign(core: ReceiptCore) {
+  async sign(core: ReceiptCore, own = false) {
     const rh = receiptHash(core) as Hex;
     const signature = await this.account.signMessage({ message: { raw: rh } });
     const leaf = leafOf(rh);
-    if (!this.known.has(leaf)) { this.known.add(leaf); this.pending.push(leaf); this.save(); }
+    if (!this.known.has(leaf)) { this.known.add(leaf); this.pending.push(leaf); if (own) this.pendingOwn.add(leaf); this.save(); }
     return { receiptHash: rh, r0: { signer: this.account.address, signature }, r0pq: pqSign(rh, this.pq), leaf };
   }
 
@@ -64,8 +68,9 @@ export class ReceiptBook {
     const closed = Date.now();
     if (this.pending.length) {
       const { root } = buildTree(this.pending);
-      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13) });
+      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), own: this.pending.filter((l) => this.pendingOwn.has(l)).length });
       this.pending = [];
+      this.pendingOwn.clear();
       this.save();
     }
     const c = this.chain();
@@ -107,7 +112,7 @@ export class ReceiptBook {
     const network = networkOf(chainId) ?? 'base-sepolia';
     const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
     return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.nextAt(),
-      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}) })) };
+      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}) })) };
   }
 
   proof(leaf: string) {
@@ -132,7 +137,7 @@ export class ReceiptBook {
         if (Date.parse(core.answeredAt) > Date.now() + 600_000 || Date.parse(core.verifiedAt) > Date.now() + 600_000) return json(400, { error: 'dated in the future' });
         // Otherwise anyone could sign a made-up "enclave" signature with a key of their own and have r0 sign it.
         if (core.enclaveSig && this.seenSignatures && !this.seenSignatures.has(core.enclaveSig)) return json(400, { error: 'enclave signature was not fetched from the provider through r0' });
-        return json(200, await this.sign(core));
+        return json(200, await this.sign(core, !!this.ownTests?.isOwn(core.requestHash)));
       },
       'GET /receipts/batches': async (r) => {
         const c = r.query.get('chain');

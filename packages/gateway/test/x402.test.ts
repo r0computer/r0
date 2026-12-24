@@ -4,6 +4,7 @@ import { CreditIssuer } from '../src/credits.ts';
 import { prepareToken, SHIELDED_CREDIT_ORIGIN } from '../../attest/src/credits.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { encodePaymentSignatureHeader, decodePaymentRequiredHeader } from '@x402/core/http';
+import { fullAuth } from './helpers.ts';
 
 const fakeFacilitator = (ok = true) => ({
   calls: [] as string[],
@@ -32,7 +33,7 @@ describe('x402 credit purchase', () => {
     const pr = decodePaymentRequiredHeader(r402.headers['payment-required']);
     expect(pr.accepts[0].network).toBe('eip155:84532');
     expect(pr.accepts[0].amount).toBe('100000'); // 0.10 USDC, 6 decimals
-    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} }, resource: pr.resource } as any;
+    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0]) }, resource: pr.resource } as any;
     const ok: any = await routes['POST /credits/buy'](req('pack=p100', body, { 'payment-signature': encodePaymentSignatureHeader(payload) }));
     expect(ok.status).toBe(200);
     expect(fac.calls).toEqual(['verify', 'settle']);
@@ -54,7 +55,7 @@ describe('x402 credit purchase', () => {
     expect(pr.accepts[0].amount).toBe('100000');
     for (const b of [{}, { requests: ['x'] }]) expect(((await routes['POST /credits/buy'](req('pack=p500', b))) as any).status).toBe(402);
     expect(((await routes['POST /credits/buy'](req('pack=nope', {}))) as any).status).toBe(400); // unknown pack stays 400
-    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} }, resource: pr.resource } as any;
+    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0]) }, resource: pr.resource } as any;
     const h = { 'payment-signature': encodePaymentSignatureHeader(payload) };
     expect(((await routes['POST /credits/buy']({ ...req('pack=p100', {}, h), body: new TextEncoder().encode('not json') })) as any).status).toBe(400);
     expect(((await routes['POST /credits/buy'](req('pack=p100', { requests: ['x'] }, h))) as any).status).toBe(400);
@@ -76,7 +77,7 @@ describe('x402 credit purchase', () => {
     const pr = decodePaymentRequiredHeader(r402.headers['payment-required']);
     expect(pr.resource.url).toContain('kind=shielded');
     expect(pr.resource.description).toBe('100 r0 Shielded credits');
-    const header = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: auth }, resource: pr.resource } as any);
+    const header = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0], auth) }, resource: pr.resource } as any);
     const ok: any = await routes['POST /credits/buy'](req('pack=p100&kind=shielded', body, { 'payment-signature': header }));
     expect(ok.status).toBe(200);
     const tokens = await Promise.all(pend.map((p, i) => p.finalize(b64urlDecode(ok.body.responses[i]))));

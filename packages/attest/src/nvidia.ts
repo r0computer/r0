@@ -7,7 +7,7 @@ import { parseCert, verifyCertSignature } from './der.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { b64decode, b64urlDecode, bytesToHex, dec, enc, equalBytes } from './bytes.ts';
 import type { GpuVerdict, GpuFirmware } from './near.ts';
-import { driverAdvisoryNote } from './driverAdvisories.ts';
+import { driverAdvisoryNote, driverWarnings } from './driverAdvisories.ts';
 
 export const NVIDIA_INTERMEDIATE_B64 = 'MIIDjjCCAxWgAwIBAgIUX+djej7sXIvcZ8Ym8KJF8WsI3UMwCgYIKoZIzj0EAwMwVjELMAkGA1UEBhMCVVMxGzAZBgNVBAoMEk5WSURJQSBDb3Jwb3JhdGlvbjEqMCgGA1UEAwwhTlZJRElBIEF0dGVzdGF0aW9uIFNlcnZpY2UgQ0EgMDAxMB4XDTI1MTIwODAwMDAwMFoXDTI5MTIwODAwMDAwMFowZDE4MDYGA1UEAwwvTlZJRElBIEF0dGVzdGF0aW9uIFNlcnZpY2UgR1BVIEludGVybWVkaWF0ZSAwMDQxGzAZBgNVBAoMEk5WSURJQSBDb3Jwb3JhdGlvbjELMAkGA1UEBhMCVVMwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDCmOUQzlKU+iKzdXwJZBpjIwkO2ZhrbeevIScmqL6QdkZMdj9FKxFResOdPoJA0IxMDwYFMy87MIJYV/hRAo9ut6q0OZiZwPFSfxqN+ZcDyFMkYEnHvMgFaSuYxMiNWm9WcOcOih8FdX0s8qmkHq+NM48l8R7VNhX0HB2IZ2mxp4nH/dxpFcbpRavaECEvLqbUSvSNAmg+xNCCVsihKPF/rksGZK1wky6E8HcydYxydK2MP95dc5Ovqq80COxCPgsjgUN/JT9Gr9iNXaof9W2ZKqasCjADRfITS7N9SQsp7Jv6UudT5tFbFKp7gCKwpjjUgQEUo3JkWTHiBuRrBZWFAgMBAAGjgecwgeQwDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwSAYDVR0fBEEwPzA9oDugOYY3aHR0cDovL2NybC5uZGlzLm52aWRpYS5jb20vY3JsLW5yYXMvbnYtbnJhcy1sMS1yb290LmNybDA3BggrBgEFBQcBAQQrMCkwJwYIKwYBBQUHMAGGG2h0dHA6Ly9vY3NwLm5kaXMubnZpZGlhLmNvbTAdBgNVHQ4EFgQU+qgA049NpzpcZ2zfUTukavKMrt0wHwYDVR0jBBgwFoAUvgpv7XnCSKqKNwsm9oU3MWxyBL8wCgYIKoZIzj0EAwMDZwAwZAIwEaF8qbwlAoAWNm7WNnqdECSs9uQxqQkl1eQLKJIVEC+XsHTL2SGBrbUGlLX89zf/AjAL0Xav/uW7dMhqSqqE86RiojGbZR5jRNtWAJIw/YH9yBAJ5ktCAqSSfrJ4qjzf48U=';
 
@@ -68,8 +68,11 @@ export async function verifyNrasResponse(resp: any, jwks: { keys: Jwk[] }, nonce
     firmware.push({ gpu: name.slice(0, 16), model: str(c.hwmodel), driver: str(c['x-nvidia-gpu-driver-version']), vbios: str(c['x-nvidia-gpu-vbios-version']) });
   }
   const distinct = devices.size === gpus.length ? ` (${gpus.length} distinct devices)` : '';
-  const detail = `${gpus.length} GPUs${distinct}: measurements match NVIDIA reference values, secure boot on, debug off${firmwareSummary(firmware)}${driverAdvisoryNote(firmware)}`;
-  if (warnings.length) return { ok: true, warn: true, by: 'NVIDIA NRAS (signature checked on your device)', detail: `NVIDIA flagged a certificate on hold for ${warnings.join(', ')}; ${detail}`, firmware };
+  const detail = `${gpus.length} GPUs${distinct}: measurements match NVIDIA reference values, secure boot on, debug off${firmwareSummary(firmware)}${driverAdvisoryNote(firmware, undefined, now)}`;
+  // U-nvdrv-date: a driver without a bulletin's fix is a warning from the bulletin's warnFrom day
+  const drv = driverWarnings(firmware, undefined, now);
+  const why = [...(warnings.length ? [`NVIDIA flagged a certificate on hold for ${warnings.join(', ')}`] : []), ...(drv.length ? [`GPU driver without NVIDIA's fix for ${drv.join(', ')}`] : [])];
+  if (why.length) return { ok: true, warn: true, by: 'NVIDIA NRAS (signature checked on your device)', detail: `${why.join('; ')}; ${detail}`, firmware };
   return { ok: true, by: 'NVIDIA NRAS (signature checked on your device)', detail, firmware };
 }
 
@@ -93,7 +96,7 @@ export function missingNrasKids(resp: unknown, jwks: unknown): string[] {
 }
 export const NRAS_KID = /^[A-Za-z0-9._-]{1,128}$/;
 
-export { DRIVER_ADVISORIES, driverFixed, driverAdvisoryNote, type DriverAdvisory } from './driverAdvisories.ts';
+export { DRIVER_ADVISORIES, driverFixed, driverAdvisoryNote, driverWarnings, driverWarns, type DriverAdvisory } from './driverAdvisories.ts';
 
 /** "; driver 570.x, VBIOS 96.x" (or "; drivers differ: ..." when the GPUs do not all run the same firmware). */
 export function firmwareSummary(fw: GpuFirmware[]): string {

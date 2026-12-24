@@ -9,6 +9,7 @@ import { prepareToken } from '../../attest/src/credits.ts';
 import { b64url } from '../../attest/src/bytes.ts';
 import { setLogSink } from '../src/log.ts';
 import { encodePaymentSignatureHeader, decodePaymentRequiredHeader } from '@x402/core/http';
+import { fullAuth } from './helpers.ts';
 
 const payTo = '0x' + '11'.repeat(20), from = '0x' + '22'.repeat(20), nonce = '0x' + '33'.repeat(32), TX = '0x' + '44'.repeat(32);
 let issuer: CreditIssuer, bodies: string[];
@@ -30,7 +31,7 @@ function world(settle: (w: any) => any) {
     const call = (body: string, headers = {}) => h({ method: 'POST', path: '/credits/buy', query: new URLSearchParams('pack=p100'), headers, body: new TextEncoder().encode(body), via: 'direct' } as any) as any;
     return async (body: string) => {
       const pr = decodePaymentRequiredHeader((await call(body)).headers['payment-required']);
-      return call(body, { 'payment-signature': encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: { from, nonce } } } as any) });
+      return call(body, { 'payment-signature': encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0], { from, nonce }) } } as any) });
     };
   };
   return w;

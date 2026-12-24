@@ -3,7 +3,7 @@
 // time, so r0 keeps no Intel table; advisories whose fix no attestation report shows are listed as not checkable.
 // No library imports, so the UI can use it.
 import { AMD_FLOORS, type AmdFamily } from './snp.ts';
-import { DRIVER_ADVISORIES } from './driverAdvisories.ts';
+import { DRIVER_ADVISORIES, driverWarns } from './driverAdvisories.ts';
 
 export interface AdvisoryRow {
   vendor: 'AMD' | 'Intel' | 'NVIDIA';
@@ -14,7 +14,7 @@ export interface AdvisoryRow {
   published?: string;
   /** Date r0 last read the vendor's page (r0's own rows only). */
   reviewed?: string;
-  how: 'floor' | 'vendor-verdict' | 'not-checkable' | 'shown';
+  how: 'floor' | 'vendor-verdict' | 'not-checkable' | 'shown' | 'warn';
   /** What r0 requires, in words. */
   rule: string;
   /** Per product line: the value a report must reach (floor rows only). */
@@ -27,7 +27,7 @@ const NOT_CHECKABLE: AdvisoryRow[] = [{
   rule: 'Not checkable: the fix is microcode, and AMD gives no TCB value for it, so no attestation report shows whether it is in.',
 }];
 
-export function advisoryTable(): AdvisoryRow[] {
+export function advisoryTable(nowSec: number = Date.now() / 1000): AdvisoryRow[] {
   const amd: AdvisoryRow[] = AMD_FLOORS.map((f) => ({
     vendor: 'AMD', id: f.id, cve: f.cve, name: f.name, url: f.url, published: f.published, reviewed: f.reviewed, how: 'floor',
     rule: `SNP firmware security version in the signed report at least AMD's fixed value now, at launch and in the committed version, or AMD's mitigation bit set since launch; otherwise a warning (${f.impact}).`,
@@ -38,8 +38,8 @@ export function advisoryTable(): AdvisoryRow[] {
     rule: "Intel's own verdict at check time: TCB status and the advisories that apply, from Intel's signed TCB info (collateral). Anything but UpToDate is a warning naming those advisories. r0 keeps no Intel table of its own.",
   };
   const nvidia: AdvisoryRow[] = DRIVER_ADVISORIES.map((a) => ({
-    vendor: 'NVIDIA', id: a.id, cve: a.cve, url: a.url, published: a.published, reviewed: a.reviewed, how: 'shown',
-    rule: `GPU driver version in NVIDIA's signed result against the fixed versions (${Object.values(a.fixed).join(', ')}); an older driver is named in the GPU check's details, not a warning: the attack (${a.what}) needs code already running inside the enclave.`,
+    vendor: 'NVIDIA', id: a.id, cve: a.cve, url: a.url, published: a.published, reviewed: a.reviewed, how: driverWarns(a, nowSec) ? 'warn' : 'shown',
+    rule: `GPU driver version in NVIDIA's signed result against the fixed versions (${Object.values(a.fixed).join(', ')}); an older driver is named in the GPU check's details${!a.warnFrom ? ', not a warning' : driverWarns(a, nowSec) ? ` and is a warning (since ${a.warnFrom})` : `, as information until ${a.warnFrom} and a warning from that day`}. The attack (${a.what}) needs code already running inside the enclave${a.warnFrom && !driverWarns(a, nowSec) ? '; the date gives providers time to update' : ''}.`,
   }));
   return [...amd, ...NOT_CHECKABLE, intel, ...nvidia];
 }
@@ -52,7 +52,7 @@ export const hex = (n: number) => `0x${n.toString(16).toUpperCase().padStart(2, 
 export function advisoryLines(rows = advisoryTable()): string[] {
   const out: string[] = [];
   for (const r of rows) {
-    out.push(`${r.vendor} ${r.id}${r.name || r.cve ? ` (${[r.name, r.cve].filter(Boolean).join(', ')})` : ''}: ${r.how === 'floor' ? 'checked, r0 floor' : r.how === 'vendor-verdict' ? "checked, vendor's verdict" : r.how === 'shown' ? 'checked, shown in the details' : 'not checkable'}`);
+    out.push(`${r.vendor} ${r.id}${r.name || r.cve ? ` (${[r.name, r.cve].filter(Boolean).join(', ')})` : ''}: ${r.how === 'floor' ? 'checked, r0 floor' : r.how === 'vendor-verdict' ? "checked, vendor's verdict" : r.how === 'shown' ? 'checked, shown in the details' : r.how === 'warn' ? 'checked, a warning when not fixed' : 'not checkable'}`);
     out.push(`  ${r.rule}`);
     for (const f of r.floor ?? []) out.push(`  ${lineName(f.line)}: TCB[SNP] >= ${hex(f.snp)} or mitigation bit ${f.mitBit}`);
     out.push(`  source ${r.url}${r.published ? `, published ${r.published}` : ''}${r.reviewed ? `, read by r0 ${r.reviewed}` : ''}`);

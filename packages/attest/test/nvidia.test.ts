@@ -10,6 +10,7 @@ describe('NVIDIA NRAS tokens (recorded real response)', () => {
     const v = await verifyNrasResponse(fx.nras, fx.jwks, NONCE, fx.recordedAt);
     expect(v.ok).toBe(true);
     expect(v.detail).toMatch(/^8 GPUs/);
+    expect(v.warn).toBeUndefined(); // U-nvdrv-date: recorded before 2027-01-15, an old driver is information only
     // per-GPU firmware from NVIDIA's signed claims, summarised in the detail
     expect(v.firmware).toHaveLength(8);
     for (const g of v.firmware!) { expect(g.driver).toMatch(/^\d+\.\d+/); expect(g.vbios).toMatch(/^[0-9a-f.]+$/i); }

@@ -8,7 +8,8 @@
 // so tokens minted but not used still count: the estimate can only be too high, never too low.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CreditIssuer } from './credits.ts';
+import { CreditIssuer, tokenId } from './credits.ts';
+import { OPERATOR_TOKENS_FILE, recordOperatorTokens } from './ownTests.ts';
 import { prepareToken } from '../../attest/src/credits.ts';
 
 export const OPERATOR_DAILY_LIMIT = 1000;
@@ -77,5 +78,8 @@ export async function mintTokens(keyFile: string, n: number, grantFile: string, 
   const issuer = await CreditIssuer.create({ keyFile, origin });
   const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes, origin)));
   const resps = await issuer.issue(pend.map((p) => p.request));
-  return Promise.all(pend.map((p, i) => p.finalize(resps[i])));
+  const tokens = await Promise.all(pend.map((p, i) => p.finalize(resps[i])));
+  // U-count: the gateway counts receipts of requests paid with these tokens as r0's own tests (ownTests.ts).
+  recordOperatorTokens(path.join(path.dirname(grantFile), OPERATOR_TOKENS_FILE), tokens.map((t) => tokenId(t)!));
+  return tokens;
 }

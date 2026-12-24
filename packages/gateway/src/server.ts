@@ -40,6 +40,7 @@ import { TinfoilUpstream, fetchRouterReport } from './upstream/tinfoil.ts';
 import { fetchChutesEvidence, CHUTES_PROBE, ChutesUpstream } from './upstream/chutes.ts';
 import { fullCheck } from './fullCheck.ts';
 import { SeenSignatures } from './sigSeen.ts';
+import { OwnTests, OPERATOR_TOKENS_FILE } from './ownTests.ts';
 import { MockEhbpUpstream, MOCK_B_PROVIDER } from './upstream/mockEhbp.ts';
 import { MultiUpstream } from './upstream/multi.ts';
 import { idleUpstream } from './upstream/idle.ts';
@@ -145,6 +146,9 @@ async function main() {
     secretFile('receipt-pq.seed', () => bytesToHex(crypto.getRandomValues(new Uint8Array(32)))));
   const seenSignatures = new SeenSignatures();
   receipts.seenSignatures = seenSignatures;
+  // U-count: own test requests are known by the operator grant's token ids (same data directory as its tools).
+  const ownTests = new OwnTests(path.join(DATA, OPERATOR_TOKENS_FILE));
+  receipts.ownTests = ownTests;
   // Public key log: every key and app build served is logged before use (see keyLog.ts).
   const keylog = new KeyLog(path.join(DATA, 'keylog.json'), { address: receipts.signer, sign: (m) => receipts.signText(m) });
   // Relay keys rotate daily with 1 hour of grace (keyRing.ts, item 88); each new key is logged before it is offered.
@@ -280,7 +284,7 @@ async function main() {
   const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS }));
   const openapiRoute = { 'GET /openapi.json': async () => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }, body: openapi }) };
   const app = createApp({
-    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),

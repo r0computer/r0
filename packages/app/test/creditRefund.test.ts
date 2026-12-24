@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fullAuth } from '../../gateway/test/helpers.ts';
 const store = new Map<string, string>();
 vi.mock('../src/lib/vault.ts', () => ({
   get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : undefined),
@@ -170,7 +171,7 @@ describe('U-payresume', () => {
     const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
     shop(); buyVia = [];
     const pr = decodePaymentRequiredHeader((await call(body)).paymentRequired!);
-    const header = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} } } as any);
+    const header = encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0]) } } as any);
     store.set('credits-buying', JSON.stringify({ pack: 'p100', credits: 100, issuerKey: cfg.issuerKey, header, body, saved: pend.map((p) => p.save()), at: new Date().toISOString() }));
     mode.net = 'lost';
     await expect(credits.resumeBuy(cfg)).rejects.toThrow(/not confirmed yet/);
@@ -221,7 +222,7 @@ describe('U-payresume', () => {
     const pend = await Promise.all(Array.from({ length: 100 }, () => prepareToken(issuer.publicKeyBytes)));
     shop(); const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
     const pr = decodePaymentRequiredHeader((await call(body)).paymentRequired!);
-    const r = await call(body, encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} } } as any));
+    const r = await call(body, encodePaymentSignatureHeader({ x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0]) } } as any));
     expect(r.status).toBe(402); expect(fac.settles).toBe(1);
   });
 });

@@ -21,6 +21,23 @@ $('net-switch').replaceChildren(...(NET.key === 'base'
 $('net-about').textContent = NET.test ? 'Base Sepolia is a test network: its coins have no value, and it can be reset by its operators. r0 stopped writing to it on 2026-12-21.'
   : 'Base is a public network. Only r0\'s hot wallet may add batches and enclave records; it cannot change the contracts or their roles. The owner of both contracts is a separate wallet.';
 const batches = new Map<number, Batch>();
+// U-count: own test requests per batch, as r0 says in its batch list (not on the chain; absent before 2026-12-24).
+const ownByTx = new Map<string, number>();
+let ownAt = -Infinity;
+async function readOwn() {
+  if (performance.now() - ownAt < 10 * 60_000) return;
+  ownAt = performance.now();
+  try {
+    const f = await fetch(NET.batchesFile, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
+    if (!f.ok) return;
+    const j = await f.json();
+    for (const b of Array.isArray(j?.batches) ? j.batches : []) if (typeof b?.tx === 'string' && Number.isInteger(b.own) && b.own >= 0) ownByTx.set(b.tx.toLowerCase(), b.own);
+    paint();
+  } catch { ownAt = -Infinity; /* tried again on the next refresh */ }
+}
+/** Own tests in a batch, or undefined when the batch was not split (older, or a count that does not fit). */
+const ownOf = (b: Batch) => { const k = ownByTx.get(b.tx.toLowerCase()); return k !== undefined && k <= b.receipts ? k : undefined; };
+const tests = (x: number) => `${n(x)} own ${x === 1 ? 'test' : 'tests'}`;
 const records = new Map<number, string>();
 let enclaves: Enclave[] = [];
 let head: { block: number; time: number; batches: number; enclaves: number } | undefined;
@@ -42,11 +59,12 @@ $('replay').addEventListener('click', () => ($('replay').dataset.on ? (timeline.
 function details() {
   const b = batches.get(picked), box = $('picked');
   if (!b) { box.replaceChildren(h('p', { class: 'sub' }, head ? 'No batch to show yet.' : 'Reading the chain…')); return; }
-  const key = `${b.batch}`;
+  const key = `${b.batch}:${ownOf(b) ?? ''}`;
   if (box.dataset.key === key) { const t = box.querySelector('[data-ago]'); if (t) t.textContent = ago(now() - b.time); return; } // no repeat for screen readers
   box.dataset.key = key;
   box.replaceChildren(h('h3', {}, `Batch ${b.batch}`), h('dl', { class: 'kv' },
     h('dt', {}, 'Receipts'), h('dd', {}, n(b.receipts)),
+    h('dt', {}, 'Own tests'), h('dd', {}, ownOf(b) !== undefined ? `${n(ownOf(b)!)}, other requests ${n(b.receipts - ownOf(b)!)}` : 'not counted apart (batches before 24 December 2026)'),
     h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, b.root),
     h('dt', {}, 'Block'), h('dd', {}, n(b.block)),
     h('dt', {}, 'Time'), h('dd', {}, utc(b.time), ' (', h('span', { 'data-ago': '', 'aria-hidden': 'true' }, ago(now() - b.time)), ')'),
@@ -78,10 +96,13 @@ function paint() {
     $('s-batches').textContent = all ? n(list.length) : '…';
     $('s-receipts').textContent = all ? n(list.reduce((a, b) => a + b.receipts, 0)) : '…';
     $('s-last').textContent = newest ? ago(t - newest.time) : all ? 'none yet' : '…';
+    const split = list.filter((b) => ownOf(b) !== undefined), own = split.reduce((a, b) => a + ownOf(b)!, 0), counted = split.reduce((a, b) => a + b.receipts, 0);
+    $('s-split').textContent = !all || !split.length ? (NET.test ? 'These totals include r0\'s own test requests; these older batches were not split.' : 'These totals include r0\'s own test requests. From 24 December 2026 each new batch counts them apart; older batches keep one total.')
+      : `These totals include r0's own test requests. Batches since 24 December 2026: ${tests(own)} and ${n(counted - own)} other ${counted - own === 1 ? 'request' : 'requests'}${split.length < list.length ? '; older batches keep one total' : ''}.`;
   }
   details();
   setRows('batches', list.slice(0, 20).map((b) => h('div', { class: 'row' },
-    h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts))),
+    h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : ''))),
     h('div', {}, h('div', { class: 'mono' }, short(b.root)), h('div', { class: 'sub' }, `Block ${n(b.block)}, ${utc(b.time)}`)),
     h('div', { class: 'links' }, out(`${EXPLORER}/tx/${b.tx}`, 'Basescan')))), head && complete() ? 'No batch yet.' : 'Reading the chain…');
   setRows('enclaves', [...enclaves].reverse().map((e) => h('div', { class: 'row' },
@@ -137,6 +158,7 @@ async function refresh() {
       else { readTo = hd.block; from = hd.block + 1; }
     }
     head = hd; headSeen = performance.now(); failed = '';
+    readOwn();
     paint();
     if (enclaves.length < hd.enclaves) reader.enclaves(hd.enclaves).then((e) => { enclaves = e; paint(); }, () => {});
     // The nodes may be some blocks apart, so the newest stretch is read once more.

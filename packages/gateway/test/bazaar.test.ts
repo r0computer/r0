@@ -3,6 +3,7 @@ import { BAZAAR_RESOURCE, bazaarExtension } from '../src/bazaar.ts';
 import { createPayments, PACKS } from '../src/x402.ts';
 import { CreditIssuer } from '../src/credits.ts';
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from '@x402/core/http';
+import { fullAuth } from './helpers.ts';
 
 // A strict checker for the JSON Schema subset the extension uses. Any keyword it does not implement fails the test,
 // so it cannot pass a schema it does not understand.
@@ -102,7 +103,7 @@ describe('X-bazaar', () => {
     const pend = await Promise.all(Array.from({ length: 100 }, () => prepareToken(issuer.publicKeyBytes)));
     const r402: any = await routes['POST /credits/buy/p100'](probe('/credits/buy/p100'));
     const pr: any = decodePaymentRequiredHeader(r402.headers['payment-required']);
-    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: {} }, resource: pr.resource, extensions: pr.extensions } as any;
+    const payload = { x402Version: 2, accepted: pr.accepts[0], payload: { signature: '0x', authorization: fullAuth(pr.accepts[0]) }, resource: pr.resource, extensions: pr.extensions } as any;
     const ok: any = await routes['POST /credits/buy/p100']({ ...probe('/credits/buy/p100'), headers: { 'payment-signature': encodePaymentSignatureHeader(payload) }, body: new TextEncoder().encode(JSON.stringify({ requests: pend.map((x) => b64url(x.request)) })) });
     expect(ok.status).toBe(200);
     expect(ok.body.responses).toHaveLength(100);

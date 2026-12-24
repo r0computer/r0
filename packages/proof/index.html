@@ -52,6 +52,7 @@
         <div><dt>Last batch</dt><dd id="s-last">…</dd></div>
         <div><dt>Enclaves recorded</dt><dd id="s-enclaves">…</dd></div>
       </dl>
+      <p id="s-split" class="sub">These totals include r0's own test requests.</p>
       <p id="status" class="status" role="status">Reading the chain…</p>
     </section>
 
@@ -63,7 +64,7 @@
 
     <section aria-labelledby="h-batches">
       <h2 id="h-batches">Latest batches</h2>
-      <p class="about">A batch is a list of receipt fingerprints reduced to one hash. No question, answer, name or address of a user is in it. r0 stores a batch about once an hour when there are new receipts. A number missing from the list is a key log head, not a batch of receipts. Receipts are made for answers in the app and for r0's own tests.</p>
+      <p class="about">A batch is a list of receipt fingerprints reduced to one hash. No question, answer, name or address of a user is in it. r0 stores a batch about once an hour when there are new receipts. A number missing from the list is a key log head, not a batch of receipts. Receipts are made for answers in the app and for r0's own tests. Since 24 December 2026 r0 says for each batch how many are its own tests: those paid with the test credits r0 makes for itself on its server (never judged by address or anything else about a visitor). This number is r0's statement, not stored on the chain, and it can only be too low: a test whose receipt reached r0 hours after its answer counts as another request.</p>
       <div id="batches" class="rows"></div>
     </section>
 
