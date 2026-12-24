@@ -1,5 +1,6 @@
-# r0 code on macOS and Windows: its tests with a fake model (no secrets, no network calls to models).
-name: r0 code tests (macOS, Windows, Linux)
+# r0 code on Windows and Linux: its tests with a fake model (no secrets, no network calls to models).
+# macOS runs in code-macos.yml, so a missing Mac runner does not hide the Windows and Linux result.
+name: r0 code tests (Windows, Linux)
 on:
   push:
     branches: [main]
@@ -12,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
