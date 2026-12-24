@@ -263,8 +263,10 @@ export class MockUpstream implements Upstream {
         if (delay) await sleep(delay);
       }
       const drop = /#drop/.test(textOf(srv!.payload?.messages?.at(-1))) ? 40 : Infinity; // Demo: the connection to the model breaks in the middle of the answer
+      const stall = /#stall/.test(textOf(srv!.payload?.messages?.at(-1)));
       for (const p of parts) {
         if (seq - think.length >= drop) throw new Error('simulated broken connection');
+        if (stall && seq - think.length === 5) await sleep(600_000); // SA-netdrop (tests): the connection goes silent, as a dead phone socket
         const ev = { id, object: 'chat.completion.chunk', created: Math.floor(Date.now() / 1000), model, choices: [{ index: 0, delta: { content: p }, finish_reason: null }] };
         yield* emit(enc.encode(`data: ${JSON.stringify({ id, encrypted_event: srv!.seal(ev, KIND_EVENT, seq++, false) })}\n\n`));
         if (delay) await sleep(rate ? 1000 / rate : /essay test/i.test(asked) ? 4 : delay); // long answers at a fast model's pace

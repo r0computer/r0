@@ -19,6 +19,7 @@ import { ohttp } from './api.ts';
 import * as credits from './credits.ts';
 import { creditsFor } from '../../../attest/src/client.ts';
 import { shieldedChat } from '../../../attest/src/shieldedChat.ts';
+import { stallGuard } from './stallGuard.ts';
 import { MAX_BODY, TOO_BIG, plainLimitError } from './limits.ts';
 import { takeTicket, giveBackTicket, invite } from './shieldTickets.ts';
 import { inTrial, takeTrial, giveBackTrial, NOT_IN_TRIAL } from './shieldTrial.ts';
@@ -111,7 +112,7 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     return (taken = await credits.shielded.take(c, creditsFor(model.credits, n, model.creditsPer64k), model.id, quiet));
   };
   try {
-    for await (const ev of transport(c, { model, messages: wire, signal, ticket, trial, credits: pay })) {
+    for await (const ev of stallGuard((sig) => transport(c, { model, messages: wire, signal: sig, ticket, trial, credits: pay }), signal)) { // SA-netdrop
       if (ev.delta) { text += back.push(ev.delta); hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += backR.push(ev.reasoning); hooks.onReasoning?.(reasoning); }
       if (ev.finish) { fin = true; finReason = String((ev.finish as any)?.reason ?? ''); }

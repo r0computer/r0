@@ -405,6 +405,7 @@ Not listed anyway, for two reasons, shown as the "why" in `docs/models.md`:
 
 - An edit belongs to the chat it was started in and ends when another chat is opened (until 2026-12-21 it could replace the last message of the other chat). A new try or an edit that brings no answer leaves the stored question and answer as they were.
 - A chat whose model is no longer offered continues with another model of the list, and the app says which one and what it costs before anything is sent.
+- A connection that breaks or goes silent in the middle of an answer (2026-12-24; often a phone changing networks, where the browser can wait many minutes without an error) ends with one plain sentence instead of the code's own words. Silence counts after 75 s with nothing received while the page is shown (app.r0.computer's proxy already ends a response silent for 60 s, so no answer that could still finish is stopped; time with the page hidden does not count). The words that arrived are kept without a receipt and Continue asks for the rest; credits follow the usual rules (an answer that had started is spent, one that had not is asked about and comes back if unused).
 
 ## What fits into one message (2026-12-21)
 

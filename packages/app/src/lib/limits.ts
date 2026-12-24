@@ -31,6 +31,7 @@ export function roughTokens(c: Pick<Chat, 'messages' | 'persona'> & Partial<Pick
   return Math.round(chars / 4);
 }
 
+export const CUT_OFF_TEXT = 'The connection ended before the answer was complete. Check your connection and try again.';
 export const TOO_BIG = 'This message is too large to send: the text, documents and pictures of this chat together are over the limit. Nothing was sent. Start a new chat, or attach a smaller file.';
 
 const CONTEXT_ERROR = /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input)[^.]{0,40}too long|longer than the maximum/i;
@@ -39,6 +40,8 @@ export function plainLimitError(message: string, status: number | undefined, mod
   if (status === 413) return TOO_BIG;
   if (status === 402 && /already spent/.test(message)) return 'One of your credits had been used before, so nothing was sent. Try again.';
   if (NO_CONNECTION.test(message.trim())) return NO_CONNECTION_TEXT;
+  // SA-netdrop: a connection that broke mid-answer was shown in the code's own words
+  if (/^(answer stream was cut off\b|ohttp: (truncated chunked response|response too short)$)/i.test(message.trim())) return CUT_OFF_TEXT;
   if (!CONTEXT_ERROR.test(message)) return message;
   return `This chat is longer than ${model.name ?? model.id} can read at once. Start a new chat, attach a shorter document, or pick a model with a larger context in the model list.`;
 }

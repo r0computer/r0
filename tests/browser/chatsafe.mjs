@@ -1,6 +1,6 @@
 // E2E (demo stack): U-editswitch (an edit stays in its chat), U-incogdraft (incognito text is never stored), U-regenkeep
 // (a failed new try keeps the earlier answer), U-gonemodel (a model that is no longer offered), U-cut (length limit) and
-// U-pastetext (text from Word or Excel wins over the picture of it). Usage: node tests/browser/chatsafe.mjs <appUrl> <outDir>
+// U-pastetext (text from Word or Excel wins over the picture of it), SA-netdrop (a connection that ends or goes silent mid-answer). Usage: node tests/browser/chatsafe.mjs <appUrl> <outDir>
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,6 +25,25 @@ async function start(viewport = { width: 1100, height: 750 }) {
     done: async () => { assert.deepEqual(errors, []); assert.equal(await p.locator('.page-warning').count(), 0); await ctx.close(); } };
 }
 const tests = {
+  async netDrop() { // SA-netdrop: the words that arrived stay, and one plain sentence says what happened
+    const h = await start(); const { p } = h;
+    await h.ask('essay test #drop');
+    const cut = await p.locator('.msg.assistant').last().innerText();
+    assert.match(cut, /The connection ended before the answer was complete|r0 could not be reached/, 'a plain sentence, not the raw error');
+    assert.doesNotMatch(cut, /answer stream was cut off/);
+    assert.ok((await h.last()).trim().length > 20, 'the words that arrived are kept');
+    // A silent connection: the page's clock runs normally, then jumps 80 s once the first words are on screen.
+    await p.clock.install();
+    await h.box.fill('essay test #stall'); await p.locator('.send').click();
+    await p.waitForFunction(() => (document.querySelectorAll('.msg.assistant .md')[1]?.textContent ?? '').trim().length > 5, null, { timeout: 30000 });
+    assert.equal(await p.locator('.send.stop').count(), 1, 'still waiting before the limit');
+    await p.clock.fastForward('01:20');
+    await h.idle();
+    const stalled = await p.locator('.msg.assistant').last().innerText();
+    assert.match(stalled, /stopped sending for over a minute/);
+    assert.ok((await h.last()).trim().length > 5, 'the words that arrived are kept');
+    await h.done();
+  },
   async edit() {
     const h = await start(); const { p } = h;
     await h.ask('chat one question'); await h.fresh(); await h.ask('chat two question');

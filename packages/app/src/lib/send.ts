@@ -28,6 +28,7 @@ export const FAILOVER_PARTLY = 'The same model at the other provider is only par
 import { docsMessage } from './docs.ts';
 import { docsOf, imagesOf } from './msgDocs.ts';
 import { MAX_BODY, TOO_BIG, imagesLeftOut, plainBudget, plainLimitError } from './limits.ts';
+import { stallGuard } from './stallGuard.ts';
 import { cacheSaltOn, saltTag, saltLine, SALT_RE } from './cacheSalt.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import { identityLine } from '../../../attest/src/identityLine.ts';
@@ -251,13 +252,15 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     return (taken = await credits.take(c, creditsFor(model.credits, n, model.creditsPer64k) + (search ? model.webSearch! : 0), model.id, !!chat.incognito));
   };
   try {
-    const stream = model.e2ee === 'chutes-v1'
-      ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity.instanceId ?? '', e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, continuousUsage: true })
+    const key = v.identity.e2eeKey;
+    // SA-netdrop: a connection that went silent (often a phone changing networks) ends with a plain sentence
+    const stream = stallGuard((sig) => model.e2ee === 'chutes-v1'
+      ? chutesChat(ohttp(c), { model: model.id, instanceId: v.identity!.instanceId ?? '', e2eeKey: key, messages: wire, maxTokens: model.maxOutput, signal: sig, credits: credit, continuousUsage: true })
       : model.e2ee === 'ehbp'
-      ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: v.identity.e2eeKey, kem: v.identity.e2eeKem ?? 'xwing', host: v.identity.host ?? '', messages: wire, maxTokens: model.maxOutput, signal, credits: credit, search, effort: think.effort })
-      : privateChat(ohttp(c), { model: model.id, e2eeKey: v.identity.e2eeKey, messages: wire, maxTokens: model.maxOutput, signal, credits: credit, pace: paceRequest(), effort: think.effort,
+      ? sealedChat(ohttp(c), { model: model.id, providerModel: providerModelId(model.id), cacheSecret: cacheSecretFor(chat), e2eeKey: key, kem: v.identity!.e2eeKem ?? 'xwing', host: v.identity!.host ?? '', messages: wire, maxTokens: model.maxOutput, signal: sig, credits: credit, search, effort: think.effort })
+      : privateChat(ohttp(c), { model: model.id, e2eeKey: key, messages: wire, maxTokens: model.maxOutput, signal: sig, credits: credit, pace: paceRequest(), effort: think.effort,
         // U-share-proof-b: the reply bytes as hashed and the key that opens only them, so a share can prove the words.
-        ...(chat.incognito ? {} : { tap: { wire: (b: Uint8Array) => { if ((kept.n += b.length) <= KEEP_MAX) kept.parts.push(b.slice()); }, key: (k: AnswerKey | undefined) => { kept.key = k; } } }) });
+        ...(chat.incognito ? {} : { tap: { wire: (b: Uint8Array) => { if ((kept.n += b.length) <= KEEP_MAX) kept.parts.push(b.slice()); }, key: (k: AnswerKey | undefined) => { kept.key = k; } } }) }), signal);
     for await (const ev of stream) {
       if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += ev.reasoning; hooks.onReasoning?.(reasoning); }

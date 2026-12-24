@@ -6,5 +6,6 @@ export const NO_CONNECTION_TEXT = 'r0 could not be reached. Check your connectio
 /** The error as a sentence: the plain one for a lost connection, any other text unchanged. */
 export function plainNetError(e: unknown): string {
   const m = String((e as any)?.message ?? e ?? '').trim();
-  return NO_CONNECTION.test(m) ? NO_CONNECTION_TEXT : m || 'failed';
+  // SA-netdrop: a reply cut short on the way (the relay's own words) is a lost connection too
+  return NO_CONNECTION.test(m) || /^ohttp: (truncated chunked response|response too short)$/.test(m) ? NO_CONNECTION_TEXT : m || 'failed';
 }

@@ -40,7 +40,7 @@ describe('U-long: what fits into one message', () => {
     expect(plainLimitError("This model's maximum context length is 16384 tokens. However, you requested 20000", 400, m)).toMatch(/longer than Qwen VL can read/);
     expect(plainLimitError('message too large', 413, m)).toBe(TOO_BIG);
     for (const x of ['Failed to fetch', 'Load failed', 'NetworkError when attempting to fetch resource.']) expect(plainLimitError(x, undefined, m)).toMatch(/^r0 could not be reached/);
-    expect(plainLimitError('answer stream was cut off', undefined, m)).toBe('answer stream was cut off');
+    expect(plainLimitError('upstream said no', undefined, m)).toBe('upstream said no');
     expect(plainLimitError('provider unavailable, your credits were not used', 502, m)).toMatch(/^provider unavailable/);
     expect(roughTokens(chat(u('x'.repeat(400)), a('', { error: 'e' })), 400)).toBe(200);
   });
