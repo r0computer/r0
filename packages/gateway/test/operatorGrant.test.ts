@@ -16,7 +16,7 @@ describe('operator test grant (P1e)', () => {
     expect(() => takeRequest(f, day1)).toThrow(/1000 of 1000/);
     expect(readGrant(f, day1).requests).toBe(1000);
     expect(takeRequest(f, Date.parse('2026-12-21T00:00:01Z'))).toEqual({ day: '2026-12-21', requests: 1, usd: 0 });
-  });
+  }, 60_000); // 1,000 synced file writes: 15 s on a loaded build machine (SA-clock ship 2026-12-24), not a fault
   it('stops at about 5 USD a day of minted credits, before minting, and starts again the next day (decisions l, l2)', async () => {
     // day1 is today (UTC): mintTokens reads the real clock
     const d = tmp(), f = path.join(d, 'g.json'), key = path.join(d, 'issuer-key.json'), day1 = Date.now();
