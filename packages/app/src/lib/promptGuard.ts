@@ -368,10 +368,45 @@ function cuedPhones(text: string): Finding[] {
   return out;
 }
 
+// SA-lookalike: the zero of each run of ten decimal digits people type outside ASCII (Arabic-Indic, Persian, N'Ko,
+// Devanagari and the other Indic scripts, Thai, Lao, Tibetan, Myanmar, Khmer, Mongolian, full-width).
+const DIGIT_ZEROS = [0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0xff10];
+const INVISIBLE = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+/**
+ * The text the patterns see, and for each of its characters the index in the input. Copy-paste from web pages, PDFs
+ * and mail brings invisible characters (zero-width space, soft hyphen, word joiner, direction marks) into numbers and
+ * addresses; phones and CJK keyboards type full-width forms (＠ － ＋ ．) and other scripts' digits. Invisible ones are
+ * dropped, look-alikes become plain ASCII, so "4111\u200b1111..." or "alice＠example.com" is still found, and each
+ * finding points at the span of the original text (invisible characters inside it included).
+ */
+export function guardView(input: string): { text: string; at: number[] } {
+  let text = '';
+  const at: number[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i], c = ch.charCodeAt(0);
+    if (INVISIBLE.test(ch)) continue;
+    let out = ch;
+    if (c === 0xa0 || (c >= 0x2000 && c <= 0x200a) || c === 0x202f || c === 0x205f || c === 0x3000) out = ' ';
+    else if ((c >= 0x2010 && c <= 0x2013) || c === 0x2212 || c === 0xfe63) out = '-';
+    else if (c >= 0x660) {
+      const z = DIGIT_ZEROS.find((d) => c >= d && c <= d + 9);
+      if (z !== undefined) out = String(c - z);
+      else if (c >= 0xff01 && c <= 0xff5e) out = String.fromCharCode(c - 0xfee0); // full-width ASCII
+      else if (c === 0xfe6b) out = '@'; else if (c === 0xfe52) out = '.'; else if (c === 0xfe62) out = '+';
+    }
+    text += out;
+    at.push(i);
+  }
+  return { text, at };
+}
+
 export function scan(input: string): Finding[] {
-  // Same length, so offsets stay valid: other spaces and hyphens (web pages, PDFs) and full-width digits become plain ones.
-  const text = input.slice(0, MAX_SCAN).replace(/[\u00a0\u2000-\u200a\u202f\u3000]/g, ' ').replace(/[\u2010-\u2013\u2212]/g, '-')
-    .replace(/[\uff10-\uff19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  const view = guardView(input.slice(0, MAX_SCAN)), text = view.text;
+  const back = (f: Finding): Finding => ({ ...f, start: view.at[f.start] ?? input.length, end: f.end > 0 ? (view.at[f.end - 1] ?? input.length - 1) + 1 : 0 });
+  return scanView(text).map(back);
+}
+
+function scanView(text: string): Finding[] {
   const found: Finding[] = [...seeds(text)];
   for (const p of KEY_PATTERNS) for (const m of text.matchAll(p.re)) found.push({ kind: p.kind, start: m.index, end: m.index + m[0].length, hint: p.hint(m[0]) });
   for (const m of text.matchAll(WIF)) if (wifValid(m[0])) found.push({ kind: 'privateKey', start: m.index, end: m.index + m[0].length, hint: 'wallet import format' });

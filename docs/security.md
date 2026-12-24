@@ -457,4 +457,10 @@ user removes the text, edits it or chooses to send it anyway.
   @names and "my username is", e-mails written as "ann at example dot com", and names in "To:"/"Patient:" lines, after
   a role ("our CEO"), after "meeting with"/"reply to"/"sign it as", and with a middle initial. Company and team words
   after "meeting with" are left alone, so "Google Cloud" stays readable.
+- Fixed on 2026-12-25 (SA-lookalike): a card number, e-mail, key, IBAN, wallet address or recovery phrase with
+  invisible characters inside (zero-width space, soft hyphen, word joiner, direction marks; common in text copied
+  from web pages, PDFs and mail), written with full-width forms (＠ － ＋, from phone and CJK keyboards) or with
+  Arabic-Indic, Persian, Devanagari or other non-Latin digits was missed, by the guard and by the Shielded swap. The
+  check now reads a cleaned copy and marks the span in the original text. Tabs between groups of digits are still not
+  read as spaces (spreadsheet rows would look like card numbers).
 - It is a pattern check, not a guarantee.
