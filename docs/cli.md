@@ -50,8 +50,10 @@ node r0.mjs verify r0-receipt-1a2b3c4d.json
 This checks:
 
 - The receipt hash matches its contents.
-- r0's signature: the signer must be the key r0 publishes in `/api/config`.
-- r0's post-quantum signature (ML-DSA-65), with the published key id. Missing on a receipt made since 2026-12-20: fail.
+- r0's signature: the signer must be the key r0 publishes in `/api/config`. If the config cannot be loaded, a valid
+  signature is only a warning: it shows that some key signed the file, not that it was r0's.
+- r0's post-quantum signature (ML-DSA-65), with the published key id. Missing on a receipt made since 2026-12-20, or on
+  one whose answer time is not in the exact form r0 writes: fail.
 - The enclave's own signature over the encrypted request and answer, when the provider gives one.
 - Your conversation against the salted hash, when you downloaded the copy with the conversation.
 - What the browser had checked before sending, and that the key log head it recorded is still part of r0's

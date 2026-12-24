@@ -25,8 +25,12 @@ import type { Check } from './types.ts';
  *  signature (the future attacker the ML-DSA signature is there for) could simply drop it. */
 export const PQ_REQUIRED_FROM = '2026-12-20T00:00:00Z';
 export function pqExpected(core: Receipt['core']): boolean {
-  const t = Date.parse(String(core?.answeredAt ?? ''));
-  return core?.checked !== undefined || core?.reasoningHash !== undefined || (Number.isFinite(t) && t >= Date.parse(PQ_REQUIRED_FROM));
+  // SA-receiptfile: a time that does not read as a date counts as new. r0 has always written ISO times, so only a
+  // forged core can carry one, and an unreadable date must not turn the missing signature into a skip.
+  // Date.parse alone is too loose ('5' reads as 2005), so the exact form r0 writes is required.
+  const a = core?.answeredAt as unknown;
+  const t = typeof a === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/.test(a) ? Date.parse(a) : NaN;
+  return core?.checked !== undefined || core?.reasoningHash !== undefined || !Number.isFinite(t) || t >= Date.parse(PQ_REQUIRED_FROM);
 }
 
 /** U-receiptkey: since this time r0's gateway signs a receipt with an enclave signature only if it fetched that exact
@@ -55,23 +59,26 @@ export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, rec
   let sigOk = false;
   try { sigOk = await verifyMessage({ address: r.r0.signer as any, message: { raw: rh as any }, signature: r.r0.signature as any }); } catch { /* */ }
   const knownSigner = receiptSigner?.toLowerCase() === r.r0.signer.toLowerCase();
-  add('r0sig', 'Signed by the r0 receipt key', sigOk ? (knownSigner || !receiptSigner ? 'pass' : 'warn') : 'fail', `${r.r0.signer}${receiptSigner && !knownSigner ? ' (not the current r0 key)' : ''}`);
+  // SA-receiptfile: without r0's current key (config unreachable) a valid signature only shows that someone signed it.
+  add('r0sig', 'Signed by the r0 receipt key', sigOk ? (knownSigner ? 'pass' : 'warn') : 'fail',
+    `${r.r0.signer}${!receiptSigner ? ' (r0\'s current receipt key could not be loaded to compare)' : !knownSigner ? ' (not the current r0 key)' : ''}`);
   // Post-quantum signature (ML-DSA-65). Receipts from before it existed simply do not have one.
   if (r.r0pq) {
     const { pqVerify, pqKeyId } = await import('./pqsig.ts');
     let ok = false, id = 'unreadable';
     try { ok = pqVerify(rh, r.r0pq); id = pqKeyId(r.r0pq.publicKey); } catch { ok = false; /* malformed */ }
-    const known = !receiptPqKeyId || receiptPqKeyId === id;
-    add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', ok ? (known ? 'pass' : 'warn') : 'fail', `key ${id}${known ? '' : ' (not the current r0 key)'}`);
+    const known = receiptPqKeyId === id;
+    add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', ok ? (known ? 'pass' : 'warn') : 'fail', `key ${id}${known ? '' : !receiptPqKeyId ? ' (r0\'s current post-quantum key could not be loaded to compare)' : ' (not the current r0 key)'}`);
   } else if (pqExpected(r.core)) add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'fail', 'missing: every receipt r0 made since 2026-12-19 carries it, so it was removed (a receipt without it would rest on the ECDSA signature alone)');
   else add('r0pq', 'Post-quantum signature by r0 (ML-DSA-65)', 'skip', 'older receipt, made before r0 added this signature');
   let encOk = false;
   try { encOk = !!r.core.enclaveSig && verifyEnclaveSig(r.core); } catch { /* malformed */ }
+  const encText = typeof (r.core.enclaveSig as { text?: unknown } | undefined)?.text === 'string' ? r.core.enclaveSig!.text.slice(0, 90) : 'unreadable';
   // U-receiptkey: this checks the signature against the key the receipt names. That the key belongs to the attested
   // enclave is shown by the answer proof file (its evidence is checked and bound to the receipt); a receipt alone rests
   // on r0's signature for it, and r0 signs only enclave signatures it fetched from the provider (from RECEIPT_KEY_RULE).
   if (r.core.enclaveSig) add('enclave', 'Answer signed by the enclave key named in the receipt (hash of encrypted request and response)', encOk ? 'pass' : 'fail',
-    `${r.core.enclaveSig.text.slice(0, 90)}…; ${enclaveKeyNote(r.core)}`, `${me} (key from the receipt)`);
+    `${encText}…; ${enclaveKeyNote(r.core)}`, `${me} (key from the receipt)`);
   else add('enclave', 'Answer signed inside the enclave', 'warn', 'no enclave signature in this receipt');
   let contentOk = false;
   try { contentOk = !!(r.salt && r.content) && contentHash(hexToBytes(r.salt), r.content!.messages, r.content!.answer) === r.core.contentHash; } catch { /* malformed */ }
