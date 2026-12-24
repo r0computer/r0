@@ -4,14 +4,18 @@
 //  - wallet:  signature of a fixed message by your Ethereum wallet (deterministic RFC 6979 signatures)
 //  - device:  random non-extractable key kept in this browser only (protects against r0, not against someone
 //             with access to this unlocked device)
+// SA-wipedisk: every method also mixes in 32 random bytes kept in a separate file (shred.ts), so that a panic wipe,
+// which deletes that file first, leaves nothing decryptable behind in the browser's database files.
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src/bytes.ts';
 import { oneAtATime } from './keyQueue.ts';
+import * as shred from './shred.ts';
 
 export type VaultMethod = 'passkey' | 'wallet' | 'device';
 interface VaultMeta { method: VaultMethod; credId?: string; address?: string; salt: string; check: string; createdAt: string; /** wallet message version (absent: v1) */ msgV?: 2;
-  /** review 97g: set on vaults made since records are bound to their names (informational) */ aad?: 1 }
+  /** review 97g: set on vaults made since records are bound to their names (informational) */ aad?: 1;
+  /** SA-wipedisk: the key mixes in the shred file (device: 'deviceKey' is then an HKDF base key) */ shred?: 1 }
 
 const DB = 'r0-vault', STORE = 'kv', META = 'meta';
 let dbp: Promise<IDBDatabase> | undefined;
@@ -112,6 +116,21 @@ async function aesFrom(ikm: Uint8Array, salt: Uint8Array): Promise<CryptoKey> {
   const raw = hkdf(sha256, ikm, salt, enc.encode('r0 vault aes-256-gcm'), 32);
   return crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
+const join = (a: Uint8Array, b?: Uint8Array) => { if (!b) return a; const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+/** SA-wipedisk: a device vault with a shred keeps a non-extractable HKDF base key; the AES key needs the shred too. */
+const newDeviceBase = () => crypto.subtle.importKey('raw', randomBytes(32) as BufferSource, 'HKDF', false, ['deriveKey']);
+const deviceAes = (base: CryptoKey, s: Uint8Array) => crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: s as BufferSource, info: enc.encode('r0 vault device key v2') as BufferSource }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+export const SHRED_MISSING = "This browser's part of the vault key is missing (some of this site's data was cleared), so this history cannot be opened. Restore a backup, or erase it and start again.";
+async function shredOf(m: Pick<VaultMeta, 'shred'>): Promise<Uint8Array | undefined> {
+  if (!m.shred) return undefined;
+  const s = await shred.readShred();
+  if (!s) throw new Error(SHRED_MISSING);
+  return s;
+}
+/** A new shred for a new vault (no vault relies on the file then). Undefined where the browser cannot keep one. */
+async function freshShred(): Promise<Uint8Array | undefined> {
+  return (await shred.shredLock(() => shred.writeShred())) ?? ((navigator as any).locks?.request ? undefined : shred.writeShred());
+}
 // Review 97g: a record is sealed with its name as additional data ("v2.iv.ct"), so a bound record cannot be moved to
 // another name (for example one chat's record put in place of the credits). Records in the older form ("iv.ct",
 // also written by a tab still running an older version of the app) are still read, and are re-sealed with their
@@ -179,7 +198,7 @@ async function prfGet(credId?: Uint8Array): Promise<{ out: Uint8Array; id: Uint8
   return { out: new Uint8Array(r), id: new Uint8Array(cred.rawId) };
 }
 /** A new passkey and the vault key derived from its PRF output (with a fresh salt). */
-async function newPasskeyKey(): Promise<{ k: CryptoKey; credId: string; salt: string }> {
+async function newPasskeyKey(s?: Uint8Array): Promise<{ k: CryptoKey; credId: string; salt: string }> {
   const cred: any = await navigator.credentials.create({ publicKey: {
     challenge: randomBytes(32) as BufferSource, rp: { name: 'r0', id: location.hostname },
     user: { id: randomBytes(16) as BufferSource, name: 'r0 vault', displayName: 'r0 vault' },
@@ -192,11 +211,12 @@ async function newPasskeyKey(): Promise<{ k: CryptoKey; credId: string; salt: st
   const id = new Uint8Array(cred.rawId);
   if (!out) out = (await prfGet(id)).out; // some providers only return PRF on get()
   const salt = randomBytes(16);
-  return { k: await aesFrom(out, salt), credId: b64url(id), salt: b64url(salt) };
+  return { k: await aesFrom(join(out, s), salt), credId: b64url(id), salt: b64url(salt) };
 }
 export async function setupPasskey(): Promise<void> {
-  const { k, credId, salt } = await newPasskeyKey();
-  await finishSetup(k, { method: 'passkey', credId, salt });
+  const s = await freshShred();
+  const { k, credId, salt } = await newPasskeyKey(s);
+  await finishSetup(k, { method: 'passkey', credId, salt, ...(s ? { shred: 1 as const } : {}) });
 }
 
 // ---- wallet signature ----
@@ -217,27 +237,60 @@ export async function setupWallet(): Promise<void> {
   const b = await walletSign(WALLET_MESSAGE);
   if (a.sig !== b.sig) throw new Error('Your wallet produces random signatures, so it cannot derive a stable key. Use a passkey or device key.');
   const salt = randomBytes(16);
-  await finishSetup(await aesFrom(enc.encode(a.sig), salt), { method: 'wallet', address: a.address.toLowerCase(), salt: b64url(salt), msgV: 2 });
+  const s = await freshShred();
+  await finishSetup(await aesFrom(join(enc.encode(a.sig), s), salt), { method: 'wallet', address: a.address.toLowerCase(), salt: b64url(salt), msgV: 2, ...(s ? { shred: 1 as const } : {}) });
 }
 
 // ---- device key ----
 export async function setupDevice(): Promise<void> {
-  const k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const s = await freshShred();
+  const stored = s ? await newDeviceBase() : await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const k = s ? await deviceAes(stored, s) : stored;
   creating = true;
   try {
-    await tx(META, 'readwrite', (s) => s.put(k, 'deviceKey'));
-    await finishSetup(k, { method: 'device', salt: '' });
+    await tx(META, 'readwrite', (st) => st.put(stored, 'deviceKey'));
+    await finishSetup(k, { method: 'device', salt: '', ...(s ? { shred: 1 as const } : {}) });
   } finally { creating = false; } // review 110: never left on after a failed setup
 }
 
 export async function unlock(): Promise<void> {
   const m = await getMeta();
   if (!m) throw new Error('no vault');
-  if (m.method === 'device') return checkKey(await tx<CryptoKey>(META, 'readonly', (s) => s.get('deviceKey')), m);
-  if (m.method === 'passkey') { const { out } = await prfGet(b64urlDecode(m.credId!)); return checkKey(await aesFrom(out, b64urlDecode(m.salt)), m); }
-  const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1);
-  if (address.toLowerCase() !== m.address) throw new Error('Please switch to the wallet ' + m.address);
-  return checkKey(await aesFrom(enc.encode(sig), b64urlDecode(m.salt)), m);
+  if (m.method === 'device') {
+    const stored = await tx<CryptoKey>(META, 'readonly', (st) => st.get('deviceKey'));
+    const s = await shredOf(m);
+    await checkKey(s ? await deviceAes(stored, s) : stored, m);
+    return addShred(m);
+  }
+  let ikm: Uint8Array;
+  if (m.method === 'passkey') ikm = (await prfGet(b64urlDecode(m.credId!))).out;
+  else {
+    const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1);
+    if (address.toLowerCase() !== m.address) throw new Error('Please switch to the wallet ' + m.address);
+    ikm = enc.encode(sig);
+  }
+  await checkKey(await aesFrom(join(ikm, await shredOf(m)), b64urlDecode(m.salt)), m);
+  return addShred(m, ikm);
+}
+/** SA-wipedisk: a vault made before the shred existed moves to a shredded key once, at unlock, in the same atomic
+ *  re-seal as a move to a passkey. Under the shred lock, and only if the stored lock is still the one just opened (so
+ *  two tabs never both write a shred: the second sees the first one's lock and stops). Any failure keeps the vault as
+ *  it was. Records written before stay in the old form in the browser's database files until it compacts them. */
+async function addShred(m: VaultMeta, ikm?: Uint8Array): Promise<void> {
+  if (m.shred || !(await shred.shredSupported())) return;
+  try {
+    await shred.shredLock(async () => {
+      const now = await tx<VaultMeta | undefined>(META, 'readonly', (st) => st.get('vault'));
+      if (!now || now.shred || now.check !== m.check || !key) return;
+      const s = await shred.writeShred();
+      if (!s) return;
+      const { check: _c, createdAt: _a, ...rest } = m;
+      try {
+        if (m.method === 'device') { const base = await newDeviceBase(); await rekeyTo(await deviceAes(base, s), { ...rest, shred: 1 }, () => {}, base); }
+        else await rekeyTo(await aesFrom(join(ikm!, s), b64urlDecode(m.salt)), { ...rest, shred: 1 });
+      } catch (e) { await shred.dropShred(); throw e; } // no stored lock uses it (still under the lock): no file left behind
+    });
+  } catch { /* stays as it was; tried again at the next unlock */ }
 }
 
 // Review 97g: bumped by destroy and wipe; a write that started before is dropped instead of re-creating the database
@@ -296,12 +349,13 @@ export async function moveToPasskey(onStatus: (s: string) => void = () => {}): P
   if (!key || !meta) throw new Error('Unlock the vault first.');
   if (meta.method === 'passkey') throw new Error('This vault already uses a passkey.');
   onStatus('Create the passkey in the prompt…');
-  const next = await newPasskeyKey();
-  await rekeyTo(next.k, { method: 'passkey', credId: next.credId, salt: next.salt }, onStatus);
+  const s = await shredOf(meta); // the same shred: it belongs to this browser, not to the lock
+  const next = await newPasskeyKey(s);
+  await rekeyTo(next.k, { method: 'passkey', credId: next.credId, salt: next.salt, ...(s ? { shred: 1 as const } : {}) }, onStatus);
 }
 
 /** Re-seals every record under `k2` and switches the lock to `m2` atomically (exported for tests). */
-export async function rekeyTo(k2: CryptoKey, m2: Omit<VaultMeta, 'check' | 'createdAt'>, onStatus: (s: string) => void = () => {}): Promise<void> {
+export async function rekeyTo(k2: CryptoKey, m2: Omit<VaultMeta, 'check' | 'createdAt'>, onStatus: (s: string) => void = () => {}, deviceBase?: CryptoKey): Promise<void> {
   if (!key || !meta) throw new Error('Unlock the vault first.');
   if (rekeying) throw new Error('A move is already running.');
   let done!: () => void;
@@ -321,13 +375,13 @@ export async function rekeyTo(k2: CryptoKey, m2: Omit<VaultMeta, 'check' | 'crea
         try { after.set(name, typeof raw === 'string' ? await seal(k2, await open(key!, raw, name), name) : (raw as string)); } catch { after.set(name, raw as string); }
       }
       onStatus('Saving (other r0 tabs will close)…');
-      if (await commitRekey(before, after, m)) { gen++; key = k2; meta = m; return; }
+      if (await commitRekey(before, after, m, deviceBase)) { gen++; key = k2; meta = m; return; }
     }
     throw new Error('Your history changed while it was being moved (another r0 tab?). Close other r0 tabs and try again. Nothing was changed.');
   } finally { rekeying = undefined; done(); }
 }
 
-function commitRekey(before: Map<string, unknown>, after: Map<string, string>, m: VaultMeta): Promise<boolean> {
+function commitRekey(before: Map<string, unknown>, after: Map<string, string>, m: VaultMeta, deviceBase?: CryptoKey): Promise<boolean> {
   return db().then((d) => new Promise<boolean>((res, rej) => {
     const v = d.version;
     d.close(); dbp = undefined;
@@ -337,7 +391,7 @@ function commitRekey(before: Map<string, unknown>, after: Map<string, string>, m
       const t = r.transaction!;
       const st = t.objectStore(STORE), mt = t.objectStore(META);
       const abort = () => { if (same) { same = false; t.abort(); } };
-      const write = () => { for (const [n, x] of after) st.put(x, n); mt.put(m, 'vault'); mt.delete('deviceKey'); };
+      const write = () => { for (const [n, x] of after) st.put(x, n); mt.put(m, 'vault'); if (deviceBase) mt.put(deviceBase, 'deviceKey'); else mt.delete('deviceKey'); };
       const all = st.getAllKeys();
       all.onsuccess = () => {
         const now = all.result.map(String);
@@ -362,14 +416,17 @@ export async function keys(): Promise<string[]> { return (await tx<IDBValidKey[]
 /** Deletes everything: chats, credits, receipts and the vault key. */
 export async function wipe(): Promise<void> {
   gen++; key = undefined; // review 98a: at once, so a write that starts now is refused instead of landing after the clear
+  await shred.dropShred(); // SA-wipedisk: first, so what the database files keep after the clear cannot be opened
   await tx(STORE, 'readwrite', (st) => st.clear());
   await tx(META, 'readwrite', (st) => st.clear());
   key = undefined; meta = undefined;
 }
 
 /** Panic: closes and deletes the whole vault database (not just its records), then forgets the key. */
-export async function destroy(): Promise<{ blocked?: boolean }> {
+export async function destroy(): Promise<{ blocked?: boolean; shredLeft?: boolean }> {
   gen++; key = undefined;
+  // SA-wipedisk: before anything else; a browser whose file storage does not answer cannot hold up the wipe
+  const gone = await Promise.race([shred.dropShred(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))]);
   try { await wipe(); } catch { /* deleting below covers it */ }
   destroyed = true;
   try { (await dbp)?.close(); } catch { /* not open */ }
@@ -379,7 +436,8 @@ export async function destroy(): Promise<{ blocked?: boolean }> {
   // Review 106: say so when the deletion was still waiting on another tab (its records were already cleared above).
   return new Promise((res) => {
     const r = indexedDB.deleteDatabase(DB);
-    const t = setTimeout(() => res({ blocked: true }), DELETE_WAIT_MS);
-    r.onsuccess = r.onerror = () => { clearTimeout(t); res({}); };
+    const left = gone ? {} : { shredLeft: true };
+    const t = setTimeout(() => res({ blocked: true, ...left }), DELETE_WAIT_MS);
+    r.onsuccess = r.onerror = () => { clearTimeout(t); res(left); };
   });
 }

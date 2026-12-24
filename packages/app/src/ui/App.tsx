@@ -208,7 +208,7 @@ export function App() {
   const [cfg, setCfg] = useState<Config | undefined>(cachedConfig());
   const [err, setErr] = useState('');
   const [phase, setPhase] = useState<'loading' | 'setup' | 'locked' | 'ready' | 'wiped'>('loading');
-  const [wipe, setWipe] = useState<{ removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean }>();
+  const [wipe, setWipe] = useState<{ removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean; shredLeft?: boolean }>();
   const [intro, setIntro] = useState(!isOnboarded());
   const [why, setWhy] = useState(''); // said on the lock screen when r0 locked itself
   useEffect(() => {
@@ -2052,7 +2052,7 @@ function PinSettings({ cfg }: { cfg: Config }) {
 }
 
 
-function Wiped({ w }: { w?: { removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean } }) {
+function Wiped({ w }: { w?: { removed: string[]; syncLeft?: boolean; elsewhere?: boolean; dbBlocked?: boolean; shredLeft?: boolean } }) {
   const server = w?.elsewhere ? 'The erase was started in another r0 tab; that tab shows what happened to the synced copy, if sync was on.'
     : w?.syncLeft
     ? "r0 keeps no readable copy. Sync was on, but r0's server did not confirm deleting the encrypted synced copy in time: it stays until a device with the sync code deletes it, or until nobody uses it for 90 days."
@@ -2062,6 +2062,7 @@ function Wiped({ w }: { w?: { removed: string[]; syncLeft?: boolean; elsewhere?:
       <Brand as="h1" size={28} />
       <p class="lead">Erased.</p>
       <p>Chats, folders, credits, receipts, the vault key, the offline app copy and r0's settings are gone from this device. {server}</p>
+      {w?.shredLeft && <p class="small">The browser did not delete the vault's key file. Clear this site's data in the browser settings to remove it.</p>}
       {w?.dbBlocked && <p class="small">The vault's records were cleared, but another open r0 tab kept the empty database from being deleted. Close the other r0 tabs so it can be deleted too.</p>}
       <p class="small muted">Your browser's own history may still list this site. Close this tab when you are done.</p>
       <button class="btn" onClick={() => location.replace('/')}>Start again</button>

@@ -3,6 +3,8 @@
 // panic also asks r0 to delete the encrypted synced copy (review 97c). The local wipe does not wait for that request
 // (review 98a): it starts at once, and the screen afterwards says whether r0 confirmed the deletion within a few seconds.
 // What it cannot remove: the browser's own history entry for app.r0.computer, and anything the OS or browser keeps.
+// SA-wipedisk: the vault's shred file goes first (vault.destroy), so what the browser's database files keep after the
+// deletion cannot be decrypted.
 import { dropAll } from './unfinished.ts';
 import * as vault from './vault.ts';
 import { dropSearchCache } from './chats.ts';
@@ -65,12 +67,12 @@ export function erasedHere(onErased: () => void) {
 }
 let wiping = false;
 
-export async function panicWipe(cfg?: Config, wait = PANIC_SYNC_WAIT_MS): Promise<{ removed: string[]; syncLeft?: boolean; dbBlocked?: boolean }> {
+export async function panicWipe(cfg?: Config, wait = PANIC_SYNC_WAIT_MS): Promise<{ removed: string[]; syncLeft?: boolean; dbBlocked?: boolean; shredLeft?: boolean }> {
   const removed: string[] = [];
   wiping = true;
   try { return await wipe(cfg, wait, removed); } finally { wiping = false; }
 }
-async function wipe(cfg: Config | undefined, wait: number, removed: string[]): Promise<{ removed: string[]; syncLeft?: boolean; dbBlocked?: boolean }> {
+async function wipe(cfg: Config | undefined, wait: number, removed: string[]): Promise<{ removed: string[]; syncLeft?: boolean; dbBlocked?: boolean; shredLeft?: boolean }> {
   const code = await syncCode(cfg); // one read of the vault, before it is erased
   sync.halt();
   try { const c = channel(); c?.postMessage({ t: 'panic', from: TAB }); c?.close(); } catch { /* no other tabs */ }
@@ -83,5 +85,5 @@ async function wipe(cfg: Config | undefined, wait: number, removed: string[]): P
   try { for (const r of await navigator.serviceWorker?.getRegistrations?.() ?? []) await r.unregister(); removed.push('service worker'); } catch { /* none */ }
   const synced = remote ? await remote : 'none';
   if (synced === 'deleted') removed.splice(0, 0, 'synced copy');
-  return { removed, ...(synced === 'failed' ? { syncLeft: true } : {}), ...(d?.blocked ? { dbBlocked: true } : {}) };
+  return { removed, ...(synced === 'failed' ? { syncLeft: true } : {}), ...(d?.blocked ? { dbBlocked: true } : {}), ...(d?.shredLeft ? { shredLeft: true } : {}) };
 }

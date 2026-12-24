@@ -22,14 +22,18 @@ const wallet = `(() => {
   } };
 })();`;
 const errors = [];
-async function page() {
+async function page(noShred = false) {
   const ctx = await b.newContext({ extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   await ctx.addInitScript(wallet);
+  // SA-wipedisk: a browser that cannot write the vault's shred file (older Safari versions, Firefox private windows)
+  if (noShred) await ctx.addInitScript(() => { delete FileSystemFileHandle.prototype.createWritable; });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(String(e)));
   return { ctx, p };
 }
 const r = {};
+/** Whether this page can keep the vault's shred file (not in WebKit's private/ephemeral sessions, for example). */
+const opfsWorks = (p) => p.evaluate(async () => { try { const d = await navigator.storage.getDirectory(); const f = await d.getFileHandle('r0-probe', { create: true }); const w = await f.createWritable(); await w.close(); await d.removeEntry('r0-probe'); return true; } catch { return false; } });
 
 // new vault: v2 message
 {
@@ -45,13 +49,16 @@ const r = {};
   await p.reload();
   await p.getByRole('button', { name: 'Unlock' }).click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+  const shred = () => p.evaluate(() => new Promise((res) => { const o = indexedDB.open('r0-vault'); o.onsuccess = () => { const q = o.result.transaction('meta').objectStore('meta').get('vault'); q.onsuccess = () => { o.result.close(); res(q.result?.shred); }; }; }));
+  assert.equal(await shred(), (await opfsWorks(p)) ? 1 : undefined, 'shred on a new wallet vault (SA-wipedisk)');
   r.v2 = 'new vault signs v2 text, unlocks after reload';
   await ctx.close();
 }
 
-// old vault: build v1 metadata exactly as the earlier app did, then unlock with the current app
-{
-  const { ctx, p } = await page();
+// old vault: build v1 metadata exactly as the earlier app did, then unlock with the current app. Twice: in a browser
+// without the shred file (the original checks), and with it (SA-wipedisk: the vault moves to a shredded key at unlock).
+async function v1(noShred) {
+  const { ctx, p } = await page(noShred);
   await p.goto(url);
   await p.getByText('Skip intro').click();
   await p.getByRole('button', { name: /Device key only/ }).waitFor(); // the setup screen is up
@@ -92,6 +99,17 @@ const r = {};
   const raw = await p.evaluate(() => new Promise((res) => { const o = indexedDB.open('r0-vault'); o.onsuccess = () => { const t = o.result.transaction(['kv', 'meta']); const q = t.objectStore('kv').get('folders'), m = t.objectStore('meta').get('vault'); t.oncomplete = () => { o.result.close(); res({ rec: q.result, aad: m.result.aad }); }; }; }));
   assert.ok(raw.rec.startsWith('v2.'), 'old record was not re-sealed');
   r.migrated = 'old-format record re-sealed with its name';
+  const shredNow = await p.evaluate(() => new Promise((res) => { const o = indexedDB.open('r0-vault'); o.onsuccess = () => { const q = o.result.transaction('meta').objectStore('meta').get('vault'); q.onsuccess = () => { o.result.close(); res(q.result?.shred); }; }; }));
+  if (!noShred) {
+    assert.equal(shredNow, (await opfsWorks(p)) ? 1 : undefined, 'the v1 wallet vault did not move to a shredded key');
+    await p.reload();
+    await p.getByRole('button', { name: 'Unlock' }).click();
+    await p.getByText('Legacy folder').first().waitFor({ timeout: 30000 });
+    r.v1shred = 'v1 wallet vault moved to a shredded key at unlock and opens again after reload';
+    await ctx.close();
+    return;
+  }
+  assert.equal(shredNow, undefined, 'a vault got a shred where the file cannot be written');
   // review 98a: a tab still running an older app version writes an unbound record after the migration; it is read,
   // and re-sealed at the next unlock
   await p.evaluate(async () => {
@@ -117,6 +135,8 @@ const r = {};
   r.oldTab = 'unbound record from an older tab read and re-sealed';
   await ctx.close();
 }
+await v1(true);
+await v1(false);
 await b.close();
 assert.deepEqual(errors, []);
 console.log(JSON.stringify(r, null, 1));
