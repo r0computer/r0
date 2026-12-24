@@ -1,0 +1,75 @@
+// E2E (demo stack started with R0_DEMO_SHIELDED=1 R0_SHIELDED_TRIAL=1 R0_DEMO_SECOND_PROVIDER=1): SA-shieldcmp.
+// Compare is for two Verified models. In a Shielded chat the Compare button is not offered, and a Compare left on from
+// a Verified chat sends nothing to a second model: not on Send, not on Regenerate, not on Think longer. Back in a
+// Verified chat, Compare works as before.
+// Usage: node tests/browser/shieldcompare.mjs <appUrl> <outDir>
+import { chromium } from './_browser.mjs';
+import { auditOrThrow } from './_audit.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
+const out = process.argv[3] ?? '/tmp/r0-shieldcompare';
+fs.mkdirSync(out, { recursive: true });
+const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
+const b = await chromium.launch();
+const errors = [];
+const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, extraHTTPHeaders: { 'x-forwarded-for': ip() } });
+const p = await ctx.newPage();
+p.setDefaultTimeout(15000);
+p.on('pageerror', (e) => errors.push(String(e)));
+p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+await p.goto(url);
+await p.getByText('Skip intro').click();
+await p.getByText('Device key only').click();
+await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
+const cmpBtn = p.getByRole('button', { name: 'Compare', exact: true });
+await cmpBtn.waitFor({ timeout: 30000 }); // a second Verified model passed its check
+
+// Compare on in a Verified chat, then the Shielded model is picked
+await cmpBtn.click();
+await p.locator('.sel-btn.cmp-select').waitFor();
+await p.locator('.model-btn').click();
+await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
+await p.locator('.sh-badge').waitFor();
+assert.equal(await cmpBtn.count(), 0, 'Compare is offered in a Shielded chat');
+assert.equal(await p.locator('.cmp-select, .cmp-state').count(), 0, 'a compare model is still shown in a Shielded chat');
+await auditOrThrow(p, 'shielded chat, no compare');
+
+const cols = p.locator('.compare .cmp-col');
+const idle = () => p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
+// Send
+await p.locator('textarea').fill('My colleague Anna Keller asked for a note.');
+await p.locator('.send').click();
+const pv = p.locator('#shield-preview');
+await pv.waitFor();
+await pv.getByRole('button', { name: /^(Accept and send|Send as shown)$/ }).click();
+await p.locator('.msg.assistant').last().getByText(/I see no e-mail address/).waitFor({ timeout: 30000 });
+await idle();
+assert.equal(await cols.count(), 0, 'Send in a Shielded chat answered with two models');
+// Regenerate (Shielded answers have no Regenerate button; the shortcut still asks again)
+await p.locator('body').click({ position: { x: 5, y: 5 } });
+await p.keyboard.press('Control+Shift+E');
+await p.locator('.send.stop').waitFor({ timeout: 5000 }).catch(() => {});
+await idle();
+assert.equal(await cols.count(), 0, 'Regenerate in a Shielded chat asked a Verified model as well');
+assert.equal(await p.locator('.msg.assistant').count(), 1);
+await p.locator('.msg.assistant').last().getByText(/I see no e-mail address/).waitFor({ timeout: 30000 });
+
+// back to a Verified chat: Compare is offered again and both models answer
+await p.getByRole('button', { name: 'New chat', exact: true }).click();
+await p.locator('.model-btn').click();
+await p.locator('.picker-opt .opt-name', { hasText: /^Demo model \(simulated\)$/ }).click();
+await cmpBtn.waitFor();
+if ((await cmpBtn.getAttribute('aria-pressed')) !== 'true') await cmpBtn.click();
+await p.locator('.sel-btn.cmp-select').waitFor();
+await p.locator('textarea').fill('Which is bigger, 2 or 3?');
+await p.keyboard.press('Enter');
+await idle();
+await cols.nth(1).getByRole('button', { name: 'Receipt' }).waitFor({ timeout: 30000 });
+assert.equal(await cols.count(), 2, 'Compare in a Verified chat after a Shielded one');
+
+const bad = errors.filter((e) => !/Failed to load resource/.test(e));
+assert.deepEqual(bad, [], 'page errors');
+console.log('shieldcompare OK');
+await b.close();

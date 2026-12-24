@@ -449,18 +449,22 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [compareWith, setCompareWith] = useState<string>();
   const cmpOpts = compareOptions(models, (id) => pickable(vmap[id]), chat.model);
   const cmpAny = cmpOpts.length > 0 || compareOptions(models, () => true, chat.model).length > 0; // P3e: checked on click
-  const cmpModel = compare ? compareTarget(cmpOpts, compareWith) : undefined;
+  // SA-shieldcmp: Compare is for two Verified models. A Compare left on from a Verified chat does nothing in a Shielded
+  // one (the button is hidden there), on every path: Send, Regenerate (also its shortcut), Ask again, Think longer.
+  const shChat = isShielded(cfg, chat.model);
+  const cmpOn = compare && !shChat;
+  const cmpModel = cmpOn ? compareTarget(cmpOpts, compareWith) : undefined;
   // Compare is on but no second model has passed its check yet: the message is held, not sent to one model only.
   const [held, setHeld] = useState<{ go: 'send'; force: boolean } | { go: 'again' } | { go: 'longer' }>();
   useEffect(() => {
     if (!held) return;
-    if (!compare) setHeld(undefined); // turned off while waiting: the text stays in the box, nothing is sent
+    if (!cmpOn) setHeld(undefined); // turned off (or a Shielded model picked) while waiting: the text stays in the box, nothing is sent
     else if (cmpModel) { setHeld(undefined); if (held.go === 'send') void send(held.force); else if (held.go === 'longer') void thinkLonger(); else void regenerate(); }
     else if (!restBusy) { setHeld(undefined); setAnnounce('No other verified model right now, so nothing was sent. Turn Compare off to ask one model.'); }
-  }, [held, compare, cmpModel, restBusy]);
+  }, [held, cmpOn, cmpModel, restBusy]);
   /** True when a send has to wait for the second model (and is now held). */
   const holdForCompare = (h: NonNullable<typeof held>) => {
-    if (!compare || cmpModel) return false;
+    if (!cmpOn || cmpModel) return false;
     checkRest(); setHeld(h); setAnnounce('Checking the second model. Your message is sent when it has passed.');
     return true;
   };
@@ -471,7 +475,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [longer, setLonger] = useState(false);
   useEffect(() => setLonger(false), [chat.id]); // for one message in this chat, not the next chat opened
   const webAny = models.some((m) => m.webSearch);
-  const webOn = web && !compare && !!curModel?.webSearch;
+  const webOn = web && !cmpOn && !!curModel?.webSearch;
   // The same open weights at a provider with web search come first, then the cheapest model that has it. Its enclave is
   // checked when the user asks for web search (the picker checks only one provider per model).
   const webCand = webTarget(models, chat.model);
@@ -814,7 +818,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
         if (r.docs.length && own.length + r.docs.length <= MAX_DOCS) { sendDocs = [...own, ...r.docs.map((x) => attached({ name: x.name, text: x.text, truncated: false, wallet: x.summary }))]; setDocs(sendDocs); }
       }
     }
-    if (!shielded && holdForCompare({ go: 'send', force: true })) return;
+    if (holdForCompare({ go: 'send', force: true })) return;
     if (starting.current || !(await begin())) return;
     // U-r0guide: the first message asks about $R0 and no persona was chosen: the r0 guide answers (decided here)
     const guide = shielded ? undefined : autoGuide(text, chat.persona, !chat.messages.some((m) => m.role === 'user'), liveModels);
@@ -834,7 +838,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
     const isNew = editing === undefined; // an edit or a new try replaces the stored answer only once there is another
     const back = isNew ? undefined : { messages: chat.messages, edit: { index: editing!, text: draft, docs: sendDocs, imgs } };
     setDraft(''); setDocs([]); setImgs([]); setEditing(undefined);
-    await turn(c, shielded ? undefined : cmpModel, isNew, back); // no Compare with a Shielded model
+    await turn(c, cmpModel, isNew, back); // cmpModel is never set in a Shielded chat
   }
 
   /** Streams an answer for a chat that ends with a user message, then saves it. */
@@ -1420,7 +1424,7 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
             {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !imgs.length) || !!held || reading.length > 0 || !!opening} aria-label="Send"><Icon name="send" size={18} /></button>}
           </div>
           <OptsRow>
-            {(cmpAny || compare) && <>
+            {!shChat && (cmpAny || compare) && <>
               <button class={`seg cmp-toggle ${compare ? 'on' : ''}`} aria-pressed={compare} onClick={() => { if (!compare) checkRest(); setCompare(!compare); setWeb(false); }} disabled={streaming} title="Ask two verified models at once. Uses credits for both."><Icon name="compare" size={12} />Compare</button>
               {compare && (cmpOpts.length
                 ? <Select class="cmp-select" label="Compare with model" value={cmpModel ?? ''} disabled={streaming} onChange={(id) => setCompareWith(id)}
