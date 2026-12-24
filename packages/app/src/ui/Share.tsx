@@ -81,7 +81,8 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
       <h3 class="small">This becomes public</h3>
       <div class="share-preview" tabIndex={0} aria-label="Text that will be public">
         {mode === 'qa' && opened?.question !== undefined && <><div class="small muted">Question</div><pre class="share-text">{opened.question}</pre></>}
-        <div class="small muted">Answer</div><pre class="share-text">{opened?.answer}</pre>
+        {/* drawn as the shared page draws it, so the preview looks like what viewers see */}
+        <div class="small muted">Answer</div>{opened && <div class="share-text share-md"><Markdown text={opened.answer} /></div>}
       </div>
       <ul class="small share-also">
         <li>Also in the link: the model ({receipt.core.model}), the provider, the time of the answer, the hardware checks your device recorded and the receipt's signatures.</li>

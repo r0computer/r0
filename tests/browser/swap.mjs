@@ -49,7 +49,7 @@ const node = http.createServer((req, res) => {
 const b = await chromium.launch();
 const errors = [], direct = [];
 try {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
+  const ctx = await b.newContext({ viewport: { width: Number(process.env.R0_W || 390), height: 844 }, hasTouch: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   // A fake browser wallet: records what the page asks; starts on Base mainnet to test the switch.
   await ctx.addInitScript((me) => {
     window.__wallet = { calls: [], chain: '0x2105' };

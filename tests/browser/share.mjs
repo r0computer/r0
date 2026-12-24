@@ -47,6 +47,7 @@ await sheet.waitFor();
 // Preview shows exactly what becomes public; nothing is shared before the tap.
 assert.equal(await sheet.locator('.share-link').count(), 0, 'no link before the tap');
 assert.match(await sheet.locator('.share-preview').innerText(), /Answer/);
+assert.ok(!(await sheet.locator('.share-preview').innerText()).includes('**'), 'preview is drawn like the shared page, not as raw markdown');
 assert.ok(!(await sheet.locator('.share-preview').innerText()).includes(Q), 'answer only: the question is not in the preview');
 assert.match(await sheet.innerText(), /Not shown: .*questions?/);
 // U-share-proof-b: the enclave's reply is kept, so the proof is offered and on (no reasoning in this answer).

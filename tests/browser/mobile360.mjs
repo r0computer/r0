@@ -1,13 +1,13 @@
 // U2 (demo stack): every main screen at 360 px wide: no sideways overflow of the page, and the answer's status row
 // keeps each item on one line. Screenshots for review.
-// usage: node tests/browser/mobile360.mjs <app url> <out dir>
+// usage: node tests/browser/mobile360.mjs <app url> <out dir>   (R0_W=320 for the narrowest phones; default 360)
 import { chromium } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { acctItem } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-m360'] = process.argv.slice(2); mkdirSync(out, { recursive: true });
 const bad = [];
 const b = await chromium.launch();
-const p = await b.newPage({ viewport: { width: 360, height: 740 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.9.${1 + Math.floor(Math.random() * 254)}` } });
+const p = await b.newPage({ viewport: { width: Number(process.env.R0_W || 360), height: 740 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.9.${1 + Math.floor(Math.random() * 254)}` } });
 await p.goto(url);
 await p.screenshot({ path: `${out}/00-intro.png`, caret: 'initial' });
 await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
@@ -34,6 +34,8 @@ await audit('10-chat-empty');
 await p.locator('textarea').fill('hello'); await p.locator('.send').click();
 await p.locator('.msg.assistant').first().getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 });
 await audit('11-chat-answer');
+await p.locator('.msg.assistant').last().locator('.share-act').click();
+await p.locator('.sheet[aria-label="Share answer"]').waitFor(); await audit('11b-share-sheet'); await p.keyboard.press('Escape');
 await p.locator('.model-btn').click(); await audit('12-picker'); await p.keyboard.press('Escape');
 await p.locator('.badge').first().click(); await audit('13-verify-sheet'); await p.keyboard.press('Escape');
 for (const [label, name] of [['Account', '14-account'], ['Credits', '15-credits'], ['Settings', '16-settings']]) {
