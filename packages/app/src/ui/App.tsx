@@ -297,9 +297,14 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
     catch (x: any) { setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Try again, or start with a device key and add a passkey later in Account.' : x.message ?? String(x)); } finally { setBusy(''); }
   };
   const live = cfg && cfg.mode !== 'demo' ? new Set(openModelsOnly(cfg.models).map((m) => sameModelKey(m))).size : 0; // one per model, not per provider
+  // SA-keyboard: after the intro's last button the screen changes under the focus, which falls to <body>; start at the
+  // heading, as each intro step does, so a screen reader reads this screen and Tab goes on to its choices.
+  const top = useRef<HTMLDivElement>(null);
+  // (tabIndex is rendered, not set from here: r0's page watch rightly reports any attribute changed outside rendering)
+  useEffect(() => { top.current?.querySelector('h1')?.focus({ preventScroll: true }); }, []);
   return (
-    <div class="onboard">
-      <Brand as="h1" size={28} />
+    <div class="onboard" ref={top}>
+      <Brand as="h1" size={28} tabIndex={-1} />
       <p class="lead">Verifiable privacy for AI. No account. Your messages are encrypted to a sealed hardware enclave, and your history stays encrypted on this device.</p>
       {live > 0 && <p class="live-count"><span class="hwdot ok" aria-hidden="true" />{live} open model{live === 1 ? '' : 's'} in verified hardware right now. Your device checks each one again before it sends anything.</p>}
       {inCoinbaseWallet() && <p class="small muted">You are in Coinbase Wallet's browser. History saved here stays here: Safari or Chrome on this phone will not show it. To move it later, use a backup or sync in Settings.</p>}
@@ -1135,6 +1140,9 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const carryPersona = () => personas.forChat(chat.persona && !chat.persona.auto ? plist.find((x) => x.id === chat.persona!.id) : undefined); // U-r0guide: r0's own choice is not carried on
   /** U-newfocus: type on at once after New chat or Stop. Not on a phone, where it would open the keyboard. */
   const toBox = () => { if (!isPhone()) requestAnimationFrame(() => box.current?.focus()); };
+  // SA-keyboard: the chat opens after setup or unlock with focus on <body> (the screen that had it is gone); a keyboard
+  // user then starts at the top of the page. Give it to the message box, unless something on the page already took it.
+  useEffect(() => { const f = document.activeElement; if (!f || f === document.body) toBox(); }, []);
   function fresh() { if (!leaveOk()) return; const c = chats.newChat(chat.model, chat.messages.length === 0 && !chat.incognito ? chat.ttl : undefined); if (chat.incognito) c.incognito = true; c.persona = carryPersona(); setChat(c); setDrawer(false); toBox(); }
   function setIncognito(on: boolean) {
     if (!on && chat.incognito && chat.messages.length && !confirm('Turn off incognito? This chat is not saved and will be gone.')) return;

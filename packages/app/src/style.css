@@ -173,7 +173,7 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .hop.on .hop-ic { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
 .step-count { margin: var(--sp-5) 0 0; font-family: var(--font-mono); }
 .onboard .intro-h { font: 600 var(--fs-xl) var(--font-sans); letter-spacing: -0.01em; margin: var(--sp-1) 0 var(--sp-3); }
-.intro-h:focus { outline: none; }
+.intro-h:focus, .onboard h1:focus { outline: none; }
 .sees-grid { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-top: var(--sp-4); }
 .sees-card { border: var(--bw) solid var(--line); border-radius: var(--radius); padding: var(--sp-3) var(--sp-4); }
 .sees-card h3 { margin: 0 0 var(--sp-2); display: flex; flex-direction: column; gap: 2px; }

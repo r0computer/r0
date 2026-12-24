@@ -111,6 +111,28 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
     setPhone(isPhone());
     list.current?.focus();
   }, [open]);
+  // SA-keyboard: the highlighted row is aria-activedescendant, which browsers never scroll to; with the full catalog a
+  // keyboard user's highlight left the visible part of the list. Scroll after key moves and on open, not on mouse moves
+  // (a half-visible row under the pointer would scroll away from it).
+  const keyMove = useRef(false);
+  useEffect(() => { if (open) keyMove.current = true; }, [open]); // cleared by a mouse move over a row, a wheel or a swipe
+  const keepInView = () => {
+    const l = list.current, r = open && keyMove.current ? l?.querySelector(`#mp-${hi}`) : null;
+    if (!l || !r) return;
+    // by hand: WebKit's scrollIntoView({ block: 'nearest' }) stopped 24 px short of the last row
+    const a = l.getBoundingClientRect(), b = r.getBoundingClientRect();
+    if (b.top < a.top) l.scrollTop -= a.top - b.top + 4;
+    else if (b.bottom > a.bottom) l.scrollTop += b.bottom - a.bottom + 4;
+  };
+  useLayoutEffect(keepInView, [hi, open]); // before paint: no frame with the highlight out of view
+  // Rows grow while the list is open (each model's check adds its line when it finishes): keep the highlight in view.
+  useEffect(() => {
+    const l = list.current;
+    if (!open || !l || typeof ResizeObserver !== 'function') return;
+    const ro = new ResizeObserver(() => keepInView());
+    for (const r of l.children) ro.observe(r);
+    return () => ro.disconnect();
+  });
   // U-dismiss: a press anywhere outside closes it without picking (pointerdown: iOS sends no mousedown for a tap on
   // the page background). On phones it is a bottom sheet over a scrim that closes on its own click, so the tap cannot
   // fall through to what lies under it, and on a swipe down.
@@ -149,9 +171,13 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
     if (typing && e.key === ' ') return;
     // Typing while the list has focus starts a search with that letter.
     if (!typing && long && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); find(q + e.key); search.current?.focus(); return; }
+    if (/^(Arrow(Up|Down)|Home|End|Page(Up|Down))$/.test(e.key)) keyMove.current = true;
     if (e.key === 'Escape') { e.stopPropagation(); close(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(shown.length - 1, h + 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
+    // SA-keyboard: first/last and a page of rows, as the other lists have (Home/End in the search box move the caret)
+    else if (!typing && (e.key === 'Home' || e.key === 'End')) { e.preventDefault(); setHi(e.key === 'Home' ? 0 : Math.max(0, shown.length - 1)); }
+    else if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); setHi((h) => Math.max(0, Math.min(shown.length - 1, h + (e.key === 'PageDown' ? 8 : -8)))); }
     else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (shown[hi]) choose(shown[hi]); }
   };
 
@@ -188,7 +214,8 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
             </div>
             <span class="sr-only" role="status">{q || on.length ? `${shown.length} of ${all.length} models` : ''}</span>
           </div>}
-          <ul id="mp-list" class="picker-list" role="grid" tabIndex={-1} ref={list} aria-label="Models" aria-activedescendant={shown[hi] ? `mp-${hi}` : undefined} onKeyDown={onKey}>
+          <ul id="mp-list" class="picker-list" role="grid" tabIndex={-1} ref={list} aria-label="Models" aria-activedescendant={shown[hi] ? `mp-${hi}` : undefined} onKeyDown={onKey}
+            onWheel={() => { keyMove.current = false; }} onTouchMove={() => { keyMove.current = false; }}>
             {groups.map((g) => [
               groups.length > 1 && <li key={'g-' + g.family} role="row" class="picker-group"><span role="gridcell">{g.family}</span></li>,
               ...g.models.map((m) => {
@@ -199,7 +226,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
               return (
                 <li key={sameModelKey(m)} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${can ? '' : 'off'}`}
                   aria-label={`${m.name}, ${badgeSpoken(b)}${m.experimental ? ', experimental' : ''}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
-                  onMouseMove={() => { /* not on enter: a list opening under a resting pointer must keep the current model highlighted */ if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
+                  onMouseMove={() => { /* not on enter: a list opening under a resting pointer must keep the current model highlighted */ keyMove.current = false; if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell" aria-disabled={!can /* not on the row: that would mark the status chip as disabled too */}>{m.name}</span>
                     <span role="gridcell">

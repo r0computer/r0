@@ -8,7 +8,7 @@ export function Mark({ size = 24 }: { size?: number }) {
 }
 
 /** The mark and the name. `as` picks the element so a page heading stays a heading for screen readers. */
-export function Brand({ size = 24, as = 'span', class: c = '' }: { size?: number; as?: 'span' | 'h1' | 'b'; class?: string }) {
+export function Brand({ size = 24, as = 'span', class: c = '', tabIndex }: { size?: number; as?: 'span' | 'h1' | 'b'; class?: string; tabIndex?: number }) {
   const T = as as any;
-  return <T class={`brand ${c}`.trim()}><Mark size={size} />r0</T>;
+  return <T class={`brand ${c}`.trim()} tabIndex={tabIndex}><Mark size={size} />r0</T>;
 }
