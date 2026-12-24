@@ -120,3 +120,45 @@ describe('K1-chat: stock names in a message', () => {
     expect(real('nvidia price')).toEqual(['NVDAc']); // a company name keeps the wider list
   });
 });
+
+describe('KELD-fix: a share named in a message about the token is the token', () => {
+  const K = [...L, { s: 'TSLAc', c: '0xb200000000000000000000000000000000000a55', n: 'Tesla, Inc.' }, { s: 'COINc', c: '0xb200000000000000000000000000000000000a66', n: 'Coinbase Global, Inc.' }];
+  const via = (t: string) => matchStocks(t, K).map((h) => `${h.symbol}:${h.via}`);
+  it('ticker or name next to token words asks (via token)', () => {
+    expect(via('Is tokenized TSLA on Base real? Who issues it and what are the terms?')).toEqual(['TSLAc:token']);
+    expect(via('who is the issuer of Tesla on Base')).toEqual(['TSLAc:token']);
+    expect(via('NVDA token contract address')).toEqual(['NVDAc:token']);
+    expect(via('is the onchain AMD real')).toEqual(['AMDc:token']);
+    expect(via('TSLA hissesinin tokenize versiyonu gercek mi')).toEqual(['TSLAc:token']);
+    expect(via('Wer ist der Emittent von TSLA?')).toEqual(['TSLAc:token']);
+    expect(via('TSLA токен')).toEqual(['TSLAc:token']);
+  });
+  it('share questions stay the share', () => {
+    expect(via('tesla stock price')).toEqual(['TSLAc:stock']);
+    expect(via('Tesla stock price today')).toEqual(['TSLAc:stock']);
+    expect(via('is AMD up today?')).toEqual(['AMDc:stock']);
+    expect(via('COIN stock price on Coinbase')).toEqual(['COINc:token']); // the app's own word upgrades
+    expect(via('COIN stock price')).toEqual(['COINc:stock']);
+    expect(via('Tesla price on the NYSE')).toEqual(['TSLAc:stock']);
+  });
+});
+
+describe('KELD-fix: no issuer, terms or supply from memory', () => {
+  const h = { symbol: 'TSLAc', contract: '0x', name: 'Tesla, Inc.', via: 'token' as const };
+  it('the rule covers issuer, terms, backing, rights, redemption, supply and address', () => {
+    const r = stockRule([h])!;
+    for (const w of ['who issues it', 'its terms', 'backing', 'rights of holders', 'redemption', 'supply', 'contract address', 'do not name possible issuers', 'unknown without a checked record']) expect(r, w).toContain(w);
+    expect(r).not.toMatch(/from Coinbase|one share/); // r0 does not state an issuer or a ratio either
+  });
+  it('a tokenized stock that is not on the list gets the rule too', async () => {
+    const { speaksOfTokenizedStock } = await import('../src/lib/stockMatch.ts');
+    expect(speaksOfTokenizedStock('is tokenized SpaceX on base real?')).toBe(true);
+    expect(speaksOfTokenizedStock('SpaceX stock tokens on Base')).toBe(true);
+    expect(speaksOfTokenizedStock('what is a token in an LLM')).toBe(false);
+    expect(speaksOfTokenizedStock('tesla stock price')).toBe(false);
+    expect(stockRule([], false)).toBeUndefined();
+    const r = stockRule([], true)!;
+    expect(r).toContain('not on the list of identity-verified tokenized stocks');
+    expect(r).toContain('unknown without a checked record');
+  });
+});

@@ -11,7 +11,7 @@ import { SALT_RE } from '../../../attest/src/cacheTag.ts';
 import { DATE_RE } from '../../../attest/src/dateLine.ts';
 import { IDENTITY_RE } from '../../../attest/src/identityLine.ts';
 /** K1-chat (tests): the app's rule for a question that names a tokenized stock without keldrin's record. */
-const STOCK_RE = /The user's message names [^\n]*?No live market data is attached[^\n]*\n*/;
+const STOCK_RE = /The user's message (?:names|asks about a tokenized) [^\n]*?(?:No live market data is attached|no live market data are attached)[^\n]*\n*/;
 /** The symbols the rule names, in its order: "names AMDc, a tokenized stock", "a tokenized version, NVDAc, trades". */
 const stockSyms = (rule: string) => [...rule.matchAll(/(?:names |, and |tokenized version, )([A-Z][A-Za-z0-9.]*c)(?=,)/g)].map((m) => m[1]).join(' and ');
 import { enc, dec, randomBytes, bytesToHex } from '../../../attest/src/bytes.ts';
@@ -106,7 +106,7 @@ export function demoAnswer(body: any): string {
   const persona = msgs.map((m: any) => (m === msgs[0] && first ? { ...m, content: m.content.slice(first[0].length) } : m)).map((m: any, i: number) => (i === 0 && m.role === 'system' && typeof m.content === 'string' ? { ...m, content: m.content.replace(DATE_RE, '').replace(IDENTITY_RE, '').replace(STOCK_RE, '') } : m)).find((m: any) => m.role === 'system' && typeof m.content === 'string' && m.content && !m.content.includes('<document'));
   const day = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? DATE_RE.exec(msgs[0].content.replace(SALT_RE, '')) : null;
   const stockRuleHit = STOCK_RE.exec(msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? msgs[0].content : '');
-  const stockDemo = stockRuleHit ? `\n\nThe request carries r0's stock rule for: ${stockSyms(stockRuleHit[0])}.` : '';
+  const stockDemo = stockRuleHit ? `\n\nThe request carries r0's stock rule for: ${stockSyms(stockRuleHit[0]) || 'a tokenized stock not on the list'}.` : '';
   const dateDemo = /date test/i.test(text) ? (day ? `\n\nThe request says: ${day[0].trim()}` : '\n\nThe request does not say what day it is.') : '';
   // U-memory (tests): which memory notes reached the simulated model (the block the app puts in the system message).
   const sysText = msgs[0]?.role === 'system' && typeof msgs[0].content === 'string' ? msgs[0].content : '';

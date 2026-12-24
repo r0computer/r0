@@ -45,6 +45,14 @@ const AFTER = new RegExp(String.raw`^(?:['’ʼ]\p{L}{0,4})?\s*${STOCKWORD}(?![\
  *  write about coins ("wen token", "sol price"). */
 const SHAREWORD = String.raw`(?:stocks?|shares?|equity|hisse\p{L}*|borsa\p{L}*|aktie\p{L}*|acci[oó]n(?:es)?|azion\p{L}*|a[cç][aã]o|a[cç][oõ]es|aandeel|aandelen|akcj\p{L}*|акци\p{L}*|株\p{L}*|股\p{L}*|주식|주가)`;
 const AFTER_SHARE = new RegExp(String.raw`^(?:['’ʼ]\p{L}{0,4})?\s*${SHAREWORD}(?![\p{Script=Latin}\p{N}])`, 'iu');
+/** KELD-fix: words that say the message is about the token, not the share ("tokenized TSLA on Base", "who issues
+ *  NVDAc", "the contract of Tesla on Base"), in the same languages as STOCKWORD. A ticker or name in such a message
+ *  counts as the token, so the app asks before sending. "price" and "stock" are not here: "tesla stock price" stays
+ *  the share. */
+const TOKENCTX = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:tokeni[sz]\p{L}*|tokens?|on-?chain|on\s+base|coinbase|contracts?|issuer\p{L}*|issu(?:es|ed|ing)|mint\p{L}*|jetons?|tokenis\p{L}*|tokeniz\p{L}*|tokenizz\p{L}*|kontrat\p{L}*|zincir\s*üst\p{L}*|ihra[cç]\p{L}*|vertr[aä]g\p{L}*|emittent\p{L}*|contrat\p{L}*|contrato\p{L}*|contratt\p{L}*|emisor\p{L}*|emisi\p{L}*|emittente|[ée]metteur|токен\p{L}*|контракт\p{L}*|эмитент\p{L}*|トークン|コントラクト|発行|代币|合约|發行|发行|토큰|컨트랙트|발행)(?![\p{Script=Latin}\p{N}])`, 'iu');
+/** KELD-fix: the message speaks of a tokenized stock at all ("is tokenized SpaceX on base real?"), named or not. */
+const TOKENIZED = /(?<![\p{L}\p{N}])(?:tokeni[sz]\p{L}*|tokenizz\p{L}*|токенизир\p{L}*|トークン化|代币化|代幣化|토큰화|(?:stock|share|equity)\s+tokens?|xstocks?)(?![\p{Script=Latin}\p{N}])/iu;
+export const speaksOfTokenizedStock = (text: string) => TOKENIZED.test(text);
 const BEFORE = new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:stock|stocks|shares? of|hisse|aktie|action|acci[oó]n|azioni)\s+$`, 'iu');
 /** Turkish case endings written onto a name without the apostrophe ("amdcnin", "amdcye"); with it they need nothing. */
 const TR_END = /^(?:n[iıuü]n|[iıuü]n|y?[eaiıuü]|[dt][ea]n?|l[ea]r|s[iı])(?![\p{L}\p{N}])/u;
@@ -73,34 +81,35 @@ function prepared(list: StockToken[]): Prepared {
 
 /** Stocks named in `text`, in the order they appear, at most `max`. Pure (tested). */
 export function matchStocks(text: string, list: StockToken[], max = 2): StockHit[] {
-  const found: { at: number; t: StockToken; via: StockHit['via'] }[] = [];
-  const add = (at: number, t: StockToken, via: StockHit['via']) => {
+  const found: { at: number; t: StockToken; via: StockHit['via'] }[] = [], spans: [number, number][] = [];
+  const add = (at: number, t: StockToken, via: StockHit['via'], len = t.s.length) => {
+    spans.push([at, at + len]);
     const f = found.find((x) => x.t.c === t.c);
     if (!f) found.push({ at, t, via }); else if (via === 'token') f.via = 'token'; // "AMD (AMDc)" is the token
   };
   if (!text || !list.length) return [];
   const { byAddr, bySym, byLower, byBase, names } = prepared(list);
-  for (const m of text.matchAll(/0x[0-9a-fA-F]{40}/g)) { const t = byAddr.get(m[0].toLowerCase()); if (t) add(m.index!, t, 'token'); }
+  for (const m of text.matchAll(/0x[0-9a-fA-F]{40}/g)) { const t = byAddr.get(m[0].toLowerCase()); if (t) add(m.index!, t, 'token', 42); }
   const stockNear = (at: number, end: number) => AFTER.test(text.slice(end, end + 40)) || BEFORE.test(text.slice(Math.max(0, at - 20), at));
   const shareNear = (at: number, end: number) => AFTER_SHARE.test(text.slice(end, end + 40)) || BEFORE.test(text.slice(Math.max(0, at - 20), at));
   const word = new RegExp(String.raw`${L_BEFORE}(\$?)(\p{Script=Latin}[\p{Script=Latin}\p{N}.]{0,10})(?![\p{Script=Latin}\p{N}_])`, 'gu');
   for (const m of text.matchAll(word)) {
     const dollar = !!m[1], w = m[2].replace(/\.$/, ''), at = m.index! + (dollar ? 1 : 0), end = at + w.length;
     const exact = bySym.get(w); // keldrin's own symbol, as written: NVDAc
-    if (exact) { add(at, exact, 'token'); continue; }
+    if (exact) { add(at, exact, 'token', w.length); continue; }
     const lower = byLower.get(w.toLowerCase()); // amdc, AMDC, Amdc
-    if (lower) { add(at, lower, 'token'); continue; }
+    if (lower) { add(at, lower, 'token', w.length); continue; }
     // "amdcnin": a Turkish ending written onto the token's name
     let glued: StockToken | undefined;
     for (let n = w.length - 1; !dollar && !glued && n >= 4; n--) { const k = byLower.get(w.slice(0, n).toLowerCase()); if (k && TR_END.test(w.slice(n))) glued = k; }
-    if (glued) { add(at, glued, 'token'); continue; }
+    if (glued) { add(at, glued, 'token', w.length); continue; }
     const t = byBase.get(w.toUpperCase());
     if (!t) continue;
     const up = w.toUpperCase();
-    if (dollar) { if (!CRYPTO.has(up)) add(at, t, 'stock'); continue; } // $nvda, $NOW; not $WEN
+    if (dollar) { if (!CRYPTO.has(up)) add(at, t, 'stock', w.length); continue; } // $nvda, $NOW; not $WEN
     if (COMMON.has(up) || WORDS.has(up) || CRYPTO.has(up)) continue; // "wen token", "buy NOW", "AI"
-    if (w === up && w.length >= 2) { add(at, t, 'stock'); continue; } // NVDA
-    if (w.length >= 3 && shareNear(at, end)) add(at, t, 'stock'); // "amd hissesi", "nvda stock"; not "amd token"
+    if (w === up && w.length >= 2) { add(at, t, 'stock', w.length); continue; } // NVDA
+    if (w.length >= 3 && shareNear(at, end)) add(at, t, 'stock', w.length); // "amd hissesi", "nvda stock"; not "amd token"
   }
   const low = text.toLowerCase();
   for (const { t, core, re } of names) {
@@ -110,8 +119,15 @@ export function matchStocks(text: string, list: StockToken[], max = 2): StockHit
       const w = m[1], at = m.index!;
       // "Apple", "NVIDIA" anywhere; "nvidia", "apple" only as a share ("nvidia stock price", "apple hissesi")
       if (NAMEWORDS.has(core) ? !shareNear(at, at + w.length) : (w[0] !== w[0].toUpperCase() || w[0] === w[0].toLowerCase()) && !stockNear(at, at + w.length)) continue;
-      add(at, t, 'stock'); break;
+      add(at, t, 'stock', w.length); break;
     }
+  }
+  // KELD-fix: a share named in a message about the token is the token ("is tokenized TSLA on Base real?"). The names
+  // themselves are blanked first, so "Coinbase stock" is not the token because of its own name.
+  if (found.some((f) => f.via === 'stock')) {
+    let rest = text;
+    for (const [a, b] of spans) rest = rest.slice(0, a) + ' '.repeat(Math.max(0, Math.min(b, rest.length) - a)) + rest.slice(b);
+    if (TOKENCTX.test(rest)) for (const f of found) f.via = 'token';
   }
   return found.sort((a, b) => a.at - b.at).slice(0, max).map(({ t, via }) => ({ symbol: t.s, contract: t.c, name: t.n, via }));
 }
@@ -145,15 +161,19 @@ export function stockList(cfg: import('./api.ts').Config): Promise<StockToken[]>
   })().finally(() => { loading = undefined; }));
 }
 
-/** K1-chat, K1-fix: added inside the encrypted request when the question names a stock and no keldrin record is
- *  attached, so the model does not invent a price. Names only the symbols it found. The app itself offers the check
- *  under the answer: the model must not send the user looking for buttons. */
-export function stockRule(hits: StockHit[]): string | undefined {
-  if (!hits.length) return undefined;
+/** K1-chat, K1-fix, KELD-fix: added inside the encrypted request when the question names a stock (or speaks of a
+ *  tokenized stock) and no keldrin record is attached, so the model does not invent a price, an issuer or terms. Names
+ *  only the symbols it found. The app itself offers the check under the answer: the model must not send the user
+ *  looking for buttons. */
+export function stockRule(hits: StockHit[], tokenized = false): string | undefined {
+  if (!hits.length && !tokenized) return undefined;
   const tokens = hits.filter((h) => h.via === 'token'), shares = hits.filter((h) => h.via === 'stock');
   const L: string[] = [];
-  if (tokens.length) L.push(`The user's message names ${tokens.map((h) => `${h.symbol}, a tokenized stock on Base (a token that tracks one share of ${nameCore(h.name) || h.name}, from Coinbase)`).join(', and ')}. It is not a company, a product or a chip.`);
+  if (tokens.length) L.push(`The user's message names ${tokens.map((h) => `${h.symbol}, a tokenized stock on Base that keldrin lists for ${nameCore(h.name) || h.name}`).join(', and ')}. It is not a company, a product or a chip.`);
   if (shares.length) L.push(`The user's message names the share of ${shares.map((h) => `${nameCore(h.name) || h.name} (a tokenized version, ${h.symbol}, trades on Base)`).join(' and ')}.`);
-  L.push('No live market data is attached to this message. You have no live price, NAV or market figure: if the user asks for one, say in your first sentence that you have no live price, and do not guess or give any number from memory. Do not tell the user to tap, open or check anything in the app. Answer in the language of the user\'s message.');
+  if (!hits.length) L.push('The user\'s message asks about a tokenized stock or asset. It is not on the list of identity-verified tokenized stocks this app holds, so nothing about it has been checked.');
+  L.push('No checked record and no live market data are attached to this message. You have no live price, NAV or market figure: if the user asks for one, say in your first sentence that you have no live price, and do not guess or give any number from memory.');
+  L.push('Without a checked record you also do not know whether such a token exists or is genuine, who issues it, its terms, its backing or custody, the rights of holders, redemption, its supply or its contract address. Do not answer any of these from memory, do not name possible issuers or platforms, and do not describe how such tokens usually work: say in one short sentence that this is unknown without a checked record.');
+  L.push('Do not tell the user to tap, open or check anything in the app. Answer in the language of the user\'s message.');
   return L.join(' ');
 }

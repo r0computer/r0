@@ -29,3 +29,22 @@ describe('stock data (K1)', () => {
     expect(stockPage({ ...S, resolved: {}, check: { ...S.check, symbol: undefined } })).toBeUndefined();
   });
 });
+
+describe('KELD-fix: the record text', () => {
+  const T: StockCheck = { ...S, check: { ...S.check, checks: [
+    { id: 'issuance', result: 'pass', code: 'issued', detail: 'Tokens exist onchain (totalSupply > 0)', evidence: { total_supply_raw: '662010310703', observed_block: '74354294' } },
+    { id: 'nav_feed', result: 'pass', code: 'nav_feed_verified', detail: 'feed ok', evidence: { feed: '0xFaf869185383a24F8cb00e27BdA6b63B9905DCb4', round_id: '36893488147419105420', phase_id: '2' } },
+    { id: 'multiplier', result: 'info', code: 'multiplier_reported', detail: 'Current multiplier', evidence: { multiplier_wad: '1000000000000000000', shares_per_token: '1.000000000' } },
+  ] } };
+  it('no raw onchain integer reaches the model', () => {
+    const t = stockText('TSLAc', T);
+    for (const n of ['662010310703', '36893488147419105420', '1000000000000000000', 'total_supply_raw', 'round_id', 'phase_id', 'multiplier_wad']) expect(t, n).not.toContain(n);
+    expect(t).toContain('shares_per_token="1.000000000"');
+    expect(t).toContain('observed_block="74354294"');
+  });
+  it('what the record does not state is "keldrin\'s record does not say"', () => {
+    const t = stockText('TSLAc', T);
+    expect(t).toContain(`"keldrin's record does not say"`);
+    for (const w of ['who issues the token', 'legal terms', 'who holds the shares', 'rights of holders', 'supply in tokens', 'represents ownership']) expect(t, w).toContain(w);
+  });
+});

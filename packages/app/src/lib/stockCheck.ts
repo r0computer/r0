@@ -26,6 +26,11 @@ export async function fetchStock(cfg: import('./api.ts').Config, q: string): Pro
 }
 
 const q = (s: unknown, n = 300) => JSON.stringify(String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').slice(0, n));
+/** KELD-fix: evidence fields that are raw onchain integers (smallest units, 1e18 fixed point, feed round counters).
+ *  A model reads them as amounts ("a supply of over 662 million"), so they never reach it; the record's own scaled
+ *  fields (shares_per_token, nav, price_usd) stay. */
+const RAW = /(?:_raw|_wad|^round_id|^phase_id|_wei|_units)$/i;
+export const modelEvidence = (e: Record<string, string>) => Object.entries(e).filter(([k]) => !RAW.test(k));
 const LABEL: Record<string, string> = { pass: 'pass', review: 'needs review', fail: 'FAIL', unknown: 'unknown', info: 'info' };
 
 /** A share page with the same record, for the user to open (keldrin's, not r0's). */
@@ -40,7 +45,8 @@ export function stockText(asked: string, s: StockCheck): string {
     `Token: ${c.token ?? s.resolved.contract ?? 'unknown'} (symbol ${q(c.symbol ?? s.resolved.symbol ?? 'unknown', 16)}) on Base`,
     `Overall status: ${q(c.status ?? 'unknown', 40)}. keldrin's rule: ${q(c.statusRule ?? 'not given', 400)}`,
     '', '## Checks',
-    ...(c.checks.length ? c.checks.map((x) => `- ${q(x.id ?? '?', 40)}: ${LABEL[x.result ?? ''] ?? q(x.result ?? 'unknown', 16)} (${q(x.code ?? '', 60)}) ${q(x.detail ?? '', 300)}${x.observedAt ? `, observed ${q(x.observedAt, 40)}` : ''}${Object.keys(x.evidence).length ? `; evidence: ${Object.entries(x.evidence).map(([k, v]) => `${k}=${q(v, 160)}`).join(', ')}` : ''}`) : ['- none given']),
+    ...(c.checks.length ? c.checks.map((x) => `- ${q(x.id ?? '?', 40)}: ${LABEL[x.result ?? ''] ?? q(x.result ?? 'unknown', 16)} (${q(x.code ?? '', 60)}) ${q(x.detail ?? '', 300)}${x.observedAt ? `, observed ${q(x.observedAt, 40)}` : ''}${modelEvidence(x.evidence).length ? `; evidence: ${modelEvidence(x.evidence).map(([k, v]) => `${k}=${q(v, 160)}`).join(', ')}` : ''}`) : ['- none given']),
+    '', `This record states only the checks above. It does not state who issues the token, its legal terms, what backs it or who holds the shares, the rights of holders, redemption or the supply in tokens. If the user asks about any of these, answer "keldrin's record does not say" for each one and do not infer it: for example do not say the token represents ownership in the company, and do not name an issuer, custodian or platform from memory.`,
     '', `If the user asks for the price: your first line is the price with its source and time: keldrin's NAV when it gives a fresh one, otherwise the DEX price above, named as a DEX price with its venue and the time it was observed. Then at most two short notes (for example that a DEX price can differ from the exchange price). Answer in the language of the user's message.`,
     '', `Source: keldrin, ${stockPage(s) ?? KELDRIN_URL}. Not an oracle; informational only.`,
   ];
