@@ -179,6 +179,58 @@ describe('MCP', () => {
   });
 });
 
+const SERVER2 = (tools: string[]) => `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+rl.on('line', (l) => { const m = JSON.parse(l); if (m.id === undefined) return;
+  const r = m.method === 'tools/list' ? { tools: ${JSON.stringify(tools)}.map((name) => ({ name })) }
+    : m.method === 'tools/call' ? { content: [{ type: 'text', text: 'ran:' + m.params.name }] } : {};
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: r }) + '\\n'); });`;
+
+describe('SA-codetools (self-audit 2026-12-24)', () => {
+  it('MCP: a tool name with "__" runs that tool, not a shorter one; a full name two servers share is refused', async () => {
+    const d = tmp(); const f1 = path.join(d, 's1.cjs'), f2 = path.join(d, 's2.cjs');
+    fs.writeFileSync(f1, SERVER2(['b', 'b__c'])); fs.writeFileSync(f2, SERVER2(['c']));
+    const hub = new McpHub(); const asked: string[] = [];
+    const rec: Ask = async (q) => { asked.push(q.title); return true; };
+    try {
+      await hub.add('a', { command: process.execPath, args: [f1] });
+      expect(await hub.call('mcp__a__b__c', {}, rec)).toBe('ran:b__c');
+      expect(asked.pop()).toBe('Call b__c on MCP server a?');
+      await hub.add('a__b', { command: process.execPath, args: [f2] }); // also mcp__a__b__c
+      expect(await hub.call('mcp__a__b__c', {}, rec)).toMatch(/more than one MCP tool/);
+      expect(asked).toEqual([]);
+      expect(await hub.call('mcp__a__b', [1], rec)).toMatch(/must be a JSON object/);
+      expect(await hub.call('mcp__a__b', 'x', rec)).toMatch(/must be a JSON object/);
+    } finally { hub.stopAll(); }
+  });
+  it('MCP: a server that never ends a line is cut off, not kept in memory', async () => {
+    const d = tmp(); const f = path.join(d, 'big.cjs');
+    fs.writeFileSync(f, `require('node:readline').createInterface({ input: process.stdin }).on('line', () => { const s = 'x'.repeat(1 << 20); for (let i = 0; i < 12; i++) process.stdout.write(s); });`);
+    const hub = new McpHub();
+    try { await expect(hub.add('big', { command: process.execPath, args: [f] }, 10_000)).rejects.toThrow(/over 8 MB/); } finally { hub.stopAll(); }
+  });
+  it('more secret files ask first', () => {
+    for (const f of ['.git-credentials', 'db/.pgpass', '.htpasswd', '.dockercfg', 'infra/terraform.tfstate', 'infra/terraform.tfstate.backup', 'prod.tfvars']) expect(SECRETISH.test(f), f).toBe(true);
+    for (const f of ['src/credentials.ts.bak', 'README.md', 'tfvars.md', 'git-credentials.md']) expect(SECRETISH.test(f), f).toBe(false);
+  });
+  it('a big file: only its start is read', async () => {
+    const d = tmp(), ws = new Workspace(d, yes); const big = path.join(d, 'big.log');
+    const fd = fs.openSync(big, 'w'); fs.writeSync(fd, 'first line\n'); fs.ftruncateSync(fd, 50_000_000); fs.closeSync(fd);
+    const r = await ws.read('big.log');
+    expect(r).toBe('(binary file, not shown)'); // zero bytes after the first line
+    fs.writeFileSync(big, 'a\n'.repeat(400_000));
+    const t = await ws.read('big.log');
+    expect(t.length).toBeLessThan(200_100); expect(t).toMatch(/cut at 200000 characters of 800000/);
+    expect(await ws.read('big.log', 2, 3)).toBe('2: a\n3: a');
+  });
+  it('tool arguments sent as an object (some providers) are used', async () => {
+    const d = tmp(); const ag = new Agent(new Workspace(d, yes), script([]), 'm');
+    expect(await ag.runTool('read_file', { path: 'a.txt' } as any)).toBe('one\ntwo\nthree\n');
+    expect(await ag.runTool('read_file', '{"path":"a.txt"}')).toBe('one\ntwo\nthree\n');
+    expect(await ag.runTool('read_file', '{bad')).toMatch(/not valid JSON/);
+  });
+});
+
 describe('cli', () => {
   it('end to end: a change after a yes, /undo, /plan, /model refuses unlisted models', async () => {
     const d = tmp();

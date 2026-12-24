@@ -17,6 +17,9 @@ export function mcpNotice(name: string, s: ServerSpec): string {
   ].join('\n');
 }
 
+/** One message from a server may be at most this long (a server that never ends a line would fill the memory). */
+const MAX_LINE = 8_000_000;
+
 class Server {
   private p?: ChildProcess; private buf = ''; private id = 0;
   private wait = new Map<number, { ok: (v: any) => void; no: (e: Error) => void }>();
@@ -31,6 +34,7 @@ class Server {
     this.p.on('exit', () => { for (const w of this.wait.values()) w.no(new Error(`MCP server ${this.name} stopped`)); this.wait.clear(); });
     this.p.stdout!.on('data', (b: Buffer) => {
       this.buf += b.toString('utf8');
+      if (this.buf.length > MAX_LINE && this.buf.indexOf('\n') < 0) { this.buf = ''; for (const w of this.wait.values()) w.no(new Error(`MCP server ${this.name} sent a message over ${MAX_LINE / 1_000_000} MB`)); this.wait.clear(); return; }
       let i;
       while ((i = this.buf.indexOf('\n')) >= 0) {
         const line = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1);
@@ -42,7 +46,7 @@ class Server {
         if (m.error) w.no(new Error(String(m.error.message ?? 'MCP error').slice(0, 300))); else w.ok(m.result);
       }
     });
-    await this.req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r0-code', version: '0.2.2' } });
+    await this.req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r0-code', version: '0.2.3' } });
     this.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     const r = await this.req('tools/list', {});
     this.tools = (Array.isArray(r?.tools) ? r.tools : []).filter((t: any) => typeof t?.name === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(t.name)).slice(0, 64);
@@ -81,9 +85,11 @@ export class McpHub {
     return [...this.servers.values()].flatMap((s) => s.tools.map((t) => ({ type: 'function' as const, function: { name: `mcp__${s.name}__${t.name}`, description: `[MCP server ${s.name}] ${String(t.description ?? '').slice(0, 500)}`, parameters: (t.inputSchema && typeof t.inputSchema === 'object' ? t.inputSchema : { type: 'object', properties: {} }) as Record<string, unknown> } })));
   }
   async call(full: string, args: unknown, ask: Ask): Promise<string> {
-    const [, server, tool] = full.split('__');
-    const s = this.servers.get(server);
-    if (!s || !s.tools.some((t) => t.name === tool)) return `Error: no tool ${tool} on MCP server ${server}`;
+    // Names may hold "__" themselves, so the exact full name decides; two servers giving the same full name are refused.
+    const hits = [...this.servers.values()].flatMap((s) => s.tools.filter((t) => `mcp__${s.name}__${t.name}` === full).map((t) => ({ s, tool: t.name })));
+    if (hits.length !== 1) return hits.length ? `Error: ${full} names more than one MCP tool; rename one server (/mcp remove, /mcp add)` : `Error: no tool called ${full} on any MCP server`;
+    const { s, tool } = hits[0], server = s.name;
+    if (args !== undefined && (args === null || typeof args !== 'object' || Array.isArray(args))) return 'Error: the arguments of an MCP tool must be a JSON object.';
     if (!(await ask({ kind: 'mcp', title: `Call ${tool} on MCP server ${server}?`, detail: shownArgs(args) }))) return 'The user did not allow this call.';
     const r = await s.req('tools/call', { name: tool, arguments: args ?? {} });
     const text = (Array.isArray(r?.content) ? r.content : []).map((c: any) => (c?.type === 'text' ? String(c.text) : `[${c?.type ?? 'content'} not shown]`)).join('\n');

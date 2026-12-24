@@ -63,7 +63,8 @@ export class Agent {
 
   async runTool(name: string, rawArgs: string): Promise<string> {
     let args: any;
-    try { args = rawArgs ? JSON.parse(rawArgs) : {}; } catch { return 'Error: the arguments were not valid JSON. Send them again as JSON.'; }
+    // Some providers send the arguments as an object instead of a JSON string.
+    try { args = rawArgs && typeof rawArgs === 'object' ? rawArgs : rawArgs ? JSON.parse(rawArgs) : {}; } catch { return 'Error: the arguments were not valid JSON. Send them again as JSON.'; }
     try {
       if (name.startsWith('mcp__')) {
         if (this.mode === 'plan') return 'Refused: plan mode allows only reading the project. Write the plan instead.';

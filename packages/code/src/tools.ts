@@ -19,7 +19,7 @@ export interface ToolDef { name: string; description: string; parameters: Record
 const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
 /** Files that usually hold secrets: read only after a yes. */
-export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.?secrets?(\.[a-z]+)?|.*\.secrets?)$|(^|[\\/])\.?secrets?[\\/]/i; // both separators (Windows)
+export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?)$|(^|[\\/])\.?secrets?[\\/]/i; // both separators (Windows)
 
 export const TOOLS: ToolDef[] = [
   { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules and build output.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },
@@ -98,7 +98,10 @@ export class Workspace {
     if (!(await this.secretOk(f))) return 'The user did not allow reading this file.';
     const st = fs.statSync(f);
     if (st.isDirectory()) return this.list(this.rel(f), 1);
-    const text = fs.readFileSync(f, 'utf8').slice(0, MAX_READ);
+    // Only the start of a big file is read (a log of several GB would otherwise fill the memory first).
+    const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(Math.min(st.size, MAX_READ * 4));
+    let got = 0; try { got = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
+    const text = buf.subarray(0, got).toString('utf8').slice(0, MAX_READ);
     if (text.includes('\0')) return '(binary file, not shown)';
     if (!s && !e) return text + (st.size > MAX_READ ? `\n(cut at ${MAX_READ} characters of ${st.size})` : '');
     const lines = text.split('\n'), a = Math.max(1, Number(s) || 1), b = Math.min(lines.length, Number(e) || lines.length);
