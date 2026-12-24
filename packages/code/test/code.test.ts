@@ -9,7 +9,8 @@ import { Workspace, SECRETISH, type Ask } from '../src/tools.ts';
 import { diffLines } from '../src/diff.ts';
 import { Agent, type ModelClient, type Reply } from '../src/agent.ts';
 import { McpHub, mcpNotice } from '../src/mcp.ts';
-import { runCli, findFormatter, shown } from '../src/cli.ts';
+import { runCli, findFormatter, shown, untilReset, FREE_USED_UP, homeShort } from '../src/cli.ts';
+import { savedCount } from '../src/r0client.ts';
 
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r0code-')); fs.writeFileSync(path.join(d, 'a.txt'), 'one\ntwo\nthree\n'); return d; };
 const yes: Ask = async () => true, no: Ask = async () => false;
@@ -194,7 +195,58 @@ describe('cli', () => {
     expect(text).toContain('Allow? [y/N]');
     expect(text).toContain('-one');
     expect(text).toContain('Not offered: gpt-4o');
-    expect(text).toMatch(/enclave verified \(tinfoil\) · tinfoil\/gpt-oss-120b · 1 credit · 2 requests · plan mode/);
+    expect(text).toMatch(/enclave verified \(tinfoil\) · Qwen\/Qwen3.6-35B-A3B-FP8 · 1 credit · 2 requests · plan mode/);
+  });
+  it('C-launch: free start says the daily free credits, shows what is left, and a plain message when they are used up', async () => {
+    const d = tmp();
+    let left: number | undefined;
+    const m = script([{ content: 'It sums the lines.', verification: { state: 'verified', provider: 'tinfoil' }, credits: 1 }]);
+    const orig = m.complete.bind(m); let n = 0;
+    m.complete = async (p: any, s: any) => { n++; if (n === 1) { left = 19; return orig(p, s); } throw Object.assign(new Error("Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits. Nothing was sent."), { status: 429 }); };
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: d, client: m, input, output, credits: { kind: 'free', perDay: 20, left: () => left } });
+    await new Promise((ok) => setTimeout(ok, 20));
+    expect(text).toMatch(/Verified: checked in hardware, encrypted on this computer/);
+    expect(text).toContain('Free: 20 credits a day');
+    expect(text).toContain('asks before every file change and every command');
+    input.write('explain\n');
+    await new Promise((ok) => setTimeout(ok, 100));
+    expect(text).toContain('19 free credits left today');
+    input.write('again\n');
+    await new Promise((ok) => setTimeout(ok, 100));
+    input.write('/quit\n');
+    await run;
+    expect(text).toContain("Today's free credits are used up. Nothing was sent.");
+    expect(text).toContain('R0_CODE=r0c-... npx @r0computer/code');
+    expect(text).not.toContain('Not sent or not answered');
+  });
+  it('C-launch: the enclave is checked before the first prompt, and the result is said plainly', async () => {
+    for (const [v, want] of [[{ state: 'verified', provider: 'near-ai' }, 'Enclave verified (near-ai)'], [{ state: 'degraded', provider: 'tinfoil' }, 'Enclave partly verified (tinfoil)'], [{ state: 'failed', provider: '', reason: 'Signature' }, 'Enclave check did not pass: Signature']] as const) {
+      const input = new PassThrough(), output = new PassThrough(); let text = '';
+      output.on('data', (b) => (text += b));
+      const run = runCli({ root: tmp(), client: script([]), input, output, verify: async () => v });
+      input.write('/status\n/quit\n'); await run;
+      expect(text).toContain(want);
+      if (v.state === 'verified') expect(text).toMatch(/enclave verified \(near-ai\) · Qwen/);
+    }
+  });
+  it('C-launch: with a code or saved credits there is no free line; reset time and saved credit count', async () => {
+    const d = tmp();
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: d, client: script([]), input, output, credits: { kind: 'saved' } });
+    input.write('/quit\n'); await run;
+    expect(text).not.toContain('Free:');
+    expect(homeShort('/h/u/cart', '/h/u')).toBe('~/cart'); expect(homeShort('/h/user2/x', '/h/u')).toBe('/h/user2/x'); expect(homeShort('/h/u', '/h/u')).toBe('~');
+    expect(untilReset(new Date('2026-12-24T22:30:00Z'))).toBe('1 h 30 min');
+    expect(untilReset(new Date('2026-12-24T23:59:30Z'))).toBe('1 min');
+    expect(FREE_USED_UP(new Date('2026-12-24T20:00:00Z'))).toContain('in 4 h 0 min');
+    expect(FREE_USED_UP(new Date(), true)).toContain('free credits for everyone are used up');
+    const f = path.join(d, 'c.json');
+    expect(savedCount(f)).toBe(0);
+    fs.writeFileSync(f, JSON.stringify({ tokens: ['a', 'b'] })); expect(savedCount(f)).toBe(2);
+    fs.writeFileSync(f, 'not json'); expect(savedCount(f)).toBe(0);
   });
   it('S1-dev: a Shielded model only from the invite list, a plain warning and a yes before the first request; a no sends nothing', async () => {
     const d = tmp();

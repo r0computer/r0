@@ -4,12 +4,13 @@
 import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Workspace, runShell, type Ask } from './tools.ts';
+import { Workspace, runShell, homeShort, type Ask } from './tools.ts';
+export { homeShort };
 import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice } from './mcp.ts';
 import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING } from './r0client.ts';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.2.0';
 const tty = process.stdout.isTTY;
 const col = (c: number, s: string) => (tty ? `\x1b[${c}m${s}\x1b[0m` : s);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
@@ -34,7 +35,7 @@ export const HELP = `Type what you want done in this folder. r0 code asks before
   /model [id]    show or pick the model (Verified models that passed a live tool test; Shielded ones with an invite)
   /mcp add NAME COMMAND [ARGS...]   start an MCP server (says what it can see first)
   /mcp list | /mcp remove NAME
-  /status        enclave check, model, credits used
+  /status        enclave check, model, credits used (and free credits left)
   /clear         start a new conversation (files are not touched)
   /quit          leave`;
 
@@ -51,7 +52,20 @@ export function findFormatter(root: string): { cmd: (files: string[]) => string;
 }
 
 export interface CliOptions { root: string; client: ModelClient; model?: string; plan?: boolean; input?: NodeJS.ReadableStream; output?: NodeJS.WritableStream; banner?: string;
-  /** S1-dev: Shielded models this invite may use (with tools); empty without R0_SHIELDED_INVITE */ shielded?: string[] }
+  /** S1-dev: Shielded models this invite may use (with tools); empty without R0_SHIELDED_INVITE */ shielded?: string[];
+  /** C-launch: where credits come from. 'free': the public free tier (perDay a day per address), left() once known. */
+  credits?: { kind: 'free' | 'code' | 'saved'; perDay?: number; left?: () => number | undefined };
+  /** C-launch: check the enclave once before the first prompt (sends no text) */ verify?: (model: string) => Promise<{ state: string; provider: string; reason?: string }> }
+
+/** C-launch: hours and minutes until the free credits come back (00:00 UTC). */
+export function untilReset(now = new Date()): string {
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1), m = Math.max(1, Math.ceil((next - now.getTime()) / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+}
+export const FREE_USED_UP = (now = new Date(), everyone = false) => `Today's free credits${everyone ? ' for everyone' : ''} are used up. Nothing was sent. They come back at 00:00 UTC (in ${untilReset(now)}).
+To go on now: start again with a credit code, R0_CODE=r0c-... npx @r0computer/code
+More: https://docs.r0.computer/code.html#credits`;
+const isFreeUsedUp = (e: unknown) => (e as { status?: number })?.status === 429 || /free credits are used up/i.test(String((e as Error)?.message ?? ''));
 
 export async function runCli(o: CliOptions): Promise<void> {
   const out = o.output ?? process.stdout;
@@ -85,10 +99,25 @@ export async function runCli(o: CliOptions): Promise<void> {
     if (!consented) say('Nothing was sent. /model picks a Verified model.');
     return consented;
   };
-  const status = () => isShielded(agent.model) ? `${yellow("Shielded: the model's provider reads this")} · ${agent.model} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode` : `${agent.verification ? (agent.verification.state === 'verified' ? green(`enclave verified (${agent.verification.provider})`) : yellow(`enclave ${agent.verification.state === 'degraded' ? 'partly verified' : agent.verification.state} (${agent.verification.provider})`)) : dim('enclave not checked yet')} · ${agent.model} · ${agent.spent} credit${agent.spent === 1 ? '' : 's'} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode`;
+  const freeLeft = () => (o.credits?.kind === 'free' ? o.credits.left?.() : undefined);
+  const creditLine = () => { const l = freeLeft(); return o.credits?.kind !== 'free' ? '' : l === undefined ? ` · free: ${o.credits.perDay ?? 20} credits a day` : ` · ${l} free credit${l === 1 ? '' : 's'} left today`; };
+  let warnedLow = false;
+  const status = () => isShielded(agent.model) ? `${yellow("Shielded: the model's provider reads this")} · ${agent.model} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode` : `${agent.verification ? (agent.verification.state === 'verified' ? green(`enclave verified (${agent.verification.provider})`) : yellow(`enclave ${agent.verification.state === 'degraded' ? 'partly verified' : agent.verification.state} (${agent.verification.provider})`)) : dim('enclave not checked yet')} · ${agent.model} · ${agent.spent} credit${agent.spent === 1 ? '' : 's'} · ${agent.calls} request${agent.calls === 1 ? '' : 's'}${creditLine()} · ${agent.mode} mode`;
 
-  say(o.banner ?? `${bold('r0 code')} ${VERSION} (early) in ${ws.root}`);
-  say(dim(isShielded(agent.model) ? "Shielded model: its provider reads what is sent (you are asked once before the first request). /help for commands." : 'Verified model: each request is checked against the enclave and encrypted on this computer. /help for commands.'));
+  say(o.banner ?? `${bold('r0 code')} ${VERSION} (early) in ${homeShort(ws.root)}`);
+  say(isShielded(agent.model) ? `Model ${agent.model}, ${yellow('Shielded')}: its provider reads what is sent (you are asked once first).` : `Model ${agent.model}, ${green('Verified')}: checked in hardware, encrypted on this computer.`);
+  if (o.credits?.kind === 'free') say(`Free: ${o.credits.perDay ?? 20} credits a day, enough for about 3 small tasks. No sign-up.`);
+  say('It asks before every file change and every command. /help lists commands, /quit leaves.');
+  if (o.verify && !isShielded(agent.model)) {
+    out.write(dim('Checking the enclave...'));
+    const v = await Promise.race([o.verify(agent.model), new Promise<{ state: string; provider: string; reason?: string }>((ok) => setTimeout(() => ok({ state: 'slow', provider: '' }), 30_000).unref())]);
+    out.write(tty ? '\r\x1b[2K' : '\n');
+    if (v.state === 'verified') { agent.verification = { state: v.state, provider: v.provider }; say(green(`Enclave verified (${v.provider}): the hardware report, its signatures and the model's key all checked out.`)); }
+    else if (v.state === 'degraded') { agent.verification = { state: v.state, provider: v.provider }; say(yellow(`Enclave partly verified (${v.provider}): the check passed with a warning. /status shows the model; --strict refuses these.`)); }
+    else if (v.state === 'slow' || v.state === 'unknown') say(dim('Enclave not checked yet: it is checked before the first request.'));
+    else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200)}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.`));
+  }
+  say(dim('Try: explain this project'));
   let ctrl: AbortController | undefined;
   const onSig = () => { if (ctrl) { ctrl.abort(); say(dim('\n(stopping)')); } else { say(''); rl.close(); } };
   process.on('SIGINT', onSig);
@@ -136,14 +165,16 @@ export async function runCli(o: CliOptions): Promise<void> {
       ctrl = new AbortController();
       try {
         await agent.turn(t, (e) => {
-          if (e.type === 'text') say('\n' + shown(e.text));
+          if (e.type === 'text') { if (e.text.trim()) say('\n' + shown(e.text.trim())); }
           else if (e.type === 'tool') say(dim(shown(`· ${e.name} ${e.args.length > 120 ? e.args.slice(0, 120) + '…' : e.args} -> ${e.result.split('\n')[0].slice(0, 120)}`)));
           else if (e.type === 'stop') say(yellow(shown(e.reason)));
         }, ctrl.signal);
       } catch (e) {
-        say(red(ctrl.signal.aborted ? 'Stopped.' : `Not sent or not answered: ${(e as Error).message}`));
+        say(ctrl.signal.aborted ? red('Stopped.') : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`Not sent or not answered: ${(e as Error).message}`));
       } finally { ctrl = undefined; }
       say(dim(status()));
+      const l = freeLeft();
+      if (l !== undefined && l <= 3 && !warnedLow) { warnedLow = true; say(yellow(l === 0 ? `No free credits left today. They come back at 00:00 UTC (in ${untilReset()}).` : `Only ${l} free credit${l === 1 ? '' : 's'} left today (each step costs about 1).`)); }
     }
   } finally {
     process.off('SIGINT', onSig);

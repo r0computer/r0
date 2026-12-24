@@ -45,7 +45,8 @@ export interface Options { api?: string; fetchImpl?: typeof fetch; tlsProbe?: (h
   /** Item 125: send OHTTP to this relay (a third party's) instead of r0's own /relay. */ relayUrl?: string;
   /** Item 125: plain RFC 9458 messages instead of the chunked draft (answers arrive whole, no forward-secrecy extension). */ plainOhttp?: boolean;
   /** Review 127: a configuration saved earlier (`r0 save-config`), so a run through --relay makes no direct request to
-   *  r0 at all. Its keys are still checked against the key log, through the relay. */ savedConfig?: any }
+   *  r0 at all. Its keys are still checked against the key log, through the relay. */ savedConfig?: any
+  /** C-launch: told how many free credits this address has left today, each time free credits are claimed. */ onFreeLeft?: (left: number) => void }
 
 /** Node, Deno and Bun; false in a web page. */
 export const NODE = !!(globalThis as any).process?.versions?.node;
@@ -416,8 +417,9 @@ export async function chat(p: Options & { question?: string; model?: string; rec
     const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(b64urlDecode(c.issuerKey))));
     const r = await f((p.api ?? DEFAULT_API) + '/credits/free', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ requests: pend.map((t) => b64url(t.request)) }) });
     const j: any = await r.json().catch(() => ({}));
-    if (r.status === 429) throw Object.assign(new Error("Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits. Nothing was sent."), { status: 429 });
+    if (r.status === 429) throw Object.assign(new Error(`${typeof j.error === 'string' && /^Today's free credits/.test(j.error) ? j.error : "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits."} Nothing was sent.`), { status: 429 });
     if (!r.ok) throw new Error(`could not get free credits: ${j.error ?? r.status}`);
+    if (typeof j.remaining === 'number') try { p.onFreeLeft?.(j.remaining); } catch { /* a caller's bug must not lose the credits */ }
     return (held = await Promise.all(pend.map((t, i) => t.finalize(b64urlDecode(j.responses[i])))));
   };
   // Each provider has its own encryption to the key its enclave attested; the app picks it the same way.

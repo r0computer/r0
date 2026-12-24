@@ -1,0 +1,30 @@
+# r0 code on macOS and Windows: its tests with a fake model (no secrets, no network calls to models).
+name: r0 code tests (macOS, Windows, Linux)
+on:
+  push:
+    branches: [main]
+    paths: ['packages/code/**', '.github/workflows/code-os.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx vitest run packages/code
+      - name: build the one-file package and start it with the SDK from npm
+        shell: bash
+        run: |
+          mkdir -p ../pkg && node packages/code/build.mjs ../pkg/r0-code.mjs
+          cd ../pkg && npm init -y > /dev/null && npm i --no-audit --no-fund --ignore-scripts @r0computer/sdk
+          node r0-code.mjs --version
+          node r0-code.mjs --help

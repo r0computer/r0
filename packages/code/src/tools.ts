@@ -5,6 +5,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import os from 'node:os';
+
+/** The folder as ~/... when it is inside the home folder (shorter, and no user name on screen). */
+export function homeShort(p: string, home = os.homedir()): string {
+  return home && (p === home || p.startsWith(home + path.sep)) ? '~' + p.slice(home.length) : p;
+}
 import { diffLines } from './diff.ts';
 
 export interface Ask { (q: { kind: 'write' | 'command' | 'secret' | 'mcp'; title: string; detail: string }): Promise<boolean> }
@@ -145,7 +151,7 @@ export class Workspace {
 
   async run(command: string): Promise<string> {
     if (!command.trim()) throw new Error('command is empty');
-    if (!this.opts.autoApprove && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${command}\n(in ${this.root})` }))) return 'The user did not allow this command. It was not run.';
+    if (!this.opts.autoApprove && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${command}\n(in ${homeShort(this.root)})` }))) return 'The user did not allow this command. It was not run.';
     return runShell(command, this.root, this.opts.timeoutMs ?? 120_000);
   }
 

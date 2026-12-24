@@ -12,6 +12,7 @@ export interface R0Options {
   /** Base Sepolia test wallet key. Give exactly one of privateKey, wallet, code, credits, tokens or free. */ privateKey?: `0x${string}`;
   wallet?: Payer;
   /** The public free tier, for programs. Not in web pages. */ free?: boolean;
+  /** With free: told how many free credits this address has left today, each time free credits are claimed. */ onFreeLeft?: (left: number) => void;
   /** A credit code from r0 (r0c-...): claimed once, at the first call, into creditsFile or creditsStore, then spent like bought credits. */ code?: string;
   /** Spend existing credits and never buy: a list (each is taken in once), or true for the ones already in creditsFile or creditsStore. */ credits?: string[] | true;
   tokens?: TokenSource;

@@ -79,6 +79,12 @@ describe('X3 client', () => {
     expect(n).toBeGreaterThan(2); expect(last.choices[0].finish_reason).toBe('stop');
     expect(last.r0.receipt.content.answer).toBe(text);
   });
+  it('C-launch: onFreeLeft is told how many free credits are left after a free claim', async () => {
+    const seen: number[] = [];
+    const r0 = new R0({ free: true, api: API, fetchImpl: f, onFreeLeft: (n) => seen.push(n) });
+    await r0.chat.completions.create({ messages: ask });
+    expect(seen.length).toBe(1); expect(Number.isInteger(seen[0])).toBe(true); expect(seen[0]).toBeGreaterThanOrEqual(0);
+  });
   it('leaving the loop, or the caller\'s signal, stops the request without an unhandled error', async () => {
     const bad: unknown[] = [], on = (e: unknown) => bad.push(e); process.on('unhandledRejection', on);
     const r0 = new R0({ free: true, api: API, fetchImpl: f });
