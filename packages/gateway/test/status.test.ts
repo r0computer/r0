@@ -169,4 +169,30 @@ describe('identity facts', () => {
     expect(listed.filter((x: any) => x.ear).map((x: any) => x.id).sort()).toEqual(['demo/llama-sim', 'demo/qwen-sim', 'provider:tinfoil']);
     expect(new StatusWatch(up, file, { ear: { publicKey: pk, sign: () => '' } }).ears['provider:tinfoil']).toBe(all.results['provider:tinfoil']);
   });
+
+  it('serves no signed result for a target no longer checked, nor an expired one (SA-docsrun)', async () => {
+    const { earFromVerification, signEar, earPublicKey } = await import('../../attest/src/ear.ts');
+    const { bytesToHex, randomBytes } = await import('../../attest/src/bytes.ts');
+    const sk = bytesToHex(randomBytes(32)), pk = earPublicKey(sk);
+    let now = Date.parse('2026-12-19T12:00:00Z');
+    const tinfoil = { id: 'tinfoil', name: 'Tinfoil', up: idleUpstream('tinfoil'), publicReport: async () => ({ status: 200, contentType: 'application/json', body: enc({ provider: 'tinfoil', host: meta.host, document: doc }) }) };
+    const near = { id: 'near-ai', name: 'NEAR AI', up: await MockUpstream.create(0) };
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0-status-')), 'status.json');
+    const opts = { now: () => now, verifyTinfoil: (d: any) => verifyTinfoilDocument(d, meta.nonce, 'router', new Date(meta.fetchedAt)), ear: { publicKey: pk, sign: (v: any, iat: number) => signEar(earFromVerification(v, { build: 't', iat, ttlS: 3600 }), sk) } };
+    const ears = async (w: StatusWatch) => Object.keys(((await w.routes()['GET /status/ear']({ query: new URLSearchParams() } as any)).body as any).results).sort();
+    const w1 = new StatusWatch(new MultiUpstream([near, tinfoil]), file, opts);
+    await w1.runOnce();
+    expect(await ears(w1)).toEqual(['demo/llama-sim', 'demo/qwen-sim', 'provider:tinfoil']);
+    // Restart without the provider-level check (it now offers models, or left): its old token goes with the next round.
+    const w2 = new StatusWatch(new MultiUpstream([near]), file, opts);
+    await w2.runOnce();
+    expect(await ears(w2)).toEqual(['demo/llama-sim', 'demo/qwen-sim']);
+    expect((await w2.routes()['GET /status/ear']({ query: new URLSearchParams({ target: 'provider:tinfoil' }) } as any)).status).toBe(404);
+    expect(new StatusWatch(new MultiUpstream([near]), file, opts).ears['provider:tinfoil']).toBeUndefined();
+    // A token past its exp is not served, and the list stops calling the target signed.
+    now += 3601_000;
+    expect(await ears(w2)).toEqual([]);
+    expect((await w2.routes()['GET /status/ear']({ query: new URLSearchParams({ target: 'demo/qwen-sim' }) } as any)).status).toBe(404);
+    expect((((await w2.routes()['GET /status']({} as any)).body as any).targets as any[]).filter((x) => x.ear)).toEqual([]);
+  });
 });

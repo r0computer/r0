@@ -23,8 +23,10 @@ Logs: one line at start and hourly counts (relayed, proxied, refused). No IPs, n
 Requirements: Node.js 22 or newer. One file, no dependencies: `r0-relay.mjs` (download from the docs site, with its SHA-256 next to it).
 
 ```sh
-# 1. a copy of the app, every file checked against the published build manifest (optionally pin the root hash)
-node r0-relay.mjs mirror ./app 0d3fe958e93bfda93389797ae5edca12991c80a66fde95490353145686cbeea2
+# 1. a copy of the app, every file checked against the published build manifest
+node r0-relay.mjs mirror ./app
+#    or pin the build you checked (root hash from `node r0.mjs verify-app`); it stops if the live build is another one
+node r0-relay.mjs mirror ./app <root hash>
 
 # 2. the relay, serving that copy
 HOST=127.0.0.1 PORT=8080 R0_APP_DIR=./app node r0-relay.mjs

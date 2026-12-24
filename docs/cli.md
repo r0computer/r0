@@ -194,7 +194,7 @@ The list comes from Cert Spotter's open search API (no account; it sees that you
 ## Check the relay keys
 
 ```
-r0 keys
+node r0.mjs keys
 ```
 
 Prints the keys your messages are sealed to on the way through the relay, with the time each one is valid from and

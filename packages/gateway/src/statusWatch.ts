@@ -136,6 +136,10 @@ export class StatusWatch {
         this.record(j.target, { t, state: 'unreachable', why: String(e?.message ?? e).slice(0, 120) });
       }
     }
+    // SA-docsrun: a signed result only for targets checked now. A target dropped from the round (a provider that left
+    // attest-only, a model no longer offered) kept its last token for days, so `r0 ear` failed on an expired result.
+    const checked = new Set(jobs.map((j) => j.target.id));
+    for (const id of Object.keys(this.ears)) if (!checked.has(id)) delete this.ears[id];
     // Targets no longer offered stay (with their history) until their last point is older than 7 days.
     for (const [id, x] of Object.entries(this.targets)) if (!x.points.length) delete this.targets[id];
     this.lastRun = t;
@@ -143,17 +147,24 @@ export class StatusWatch {
     log({ event: 'status_run', targets: jobs.length });
   }
 
+  /** Signed results that have not expired (a round skipped by a provider's fetch limit keeps the last one until then). */
+  liveEars(): Record<string, string> {
+    const nowS = Math.floor(this.now() / 1000), out: Record<string, string> = {};
+    for (const [id, jwt] of Object.entries(this.ears)) { const exp = earExp(jwt); if (exp === undefined || nowS < exp) out[id] = jwt; }
+    return out;
+  }
+
   routes(): Record<string, Handler> {
     return {
       'GET /status': async () => json(200, {
         mode: this.upstream.mode, lastRun: this.lastRun, everyMinutes: 30,
         offered: this.upstream.models().map((m) => m.id),
-        targets: Object.values(this.targets).map(({ logMarks, logUncompared, pending, ...x }) => {
+        targets: ((ears) => Object.values(this.targets).map(({ logMarks, logUncompared, pending, ...x }) => {
           // Review 151: count only instances r0 actually compared in the last 7 days.
           const recent = (r?: Record<string, { at: string }>) => Object.values(r ?? {}).filter((m) => Date.parse(m.at) >= this.now() - KEEP_MS).length;
           const n = recent(logMarks), u = recent(logUncompared);
-          return { ...x, ...(n ? { instances: n } : {}), ...(u ? { uncompared: u } : {}), ...(this.ears[x.id] ? { ear: true } : {}) };
-        }),
+          return { ...x, ...(n ? { instances: n } : {}), ...(u ? { uncompared: u } : {}), ...(ears[x.id] ? { ear: true } : {}) };
+        }))(this.liveEars()),
       }, { 'cache-control': 'max-age=60' }),
       'GET /status/feed.xml': async () => ({ status: 200, headers: { 'content-type': 'application/atom+xml; charset=utf-8', 'cache-control': 'max-age=300' },
         body: new TextEncoder().encode(statusFeed(Object.values(this.targets), { base: this.opts.publicBase ?? 'https://app.r0.computer', updated: this.lastRun })) }),
@@ -162,11 +173,16 @@ export class StatusWatch {
         if (!this.opts.ear) return json(404, { error: 'not enabled' });
         const id = r.query.get('target');
         if (id !== null) {
-          const jwt = this.ears[id];
+          const jwt = this.liveEars()[id];
           return jwt ? { status: 200, headers: { 'content-type': 'application/jwt', 'cache-control': 'max-age=60' }, body: new TextEncoder().encode(jwt) } : json(404, { error: 'no result for this target' });
         }
-        return json(200, { publicKey: this.opts.ear.publicKey, alg: 'EdDSA', profile: EAR_PROFILE, results: this.ears }, { 'cache-control': 'max-age=60' });
+        return json(200, { publicKey: this.opts.ear.publicKey, alg: 'EdDSA', profile: EAR_PROFILE, results: this.liveEars() }, { 'cache-control': 'max-age=60' });
       },
     };
   }
+}
+
+/** The exp claim of a compact JWT, or undefined when it has none or cannot be read. */
+function earExp(jwt: string): number | undefined {
+  try { const exp = JSON.parse(Buffer.from(jwt.split('.')[1] ?? '', 'base64url').toString('utf8')).exp; return typeof exp === 'number' ? exp : undefined; } catch { return undefined; }
 }
