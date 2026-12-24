@@ -46,7 +46,7 @@ class Server {
         if (m.error) w.no(new Error(String(m.error.message ?? 'MCP error').slice(0, 300))); else w.ok(m.result);
       }
     });
-    await this.req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r0-code', version: '0.2.6' } });
+    await this.req('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'r0-code', version: '0.2.7' } });
     this.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     const r = await this.req('tools/list', {});
     this.tools = (Array.isArray(r?.tools) ? r.tools : []).filter((t: any) => typeof t?.name === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(t.name)).slice(0, 64);
