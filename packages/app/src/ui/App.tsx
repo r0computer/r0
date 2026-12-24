@@ -31,7 +31,6 @@ import * as sync from '../lib/sync.ts';
 import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, renewCheck, type Verified } from '../lib/verify.ts';
 import { keepWarm } from '../lib/warm.ts';
 import { openModelsOnly } from '../../../attest/src/modelPolicy.ts';
-import { LaunchPlan } from './LaunchPlan.tsx';
 import { ModelPicker, ShBadge } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
 import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
@@ -169,6 +168,8 @@ const VerifyPage = lazyPage<{}>('Verify an answer receipt', () => import('./Veri
 const HowPage = lazyPage<{}>('How r0 keeps your chats private', () => import('./HowPage.tsx').then((m) => m.HowPage as any));
 const IntegrityPage = lazyPage<{ cfg?: Config }>('Verify this app', () => import('./IntegrityPage.tsx').then((m) => m.IntegrityPage as any));
 const StatusPage = lazyPage<{}>('Status', () => import('./StatusPage.tsx').then((m) => m.StatusPage as any));
+// SA-weight: the unlisted launch planner (and the launch card code under it) loads only on #/launch, not with the chat.
+const LaunchPlan = lazyPage<{ cfg: Config }>('Launch card', () => import('./LaunchPlan.tsx').then((m) => m.LaunchPlan as any));
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);

@@ -26,6 +26,7 @@ step proof npx vite build packages/proof   # X1: proof.r0.computer
 step apihome npx vite build packages/apihome   # X3-home: api.r0.computer
 step agents npx vite build packages/agents   # X7: agents.r0.computer
 finish
+node scripts/app-weight.mjs   # SA-weight: first-load code budget; one-screen code stays out of the chat
 # Reproducibility gate: a second build of the same source must give the same files (same manifest root hash).
 step app-again app_again
 step gateway node scripts/bundle-node.mjs packages/gateway/src/server.ts dist/gateway/server.mjs
