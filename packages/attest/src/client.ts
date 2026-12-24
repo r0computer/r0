@@ -114,6 +114,9 @@ export interface OhttpClientOpts {
 /** RFC 9458 5.3 problem type: the gateway does not have this key (unknown or expired). */
 export const OHTTP_KEY_PROBLEM = 'https://iana.org/assignments/http-problem-types#ohttp-key';
 export class OhttpKeyRejected extends Error { notSent = true }
+/** SA-pqdown: the device itself refused r0's relay key configuration (no post-quantum key, no or too long lifetimes).
+ *  Nothing was sent; unlike a lost connection this is a finding about r0's configuration, not the network. */
+export class OhttpKeyRefused extends Error { notSent = true }
 /** U-refund: what is known about a request that failed without an answer. `notSent`: the gateway did not open it (never
  *  sent, refused by the relay, or sealed to a retired key), so credits in it are unspent. `noResponse`: the connection
  *  failed or the relay reported an error, so the gateway may or may not have received it. */
@@ -125,7 +128,7 @@ export function gatewayKeyFor(o: OhttpClientOpts): KeyConfig {
   let k: KeyConfig | undefined;
   if (o.gatewayKeyConfigs) { try { k = pickKeyConfig(parseKeyConfigList(hexToBytes(o.gatewayKeyConfigs))); } catch { /* fall back */ } }
   k ??= parseKeyConfig(hexToBytes(o.gatewayKeyConfig));
-  if (o.requirePq && k.kemId !== KEM_XWING) throw unsent('r0 did not offer its post-quantum relay key (X25519 + ML-KEM-768), so nothing was sent');
+  if (o.requirePq && k.kemId !== KEM_XWING) throw new OhttpKeyRefused('r0 did not offer its post-quantum relay key (X25519 + ML-KEM-768), so nothing was sent');
   return k;
 }
 
@@ -133,11 +136,11 @@ export async function ohttpFetch(o: OhttpClientOpts, method: string, path: strin
   if (signal?.aborted) throw unsent(new DOMException('stopped; nothing was sent', 'AbortError'));
   // Padded to a size bucket, so the relay (which also sees your IP) learns only a coarse size class.
   const kc = gatewayKeyFor(o);
-  if (o.gatewayKeysExt === undefined && o.requireLifetimes) throw unsent('r0 did not state how long its relay keys live, so nothing was sent');
+  if (o.gatewayKeysExt === undefined && o.requireLifetimes) throw new OhttpKeyRefused('r0 did not state how long its relay keys live, so nothing was sent');
   if (o.gatewayKeysExt !== undefined) {
     // Review 97b: a key stated to live longer than r0 promises (25 hours) is refused outright, not reloaded.
     const long = lifetimeTooLong(lifetimeFor(o.gatewayKeysExt, kc, hexToBytes));
-    if (long) throw unsent(long + '; nothing was sent');
+    if (long) throw new OhttpKeyRefused(long + '; nothing was sent');
     // Item 85: the key's lifetime in the standard binary form; a malformed list or a missing key stops here.
     // Review 85a: a key outside its lifetime means the configuration is probably old, so it is reloaded once. If the
     // freshly loaded configuration still shows the problem, the device clock is off (the gateway is the authority on

@@ -1,5 +1,5 @@
 // Runs the attestation checks in the browser before anything is sent.
-import { ohttpJson, relayedNras, fetchReport } from '../../../attest/src/client.ts';
+import { ohttpJson, relayedNras, fetchReport, OhttpKeyRefused } from '../../../attest/src/client.ts';
 import { verifyMockReport, verifyMockEhbpReport } from '../../../attest/src/mock.ts';
 import type { VerificationResult } from '../../../attest/src/types.ts';
 import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../../attest/src/enginePolicy.ts';
@@ -129,6 +129,11 @@ async function runVerify(c: Config, model: string): Promise<Verified> {
   const verifierP = traced(model + ' load verifier', loadVerifier()); verifierP.catch(() => {}); // started with the report; awaited below
   try { rep = { data: await traced(model + ' report', fetchReport(o, model, nonce)) }; }
   catch (e: any) {
+    // SA-pqdown: this device refused r0's relay key setup (e.g. no post-quantum key): a finding, shown as blocked with its reason
+    if (e instanceof OhttpKeyRefused) {
+      const f: Verified = { state: 'failed', provider: c.provider, model, nonce, verifiedAt: new Date().toISOString(), summary: 'Blocked: ' + e.message, checks: [{ id: 'reach', label: "Check r0's relay encryption key before sending", status: 'fail', detail: e.message, by: 'your device' }] };
+      cache.set(model, f); return f;
+    }
     const f: Verified = { state: 'failed', provider: c.provider, model, nonce, verifiedAt: new Date().toISOString(), summary: 'Could not reach the enclave: nothing was sent', checks: [{ id: 'reach', label: 'Fetch the enclave report through the r0 relay', status: 'fail', detail: plainNetError(e), by: 'your device' }], unreached: true };
     cache.set(model, f); return f; // the last passing check stays remembered: this one says nothing about the enclave
   }

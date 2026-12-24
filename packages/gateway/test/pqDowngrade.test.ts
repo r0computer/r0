@@ -7,7 +7,7 @@ import { createApp } from '../src/app.ts';
 import { CreditIssuer } from '../src/credits.ts';
 import { MockUpstream } from '../src/upstream/mock.ts';
 import { setLogSink } from '../src/log.ts';
-import { ohttpJson, gatewayKeyFor } from '../../attest/src/client.ts';
+import { ohttpJson, gatewayKeyFor, OhttpKeyRefused } from '../../attest/src/client.ts';
 import { KEM_XWING, parseKeyConfigList, serializeKeyConfig, serializeKeyConfigList } from '../../attest/src/ohttp.ts';
 import { bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
 import { inProcessFetch } from './helpers.ts';
@@ -37,7 +37,9 @@ describe('post-quantum relay key downgrade (SA-pqdown)', () => {
       const d = { ...o, gatewayKeyConfigs: bad };
       // Without requirePq (older behaviour, kept for tools and demo mode) this falls back to X25519.
       expect(gatewayKeyFor({ ...d, requirePq: false }).kemId).toBe(0x20);
-      await expect(ohttpJson(d, 'GET', '/health')).rejects.toMatchObject({ message: /post-quantum relay key .* nothing was sent/, notSent: true });
+      const e = await ohttpJson(d, 'GET', '/health').catch((x) => x);
+      expect(e).toBeInstanceOf(OhttpKeyRefused); // shown as blocked with this reason, not as "could not be reached"
+      expect(e).toMatchObject({ message: /post-quantum relay key .* nothing was sent/, notSent: true });
     }
     expect(sent).toBe(1);
   });
