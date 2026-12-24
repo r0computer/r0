@@ -1,0 +1,87 @@
+# Azzle delivery with an enclave proof
+
+A worker hands in work for an Azzle task together with a proof that the work is the unchanged answer of an open model
+running in attested hardware (models served by NEAR AI; the sample ran in an Intel TDX enclave with NVIDIA GPUs) to exactly the posted task.
+Anyone can check the proof offline. The check does not rely on r0's signature: the enclave key comes from the
+hardware evidence, checked up to the Intel and NVIDIA root certificates built into r0's verifier.
+
+## What is in a delivery
+
+A folder with three files:
+
+- `work.md`: the delivered work, exactly as the model wrote it.
+- `proof.json` (`r0-azzle-proof` v1):
+  - the attestation evidence of the check made right before sending: the provider's report, Intel's collateral and NVIDIA's signed GPU result;
+  - the exact encrypted request bytes and the exact encrypted reply bytes;
+  - the enclave's ed25519 signature over `model:sha256(request):sha256(reply)`;
+  - the opening: the request's one-time X25519 secret and the client public key;
+  - the deployed compose files that name the served model weights;
+  - r0's receipt for the answer, without content and salt.
+- `receipt.json`: an `azzle-receipt-v2` with two artifacts, the SHA-256 of `work.md` and of `proof.json`.
+
+`receiptHash` is keccak256 of the receipt's JSON without `receiptHash`, with keys sorted at every level (arrays keep
+their order, no spaces). This is the `workHash` a worker submits on an Azzle Nano bounty, and the value to pass as
+`--hash` when verifying.
+
+The worker sends the task alone: one user message, no system message, no cache tag, no tools, no sampling settings.
+The message starts with two lines, `Azzle task <task id>` and `Worker <address>`, then an empty line, then the task
+exactly as posted. A proof therefore cannot be reused for another task or another worker.
+
+## What the verifier checks
+
+1. The receipt hash, the submitted hash (`--hash`), and that the receipt lists the hashes of the work and the proof.
+2. The proof names the same task and worker.
+3. The evidence is NEAR hardware evidence (mock or other formats are refused). It is checked again offline, as at the
+   time it was captured: Intel's signature on the quote and its TCB status, NVIDIA's signed GPU result, and the key
+   binding. The enclave key is taken from this evidence and nowhere else.
+4. That key signed `model:sha256(request):sha256(reply)`, with both hashes computed locally.
+5. The one-time secret is the one inside the request, the request opens with it and the enclave key, it is in its one
+   canonical JSON form (no duplicate keys or extra characters), and it holds exactly one user message: the posted task
+   with this task id and worker. Allowed fields: `model`, `messages`, `stream`, `max_tokens`, `reasoning_effort`.
+6. The reply opens with the same secret, is complete, ends with `stop`, and is exactly `work.md`.
+7. Reported only: whether the model name is measured (the served weights are named in the compose file whose SHA-256
+   the enclave signed in its deploy log) or only named by the operator; r0's receipt and whether it matches. Removing
+   r0's receipt from the proof leaves the result unchanged. `--require-measured-model` refuses a proof whose model name
+   is not measured.
+
+As an Azzle off-chain `VerifierAdapter`: `r0EnclaveVerifier` in `src/verify.ts` (domain `ai.tee-inference`,
+`evaluate(receipt, { task, files: { work, proof }, hash? })`, confidence 1 or 0, `evidenceHash` = SHA-256 of the proof).
+
+## What it does not show
+
+- The quality of the work. It shows where the text came from, not whether it is good. A worker may also ask several
+  times and hand in the answer it likes best.
+- Physical attacks on the hardware, or flaws in Intel's or NVIDIA's chips not yet covered by their published fixes.
+- When the work was done. The time inside the request is written by the worker, and the evidence is judged as at its
+  own capture time, which the worker chose. r0's receipt carries r0's signed time, but this check does not rely on it.
+- Secrecy of this one exchange: the opening lets anyone who has the proof read this request and this reply (and
+  nothing else). Only hand in tasks whose text and answer may be read by whoever receives the proof.
+
+## Run it
+
+From a clean copy of this repository (Node 22 or later):
+
+```sh
+npm ci
+sh examples/azzle/build.sh
+node examples/azzle/dist/r0-azzle.mjs verify examples/azzle/sample/delivery \
+  --task examples/azzle/sample/task.md \
+  --hash 0xa26bc47e54691ae3270502a1a6edfe80ef1bd496076c2cec1b6659bd809c5dd2 \
+  --require-measured-model
+```
+
+The sample delivery was made live on 2026-12-24 with Qwen 3.6 35B for a placeholder task id and worker
+(`v2:nano:0`, `0x…dEaD`). Verifying it needs no network.
+
+To deliver a task yourself (this sends one request through r0's relay and uses r0's daily free credits):
+
+```sh
+node examples/azzle/dist/r0-azzle.mjs deliver --task-id v2:nano:12 --worker 0xYourAddress \
+  --task task.md --out delivery
+```
+
+`task.md` must hold the task exactly as posted, byte for byte; the verifier compares it exactly.
+
+Tests: `npx vitest run examples/azzle` (honest delivery, work changed, task changed, other task id, other worker,
+extra system message, extra fields, duplicate keys, own key instead of the enclave's, changed quote, mock evidence,
+wrong opening, receipt removed).

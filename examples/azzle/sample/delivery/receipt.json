@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "azzle-receipt-v2",
+  "taskId": "v2:nano:0",
+  "worker": "0x000000000000000000000000000000000000dead",
+  "completedAt": "2026-12-24T14:59:00.623Z",
+  "artifacts": [
+    {
+      "type": "file",
+      "uri": "work.md",
+      "hash": "0x44b97b24e9657876d472538a122d69038ff4ea34b71ff8d3ffb0457d947978d8",
+      "mimeType": "text/markdown"
+    },
+    {
+      "type": "file",
+      "uri": "proof.json",
+      "hash": "0xbf71f463b1b8f3e5e365b2568ee1145d77c65e5205204bd72a15a2ada788dc4b",
+      "mimeType": "application/json"
+    }
+  ],
+  "receiptHash": "0xa26bc47e54691ae3270502a1a6edfe80ef1bd496076c2cec1b6659bd809c5dd2"
+}
