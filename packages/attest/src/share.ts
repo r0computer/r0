@@ -68,7 +68,7 @@ export async function withReply(p: SharePayload, stream: Uint8Array, key: Answer
   return { ...p, reply: { key: { v: 4, rk: key.rk, clientPub: key.clientPub, requestNonce: key.requestNonce, path: key.path, stream: key.stream }, z: b64url(z) } };
 }
 
-async function pipe(bytes: Uint8Array, t: CompressionStream | DecompressionStream, max: number): Promise<Uint8Array> {
+export async function pipe(bytes: Uint8Array, t: CompressionStream | DecompressionStream, max: number): Promise<Uint8Array> {
   const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(t as any).getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const out: Uint8Array[] = [];
   let n = 0;
@@ -121,12 +121,20 @@ export function parseShare(text: string): SharePayload {
   return x as SharePayload;
 }
 
-const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).every((k) => keys.includes(k));
+export const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+export const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).every((k) => keys.includes(k));
 
 /** Strict shape check: nothing that is not part of a share gets through. */
 export function shapeError(x: unknown): string | undefined {
   if (!isObj(x) || !onlyKeys(x, ['k', 'v', 'mode', 'receipt', 'parts', 'open', 'reply'])) return 'unexpected fields';
+  if (x.k !== 'r0-share' || x.v !== 1) return 'unknown kind or version';
+  if (x.mode !== 'answer' && x.mode !== 'qa') return 'unknown mode';
+  return sealedError(x, x.mode === 'qa' ? 2 : 1);
+}
+
+/** LCARD: the receipt, message list and shown messages of a share (or of a part of a launch card), strictly checked.
+ *  `open` is the exact number of shown messages, or [min, max]. Shown indexes must rise without repeats. */
+export function sealedError(x: Record<string, unknown>, open: number | [number, number]): string | undefined {
   if (x.reply !== undefined) {
     const y = x.reply, k = isObj(y) ? y.key : undefined;
     if (!isObj(y) || !onlyKeys(y, ['key', 'z']) || typeof y.z !== 'string' || !y.z || y.z.length > MAX_FILE_BYTES || !/^[A-Za-z0-9_-]+$/.test(y.z)
@@ -134,8 +142,6 @@ export function shapeError(x: unknown): string | undefined {
       || typeof k.rk !== 'string' || !/^[0-9a-f]{64}$/.test(k.rk) || typeof k.clientPub !== 'string' || !/^[0-9a-f]{64}$/.test(k.clientPub)
       || typeof k.requestNonce !== 'string' || !/^[0-9a-f]{32}$/.test(k.requestNonce)) return 'malformed enclave reply';
   }
-  if (x.k !== 'r0-share' || x.v !== 1) return 'unknown kind or version';
-  if (x.mode !== 'answer' && x.mode !== 'qa') return 'unknown mode';
   const r = x.receipt;
   if (!isObj(r) || !onlyKeys(r, ['format', 'core', 'receiptHash', 'r0', 'r0pq']) || !isReceipt(r)) return 'no receipt';
   if (r.format !== undefined && r.format !== 2) return 'unknown receipt format';
@@ -150,11 +156,14 @@ export function shapeError(x: unknown): string | undefined {
   if (!r.core.partsHash) return 'receipt without a message list';
   if (!validParts(x.parts)) return 'malformed message list';
   const p = x.parts as Parts;
-  if (!Array.isArray(x.open) || x.open.length !== (x.mode === 'qa' ? 2 : 1)) return 'wrong number of shown messages';
-  let total = 0;
+  const [lo, hi] = typeof open === 'number' ? [open, open] : open;
+  if (!Array.isArray(x.open) || x.open.length < lo || x.open.length > hi) return 'wrong number of shown messages';
+  let total = 0, prev = -1;
   for (const o of x.open) {
     if (!isObj(o) || !onlyKeys(o, ['i', 's', 'c']) || !Number.isSafeInteger(o.i) || (o.i as number) < 0 || (o.i as number) >= p.roles.length
       || typeof o.s !== 'string' || !/^[0-9a-f]{64}$/.test(o.s) || typeof o.c !== 'string') return 'malformed shown message';
+    if ((o.i as number) <= prev) return 'shown messages out of order';
+    prev = o.i as number;
     total += (o.c as string).length;
   }
   if (total > MAX_TEXT) return 'text too long';

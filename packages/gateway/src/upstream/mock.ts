@@ -75,6 +75,10 @@ export function demoAnswer(body: any): string {
   const last = msgs.filter((m: any) => m.role === 'user').pop();
   const text = textOf(last).replace(/^The user attached (?:a document|\d+ documents)\.[\s\S]*<\/document>\s*/, ''); // the question without the attached document
   const words = text.trim().split(/\s+/).filter(Boolean).length;
+  // LCARD (tests): a launch plan gets a short review, the final plan its fixed read-back ("#badreadback": a wrong one).
+  const final = /^FINAL launch plan \(r0 launch card v1\)\. Answer only with the read-back\.\n\n(\{.*\})$/.exec(text);
+  if (final) { try { const p = JSON.parse(final[1]); return JSON.stringify({ r0_readback: 1, plan: /#badreadback/.test(p.promises ?? '') ? { ...p, ticker: 'OTHER' } : p }); } catch { /* not JSON */ } }
+  if (text.startsWith('Launch plan for review (r0 launch card v1):')) return 'Demo review. Risks for buyers: check the creator share and the lock. Promises: "go up" sounds like promised returns; cut it.';
   // P2 (tests): images that reached the simulated model, by size and SHA-256 of the JPEG bytes.
   const imgs = msgs.flatMap((m: any) => Array.isArray(m.content) ? m.content.filter((p: any) => p?.type === 'image_url' && typeof p.image_url?.url === 'string') : []);
   const imageDemo = imgs.length ? `\n\nImages received: ${imgs.map((p: any) => { const b = Buffer.from(p.image_url.url.replace(/^data:[^,]*,/, ''), 'base64'); return `${b.length} bytes, sha256 ${bytesToHex(sha256(b))}`; }).join('; ')}.` : '';

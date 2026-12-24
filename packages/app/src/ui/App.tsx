@@ -31,6 +31,7 @@ import * as sync from '../lib/sync.ts';
 import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, renewCheck, type Verified } from '../lib/verify.ts';
 import { keepWarm } from '../lib/warm.ts';
 import { openModelsOnly } from '../../../attest/src/modelPolicy.ts';
+import { LaunchPlan } from './LaunchPlan.tsx';
 import { ModelPicker, ShBadge } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
 import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
@@ -276,6 +277,8 @@ export function App() {
   // M1b: the consent page of r0's remote MCP server needs the unlocked vault (credits), so it comes after unlock.
   const connectId = pendingIdOf(hash);
   if (connectId) return <ConnectPage cfg={cfg} id={connectId} onDone={() => { location.hash = '#/'; }} />;
+  // LCARD: the creator's launch-plan page (unlisted) needs the open vault for credits and its stored plan.
+  if (hash.startsWith('#/launch')) return <LaunchPlan cfg={cfg} />;
   return <Main cfg={cfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); dropAll(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); dropAll(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
   }
 }

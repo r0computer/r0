@@ -9,12 +9,17 @@ import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 
 // U-share: a shared answer (#/s/...) opens its own small page: no account, no vault, not the app.
 export const isShareRoute = (h: string) => /^#\/s(?:\/|$)/.test(h);
-const share = isShareRoute(location.hash);
-const load = () => share ? import('./Share.tsx').then((m) => m.SharePage) : import('./App.tsx').then((m) => m.App);
+// LCARD: a launch card (#/lc/...) is checked on the same kind of small page.
+export const isCardRoute = (h: string) => /^#\/lc(?:\/|$)/.test(h);
+const kind = (h: string) => (isShareRoute(h) ? 's' : isCardRoute(h) ? 'lc' : '');
+const share = !!kind(location.hash);
+const load = () => isShareRoute(location.hash) ? import('./Share.tsx').then((m) => m.SharePage)
+  : isCardRoute(location.hash) ? import('./LaunchCard.tsx').then((m) => m.LaunchCardPage) : import('./App.tsx').then((m) => m.App);
 let first: ReturnType<typeof load> | undefined = load(); // at once, not after the first render
 first.catch(() => {});
 // Switching between a shared answer and the app in the same tab (address bar, back button) loads the page again.
-addEventListener('hashchange', () => { if (isShareRoute(location.hash) !== share) location.reload(); });
+const first0 = kind(location.hash);
+addEventListener('hashchange', () => { if (kind(location.hash) !== first0) location.reload(); });
 
 export function Start() {
   const [app, setApp] = useState<{ C: FunctionComponent }>();
