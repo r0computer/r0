@@ -5,7 +5,7 @@ const r = (status: any, detail = 'd') => ({ status, detail });
 describe('key log heads of your other devices', () => {
   it('passes when every device saw the same log (or an earlier or later state), fails on a split, warns on doubtful heads', () => {
     expect(summarizeDevices([])).toBeUndefined();
-    const ok = summarizeDevices([{ id: 'aaaa1111bbbb2222', at: '2026-12-19T10:00:00Z', r: r('same') }, { id: 'cccc3333dddd4444', at: '2026-12-18T10:00:00Z', r: r('older') }])!;
+    const ok = summarizeDevices([{ id: 'aaaa1111bbbb2222', at: '2026-12-19T10:00:00Z', r: r('same') }, { id: 'cccc3333dddd4444', at: '2026-12-18T10:00:00Z', r: r('older') }], undefined, Date.parse('2026-12-20T00:00:00Z'))!; // fixed now: the heads must not go stale with the calendar (SA-timebomb)
     expect(ok.status).toBe('pass');
     expect(ok.detail).toMatch(/2 other devices: device aaaa \(head of 2026-12-19 10:00\) same, device cccc .* earlier state/);
     expect(summarizeDevices([{ id: 'aaaa1111bbbb2222', at: 't', r: r('unproven', 'no proof') }])!.status).toBe('warn');

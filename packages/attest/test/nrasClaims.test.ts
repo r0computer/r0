@@ -8,7 +8,8 @@ import { bytesToHex, enc } from '../src/bytes.ts';
 
 const fx = JSON.parse(fs.readFileSync(new URL('./fixtures/test-nras-chain.json', import.meta.url), 'utf8'));
 const NONCE = 'ab'.repeat(32);
-const NOW = Math.floor(Date.now() / 1000);
+// SA-timebomb: a fixed time before the driver bulletin's warnFrom day (2027-01-15), inside the fixture chain's validity.
+const NOW = Math.floor(Date.parse('2027-01-01T00:00:00Z') / 1000);
 const b64u = (b: Uint8Array | string) => Buffer.from(b).toString('base64url');
 const key = crypto.subtle.importKey('pkcs8', Buffer.from(fx.leafPkcs8B64, 'base64'), { name: 'ECDSA', namedCurve: 'P-384' }, false, ['sign']);
 async function jwt(claims: object) {
