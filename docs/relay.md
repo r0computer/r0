@@ -32,7 +32,9 @@ HOST=127.0.0.1 PORT=8080 R0_APP_DIR=./app node r0-relay.mjs
 
 Put it behind your own TLS reverse proxy (browsers need HTTPS). Then set `R0_TRUST_PROXY=1` so the rate limit uses the
 client IP from `X-Forwarded-For`. It takes the last address in that header, the one your proxy adds; earlier ones come from
-the client and can be made up.
+the client and can be made up. The limit counts a whole IPv6 /64 as one client (one user usually holds all of it) and
+an IPv4 address on its own. It keeps at most 200,000 clients in memory; when that many are active within one minute, a
+new client gets 429 until older entries expire.
 
 | Variable | Default | Meaning |
 |---|---|---|

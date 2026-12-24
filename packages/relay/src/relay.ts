@@ -38,15 +38,34 @@ const MIME: Record<string, string> = {
   '.onnx': 'application/octet-stream', '.txt': 'text/plain; charset=utf-8', '': 'application/octet-stream',
 };
 
-class Limiter {
+/** SA-relayfuzz: the key the limit counts by. An IPv6 user usually holds a whole /64, so it counts as one (as the
+ *  gateway's free tier does); IPv4 (also IPv4-mapped IPv6) per address. */
+export function limitKey(ip: string): string {
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip);
+  if (v4 || !ip.includes(':')) return v4 ? v4[1] : ip;
+  const [head, tail = ''] = ip.toLowerCase().split('%')[0].split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const full = ip.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
+  return full.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
+
+/** Requests per key per window. Old entries are swept at most once a second once the table is big (a sweep on every
+ *  new key made each new address cost a full pass); past `cap` live keys a new key is refused until room frees up,
+ *  so memory stays bounded. */
+export class Limiter {
   private hits = new Map<string, { n: number; t: number }>();
-  constructor(private max: number, private windowMs = 60_000) {}
-  ok(key: string): boolean {
-    const now = Date.now();
+  private lastSweep = 0;
+  constructor(private max: number, private windowMs = 60_000, private cap = 200_000, private now = () => Date.now()) {}
+  ok(ip: string): boolean {
+    const key = limitKey(ip), now = this.now();
     const e = this.hits.get(key);
-    if (!e || now - e.t > this.windowMs) { this.hits.set(key, { n: 1, t: now }); if (this.hits.size > 50_000) this.sweep(now); return true; }
-    return ++e.n <= this.max;
+    if (e && now - e.t <= this.windowMs) return ++e.n <= this.max;
+    if (this.hits.size >= this.cap / 4 && now - this.lastSweep >= 1000) { this.lastSweep = now; this.sweep(now); }
+    if (!e && this.hits.size >= this.cap) return false;
+    this.hits.set(key, { n: 1, t: now });
+    return true;
   }
+  get size() { return this.hits.size; }
   private sweep(now: number) { for (const [k, v] of this.hits) if (now - v.t > this.windowMs) this.hits.delete(k); }
 }
 
