@@ -11,6 +11,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src/bytes.ts';
 import { oneAtATime } from './keyQueue.ts';
 import * as shred from './shred.ts';
+import * as recordKeys from './recordKeys.ts';
 
 export type VaultMethod = 'passkey' | 'wallet' | 'device';
 interface VaultMeta { method: VaultMethod; credId?: string; address?: string; salt: string; check: string; createdAt: string; /** wallet message version (absent: v1) */ msgV?: 2;
@@ -297,35 +298,80 @@ async function addShred(m: VaultMeta, ikm?: Uint8Array): Promise<void> {
 // (with one record under the erased key) after a panic wipe.
 let gen = 0;
 export const DELETE_WAIT_MS = 5000;
-export async function put(k: string, v: unknown): Promise<void> {
+/** SA-ttldisk: records that are sealed a second time with a key of their own (recordKeys.ts): each chat, and the chat
+ *  list (its titles). Deleting one removes its key first, so the copy the database files keep cannot be opened. */
+export const keyedRecord = (k: string) => k.startsWith('chat:') || k === 'chats';
+/** SA-ttldisk, shipped in two steps so the build kept for rollback always reads what the live one writes: the first
+ *  release reads records with their own key and deletes their keys, the next one also writes them. */
+const KEYED_WRITES = false;
+const INNER = 'rk1.';
+const innerAad = (name: string) => enc.encode('r0-record/' + name);
+async function innerKey(raw: Uint8Array, use: KeyUsage): Promise<CryptoKey> { return crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, [use]); }
+async function sealInner(e: { id: string; key: Uint8Array }, name: string, json: string): Promise<string> {
+  const iv = randomBytes(12);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource, additionalData: innerAad(name) as BufferSource }, await innerKey(e.key, 'encrypt'), enc.encode(json) as BufferSource));
+  return INNER + e.id + '.' + b64url(iv) + '.' + b64url(ct);
+}
+/** The JSON text of a record; undefined for one sealed with a key that was removed (the record was deleted). */
+async function openInner(text: string, name: string): Promise<string | undefined> {
+  if (!text.startsWith(INNER)) return text; // JSON never starts with this: a record from before, vault key only
+  const [id, iv, ct] = text.slice(INNER.length).split('.');
+  const raw = await recordKeys.keyFor(name, id);
+  if (!raw) return undefined;
+  return dec.decode(new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64urlDecode(iv) as BufferSource, additionalData: innerAad(name) as BufferSource }, await innerKey(raw, 'decrypt'), b64urlDecode(ct) as BufferSource)));
+}
+export interface PutOptions { /** SA-ttldisk: seal with a new record key and remove the older one (something left the record) */ fresh?: boolean }
+export async function put(k: string, v: unknown, o: PutOptions = {}): Promise<void> {
   await writeSlot(async () => {
     if (!key) throw new Error('vault locked');
-    const g = gen;
-    const s = await seal(key, enc.encode(JSON.stringify(v)), k);
-    if (g !== gen || !key) return; // the vault was wiped or locked meanwhile: drop the write
-    await tx(STORE, 'readwrite', (st) => st.put(s, k));
+    const json = JSON.stringify(v);
+    const store = async (text: string): Promise<boolean> => {
+      const g = gen;
+      if (!key) return false;
+      const s = await seal(key, enc.encode(text), k);
+      if (g !== gen || !key) return false; // the vault was wiped or locked meanwhile: drop the write
+      await tx(STORE, 'readwrite', (st) => st.put(s, k));
+      return true;
+    };
+    if (KEYED_WRITES && keyedRecord(k) && (await recordKeys.available())) {
+      try { await recordKeys.withKey(k, !!o.fresh, async (e) => store(await sealInner(e, k, json))); return; }
+      catch (e) { if (!(e instanceof recordKeys.DamagedKeys)) throw e; }
+    }
+    await store(json);
   });
 }
 export async function get<T>(k: string): Promise<T | undefined> {
   if (!key) throw new Error('vault locked');
   const s = await tx<string | undefined>(STORE, 'readonly', (st) => st.get(k));
-  return s ? JSON.parse(dec.decode(await open(key, s, k))) : undefined;
+  if (!s) return undefined;
+  const text = await openInner(dec.decode(await open(key, s, k)), k);
+  return text === undefined ? undefined : JSON.parse(text);
 }
 /** Read, change and write one key with no other update of that key in between (this tab and, with Web Locks,
  *  other tabs). `change` returns the new value, or undefined to keep the stored one. Resolves to the stored value.
- *  `change` is synchronous on purpose: calling update for the same key from inside it would wait forever. */
-export function update<T>(k: string, change: (old: T | undefined) => T | undefined): Promise<T | undefined> {
+ *  `change` is synchronous on purpose: calling update for the same key from inside it would wait forever.
+ *  `fresh(old, next)`: true when something left the record (SA-ttldisk: it then gets a new record key). */
+export function update<T>(k: string, change: (old: T | undefined) => T | undefined, fresh?: (old: T | undefined, next: T) => boolean): Promise<T | undefined> {
   return oneAtATime(`vault:${k}`, async () => {
     const old = await get<T>(k);
     const next = change(old);
     if (next === undefined) return old;
-    await put(k, next);
+    await put(k, next, { fresh: !!fresh?.(old, next) });
     return next;
   });
 }
 /** U-midanswer: in the same per-key queue as update, so an update that read the record before the delete cannot write it
- *  back after. */
-export function del(k: string): Promise<void> { return oneAtATime(`vault:${k}`, () => writeSlot(async () => { await tx(STORE, 'readwrite', (st) => st.delete(k)); })); }
+ *  back after. SA-ttldisk: a keyed record loses its key first. */
+export function del(k: string): Promise<void> {
+  return oneAtATime(`vault:${k}`, () => writeSlot(async () => {
+    const remove = async () => { await tx(STORE, 'readwrite', (st) => st.delete(k)); };
+    if (keyedRecord(k) && (await recordKeys.available())) {
+      try { await recordKeys.dropKey(k, remove); return; }
+      catch (e) { if (!(e instanceof recordKeys.DamagedKeys)) throw e; }
+    }
+    await remove();
+  }));
+}
 
 // ---- P4b: move an unlocked vault to a passkey ----
 // Every record is opened with the current key and sealed again with the passkey's key in memory; then all records, the
@@ -417,6 +463,7 @@ export async function keys(): Promise<string[]> { return (await tx<IDBValidKey[]
 export async function wipe(): Promise<void> {
   gen++; key = undefined; // review 98a: at once, so a write that starts now is refused instead of landing after the clear
   await shred.dropShred(); // SA-wipedisk: first, so what the database files keep after the clear cannot be opened
+  await recordKeys.dropAll().catch(() => false); // SA-ttldisk
   await tx(STORE, 'readwrite', (st) => st.clear());
   await tx(META, 'readwrite', (st) => st.clear());
   key = undefined; meta = undefined;
@@ -427,6 +474,7 @@ export async function destroy(): Promise<{ blocked?: boolean; shredLeft?: boolea
   gen++; key = undefined;
   // SA-wipedisk: before anything else; a browser whose file storage does not answer cannot hold up the wipe
   const gone = await Promise.race([shred.dropShred(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))]);
+  void recordKeys.dropAll().catch(() => false); // SA-ttldisk (the shred above already makes every record unreadable)
   try { await wipe(); } catch { /* deleting below covers it */ }
   destroyed = true;
   try { (await dbp)?.close(); } catch { /* not open */ }

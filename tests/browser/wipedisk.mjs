@@ -11,43 +11,13 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { webcrypto as wc } from 'node:crypto';
+import { recover } from './_diskscan.mjs';
 const url = (process.argv[2] ?? 'http://127.0.0.1:14173/').replace(/\/?$/, '/');
 const out = process.argv[3] ?? '/tmp/r0-wipedisk';
 fs.mkdirSync(out, { recursive: true });
 const errors = [];
 const r = {};
 const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
-
-/** Every file under `dir`, as bytes. */
-const files = (dir) => fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => fs.statSync(f).isFile()).map((f) => fs.readFileSync(f));
-/** What someone with the profile's files can open: tries every serialised AES or HKDF key on every sealed record. */
-async function recover(dir) {
-  const bufs = files(dir);
-  const keys = [], names = new Set(), sealed = [];
-  for (const b of bufs) {
-    // Blink's CryptoKey serialisation: 'K', subtag 1 (AES) or 6 (KDF), ... then a 32-byte length and the raw key.
-    for (let i = 0; i < b.length - 40; i++) if (b[i] === 0x4b && (b[i + 1] === 0x01 || b[i + 1] === 0x06)) for (let j = i + 2; j < i + 8; j++) if (b[j] === 0x20 && j + 33 <= b.length) keys.push(Buffer.from(b.subarray(j + 1, j + 33)));
-    const lat = b.toString('latin1');
-    for (const m of lat.matchAll(/v2\.([A-Za-z0-9_-]{16})\.([A-Za-z0-9_-]{24,})/g)) sealed.push([m[1], m[2]]);
-    let cur = '';
-    for (let i = 0; i + 1 < b.length; i++) { const c = String.fromCharCode(b[i + 1]); if (b[i] === 0 && /[a-z0-9:_-]/i.test(c)) { cur += c; i++; } else { if (cur.length >= 4) names.add(cur); cur = ''; } }
-  }
-  const d64 = (s) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-  const cand = [];
-  for (const k of keys) {
-    try { cand.push(['aes', await wc.subtle.importKey('raw', k, 'AES-GCM', false, ['decrypt'])]); } catch { /* not AES */ }
-    try { // a device base key: with every 32-byte run in an OPFS-like file left on disk as the salt
-      const base = await wc.subtle.importKey('raw', k, 'HKDF', false, ['deriveKey']);
-      for (const b of bufs.filter((x) => x.length === 32)) cand.push(['shredded', await wc.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: b, info: new TextEncoder().encode('r0 vault device key v2') }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt'])]);
-    } catch { /* not a KDF key */ }
-  }
-  const opened = new Set(), byKind = { aes: new Set(), shredded: new Set() };
-  for (const [kind, k] of cand) for (const [iv, ct] of sealed) for (const n of names) {
-    try { await wc.subtle.decrypt({ name: 'AES-GCM', iv: d64(iv), additionalData: new TextEncoder().encode('r0-vault/' + n) }, k, d64(ct)); opened.add(n); byKind[kind].add(n); break; } catch { /* no */ }
-  }
-  return { keys: keys.length, sealed: sealed.length, opened: [...opened], oldForm: [...byKind.aes], newForm: [...byKind.shredded] };
-}
 
 async function profile(name) {
   const dir = path.join(out, name);

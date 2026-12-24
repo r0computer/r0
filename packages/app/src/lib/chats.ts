@@ -94,7 +94,13 @@ export async function index(): Promise<ChatIndexItem[]> { return ((await vault.g
  *  Locks, other tabs). Concurrent writers (a reply finishing, a sync round, the disappearing sweep) used to lose each
  *  other's changes, leaving chats outside the list: never swept, and deleted on other devices by sync. */
 async function updateIndex(change: (list: ChatIndexItem[]) => ChatIndexItem[]): Promise<void> {
-  await vault.update<ChatIndexItem[]>('chats', (old) => change(old ?? []));
+  await vault.update<ChatIndexItem[]>('chats', (old) => change(old ?? []), (old, next) => listLost(old ?? [], next));
+}
+/** SA-ttldisk: a chat left the list or one was renamed. The list then gets a new record key, so the copies the
+ *  browser's database files keep (with the old title) cannot be opened any more. */
+export function listLost(old: ChatIndexItem[], next: ChatIndexItem[]): boolean {
+  const now = new Map(next.map((x) => [x.id, x.title]));
+  return old.some((x) => now.get(x.id) !== x.title);
 }
 export async function load(id: string): Promise<Chat | undefined> {
   const c = await vault.get<Chat>('chat:' + id);

@@ -44,7 +44,9 @@ if (phase === 'create') {
   // backup file (best effort: the backup screen's words changed over time)
   try {
     await drawer(p);
-    await p.getByText('Settings', { exact: true }).first().click();
+    // Settings sits in the account menu since U-acctmenu; older builds listed it in the side menu
+    if (await p.getByText('Settings', { exact: true }).first().isVisible()) await p.getByText('Settings', { exact: true }).first().click();
+    else await acctItem(p, 'Settings');
     await p.getByRole('button', { name: /Back up/ }).click();
     await p.getByRole('button', { name: 'Generate a passphrase' }).click();
     const pass = await p.locator('#bk-pass').inputValue();
@@ -52,11 +54,11 @@ if (phase === 'create') {
     dl.catch(() => {});
     await p.getByRole('button', { name: /^(Encrypt backup|Download encrypted backup)$/ }).click();
     const link = p.getByRole('link', { name: /Save backup file/ }); // newer builds: a tap on a link saves the file
-    if (await link.waitFor({ timeout: 8000 }).then(() => true, () => false)) await link.click();
+    if (await link.waitFor({ timeout: 60000 }).then(() => true, () => false)) await link.click();
     await (await dl).saveAs(`${out}/old.r0backup.json`);
     fs.writeFileSync(`${out}/old.pass`, pass);
     console.log('backup saved');
-  } catch (e) { console.log('backup not made in this build:', String(e).split('\n')[0]); }
+  } catch (e) { console.log('backup not made in this build:', String(e).split('\n').slice(0, 4).join(' / ')); }
   await p.screenshot({ path: `${out}/old.png`, caret: 'initial' });
   await p.waitForTimeout(1500); // let the vault writes settle
   await ctx.close();

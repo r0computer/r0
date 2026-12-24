@@ -48,6 +48,8 @@ try {
   answer = true;
   await setTtl(p, '1h');
   await p.waitForFunction(() => !document.querySelector('.user-text'), null, { timeout: 3000 });
+  // the list follows once the delete is stored (SA-ttldisk: its key is removed first, a moment later under load)
+  await p.locator('.hrow .hist').filter({ hasText: 'harbour map' }).waitFor({ state: 'detached', timeout: 3000 });
   assert.equal(await listed(), 0);
   await p.getByText('Chat deleted: its timer had ended.').waitFor({ timeout: 3000 });
   await p.screenshot({ path: `${out}/ttlpast.png`, caret: 'initial' });
