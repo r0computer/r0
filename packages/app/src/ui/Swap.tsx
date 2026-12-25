@@ -19,6 +19,7 @@ const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'ht
 export { mayBeOrder } from '../lib/orderCheck.ts';
 import { mayBeOrder } from '../lib/orderCheck.ts';
 import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName } from '../lib/walletAsk.ts';
+import { useBrowserEth } from '../lib/browserWallet.ts';
 
 /** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
  *  and by Send, which opens the filled card at once instead of sending an order to the model. */
@@ -140,7 +141,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const running = useRef(false), open = useRef(true);
   // W-trade-chat: "half my usdc" becomes an exact amount once, from the balance read when the first quote is made.
   const cur = useRef<Intent | undefined>(intent.part ? undefined : intent), auto = useRef(0);
-  const eth = (globalThis as any).ethereum;
+  const eth = useBrowserEth();
   const NET = intent.net ?? 'base-sepolia';
   const N = S?.NETS[NET] ?? { chainId: NET === 'base' ? 8453 : 84532, name: NET === 'base' ? 'Base' : 'Base Sepolia (test network)', test: NET !== 'base', tokens: {} as Record<string, { decimals: number }> };
 

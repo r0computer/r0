@@ -9,6 +9,7 @@ import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
 import { SendForm } from './SendForm.tsx';
+import { useBrowserEth } from '../lib/browserWallet.ts';
 
 export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' | 'approvals' | 'stock' }
 
@@ -180,7 +181,7 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
   const [rv, setRv] = useState<Record<string, { busy?: boolean; note?: string; bad?: boolean; done?: boolean }>>({});
   const [owner, setOwner] = useState('');
   const revokeOn = !!cfg.walletActions;
-  const eth = (globalThis as any).ethereum as import('../lib/walletAsk.ts').Eth | undefined;
+  const eth = useBrowserEth() as import('../lib/walletAsk.ts').Eth | undefined;
   const rowKey = (r: Row) => `${r.cid}:${r.a.token}:${r.a.spender}`;
   async function revoke(r: Row) {
     const k = rowKey(r), id = run.current;

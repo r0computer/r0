@@ -8,6 +8,7 @@ import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../../a
 import { append, USAGE_KEY, type UsageEntry, type UsageKind } from './usage.ts';
 import { getWallet, connectWallet, x402Signer, mainnetPayRefusal, SMART_PAY_OFF } from './wallet.ts';
 import { withLocalReset } from './utcReset.ts';
+import { browserEth } from './browserWallet.ts';
 
 /** NIGHT-1h: a test-USDC purchase without any wallet to pay from. */
 export const NO_PAY_WALLET = 'Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC. Nothing was paid.';
@@ -279,7 +280,7 @@ function pocket(P: Pocket) {
     const before = await resumeBuy(c).catch((e) => { if (e.dropped) return undefined; throw e; }); // an interrupted purchase first: never pay twice for one
     if (before) return before;
     // NIGHT-1h: no payment wallet and no browser wallet to connect: say so now, before about 2 s of preparing credits
-    if (!main && !have && !(globalThis as any).ethereum) throw new Error(NO_PAY_WALLET);
+    if (!main && !have && !browserEth()) throw new Error(NO_PAY_WALLET);
     onProgress?.('Preparing blinded credits…');
     const pend = await prepare(c, pack.credits, (i) => onProgress?.(`Preparing blinded credits ${i}/${pack.credits}…`));
     const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
@@ -304,7 +305,7 @@ function pocket(P: Pocket) {
     const payload = await client.createPaymentPayload(pr).catch(async (e) => {
       if (w.kind !== 'browser' || w.via === 'base') throw e;
       const { afterTxError } = await import('./walletAsk.ts');
-      throw await afterTxError((globalThis as any).ethereum, e, 'The wallet did not sign the payment');
+      throw await afterTxError(browserEth(), e, 'The wallet did not sign the payment');
     });
     onProgress?.(main ? 'Settling payment on Base…' : 'Settling payment on Base Sepolia…');
     const p: PendingBuy = { pack: packId, credits: pack.credits, issuerKey: P.key(c), header: encodePaymentSignatureHeader(payload), body, saved: pend.map((x) => x.save()), at: new Date().toISOString() };

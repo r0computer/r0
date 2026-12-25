@@ -1,3 +1,4 @@
+import { browserEth } from './browserWallet.ts';
 // W-trade-wallets: other phone wallets without an extension. A link opens app.r0.computer inside the wallet app's own
 // browser, where its built-in wallet is a browser wallet that signs. Nothing about the order or the user is in the link.
 // Only formats read on the wallet's own documentation are listed (checked 2026-12-23):
@@ -10,7 +11,7 @@ export const WALLET_APPS: ReadonlyArray<{ name: string; href: string }> = [
 ];
 /** A phone or tablet without a wallet in this page: the only case where the links help. */
 export function showWalletApps(): boolean {
-  if ((globalThis as any).ethereum) return false;
+  if (browserEth()) return false;
   try { return globalThis.matchMedia?.('(pointer: coarse)').matches === true; } catch { return false; }
 }
 export const WALLET_APP_NOTE = 'Opens r0 inside that app\'s own browser, where its wallet signs. Your order and chats on this device do not go with it: type the order again there.';

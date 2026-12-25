@@ -13,6 +13,7 @@ import { oneAtATime } from './keyQueue.ts';
 import * as shred from './shred.ts';
 import * as recordKeys from './recordKeys.ts';
 import { walletPersonalSign } from './walletAsk.ts';
+import { browserEth } from './browserWallet.ts';
 
 export type VaultMethod = 'passkey' | 'wallet' | 'device';
 interface VaultMeta { method: VaultMethod; credId?: string; address?: string; salt: string; check: string; createdAt: string; /** wallet message version (absent: v1) */ msgV?: 2;
@@ -238,9 +239,9 @@ export async function setupPasskey(): Promise<void> {
 }
 
 // ---- wallet signature ----
-export function hasWallet() { return !!(window as any).ethereum; }
+export function hasWallet() { return !!browserEth(); }
 export async function walletSign(message: string, want?: string): Promise<{ address: string; sig: string }> {
-  const eth = (window as any).ethereum;
+  const eth = browserEth();
   if (!eth) throw new Error('No browser wallet found.');
   return walletPersonalSign(eth, message, want ? { want, wrong: () => 'Please switch to the wallet ' + want } : {}); // FIX-wallet4100: one more permission prompt on 4100, plain errors
 }

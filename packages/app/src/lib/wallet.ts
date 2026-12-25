@@ -9,6 +9,7 @@ import { relayRpc, relayTransport } from './chainRelay.ts';
 import { loadConfig } from './api.ts';
 import { connectBaseAccount, signWithBaseAccount } from './baseAccount.ts'; // not loaded on demand: Safari opens a window only while the click is fresh
 import { walletAccount, ensureChain } from './walletAsk.ts';
+import { browserEth } from './browserWallet.ts';
 
 export type PayWallet =
   | { kind: 'local'; key: `0x${string}`; address: `0x${string}`; createdAt: string; imported?: boolean; exportedAt?: string;
@@ -143,7 +144,7 @@ export const SMART_PAY_OFF = 'This r0 server cannot take payments from a passkey
 
 /** Connects the browser's wallet (asks it for an account). */
 export async function connectWallet(): Promise<PayWallet> {
-  const eth = (globalThis as any).ethereum;
+  const eth = browserEth();
   if (!eth) throw new Error('No browser wallet found on this device. Create a wallet here instead.');
   const address = await walletAccount(eth) as `0x${string}`; // FIX-wallet4100: plain errors, one permission prompt more on 4100
   const w: PayWallet = { kind: 'browser', address, connectedAt: new Date().toISOString() };
@@ -152,7 +153,7 @@ export async function connectWallet(): Promise<PayWallet> {
 }
 
 /** X6: true inside Coinbase Wallet's own in-app browser, which hands the page its wallet like any browser wallet. */
-export function inCoinbaseWallet(): boolean { return (globalThis as any).ethereum?.isCoinbaseBrowser === true; }
+export function inCoinbaseWallet(): boolean { return browserEth()?.isCoinbaseBrowser === true; }
 
 /** X6: connects Coinbase Wallet's web account in its own window. Call it directly from a click. */
 export async function connectBase(): Promise<PayWallet> {
@@ -206,7 +207,7 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
   if (net === 'main') {
     const no = mainnetPayRefusal(w);
     if (no || w.kind !== 'browser') throw new Error(no);
-    const eth = (globalThis as any).ethereum;
+    const eth = browserEth();
     if (!eth) throw new Error('The connected browser wallet is not available in this browser. Open r0 in your wallet app or connect it again in Account. Nothing was paid.');
     const address = await walletAccount(eth) as `0x${string}`;
     if (address.toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account. Nothing was paid.`);
@@ -240,7 +241,7 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
     } }, { retryCount: 0 }) });
     return { address: w.address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: w.address }), readContract: (a: any) => pc.readContract(a) };
   }
-  const eth = (globalThis as any).ethereum;
+  const eth = browserEth();
   if (!eth) throw new Error('The connected browser wallet is not available in this browser. Connect it again or create a wallet in Account.');
   const address = await walletAccount(eth) as `0x${string}`;
   if (String(address).toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account.`);

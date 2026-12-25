@@ -13,6 +13,7 @@ import type { Check } from '../../../attest/src/types.ts';
 import { decodeTrackCard, encodeTrackCard, newWalletSigned, newWalletText, oldWalletText, parseList, parseTrackCard, proofToB64, sha256Hex, type ListInfo, type TrackCard } from '../lib/trackCard.ts';
 import { TRACK_PINS } from '../lib/trackPins.ts';
 import { walletPersonalSign } from '../lib/walletAsk.ts';
+import { useBrowserEth, browserEth } from '../lib/browserWallet.ts';
 
 const by = 'your device';
 const short = (a: string) => a.slice(0, 8) + '…' + a.slice(-6);
@@ -48,7 +49,7 @@ async function loadList(l: Index['lists'][number]): Promise<{ addresses: string[
   return { addresses: parseList(new TextDecoder().decode(a), l), nodes };
 }
 async function walletSign(message: string, want?: string): Promise<{ sig: string; addr: string }> {
-  const eth = (window as any).ethereum;
+  const eth = browserEth();
   if (!eth) throw new Error('This browser has no wallet. Sign the message in your wallet app and paste the signature.');
   // FIX-wallet4100: one permission prompt more on 4100, plain errors
   const { address, sig } = await walletPersonalSign(eth, message, want ? { want, wrong: (a) => `This browser's wallet is ${short(a)}, not ${short(want)}. Switch accounts in the wallet, or paste a signature.` } : {});
@@ -77,6 +78,7 @@ function Limits({ idx }: { idx?: Index }) {
 }
 
 export function TrackMakePage() {
+  useBrowserEth(); // NIGHT-2d: draw again when a wallet turns up late
   const [idx, setIdx] = useState<Index>(); const [err, setErr] = useState(''); const [pick, setPick] = useState('');
   const [oldSig, setOldSig] = useState(''); const [oldAddr, setOldAddr] = useState<{ addr?: string; inList?: boolean; why?: string }>();
   const [list, setList] = useState<{ addresses: string[]; nodes: Uint8Array }>();
@@ -167,7 +169,7 @@ export function TrackMakePage() {
           <p class="small">This is not a transaction and costs nothing. The signature stays on this device. Sign it only on this site.</p>
           <pre class="lc-msg mono small" tabIndex={0}>{msg}</pre>
           <div class="row wrap">
-            {(window as any).ethereum && <button class="btn" disabled={!!busy || !!asking} onClick={() => askWallet('old', msg, undefined, setOldSig)}>Sign with this browser's wallet: old wallet</button>}
+            {browserEth() && <button class="btn" disabled={!!busy || !!asking} onClick={() => askWallet('old', msg, undefined, setOldSig)}>Sign with this browser's wallet: old wallet</button>}
             <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(msg)) ? 'Message copied.' : 'Could not copy.'); }}>Copy message</button>
           </div>
           {waitLine('old')}
@@ -189,7 +191,7 @@ export function TrackMakePage() {
           <p class="small">It shows that the new wallet's holder publishes this card.</p>
           <pre class="lc-msg mono small" tabIndex={0}>{cardText}</pre>
           <div class="row wrap">
-            {(window as any).ethereum && <button class="btn" disabled={!!asking} onClick={() => askWallet('new', cardText, w, setNewSig)}>Sign with this browser's wallet: new wallet</button>}
+            {browserEth() && <button class="btn" disabled={!!asking} onClick={() => askWallet('new', cardText, w, setNewSig)}>Sign with this browser's wallet: new wallet</button>}
             <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(cardText)) ? 'Message copied.' : 'Could not copy.'); }}>Copy message</button>
           </div>
           {waitLine('new')}

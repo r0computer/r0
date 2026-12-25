@@ -127,6 +127,7 @@ import { saveFile, sizeLabel } from '../lib/download.ts';
 import { untilUtcMidnight } from '../lib/utcReset.ts';
 import { isDeclined } from '../lib/walletAsk.ts';
 import { previewNote } from '../lib/tradePreview.ts';
+import { useBrowserEth } from '../lib/browserWallet.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -310,6 +311,7 @@ export function App() {
 /** U3: first run. A passkey is recommended where the browser offers one (it can also be chosen later in Account); the
  *  live count of models that passed r0's hardware check shows what the app gives before anything is set up. */
 function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
+  useBrowserEth(); // NIGHT-2d: draw again when a wallet turns up late
   const [busy, setBusy] = useState(''); const [e, setE] = useState('');
   const [pk, setPk] = useState<boolean>();
   const [more, setMore] = useState(false);

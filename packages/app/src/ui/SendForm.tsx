@@ -8,6 +8,7 @@ import { relayReader, type Reader } from '../lib/walletInsight.ts';
 import type { Recipient, Asset } from '../lib/sendFunds.ts';
 import { Icon } from './icons.tsx';
 import { Select } from './Select.tsx';
+import { useBrowserEth } from '../lib/browserWallet.ts';
 
 export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const [book, setBook] = useState<{ address: string; label: string }[]>([]);
@@ -25,7 +26,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   // the Review button goes away with the card: focus moves to the card, so it does not fall out of the sheet
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (rev) cardRef.current?.focus(); }, [rev]);
-  const eth = (globalThis as any).ethereum as import('../lib/walletAsk.ts').Eth | undefined;
+  const eth = useBrowserEth() as import('../lib/walletAsk.ts').Eth | undefined;
   useEffect(() => { import('../lib/addressBook.ts').then((b) => b.known()).then(setBook).catch(() => {}); return () => { run.current = -1; }; }, []);
   const changed = () => { run.current++; setRev(undefined); setChecked(false); setErr(''); setNote(''); setDone(undefined); setBusy(false); };
   const read = () => reader ?? relayReader(cfg);
