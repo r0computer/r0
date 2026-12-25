@@ -12,4 +12,8 @@ const plain = async (c: Create, p: pkg.CompletionParams & { stream?: false }): P
 const streamed = async (c: Create, p: pkg.CompletionParams & { stream: true }): Promise<AsyncIterable<pkg.Chunk>> => c(p);
 const check = async (r: src.R0, x: pkg.Receipt): ReturnType<pkg.R0['receipts']['verify']> => r.receipts.verify(x as any);
 const share = async (r: src.R0, x: string): ReturnType<pkg.R0['receipts']['verifyShare']> => r.receipts.verifyShare(x);
-it('exports what the types say', () => { expect(Object.keys(src).sort()).toEqual(['R0', 'R0Error']); expect([cls, err, opts, plain, streamed, check, share].every((x) => typeof x === 'function')).toBe(true); });
+// NIGHT-4i: the docs' Base agent reads the key from a file (a string); strict TypeScript must take it as the SDK does
+const fromFile = (text: string): pkg.R0Options => ({ privateKey: text.trim() });
+// the receipt is optional in the types (Shielded answers and pictures have none): the docs' TypeScript note checks it
+const hash = (c: pkg.Completion): string | undefined => c.r0.receipt?.receiptHash;
+it('exports what the types say', () => { expect(Object.keys(src).sort()).toEqual(['R0', 'R0Error']); expect([cls, err, opts, plain, streamed, check, share, fromFile, hash].every((x) => typeof x === 'function')).toBe(true); });

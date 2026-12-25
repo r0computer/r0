@@ -20,7 +20,7 @@ export function withIdentity(messages: CompletionParams['messages'], line: strin
 }
 
 export interface R0Options extends Options {
-  /** Base Sepolia test wallet (hex) that pays for credits with x402. It signs USDC authorizations for packs, nothing else. */ privateKey?: `0x${string}`;
+  /** Base Sepolia test wallet (hex) that pays for credits with x402. It signs USDC authorizations for packs, nothing else. */ privateKey?: string;
   /** The same with a wallet that signs itself (a viem account, or the visitor's own wallet in a web page): it is asked to sign once per pack. */ wallet?: Payer;
   /** A credit code from r0's owner (r0c-...): claimed once through the relay into creditsFile or creditsStore, then spent like bought credits. */ code?: string;
   /** Use the public free tier instead: a few requests a day, for trying it out. Not in web pages. */ free?: boolean;
@@ -43,7 +43,7 @@ export interface R0Options extends Options {
   shieldedTicketsFile?: string | false;
 }
 export interface CompletionParams extends Sampling { model?: string; messages: ChatMessage[] | { role: string; content?: unknown }[]; max_tokens?: number; max_completion_tokens?: number; /** The model's least thinking, as the app's Short thinking; only for models that list a level, else ignored. */ reasoning_effort?: 'none' | 'low'; stream?: boolean; stream_options?: { include_usage?: boolean } }
-export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; /** S1-dev: Shielded models only (not verified, not end-to-end); `swapped` counts what was swapped on this computer */ shielded?: { note: string; swapped: Record<string, number> }; receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
+export interface R0Extra { verification: { state: string; provider: string; measurement?: string }; /** S1-dev: Shielded models only (not verified, not end-to-end); `swapped` counts what was swapped on this computer */ shielded?: { note: string; swapped: Record<string, number> }; /** missing for Shielded answers and messages with pictures (NIGHT-4i: said in index.d.ts too) */ receipt?: Receipt; receipt_note?: string; /** with response_format json_object or json_schema: whether the answer parses as JSON */ valid_json?: boolean }
 export interface Completion { id: string; object: 'chat.completion'; created: number; model: string; choices: { index: 0; message: { role: 'assistant'; /** null when the model only called tools */ content: string | null; tool_calls?: ToolCall[]; reasoning_content?: string }; finish_reason: 'stop' | 'length' | 'tool_calls' }[]; usage?: Record<string, number>; r0: R0Extra }
 export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** the model's thinking, when it sends any */ reasoning_content?: string; tool_calls?: ToolCallDelta[] }; finish_reason: null | 'stop' | 'length' | 'tool_calls' }[]; /** in a last chunk without choices, with stream_options.include_usage */ usage?: Record<string, number> | null; r0?: R0Extra }
 
@@ -62,7 +62,9 @@ const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.pro
 
 export class R0 {
   private handler?: Promise<(r: Request) => Promise<Response>>;
-  constructor(private o: R0Options) {
+  private o: Omit<R0Options, 'privateKey'> & { privateKey?: `0x${string}` }; // privateKey normalised below
+  constructor(o: R0Options) {
+    this.o = o as typeof this.o;
     if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true', 'invalid_request_error');
     if (o.free && inPage()) throw new R0Error("the free tier does not work in web pages (a website could use up its visitors' free credits); give a wallet or tokens", 'invalid_request_error');
     if (o.shieldedInvite !== undefined && (typeof o.shieldedInvite !== 'string' || !/^r0i-/i.test(o.shieldedInvite.trim()))) throw new R0Error('shieldedInvite must be an invite code (r0i-...)', 'invalid_request_error');
