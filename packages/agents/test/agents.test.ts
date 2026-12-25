@@ -96,7 +96,10 @@ describe('agents.r0.computer (X7)', () => {
     expect(html).toMatch(/<span class="tag">Test network<\/span>/);
     expect(md).toMatch(/## Buy one job \(the x402 shelf, test network\)/);
     expect(html + md).not.toMatch(/real USDC on Base/);                 // not before the owner's MAIN2 GO
-    expect(pin('R0_MAIN_PAY_TO')).toBe('');                               // if this changes, the labels must change too
+    // X402-mainnet: the owner's payee is pinned in the SDK, but nothing is sold on mainnet before the owner's MAIN2 GO:
+    // the page and agent.md name only the test payee until then (at GO: labels and the mainnet address change together)
+    expect(pin('R0_MAIN_PAY_TO')).toBe('0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5');
+    expect((html + md).toLowerCase()).not.toContain(pin('R0_MAIN_PAY_TO').toLowerCase());
   });
   it('the shelf commands are ones the CLI knows (AGENTS-PAGE)', () => {
     const cli = fs.readFileSync(new URL('../../cli/src/r0.ts', import.meta.url), 'utf8');

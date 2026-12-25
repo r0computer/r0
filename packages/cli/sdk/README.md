@@ -73,7 +73,8 @@ const report = await r0.paid.report('0x...');                 // 0.05: a report 
 Before signing, the SDK checks the price, token, network and r0's address against values in its code. r0 settles the
 payment only for a finished result; if the answer is lost, the same signed payment is sent again and returns the same
 result. `payment.tx` is the settlement transaction. With `network: 'base'` the same calls pay real USDC on Base (soon:
-r0 does not sell them this way yet, and the SDK refuses with "nothing was paid" until r0's mainnet payee is in its code).
+r0 does not sell them this way yet; until then the SDK stops with "nothing was paid"). Only r0's mainnet payee, written in
+the SDK's code, can be paid from r0's own hosts.
 
 ## API
 

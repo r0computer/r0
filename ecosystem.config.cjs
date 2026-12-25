@@ -4,7 +4,10 @@ module.exports = {
     name: 'r0-gateway',
     script: 'dist/gateway/server.mjs',
     cwd: __dirname,
-    env: { NODE_ENV: 'production', PORT: '8787', R0_TLS_HOST: 'app.r0.computer', R0_LIST_AMD: '1', R0_API_TRUST_PROXY: '1', R0_PROOF_DIR: '/var/www/r0-proof', R0_WEB_SEARCH: '1', R0_SHIELDED: '1', R0_SHIELDED_TRIAL: '1', R0_SHIELDED_PROGRAMS: '1', R0_SHIELDED_DAILY_FILE: require('node:path').join(require('node:os').homedir(), 'work', 'OWNER_TODO.md') },
+    env: { NODE_ENV: 'production', PORT: '8787', R0_TLS_HOST: 'app.r0.computer', R0_LIST_AMD: '1', R0_API_TRUST_PROXY: '1', R0_PROOF_DIR: '/var/www/r0-proof', R0_WEB_SEARCH: '1', R0_SHIELDED: '1', R0_SHIELDED_TRIAL: '1', R0_SHIELDED_PROGRAMS: '1', R0_SHIELDED_DAILY_FILE: require('node:path').join(require('node:os').homedir(), 'work', 'OWNER_TODO.md'),
+      // X402-mainnet: the owner's payee for real USDC on Base (a cold wallet, 2026-12-25). Inert until R0_MAIN2=1 AND the
+      // owner's own line 'MAIN2 GO' in TASK.md (main2Gate); R0_MAIN2 is deliberately not set here.
+      R0_MAIN2_PAYTO: '0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5' },
     max_memory_restart: '400M',
     time: false,
     merge_logs: true,

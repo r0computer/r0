@@ -1656,8 +1656,8 @@ function MainCredits({ cfg, payW, busy, setBusy, onChange, onAccount }: { cfg: C
   const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.mainnet.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits paid with USDC on Base.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   const lim = cfg.main2!.limits;
   return (
-    <section class="main-credits" aria-label="Buy with USDC on Base">
-      <h3>Buy with USDC on Base</h3>
+    <section class="main-credits" aria-label="Buy with real USDC on Base">
+      <h3>Buy with real USDC on Base</h3>
       <p class="small">Real money: USDC on Base mainnet, paid from your own browser wallet (you approve each payment in the wallet). {n !== undefined && <>You have <b>{n}</b> credits bought this way.</>}</p>
       <p class="small muted">Which balance a message spends: free, code and test credits first; these only when the others do not cover the message. Limits: {lim.purchaseUsdMax ? `${lim.purchaseUsdMax} USD per purchase, ` : ''}{lim.walletUsdPerDay} USD per wallet per day.</p>
       {refusal && <p class="small" role="note">{refusal.replace(' Nothing was paid.', '')} <button class="link" onClick={onAccount}>Open Account</button></p>}

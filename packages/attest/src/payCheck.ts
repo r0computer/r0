@@ -8,11 +8,13 @@ export const PAY_ASSET = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
 /** Where r0's own deployment is paid (test network). Other deployments (own gateway, tests) are not pinned. */
 export const R0_PAY_TO = '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3';
 export const MAX_PAY_SECONDS = 600;
-/** MAIN2 (switched off): real USDC on Base mainnet. r0's mainnet payee is pinned here once the owner gives it; while it
- *  is empty, this code refuses every mainnet payment request from r0's own deployment, whatever the server says. */
+/** MAIN2 (switched off): real USDC on Base mainnet. r0's mainnet payee, given by the owner on 2026-12-25 (a cold
+ *  wallet: no key for it is on r0's servers). A mainnet payment request from r0's own hosts must pay exactly this
+ *  address, whatever the server says. r0 sells nothing on mainnet until the owner's MAIN2 GO; until then its mainnet
+ *  routes do not exist (404) and nothing reaches this check. */
 export const MAIN_NETWORK = 'eip155:8453';
 export const MAIN_ASSET = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
-export const R0_MAIN_PAY_TO = '';
+export const R0_MAIN_PAY_TO = '0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5';
 
 /** r0's own hosts: a payment request from any of them must pay r0's pinned address. */
 export const R0_HOSTS = new Set(['app.r0.computer', 'api.r0.computer', 'r0.computer']);

@@ -202,11 +202,37 @@ describe('X402-live (b): the jobs on Base mainnet, behind MAIN2', () => {
     expect(g.mainCap.ledger()).toHaveLength(1);
     expect(g.mainCap.intents()).toHaveLength(1);
   });
-  it('from r0\'s own hosts every mainnet job payment is refused while r0\'s mainnet payee is not pinned in the SDK', () => {
+  it('from r0\'s own hosts a mainnet job payment must pay the owner\'s pinned payee, and nothing else', async () => {
+    const { R0_MAIN_PAY_TO } = await import('../../attest/src/payCheck.ts');
+    expect(R0_MAIN_PAY_TO).toBe('0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5');
     const a = { scheme: 'exact', network: 'eip155:8453', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', amount: '10000', maxTimeoutSeconds: 300, payTo: MAIN_PAY_TO };
     expect(() => checkJobPaymentRequest({ accepts: [a] }, 'notary', 'app.r0.computer', 'main')).toThrow(/not r0's address/);
+    for (const host of ['app.r0.computer', 'API.r0.computer.']) expect(() => checkJobPaymentRequest({ accepts: [{ ...a, payTo: R0_MAIN_PAY_TO.toLowerCase() }] }, 'notary', host, 'main')).not.toThrow();
+    expect(() => checkJobPaymentRequest({ accepts: [{ ...a, payTo: R0_MAIN_PAY_TO, amount: '20000' }] }, 'notary', 'app.r0.computer', 'main')).toThrow(/amount/);
+    expect(() => checkJobPaymentRequest({ accepts: [{ ...a, payTo: '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3' }] }, 'notary', 'app.r0.computer', 'main')).toThrow(/not r0's address/); // the test payee is not the mainnet one
     expect(() => checkJobPaymentRequest({ accepts: [a] }, 'notary', 'my-gateway.example', 'main')).not.toThrow();
     expect(() => checkJobPaymentRequest({ accepts: [{ ...a, network: 'eip155:84532' }] }, 'notary', 'my-gateway.example', 'main')).toThrow(/not a payment on Base/);
+  });
+  it('r0 buy --network base: says it is real USDC on Base, how much, to whom and from which wallet; pays only with --yes', async () => {
+    const { main } = await import('../src/r0.ts');
+    const g = await gateway({ main: true });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0buymain-'));
+    fs.writeFileSync(path.join(dir, 'k'), key.slice(2), { mode: 0o600 });
+    const { privateKeyToAccount } = await import('viem/accounts');
+    const lines: string[] = [];
+    const args = ['buy', 'notary', H, '--key-file', path.join(dir, 'k'), '--out', path.join(dir, 'n.json'), '--network', 'base', '--api', API];
+    expect(await main(args, (s) => lines.push(s), g.f)).toBe(2);                         // no terminal, no --yes
+    const said = lines.join('\n');
+    expect(said).toContain("This pays 0.01 real USDC on Base (mainnet, not a test network)");
+    expect(said).toContain(privateKeyToAccount(key).address);
+    expect(said).toContain("to r0's address 0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5");
+    expect(said).toMatch(/Not paid: add --yes/);
+    expect(g.fac.calls).toEqual([]); expect(g.headers).toEqual([]);                     // nothing signed, nothing sent
+    lines.length = 0;
+    expect(await main([...args, '--yes'], (s) => lines.push(s), g.f)).toBe(0);
+    expect(lines.join('\n')).toMatch(/paid with real USDC on Base: transaction 0x/);
+    expect(g.mainCap.ledger()).toHaveLength(1);
+    expect(await main(['buy', 'notary', H, '--key-file', path.join(dir, 'k'), '--network', 'mainnet', '--yes', '--api', API], () => {}, g.f)).toBe(2);
   });
   it('the job core refuses mainnet unless the gate passes it in', async () => {
     expect(() => createPaidJob({ name: 'x', price: '$0.01', usd: 0.01, payTo: PAY_TO, network: 'eip155:8453', url: 'x', description: 'x', parse: () => ({}), run: async () => ({ ok: true, body: {} }), cap: {} as any, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'r0m-')) })).toThrow(/only Base Sepolia/);

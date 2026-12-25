@@ -1,4 +1,4 @@
-// E2E (demo stack), MAIN2-c (switched off in production): the Credits screen's "Buy with USDC on Base" section. The test
+// E2E (demo stack), MAIN2-c (switched off in production): the Credits screen's "Buy with real USDC on Base" section. The test
 // adds a main2 block to /api/config in the browser only (the gateway never sends one while MAIN2 GO is missing):
 //   no main2 -> no section; a wallet kept in this browser -> the section says why it cannot pay and the buttons stay off;
 //   a browser wallet -> buttons on; a tap asks the wallet to switch to Base first and signs nothing when it refuses.
@@ -41,7 +41,7 @@ async function run(viewport, touch, tag) {
   await p.getByText('Device key only').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const credits = p.getByRole('dialog', { name: 'Credits' });
-  const section = credits.getByRole('region', { name: 'Buy with USDC on Base' });
+  const section = credits.getByRole('region', { name: 'Buy with real USDC on Base' });
 
   // 1. off (as in production today): no section
   await acctItem(p, /^Credits/);

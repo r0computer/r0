@@ -69,7 +69,7 @@ const USAGE = `usage:
   r0 keys
   r0 witness --key FILE --state FILE --name NAME
   r0 verify-evidence <evidence.json> [--fresh]
-  r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address> --key-file FILE [--out FILE]   (one paid job, x402 on Base Sepolia test USDC; checked before signing and after)
+  r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address> --key-file FILE [--out FILE] [--network base --yes]   (one paid job, x402 on Base Sepolia test USDC, or real USDC on Base with --network base once r0 sells it there; checked before signing and after)
   r0 verify-notary <0x hash | note.json> [--key HEX]   (a timestamped hash: in which batch on Base, and since when)
   r0 verify-check <check.json> [--key HEX]   (a paid machine check from r0's server: signature, then every check repeated offline)
   r0 verify-report <report.json>   (a paid report on a Base address: its receipt, and that the facts and text are what it covers)
@@ -462,7 +462,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'buy') {
       // X402-live: one paid job from r0's x402 shelf (Base Sepolia test USDC), checked here before and after paying
       const [job, arg] = pos;
-      const usage = 'usage: r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address>  --key-file FILE [--out FILE] [--key HEX]   (Base Sepolia test USDC)';
+      const usage = 'usage: r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address>  --key-file FILE [--out FILE] [--key HEX] [--network base --yes]   (Base Sepolia test USDC; --network base: real USDC on Base, only once r0 sells it there)';
       if (!['check', 'notary', 'report'].includes(job ?? '')) { out(usage); return 2; }
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
       if (!keyFile) { out('Give --key-file FILE: a Base Sepolia test wallet key that holds test USDC (it signs one payment for this job, nothing else).'); return 2; }
@@ -478,13 +478,29 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       }
       if (!input) { out(usage); return 2; }
       const pin = typeof flags.key === 'string' ? flags.key : undefined;
+      // X402-mainnet: real USDC on Base only when asked for by name, and only after the buyer saw what it pays and to whom
+      const nw = flags.network === undefined || flags.network === 'base-sepolia' ? 'base-sepolia' : flags.network === 'base' ? 'base' : undefined;
+      if (!nw) { out('--network must be base-sepolia (test USDC, the default) or base (real USDC on Base)'); return 2; }
+      if (nw === 'base') {
+        const { JOB_PRICES, R0_MAIN_PAY_TO } = await import('../../attest/src/payCheck.ts');
+        const { privateKeyToAccount } = await import('viem/accounts');
+        const usd = (Number(JOB_PRICES[job as 'check']) / 1e6).toFixed(2);
+        out(`This pays ${usd} real USDC on Base (mainnet, not a test network) from your wallet ${privateKeyToAccount(privateKey).address} to r0's address ${R0_MAIN_PAY_TO || '(none in this program)'}, once, for one ${job}.`);
+        out("r0's spending limits apply: a purchase over them is refused before anything is paid. The payment is checked against these values before your key signs.");
+        let yes = flags.yes === true;
+        if (!yes && process.stdin.isTTY) {
+          const rl = (await import('node:readline/promises')).createInterface({ input: process.stdin, output: process.stdout });
+          try { yes = (await rl.question('Type yes to pay: ')).trim().toLowerCase() === 'yes'; } finally { rl.close(); }
+        }
+        if (!yes) { out(process.stdin.isTTY ? 'Not paid.' : 'Not paid: add --yes to pay real USDC without a question (no terminal to ask in).'); return 2; }
+      }
       const { paidCheck, paidNotary, paidReport } = await import('./paidJobs.ts');
-      const r: any = job === 'check' ? await paidCheck({ ...net, privateKey, model: input, key: pin }) : job === 'notary' ? await paidNotary({ ...net, privateKey, hash: input, key: pin }) : await paidReport({ ...net, privateKey, address: input });
+      const r: any = job === 'check' ? await paidCheck({ ...net, privateKey, model: input, key: pin, network: nw }) : job === 'notary' ? await paidNotary({ ...net, privateKey, hash: input, key: pin, network: nw }) : await paidReport({ ...net, privateKey, address: input, network: nw });
       const file = typeof flags.out === 'string' ? flags.out : `r0-${job}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
       fs.writeFileSync(file, JSON.stringify(r.result, null, 1) + '\n', { mode: 0o600 });
       const ok = job === 'check' ? r.verdict.ok : job === 'notary' ? r.status.noteValid !== false : r.verdict.ok;
       if (json) { out(JSON.stringify({ file, ok, payment: r.payment }, null, 1)); return ok ? 0 : 1; }
-      out(`paid on Base Sepolia (test USDC)${r.payment.tx ? `: transaction ${r.payment.tx}` : ''}`);
+      out(`paid ${r.payment.testNetwork === false ? 'with real USDC on Base' : 'on Base Sepolia (test USDC)'}${r.payment.tx ? `: transaction ${r.payment.tx}` : ''}`);
       if (job === 'check') out(`${MARK[r.verdict.ok ? 'pass' : 'fail']} ${r.result.check.input.model}: ${r.result.check.result.state}; r0's signature and every check repeated here ${r.verdict.ok ? 'agree' : 'DO NOT agree'}`);
       if (job === 'notary') out(`${MARK[r.status.noteValid ? 'pass' : 'fail']} Note signed by ${r.status.key}; batch due about ${r.result.note.batchDue}. Later: r0 verify-notary ${file}`);
       if (job === 'report') out(`${MARK[r.verdict.ok ? 'pass' : 'fail']} Report on ${r.result.report.facts.address} at block ${r.result.report.facts.block}: receipt ${r.verdict.ok ? 'valid and covers exactly these facts and this text' : 'NOT OK'}\n\n${r.result.report.text}`);
