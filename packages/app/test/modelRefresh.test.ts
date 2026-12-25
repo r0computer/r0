@@ -27,3 +27,43 @@ describe('refreshModels', () => {
     expect(JSON.parse(store.get('r0-config')!).gatewayKeyConfig).toBe('KEY-A');
   });
 });
+
+// SA-shieldrefresh: the Shielded lists follow the gateway too; their keys stay as checked; a tab that loaded without a
+// Shielded block (gateway just restarted) takes it later; a fresh /config without the block keeps the last list.
+describe('refreshModels: Shielded', () => {
+  const sh = (ids: string[], extra: any = {}) => ({ models: ids.map((id) => ({ id, name: id })), invite: true, ticketKey: 'TICKET-A', creditKey: 'CREDIT-A', ...extra });
+  it('takes the new Shielded list and keeps the checked keys', async () => {
+    const api = await import('../src/lib/api.ts');
+    served = { ...base(), shielded: sh(['anthropic/x', 'openai/y'], { trial: { key: 'TRIAL-A', perDay: 5, maxOutput: 800, models: ['openai/y'] } }) };
+    await api.loadConfig(true);
+    served = { ...base(), shielded: sh(['openai/y', 'x-ai/z'], { ticketKey: 'TICKET-OTHER', creditKey: 'CREDIT-OTHER', trial: { key: 'TRIAL-OTHER', perDay: 5, maxOutput: 800, models: ['x-ai/z'] } }) };
+    const n = (await api.refreshModels())!;
+    expect(n.shielded!.models.map((m) => m.id)).toEqual(['openai/y', 'x-ai/z']);
+    expect(n.shielded!.trial!.models).toEqual(['x-ai/z']);
+    expect([n.shielded!.ticketKey, n.shielded!.creditKey, n.shielded!.trial!.key]).toEqual(['TICKET-A', 'CREDIT-A', 'TRIAL-A']);
+    served = { ...base() }; // gateway restarted, list not read yet: keep the last one
+    expect((await api.refreshModels())!.shielded!.models.map((m) => m.id)).toEqual(['openai/y', 'x-ai/z']);
+    served = { ...base(), shielded: sh(['openai/y', 'x-ai/z']) }; // the owner closed the trial
+    expect((await api.refreshModels())!.shielded!.trial).toBeUndefined();
+  });
+  it('a tab loaded while the gateway had no Shielded list takes it on the next read', async () => {
+    const api = await import('../src/lib/api.ts');
+    served = base();
+    await api.loadConfig(true);
+    served = { ...base(), shielded: sh(['anthropic/x']) };
+    const n = (await api.refreshModels())!;
+    expect(n.shielded!.models.map((m) => m.id)).toEqual(['anthropic/x']);
+    expect(n.shielded!.ticketKey).toBe('TICKET-A');
+  });
+});
+
+describe('waitsForShielded', () => {
+  it('keeps a Shielded chat only while no Shielded list is there', async () => {
+    const { waitsForShielded } = await import('../src/lib/turns.ts');
+    const shChat = { messages: [{}, { shielded: true }] };
+    expect(waitsForShielded(shChat, 0)).toBe(true);
+    expect(waitsForShielded({ messages: [], shield: { map: [] } }, 0)).toBe(true);
+    expect(waitsForShielded(shChat, 12)).toBe(false); // the list is there and the model left it: move as before
+    expect(waitsForShielded({ messages: [{}, {}] }, 0)).toBe(false); // a Verified chat whose model left: move as before
+  });
+});

@@ -210,9 +210,24 @@ assert.equal(await p.locator('#shield-preview').count(), 0);
 for (const b of sent) for (const v of ['Maria', 'maria@example.com', 'PERSON_1', 'Northwind']) assert.ok(!b.includes(Buffer.from(v)), `"${v}" in a request body`);
 assert.ok(!(await plainStorage(p)).includes('Maria'), 'message text in plain storage');
 await shot(p, 'shielded-answer-1280');
+// SA-shieldrefresh: reloaded while the gateway has no Shielded list yet (its first seconds after a restart): the chat
+// keeps its Shielded model (no "not offered" move to a Verified one) and the tab asks again until the list is back.
+let noShielded = 3, cfgReads = 0;
+await p.addInitScript(() => localStorage.setItem('r0-shielded-retry-ms', '700'));
+await p.route('**/api/config', async (r) => {
+  cfgReads++;
+  const res = await r.fetch();
+  const j = await res.json();
+  if (noShielded > 0) { noShielded--; delete j.shielded; }
+  await r.fulfill({ response: res, json: j });
+});
 // the map is stored with the chat: after a reload the next message gets the same placeholders
 await p.reload();
+for (let i = 0; i < 100 && (noShielded > 0 || cfgReads < 4); i++) await p.waitForTimeout(100);
+assert.equal(noShielded, 0, `the Shielded list was not asked for again (${cfgReads} config reads)`);
 await p.locator('.sh-badge').waitFor({ timeout: 30000 });
+assert.equal(await p.locator('.moved-chip').count(), 0, 'the Shielded chat was moved to another model');
+await p.unroute('**/api/config');
 // S1-ux: nothing new here, so the preview opens only because of the "Always show" setting
 await acctItem(p, 'Settings');
 await p.getByLabel(/Always show what the provider will see/).check();

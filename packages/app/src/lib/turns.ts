@@ -42,6 +42,13 @@ export function replacementFor<M extends { id: string }>(models: M[], gone: stri
   return models.find((m) => bare(m.id) === bare(gone)) ?? models[0];
 }
 
+/** SA-shieldrefresh: a chat that Shielded models answered, while this tab has no Shielded list at all (the gateway's
+ *  first seconds after a restart, or the provider's list unreadable for a while). Its model must not be swapped for a
+ *  Verified one then: the list comes back with the next config read. */
+export function waitsForShielded(c: { messages: { shielded?: boolean }[]; shield?: unknown }, shieldedListed: number): boolean {
+  return shieldedListed === 0 && (!!c.shield || c.messages.some((m) => m.shielded));
+}
+
 /** What the composer is prefilled with when editing the last user message, or message `at`. */
 export function editDraft(c: Chat, at?: number): { index: number; text: string; docs: DocAttachment[]; images: ImageAttachment[] } | undefined {
   const i = at ?? lastUserIndex(c);

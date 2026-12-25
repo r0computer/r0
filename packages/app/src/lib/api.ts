@@ -52,9 +52,25 @@ export async function loadConfig(force = false): Promise<Config> {
 export async function refreshModels(): Promise<Config | undefined> {
   if (!cfg) return undefined;
   const n = await fetchConfig();
-  const pick = (c: Config) => ({ models: c.models, audioModels: c.audioModels, imageModels: c.imageModels, providers: c.providers });
-  if (!cfg || JSON.stringify(pick(n)) === JSON.stringify(pick(cfg))) return withPreview(cfg);
-  return keepConfig({ ...cfg, ...pick(n) });
+  const pick = (c: Config) => ({ models: c.models, audioModels: c.audioModels, imageModels: c.imageModels, providers: c.providers, shielded: c.shielded });
+  const next = { ...cfg, ...pick(n), shielded: refreshedShielded(cfg.shielded, n.shielded) };
+  if (!cfg || JSON.stringify(pick(next)) === JSON.stringify(pick(cfg))) return withPreview(cfg);
+  const keys = (c: Config) => [c.shielded?.ticketKey, c.shielded?.creditKey, c.shielded?.trial?.key].join('|');
+  if (keys(next) !== keys(cfg)) (await import('./keyLog.ts')).forgetKeyLog(); // keys new to this tab: the next key log check covers them
+  return keepConfig(next);
+}
+/** SA-shieldrefresh: the Shielded lists follow the gateway too (the strict-ZDR list is re-read hourly; models leave
+ *  it). Only the lists are taken: the ticket, credit and trial keys stay as this tab checked them. A tab that loaded
+ *  while the gateway had no Shielded list yet (the first seconds after a restart) takes the whole block once, and its
+ *  keys go through the key log check like on a fresh load. A fresh /config without the block (a restart, or the
+ *  provider's list unreadable for a while) keeps the last list; the gateway refuses what it no longer serves. */
+export function refreshedShielded(old: Config['shielded'], n: Config['shielded']): Config['shielded'] {
+  if (!n) return old;
+  if (!old) return n;
+  const { trial: oldTrial, ...rest } = old;
+  // the trial opens and closes by the owner's switch: follow it, but with the key this tab already has once it had one
+  const trial = n.trial ? { ...n.trial, key: oldTrial?.key ?? n.trial.key } : undefined;
+  return { ...rest, models: n.models, ...(trial ? { trial } : {}) };
 }
 export function cachedConfig(): Config | undefined {
   try { const c: Config | undefined = cfg ?? JSON.parse(localStorage.getItem('r0-config') ?? 'null') ?? undefined; return c && withPreview(c); } catch { return undefined; }

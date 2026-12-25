@@ -73,7 +73,9 @@ import { SOURCE_NAME } from '../lib/importChats.ts';
 import { copyChat } from './md.tsx';
 import { COPY_NOTE } from '../lib/clipboard.ts';
 import { clipClearOn, setClipClearOn, disposeClip, onClipResult } from '../lib/clipboard.ts';
-import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compareOptions, compareTarget, keepEarlier, replacementFor } from '../lib/turns.ts';
+import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compareOptions, compareTarget, keepEarlier, replacementFor, waitsForShielded } from '../lib/turns.ts';
+/** SA-shieldrefresh: how often a tab without a Shielded list asks for it again while a Shielded chat is open. */
+const SHIELDED_RETRY_MS = Number(localStorage.getItem('r0-shielded-retry-ms')) || 20_000; // shorter only in tests
 import { roughTokens } from '../lib/limits.ts';
 import { plainEnter, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
@@ -285,7 +287,7 @@ export function App() {
   if (connectId) return <ConnectPage cfg={cfg} id={connectId} onDone={() => { location.hash = '#/'; }} />;
   // LCARD: the creator's launch-plan page (unlisted) needs the open vault for credits and its stored plan.
   if (hash.startsWith('#/launch')) return <LaunchPlan cfg={cfg} />;
-  return <Main cfg={cfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); dropAll(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); dropAll(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
+  return <Main cfg={cfg} onCfg={setCfg} onLock={(reason = '') => { void disposeClip(); chats.dropSearchCache(); dropAll(); vault.lock(); setWhy(reason); setPhase('locked'); }} onWiped={() => { void disposeClip(); chats.dropSearchCache(); dropAll(); setPhase('setup'); }} onPanic={async () => { const c = disposeClip(true); const w = await panicWipe(cfg); await c.catch(() => {}); setWipe(w); setPhase('wiped'); }} offlineMsg={err} />;
   }
 }
 
@@ -366,7 +368,7 @@ function rememberChat(c: chats.Chat) {
   try { if (c.incognito || !c.messages.length) sessionStorage.removeItem(OPEN_CHAT); else sessionStorage.setItem(OPEN_CHAT, c.id); } catch { /* storage blocked */ }
 }
 
-function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLock: (reason?: string) => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
+function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onCfg: (c: Config) => void; onLock: (reason?: string) => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
   const shModels = shieldedModels(cfg); // S1c: empty until r0's server switches Shielded mode on
@@ -704,6 +706,10 @@ function Main({ cfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onLo
   const [moved, setMoved] = useState<{ chat: string; from: string; to: string }>();
   useEffect(() => {
     if (streaming || !models.length || models.some((m) => m.id === chat.model) || shModels.some((m) => m.id === chat.model)) return;
+    if (waitsForShielded(chat, shModels.length)) { // SA-shieldrefresh: read the lists again soon instead of moving the chat
+      const t = setInterval(() => { if (document.visibilityState === 'visible') void refreshModels().then((c) => { if (c) onCfg(c); }).catch(() => {}); }, SHIELDED_RETRY_MS);
+      return () => clearInterval(t);
+    }
     const to = replacementFor(models, chat.model)!;
     if (chat.messages.length) setMoved({ chat: chat.id, from: chat.model, to: to.id });
     setChat((c) => (c.id === chat.id ? { ...c, model: to.id } : c));
