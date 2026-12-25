@@ -58,7 +58,7 @@ async function run(width, height, path) {
   assert.match(await result.locator('a').getAttribute('href'), /^https:\/\/basescan\.org\/tx\/0x0/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
   if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/check-${width}.png`, fullPage: path !== '' });
-  await paste({ ...good, core: { ...good.core, model: 'other' } }); assert.match(await title(/Does not match the chain/), /changed after r0 signed it/);
+  await paste({ ...good, core: { ...good.core, model: 'other' } }); assert.match(await title(/This file was changed/), /changed after r0 signed it[\s\S]*the chain was not read/); // NIGHT-4h
   await file({ ...good, content: { ...good.content, answer: 'x' } }); await title(/conversation in this file is not/);
   await paste(fresh); await title(/Not anchored yet \(next batch in about (9|10) min\)/);
   await file('{"a":'); await title(/not JSON/); await file({ kind: 'r0-chat-proof' }); await title(/whole chat/); await file([]); await title(/not an r0 receipt/);

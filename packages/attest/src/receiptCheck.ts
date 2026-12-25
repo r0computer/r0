@@ -166,6 +166,9 @@ export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; f
     if (anchor.state === 'anchored') {
       if (anchor.proof.tx) explorer = explorerTx(anchor.chainId, anchor.proof.tx);
       add('anchor', LABEL, 'pass', `${w.title}; root ${anchor.proof.root.slice(0, 18)}… read from the contract`, `${me} + ${ANCHOR_CHAINS[anchor.chainId].name}`);
+    } else if (anchor.state === 'mismatch' && anchor.file && checks.some((c) => c.status === 'fail')) {
+      // NIGHT-4h: the file contradicts itself and a row above already says so: the chain was not read, not failed
+      add('anchor', LABEL, 'skip', 'not read: this file was changed (see the failed check above), and a changed file cannot match the chain');
     } else add('anchor', LABEL, anchor.state === 'mismatch' ? 'fail' : 'warn', `${w.title}${anchor.state === 'pending' ? '' : `: ${w.text}`}`);
   } catch (e: any) { add('anchor', LABEL, 'warn', 'could not be checked: ' + String(e?.message ?? e).slice(0, 120)); }
   return { checks, ok: !checks.some((c) => c.status === 'fail'), explorer, anchor };

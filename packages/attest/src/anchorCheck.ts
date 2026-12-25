@@ -34,7 +34,8 @@ export interface AnchorList {
 export type AnchorOutcome =
   | { state: 'anchored'; proof: ReceiptProof; time: number; batch?: number; block?: number; /** the file holds reasoning the receipt does not cover */ uncovered?: true; chainId: number }
   | { state: 'pending'; minutes: number }
-  | { state: 'mismatch'; why: string }
+  /** `file`: the file contradicts itself (changed fields or conversation); the chain was not read (NIGHT-4h) */
+  | { state: 'mismatch'; why: string; file?: boolean }
   | { state: 'before'; why: string }
   | { state: 'unknown'; why: string };
 export interface AnchorSource {
@@ -88,17 +89,17 @@ export async function checkAnchor(r: Receipt, s: AnchorSource): Promise<AnchorOu
   if (!r || typeof r !== 'object' || !r.core || typeof r.core !== 'object' || (r.core as { kind?: unknown }).kind !== 'r0-answer-receipt') throw new Error('this is not an r0 receipt');
   const rh = receiptHash(r.core), leaf = leafOf(rh);
   // What the file says about itself first: a changed file never matches the chain, whatever the chain holds.
-  if (typeof r.receiptHash === 'string' && r.receiptHash.toLowerCase() !== rh) return { state: 'mismatch', why: 'the fields of this receipt were changed after r0 signed it' };
+  if (typeof r.receiptHash === 'string' && r.receiptHash.toLowerCase() !== rh) return { state: 'mismatch', why: 'the fields of this receipt were changed after r0 signed it', file: true };
   // Content that cannot be checked must not look checked: without its salt, or with reasoning no hash covers.
-  if (r.content && !r.salt) return { state: 'mismatch', why: 'the conversation in this file cannot be checked against the receipt: the number needed for that (salt) was removed' };
+  if (r.content && !r.salt) return { state: 'mismatch', why: 'the conversation in this file cannot be checked against the receipt: the number needed for that (salt) was removed', file: true };
   if (r.salt && r.content) {
     let same = false, thought = true;
     try {
       same = contentHash(hexToBytes(r.salt), r.content.messages, r.content.answer) === r.core.contentHash;
       if (r.core.reasoningHash !== undefined) thought = !!r.content.reasoning && reasoningHash(hexToBytes(r.salt), r.content.reasoning) === r.core.reasoningHash;
     } catch { /* malformed: not the same */ }
-    if (!same) return { state: 'mismatch', why: 'the conversation in this file is not the one the receipt was made for' };
-    if (!thought) return { state: 'mismatch', why: "the model's reasoning in this file is not the one the receipt was made for" };
+    if (!same) return { state: 'mismatch', why: 'the conversation in this file is not the one the receipt was made for', file: true };
+    if (!thought) return { state: 'mismatch', why: "the model's reasoning in this file is not the one the receipt was made for", file: true };
   }
 
   const saved = savedProof(r);
@@ -155,7 +156,11 @@ export function anchorWords(o: AnchorOutcome): { title: string; text: string } {
   switch (o.state) {
     case 'anchored': return { title: `Anchored on ${ANCHOR_CHAINS[o.chainId]?.name ?? 'Base'}${o.batch !== undefined ? ` in batch ${o.batch}, block ${o.block!.toLocaleString('en-US')}` : ''}`, text: `The fingerprint of this receipt is part of a batch stored on ${chainText(o.chainId)} on ${day(o.time)}. The receipt has not changed since then.${o.uncovered ? ' The reasoning in this file is not covered by the receipt, so it could have been changed.' : ''}` };
     case 'pending': return { title: `Not anchored yet (next batch in about ${o.minutes} min)`, text: 'r0 stores new receipts about once an hour. Check again after that.' };
-    case 'mismatch': return { title: 'Does not match the chain', text: `${o.why[0].toUpperCase()}${o.why.slice(1)}.` };
+    // NIGHT-4h: a file that contradicts itself was never compared with the chain; saying "does not match the chain"
+    // made a changed conversation read like a chain fact (also for receipts not anchored yet)
+    case 'mismatch': return o.file
+      ? { title: 'This file was changed', text: `${o.why[0].toUpperCase()}${o.why.slice(1)}. A changed file cannot match the chain, so the chain was not read.` }
+      : { title: 'Does not match the chain', text: `${o.why[0].toUpperCase()}${o.why.slice(1)}.` };
     case 'before': return { title: 'Issued before proofs', text: `${o.why[0].toUpperCase()}${o.why.slice(1)}. Try again later.` };
     case 'unknown': return { title: 'Could not be checked', text: `${o.why[0].toUpperCase()}${o.why.slice(1)}. This says nothing about the receipt. Try again.` };
   }

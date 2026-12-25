@@ -22,4 +22,19 @@ describe('receipt anchor read (W3, X2)', () => {
       expect(urls.filter((u) => u.includes('/receipts/')).sort()).toEqual(['http://r0.test/api/receipts/batches?chain=8453', 'http://r0.test/api/receipts/batches?chain=84532']);
     }
   });
+  it('NIGHT-4h: a changed file fails its own row; the chain row says it was not read (never "does not match the chain")', async () => {
+    const r: any = { core: { v: 1, kind: 'r0-answer-receipt', model: 'm', requestHash: '11', responseHash: '22', answeredAt: '2026-12-20T00:00:00Z' }, r0: { signer: '0x' + '33'.repeat(20), signature: '0x' } };
+    r.receiptHash = receiptHash(r.core);
+    r.core = { ...r.core, model: 'changed' };
+    let reads = 0;
+    const fetchImpl = (async () => ({ ok: true, status: 200, json: async () => ({ v: 1, chainId: 8453, contract: '0x' + '44'.repeat(20), upTo: 1, nextAt: 2, batches: [] }) })) as any;
+    const out = await verifyReceipt(r, { api: 'http://r0.test/api', fetchImpl, read: async () => { reads++; return '0x'; } });
+    expect(out.ok).toBe(false);
+    expect(out.checks.find((c) => c.status === 'fail')).toBeDefined();
+    const a = out.checks.find((c) => c.id === 'anchor')!;
+    expect(a.status).toBe('skip');
+    expect(a.detail).toMatch(/^not read: this file was changed/);
+    expect(JSON.stringify(out.checks)).not.toMatch(/Does not match the chain/);
+    expect(reads).toBe(0);
+  });
 });

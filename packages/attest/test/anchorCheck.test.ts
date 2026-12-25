@@ -67,7 +67,15 @@ describe('receipt against the chain (X2)', () => {
       [{ ...good, anchor: { ...saved, proof: 'x' } as any }, /damaged/],
       [{ ...good, anchor: { ...saved, v: 9 } as any }, /damaged/],
     ];
-    for (const [r, why] of cases) { const o = await checkAnchor(r, s()); expect(o.state).toBe('mismatch'); expect((o as any).why).toMatch(why); expect(anchorWords(o).title).toBe('Does not match the chain'); }
+    // NIGHT-4h: a file that contradicts itself is "This file was changed" (the chain was not read); the others are chain facts
+    const fileLevel = [/changed after r0 signed/, /conversation in this file/, /reasoning in this file/];
+    for (const [r, why] of cases) {
+      const o = await checkAnchor(r, s()); expect(o.state).toBe('mismatch'); expect((o as any).why).toMatch(why);
+      const own = fileLevel.some((x) => String(x) === String(why));
+      expect(!!(o as any).file, String(why)).toBe(own);
+      expect(anchorWords(o).title).toBe(own ? 'This file was changed' : 'Does not match the chain');
+      if (own) expect(anchorWords(o).text).toMatch(/A changed file cannot match the chain, so the chain was not read\.$/);
+    }
   });
   it('content that cannot be checked is never called unchanged (review 2026-12-21)', async () => {
     const good = all[4], forged = { ...good.content!, answer: 'something else' };
