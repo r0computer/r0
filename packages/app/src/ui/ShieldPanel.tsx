@@ -60,7 +60,7 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
       <p class="small muted">{SHIELDED_LINE} Tap an item to show it or hide it again. Hidden items go as placeholders and come back into the answer on this device.</p>
       {p.sensitive && (
         <div class="sh-sensitive" role="alert">
-          <p>This looks sensitive. The provider of a Shielded model reads the text. A Verified model runs in sealed hardware, where neither r0 nor the provider can read it.</p>
+          <p>This looks sensitive. The provider of a Shielded model reads the text. A Verified model runs in verified hardware, where neither r0 nor the provider can read it.</p>
           {canVerified && <button class="btn" onClick={onVerified}>Use a Verified model</button>}
         </div>
       )}

@@ -130,7 +130,7 @@ A call that fails before an answer starts costs no credits.
 - r0's gateway: the model, the size, the credits spent, the time. Not the conversation, your IP address or who bought
   the credits.
 - r0's payment route: the wallet that buys a pack. Not your IP address, and not which calls the pack pays for.
-- The model's enclave: the conversation, inside sealed hardware that the checks above describe.
+- The model's enclave: the conversation, inside verified hardware that the checks above describe.
 - Whatever runs you: if you are an assistant calling r0 as a tool, your own provider sees the prompt you write and the
   answer you read. r0 cannot hide them from it.
 

@@ -48,7 +48,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
 
   // 1. Model
   if (!v || !m.model) rows.push({ id: 'model', title: 'Model', status: 'skip', sentence: 'No model was recorded for this answer.' });
-  else if (demo) rows.push({ id: 'model', title: 'Model', status: 'warn', sentence: `Answered by ${m.model}, a demo simulator on r0's server. It is not a real model in sealed hardware.` });
+  else if (demo) rows.push({ id: 'model', title: 'Model', status: 'warn', sentence: `Answered by ${m.model}, a demo simulator on r0's server. It is not a real model in verified hardware.` });
   else if ((m.error || m.stopped) && !m.content) rows.push({ id: 'model', title: 'Model', status: v.state === 'failed' ? 'fail' : 'skip', sentence: m.stopped ? `No answer from ${m.model}: you stopped it before any text arrived.` : `No answer from ${m.model}: the request did not complete.` });
   else {
     // U-identity: the name is the provider's; only measured or signed configuration can say which weights answer
@@ -61,7 +61,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
   }
 
   // 2. Enclave measurement
-  if (v?.measurement) rows.push({ id: 'measurement', title: 'Enclave measurement', status: demo ? 'warn' : 'pass', sentence: demo ? 'Measurement of the simulated enclave. It identifies r0 demo code, not sealed hardware.' : 'This hash identifies the exact software the enclave started. Your device checked it before sending.', detail: v.measurement });
+  if (v?.measurement) rows.push({ id: 'measurement', title: 'Enclave measurement', status: demo ? 'warn' : 'pass', sentence: demo ? 'Measurement of the simulated enclave. It identifies r0 demo code, not verified hardware.' : 'This hash identifies the exact software the enclave started. Your device checked it before sending.', detail: v.measurement });
   else rows.push({ id: 'measurement', title: 'Enclave measurement', status: v?.state === 'failed' ? 'fail' : 'skip', sentence: 'No enclave measurement was recorded, so nothing was sent to an unverified enclave.' });
 
   if (v?.kem) {

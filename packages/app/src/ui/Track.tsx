@@ -12,6 +12,7 @@ import { saveFile, sizeLabel } from '../lib/download.ts';
 import type { Check } from '../../../attest/src/types.ts';
 import { decodeTrackCard, encodeTrackCard, newWalletSigned, newWalletText, oldWalletText, parseList, parseTrackCard, proofToB64, sha256Hex, type ListInfo, type TrackCard } from '../lib/trackCard.ts';
 import { TRACK_PINS } from '../lib/trackPins.ts';
+import { walletPersonalSign } from '../lib/walletAsk.ts';
 
 const by = 'your device';
 const short = (a: string) => a.slice(0, 8) + '…' + a.slice(-6);
@@ -46,14 +47,12 @@ async function loadList(l: Index['lists'][number]): Promise<{ addresses: string[
   const [a, nodes] = await Promise.all([pinnedFile(`/track/lists/${l.id}.json`, l.sha256), pinnedFile(`/track/lists/${l.id}.nodes`, l.nodesSha256)]);
   return { addresses: parseList(new TextDecoder().decode(a), l), nodes };
 }
-const hexOf = (s: string) => '0x' + Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, '0')).join('');
 async function walletSign(message: string, want?: string): Promise<{ sig: string; addr: string }> {
   const eth = (window as any).ethereum;
   if (!eth) throw new Error('This browser has no wallet. Sign the message in your wallet app and paste the signature.');
-  const [a] = await eth.request({ method: 'eth_requestAccounts' });
-  const addr = String(a).toLowerCase();
-  if (want && addr !== want) throw new Error(`This browser's wallet is ${short(addr)}, not ${short(want)}. Switch accounts in the wallet, or paste a signature.`);
-  return { sig: String(await eth.request({ method: 'personal_sign', params: [hexOf(message), a] })), addr };
+  // FIX-wallet4100: one permission prompt more on 4100, plain errors
+  const { address, sig } = await walletPersonalSign(eth, message, want ? { want, wrong: (a) => `This browser's wallet is ${short(a)}, not ${short(want)}. Switch accounts in the wallet, or paste a signature.` } : {});
+  return { sig, addr: address.toLowerCase() };
 }
 
 function Experimental({ test }: { test?: boolean }) {
@@ -246,7 +245,7 @@ export function TrackCheckPage() {
         <FilePick label="Choose track card file" accept="application/json,.json" onFile={(f) => void run(async () => { if (f.size > 100_000) throw new Error('This file is larger than any r0 track card.'); return parseTrackCard(await f.text()); })} />
       </section>}
       <Limits idx={idx} />
-      <p class="small muted share-foot">r0 runs open models in sealed hardware that your device checks before anything is sent. <a href="/">r0</a></p>
+      <p class="small muted share-foot">r0 runs open models in verified hardware that your device checks before anything is sent. <a href="/">r0</a></p>
     </div>
   );
 }

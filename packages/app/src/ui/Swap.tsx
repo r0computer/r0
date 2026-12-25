@@ -18,6 +18,7 @@ const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'ht
 
 export { mayBeOrder } from '../lib/orderCheck.ts';
 import { mayBeOrder } from '../lib/orderCheck.ts';
+import { afterTxError, isDeclined, walletAccount, walletCode } from '../lib/walletAsk.ts';
 
 /** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
  *  and by Send, which opens the filled card at once instead of sending an order to the model. */
@@ -213,7 +214,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     if (walletKind === 'base') return signBase(); // no await before it: the wallet window must open inside the tap
     if (!eth) { setErr('No browser wallet found in this browser.'); return; }
     try {
-      const [acct] = await eth.request({ method: 'eth_requestAccounts' });
+      const acct = await walletAccount(eth); // FIX-wallet4100: one permission prompt more on 4100, plain errors
       if (String(acct).toLowerCase() !== owner.toLowerCase()) throw new Error(`Switch your browser wallet to ${owner}, the wallet connected in Account.`);
       let cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16);
       if (cid !== N.chainId) { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + N.chainId.toString(16) }] }); cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16); }
@@ -268,7 +269,10 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         if (!ok) return;
       }
     } catch (e: any) {
-      const m = e?.code === 4001 || /reject|denied|cancel/i.test(String(e?.message)) ? 'You rejected it in your wallet. Nothing more was sent.' : e?.message ?? String(e);
+      // FIX-wallet4100: wallet errors in plain words; on 4100 the permission is asked again and the user taps again
+      // (a transaction is never sent again by itself)
+      const m = isDeclined(e) || (walletCode(e) === undefined && /reject|denied|cancel/i.test(String(e?.message))) ? 'You declined in the wallet. Nothing more was sent.'
+        : walletCode(e) !== undefined ? (await afterTxError(eth, e, 'The wallet did not send it')).message : e?.message ?? String(e);
       setErr(m);
       setSteps((s) => s?.map((x) => (x.state === 'sign' ? { ...x, state: 'failed', note: 'Not sent.' } : x)));
     }

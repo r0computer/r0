@@ -1,6 +1,6 @@
 # r0
 
-r0 is verifiable privacy for AI. You chat with open models that run inside sealed hardware enclaves (confidential
+r0 is verifiable privacy for AI. You chat with open models that run inside verified hardware enclaves (confidential
 computing on the CPU and GPU). Before your device sends anything, it checks the enclave's hardware report itself and
 encrypts the message to a key that only that enclave holds. r0's servers relay ciphertext; they cannot read your
 messages or the answers. Every answer comes with a receipt you can check later, and receipt batches are anchored on

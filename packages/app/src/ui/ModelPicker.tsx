@@ -34,7 +34,7 @@ export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partl
   return { cls: 'bad', text: 'Not verified' };
 }
 /** S1c: the one label a Shielded model gets. Grey, never green, never "verified" or "private". */
-export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: `${SHIELDED_LINE} Not in sealed hardware. The provider states it keeps nothing: a promise r0 cannot check` };
+export const SH_BADGE = { cls: 'shielded', text: 'Shielded', why: `${SHIELDED_LINE} Not in verified hardware. The provider states it keeps nothing: a promise r0 cannot check` };
 /** S1-look: solid calm-blue outline with a shield, never green (green is for checked hardware only). */
 export const ShBadge = () => <span class="hw shielded"><Icon name="shield" size={11} />Shielded</span>;
 /** The chip text with what is known while checking, for screen readers and tooltips. */
@@ -257,7 +257,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
               const maker = m.family && (m.family !== shRows[k - 1]?.family || firstLocked || oldStart) ? <li key={'shm-' + m.family + (locked(m) ? '-inv' : '')} role="row" class="picker-group sh-maker"><span role="gridcell">{m.family}</span></li> : null;
               return [oldStart ? olderToggle : null, inv, maker, (
                 <li key={'sh-' + m.id} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt sh-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${locked(m) ? 'off' : ''}`}
-                  aria-label={`${m.name}, ${SHIELDED_LINE} Not in sealed hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${locked(m) ? ', invite only' : trial.includes(m.id) && !invited ? ', free trial' : ''}`}
+                  aria-label={`${m.name}, ${SHIELDED_LINE} Not in verified hardware; the provider states it keeps nothing. ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${locked(m) ? ', invite only' : trial.includes(m.id) && !invited ? ', free trial' : ''}`}
                   onMouseMove={() => { if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell">{m.name}</span>
@@ -280,20 +280,20 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
             {!shown.length && <li role="row" class="picker-none small muted"><span role="gridcell">No listed model matches. <button type="button" class="link" onClick={() => { find(''); setOn([]); list.current?.focus(); }}>Show all</button></span></li>}
           </ul>
           <details class="picker-foot small muted">
-            <summary>{shown.some((m) => vmap[m.id]?.state === 'demo') ? 'Demo mode: simulated, not in sealed hardware' : shielded.length ? `${rows.length} open model${rows.length === 1 ? '' : 's'} in hardware enclaves · ${shielded.length} closed and other models, Shielded` : 'Only open models in sealed hardware'}</summary>
+            <summary>{shown.some((m) => vmap[m.id]?.state === 'demo') ? 'Demo mode: simulated, not in verified hardware' : shielded.length ? `${rows.length} open model${rows.length === 1 ? '' : 's'} in hardware enclaves · ${shielded.length} closed and other models, Shielded` : 'Only open models in verified hardware'}</summary>
             <p>
             {shown.some((m) => vmap[m.id]?.state === 'demo')
-              ? "Demo mode: these models are simulated on r0's server, not in sealed hardware."
+              ? "Demo mode: these models are simulated on r0's server, not in verified hardware."
               : shielded.length
-                ? `${rows.length} open models run in sealed hardware, and your device checks each one before it sends. The ${shielded.length} Shielded models below them do not: closed and other models whose provider reads the text, after your device swaps the personal details it finds. They are never counted as checked.${checking ? ' Your device is still checking some of the open models.' : ''}`
+                ? `${rows.length} open models run in verified hardware, and your device checks each one before it sends. The ${shielded.length} Shielded models below them do not: closed and other models whose provider reads the text, after your device swaps the personal details it finds. They are never counted as checked.${checking ? ' Your device is still checking some of the open models.' : ''}`
               : checking
-                ? "Only open models in sealed hardware are listed. Your device is still checking some of them. A message is sent only after its model passes this device's check."
-                : "Only open models in sealed hardware are listed. Your device checked each one's attestation."}
+                ? "Only open models in verified hardware are listed. Your device is still checking some of them. A message is sent only after its model passes this device's check."
+                : "Only open models in verified hardware are listed. Your device checked each one's attestation."}
             {shown.some((m) => vmap[m.id]?.unreached && !notCheckedWhy(vmap[m.id])) && ' Some checks could not run just now (busy or offline); they are tried again.'}
             {shown.some((m) => notCheckedWhy(vmap[m.id])) && " NVIDIA's check service refused r0, so models on NVIDIA GPUs are not checked yet and nothing is sent to them; they are tried again."}
             {hidden > 0 && ` ${hidden} model${hidden > 1 ? 's are' : ' is'} hidden because ${hidden > 1 ? 'their' : 'its'} attestation did not verify.`}
             {' '}When several providers run the same model, r0 uses the one with the best check result, then the fastest; the verification sheet names it.
-            {shielded.length ? ' Shielded models are listed apart: they run at providers that read the text and keep none of it, not in sealed hardware. Before each message your device swaps names, addresses and numbers for placeholders and shows you what the provider will see.' : ' Closed models served through proxies are never offered.'}
+            {shielded.length ? ' Shielded models are listed apart: they run at providers that read the text and keep none of it, not in verified hardware. Before each message your device swaps names, addresses and numbers for placeholders and shows you what the provider will see.' : ' Closed models served through proxies are never offered.'}
             </p>
           </details>
         </div>

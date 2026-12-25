@@ -12,6 +12,7 @@ import { enc, dec, b64url, b64urlDecode, randomBytes } from '../../../attest/src
 import { oneAtATime } from './keyQueue.ts';
 import * as shred from './shred.ts';
 import * as recordKeys from './recordKeys.ts';
+import { walletPersonalSign } from './walletAsk.ts';
 
 export type VaultMethod = 'passkey' | 'wallet' | 'device';
 interface VaultMeta { method: VaultMethod; credId?: string; address?: string; salt: string; check: string; createdAt: string; /** wallet message version (absent: v1) */ msgV?: 2;
@@ -222,13 +223,10 @@ export async function setupPasskey(): Promise<void> {
 
 // ---- wallet signature ----
 export function hasWallet() { return !!(window as any).ethereum; }
-export async function walletSign(message: string): Promise<{ address: string; sig: string }> {
+export async function walletSign(message: string, want?: string): Promise<{ address: string; sig: string }> {
   const eth = (window as any).ethereum;
   if (!eth) throw new Error('No browser wallet found.');
-  const [address] = await eth.request({ method: 'eth_requestAccounts' });
-  const hexMsg = '0x' + Array.from(enc.encode(message), (b) => b.toString(16).padStart(2, '0')).join('');
-  const sig = await eth.request({ method: 'personal_sign', params: [hexMsg, address] });
-  return { address, sig };
+  return walletPersonalSign(eth, message, want ? { want, wrong: () => 'Please switch to the wallet ' + want } : {}); // FIX-wallet4100: one more permission prompt on 4100, plain errors
 }
 export async function setupWallet(): Promise<void> {
   const a = await walletSign(WALLET_MESSAGE);
@@ -236,6 +234,7 @@ export async function setupWallet(): Promise<void> {
   // different every time. Say so after the first prompt instead of asking for a second one that cannot help.
   if (a.sig.length !== 132) throw new Error('This wallet is a smart account. Its signatures change every time, so they cannot lock your history. Use a passkey or a device key here; you can still pay with this wallet in Account.');
   const b = await walletSign(WALLET_MESSAGE);
+  if (b.address.toLowerCase() !== a.address.toLowerCase()) throw new Error('The wallet switched accounts between the two signatures. Pick one account in the wallet, then try again.');
   if (a.sig !== b.sig) throw new Error('Your wallet produces random signatures, so it cannot derive a stable key. Use a passkey or device key.');
   const salt = randomBytes(16);
   const s = await freshShred();
@@ -266,7 +265,7 @@ export async function unlock(): Promise<void> {
   let ikm: Uint8Array;
   if (m.method === 'passkey') ikm = (await prfGet(b64urlDecode(m.credId!))).out;
   else {
-    const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1);
+    const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1, m.address);
     if (address.toLowerCase() !== m.address) throw new Error('Please switch to the wallet ' + m.address);
     ikm = enc.encode(sig);
   }

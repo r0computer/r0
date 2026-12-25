@@ -11,7 +11,15 @@ const wallet = `(() => {
   window.__signed = [];
   const hex = (u) => Array.from(u, (x) => x.toString(16).padStart(2, '0')).join('');
   window.ethereum = { request: async ({ method, params }) => {
-    if (method === 'eth_requestAccounts') return ['${ADDR}'];
+    if (method === 'eth_requestAccounts' || method === 'eth_accounts') return ['${ADDR}'];
+    if (method === 'wallet_requestPermissions') { window.__perm = (window.__perm ?? 0) + 1; return [{ parentCapability: 'eth_accounts' }]; }
+    // FIX-wallet4100: localStorage 'w4100' = how many signatures the wallet refuses with 4100 (as MetaMask on iOS did);
+    // 'w4001' = the user declines
+    if (method === 'personal_sign' && localStorage.getItem('w4001')) throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
+    if (method === 'personal_sign' && Number(localStorage.getItem('w4100') ?? 0) > 0) {
+      localStorage.setItem('w4100', String(Number(localStorage.getItem('w4100')) - 1));
+      throw Object.assign(new Error('The requested method and/or account has not been authorized by the user.'), { code: 4100 });
+    }
     if (method === 'personal_sign') {
       const bytes = new Uint8Array(params[0].slice(2).match(/../g).map((h) => parseInt(h, 16)));
       const msg = new TextDecoder().decode(bytes); window.__signed.push(msg);
@@ -22,8 +30,8 @@ const wallet = `(() => {
   } };
 })();`;
 const errors = [];
-async function page(noShred = false) {
-  const ctx = await b.newContext({ extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
+async function page(noShred = false, viewport) {
+  const ctx = await b.newContext({ ...(viewport ? { viewport } : {}), extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   await ctx.addInitScript(wallet);
   // SA-wipedisk: a browser that cannot write the vault's shred file (older Safari versions, Firefox private windows)
   if (noShred) await ctx.addInitScript(() => { delete FileSystemFileHandle.prototype.createWritable; });
@@ -135,6 +143,41 @@ async function v1(noShred) {
   r.oldTab = 'unbound record from an older tab read and re-sealed';
   await ctx.close();
 }
+// FIX-wallet4100 at 390 px: refused once -> one permission prompt, then the vault is made; refused every time -> one
+// plain sentence that names "Device key only", never the wallet's raw text; declined -> "You declined in the wallet."
+async function w4100(times, decline = false) {
+  const { ctx, p } = await page(false, { width: 390, height: 844 });
+  await p.goto(url);
+  await p.evaluate(([t, d]) => { localStorage.setItem('w4100', String(t)); if (d) localStorage.setItem('w4001', '1'); }, [times, decline]);
+  await p.getByText('Skip intro').click();
+  await p.getByRole('button', { name: 'Other options' }).click();
+  await p.getByRole('button', { name: 'Use a wallet signature' }).click();
+  if (times === 1) {
+    await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+    assert.equal(await p.evaluate(() => window.__perm), 1, 'one permission prompt');
+    r.once = 'refused once: one permission prompt, then the vault is made';
+  } else {
+    const e = p.locator('.onboard .error');
+    await e.waitFor({ timeout: 15000 });
+    const t = await e.innerText();
+    assert.ok(!/not been authorized by the user|User rejected/.test(t), t);
+    if (decline) { assert.match(t, /^You declined in the wallet\./); assert.ok(!/Device key only/.test(t), t); assert.equal(await p.evaluate(() => window.__perm ?? 0), 0); }
+    else { assert.match(t, /did not allow this site.*"Device key only" works right away/s); assert.equal(await p.evaluate(() => window.__perm), 1, 'never more than one permission prompt'); }
+    const box = await e.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'error fits 390 px: ' + JSON.stringify(box));
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= 390), 'no sideways scroll at 390 px');
+    // the device key still works at once from the same screen
+    if (!decline) {
+      await p.getByRole('button', { name: /Device key only/ }).click();
+      await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+    }
+    r[decline ? 'declined' : 'twice'] = decline ? 'declined: plain sentence, no permission prompt' : 'refused twice: plain sentence with Device key only, which then works';
+  }
+  await ctx.close();
+}
+await w4100(1);
+await w4100(5);
+await w4100(0, true);
 await v1(true);
 await v1(false);
 await b.close();

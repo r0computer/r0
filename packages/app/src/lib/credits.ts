@@ -277,7 +277,13 @@ function pocket(P: Pocket) {
     checkPaymentRequest(pr, packId, new URL(API, location.href).hostname, P.kind === 'base' ? 'main' : 'test');
     if (pack.credits !== PACK_PRICES[packId].credits) throw new Error('the pack does not hold the number of credits this app knows; nothing was signed');
     onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} test USDC with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} test USDC with your passkey…` : `Approve the payment of ${pack.price} test USDC in your wallet…`);
-    const payload = await client.createPaymentPayload(pr);
+    // FIX-wallet4100: a browser wallet's refusal in one plain sentence; on 4100 the permission is asked again and the
+    // user taps again (a payment is never retried by itself)
+    const payload = await client.createPaymentPayload(pr).catch(async (e) => {
+      if (w.kind !== 'browser' || w.via === 'base') throw e;
+      const { afterTxError } = await import('./walletAsk.ts');
+      throw await afterTxError((globalThis as any).ethereum, e, 'The wallet did not sign the payment');
+    });
     onProgress?.('Settling payment on Base Sepolia…');
     const p: PendingBuy = { pack: packId, credits: pack.credits, issuerKey: P.key(c), header: encodePaymentSignatureHeader(payload), body, saved: pend.map((x) => x.save()), at: new Date().toISOString() };
     await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));

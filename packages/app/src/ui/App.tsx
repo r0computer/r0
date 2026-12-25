@@ -123,6 +123,7 @@ import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needs
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 import { saveFile, sizeLabel } from '../lib/download.ts';
 import { untilUtcMidnight } from '../lib/utcReset.ts';
+import { isDeclined } from '../lib/walletAsk.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -301,7 +302,11 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
   const go = async (m: 'passkey' | 'wallet' | 'device') => {
     setBusy(m); setE('');
     try { await (m === 'passkey' ? vault.setupPasskey() : m === 'wallet' ? vault.setupWallet() : vault.setupDevice()); onDone(); }
-    catch (x: any) { setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Try again, or start with a device key and add a passkey later in Account.' : x.message ?? String(x)); } finally { setBusy(''); }
+    catch (x: any) {
+      // FIX-wallet4100: a wallet failure says what happened in one sentence and that the device key works at once
+      setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Try again, or start with a device key and add a passkey later in Account.'
+        : m === 'wallet' ? `${x?.message ?? String(x)}${isDeclined(x) ? '' : ' "Device key only" works right away, no wallet needed.'}` : x.message ?? String(x));
+    } finally { setBusy(''); }
   };
   const live = cfg && cfg.mode !== 'demo' ? new Set(openModelsOnly(cfg.models).map((m) => sameModelKey(m))).size : 0; // one per model, not per provider
   // SA-keyboard: after the intro's last button the screen changes under the focus, which falls to <body>; start at the
@@ -312,7 +317,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
   return (
     <div class="onboard" ref={top}>
       <Brand as="h1" size={28} tabIndex={-1} />
-      <p class="lead">Verifiable privacy for AI. No account. Your messages are encrypted to a sealed hardware enclave, and your history stays encrypted on this device.</p>
+      <p class="lead">Verifiable privacy for AI. No account. Your messages are encrypted to a verified hardware enclave, and your history stays encrypted on this device.</p>
       {live > 0 && <p class="live-count"><span class="hwdot ok" aria-hidden="true" />{live} open model{live === 1 ? '' : 's'} in verified hardware right now. Your device checks each one again before it sends anything.</p>}
       {inCoinbaseWallet() && <p class="small muted">You are in Coinbase Wallet's browser. History saved here stays here: Safari or Chrome on this phone will not show it. To move it later, use a backup or sync in Settings.</p>}
       <h3>Lock your history on this device</h3>

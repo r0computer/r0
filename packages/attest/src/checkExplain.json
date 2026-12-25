@@ -193,13 +193,13 @@
     {
      "id": "demo",
      "title": "Simulated enclave (not private)",
-     "why": "Demo mode: no real sealed hardware answers, a simulator on r0's server does. It shows how the checks work, but your messages are not private there.",
+     "why": "Demo mode: no real hardware enclave answers, a simulator on r0's server does. It shows how the checks work, but your messages are not private there.",
      "anchor": "check-demo"
     },
     {
      "id": "simulated",
      "title": "Simulated enclave (not private)",
-     "why": "Demo mode: no real sealed hardware answers, a simulator on r0's server does. It shows how the checks work, but your messages are not private there.",
+     "why": "Demo mode: no real hardware enclave answers, a simulator on r0's server does. It shows how the checks work, but your messages are not private there.",
      "anchor": "check-demo"
     }
    ]

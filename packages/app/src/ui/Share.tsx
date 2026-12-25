@@ -189,7 +189,7 @@ export function SharePage() {
         <p>Open a shared answer file (made when an answer was too long for a link). It is checked on this device and not sent anywhere.</p>
         <FilePick label="Choose shared answer file" accept="application/json,.json" onFile={(f) => void run(async () => { if (f.size > 2_000_000) throw new Error('This file is larger than any r0 share.'); return parseShare(await f.text()); })} />
       </section>}
-      <p class="small muted share-foot">r0 runs open models in sealed hardware that your device checks before anything is sent. <a href="/">Ask your own question</a> · <a href="https://docs.r0.computer/receipts.html#shared-answers" target="_blank" rel="noopener noreferrer">How shared answers are checked</a></p>
+      <p class="small muted share-foot">r0 runs open models in verified hardware that your device checks before anything is sent. <a href="/">Ask your own question</a> · <a href="https://docs.r0.computer/receipts.html#shared-answers" target="_blank" rel="noopener noreferrer">How shared answers are checked</a></p>
       <LinkSheet />
     </div>
   );

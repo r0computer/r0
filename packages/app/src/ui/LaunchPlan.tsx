@@ -249,7 +249,7 @@ export function LaunchPlan({ cfg }: { cfg: Config }) {
             <button class={`btn sm ${st.promises === NOTHING_PROMISED ? '' : 'ghost'}`} disabled={!free} aria-pressed={st.promises === NOTHING_PROMISED} onClick={() => void save({ ...st, promises: NOTHING_PROMISED })}>Nothing promised</button>
           </div>
           <Text st={st} save={save} free={free} k="wallet" label="Launch wallet" help="The wallet that will launch the token or become its admin. Only this wallet can tie a token to the plan." ph="0x…" />
-          {free && (window as any).ethereum && <button class="link small" onClick={async () => { try { const [a] = await (window as any).ethereum.request({ method: 'eth_requestAccounts' }); void save({ ...st, wallet: String(a).toLowerCase() }); } catch (e: any) { setErr(e?.message ?? String(e)); } }}>Use this browser's wallet</button>}
+          {free && (window as any).ethereum && <button class="link small" onClick={async () => { try { const { walletAccount } = await import('../lib/walletAsk.ts'); const a = await walletAccount((window as any).ethereum); void save({ ...st, wallet: a.toLowerCase() }); } catch (e: any) { setErr(e?.message ?? String(e)); } }}>Use this browser's wallet</button>}
           <Text st={st} save={save} free={free} k="links" label="Links (optional, one per line)" area ph="https://…" />
           <Text st={st} save={save} free={free} k="image" label="Picture address (optional)" help="https:// or ipfs://, if the picture already exists. Compared as text; the card never loads it." />
           <Text st={st} save={save} free={free} k="shareAt" label="Where your share sits (optional)" help="Addresses, if not the launch wallet." area />
@@ -421,10 +421,9 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
     try {
       const eth = (window as any).ethereum;
       if (!eth) throw new Error('This browser has no wallet. Sign the message in your wallet app and paste the signature.');
-      const [a] = await eth.request({ method: 'eth_requestAccounts' });
-      if (String(a).toLowerCase() !== plan.wallet) throw new Error(`This browser's wallet is ${String(a).toLowerCase()}, not the plan's launch wallet ${plan.wallet}.`);
-      const hexMsg = '0x' + Array.from(new TextEncoder().encode(message), (b) => b.toString(16).padStart(2, '0')).join('');
-      setSig(String(await eth.request({ method: 'personal_sign', params: [hexMsg, a] })));
+      // FIX-wallet4100: one permission prompt more on 4100, plain errors
+      const { walletPersonalSign } = await import('../lib/walletAsk.ts');
+      setSig((await walletPersonalSign(eth, message, { want: plan.wallet, wrong: (a) => `This browser's wallet is ${a}, not the plan's launch wallet ${plan.wallet}.` })).sig);
     } catch (e: any) { setErr(e?.message ?? String(e)); }
   }
   async function make() {

@@ -8,6 +8,7 @@ import * as vault from './vault.ts';
 import { relayRpc, relayTransport } from './chainRelay.ts';
 import { loadConfig } from './api.ts';
 import { connectBaseAccount, signWithBaseAccount } from './baseAccount.ts'; // not loaded on demand: Safari opens a window only while the click is fresh
+import { walletAccount } from './walletAsk.ts';
 
 export type PayWallet =
   | { kind: 'local'; key: `0x${string}`; address: `0x${string}`; createdAt: string; imported?: boolean; exportedAt?: string;
@@ -144,8 +145,7 @@ export const SMART_PAY_OFF = 'This r0 server cannot take payments from a passkey
 export async function connectWallet(): Promise<PayWallet> {
   const eth = (globalThis as any).ethereum;
   if (!eth) throw new Error('No browser wallet found on this device. Create a wallet here instead.');
-  const [address] = await eth.request({ method: 'eth_requestAccounts' });
-  if (!ADDR.test(address)) throw new Error('The browser wallet did not give an address.');
+  const address = await walletAccount(eth) as `0x${string}`; // FIX-wallet4100: plain errors, one permission prompt more on 4100
   const w: PayWallet = { kind: 'browser', address, connectedAt: new Date().toISOString() };
   await vault.put(REC, w);
   return w;
@@ -220,7 +220,7 @@ export async function x402Signer(w: PayWallet): Promise<{ address: `0x${string}`
   }
   const eth = (globalThis as any).ethereum;
   if (!eth) throw new Error('The connected browser wallet is not available in this browser. Connect it again or create a wallet in Account.');
-  const [address] = await eth.request({ method: 'eth_requestAccounts' });
+  const address = await walletAccount(eth) as `0x${string}`;
   if (String(address).toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account.`);
   try { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x14a34' }] }); } catch { /* user may add it */ }
   const wc = createWalletClient({ account: address, chain: baseSepolia, transport: custom(eth) }).extend(publicActions);

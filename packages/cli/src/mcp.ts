@@ -26,7 +26,7 @@ const toolError = (t: string) => ({ content: [text(t)], isError: true });
 export const TOOLS = [
   {
     name: 'r0_chat',
-    title: 'Ask an open model in verified sealed hardware',
+    title: 'Ask an open model in verified hardware',
     description: "Sends a question (or a whole conversation) to an open AI model through r0. Before sending, this computer checks the model's hardware enclave (Intel TDX or AMD SEV-SNP, and NVIDIA GPU attestation) and encrypts the text to a key inside that enclave; r0's servers and the provider's staff cannot read it. Refuses to send if a check fails. Returns the answer and an r0 receipt that anyone can check later with r0_verify_receipt.",
     inputSchema: {
       type: 'object',
