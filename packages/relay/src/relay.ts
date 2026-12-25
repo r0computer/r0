@@ -11,6 +11,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 export interface RelayOptions {
   /** r0 gateway API base, e.g. https://app.r0.computer/api */
@@ -29,6 +30,8 @@ export interface RelayOptions {
 /** Public, read-only gateway endpoints the app calls directly. Nothing else is proxied (no open proxy). */
 const PROXY_GET = new Set(['/config', '/registry', '/receipts/proof', '/receipts/batches', '/ohttp-keys', '/ohttp-keys-ext', '/health', '/status']);
 const PROXY_POST = new Set(['/credits/buy']);
+/** Like free credits, the free Shielded trial is counted per IP address at r0, so a relay cannot hand it out. */
+export const TRIAL_REFUSED = 'The free Shielded trial is given out by r0 per IP address, so it is not available through a third-party relay. Use an invite code (Settings, under Shielded), or try Shielded on app.r0.computer.';
 const PASS_REQ_HEADERS = ['content-type', 'payment-signature', 'x-payment']; // x402 payment headers only
 const PASS_RES_HEADERS = ['content-type', 'cache-control', 'payment-required', 'payment-response', 'x-payment-response'];
 
@@ -153,6 +156,7 @@ export function createRelay(o: RelayOptions) {
       if (url.pathname.startsWith('/api/')) {
         const p = url.pathname.slice(4);
         if (p === '/credits/free') { counts.refused++; return send(res, 403, { error: 'Free daily credits are given out by r0 per IP address, so they are not available through a third-party relay. Buy credits instead, or claim free ones on app.r0.computer.' }); }
+        if (p === '/credits/shielded-trial') { counts.refused++; return send(res, 403, { error: TRIAL_REFUSED }); }
         const get = req.method === 'GET' && PROXY_GET.has(p), post = req.method === 'POST' && PROXY_POST.has(p);
         if (!get && !post) return send(res, 404, { error: 'not found' });
         if (!limit.ok(ip)) { counts.refused++; return send(res, 429, { error: 'slow down' }); }
@@ -189,7 +193,6 @@ export function startRelay(o: RelayOptions & { port: number; host: string }) {
 
 /** Copies the published app into `dir`, checking every file against the build manifest and the manifest's root. */
 export async function mirrorApp(origin: string, dir: string, fetchImpl: typeof fetch = fetch, expectRoot?: string): Promise<{ root: string; files: number }> {
-  const { createHash } = await import('node:crypto');
   const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
   const base = origin.replace(/\/+$/, '');
   const m = await (await fetchImpl(base + '/build-manifest.json', { cache: 'no-store' } as any)).json() as { root: string; commit: string; files: Record<string, string> };
@@ -213,20 +216,71 @@ export async function mirrorApp(origin: string, dir: string, fetchImpl: typeof f
   return { root, files: paths.length };
 }
 
-// CLI: node r0-relay.mjs                      run the relay (configured by environment variables, see docs/relay.md)
-//      node r0-relay.mjs mirror <dir> [root]  copy the app, verified file by file against its build manifest
-if (process.argv[1] && /r0-relay(\.m?js)?$|relay\.ts$/.test(process.argv[1]) && process.argv[2] === 'mirror') {
-  const dir = process.argv[3];
-  if (!dir) { console.error('usage: r0-relay.mjs mirror <dir> [expected-root-hash]'); process.exit(2); }
-  mirrorApp(process.env.R0_APP_ORIGIN ?? 'https://app.r0.computer', path.resolve(dir), fetch, process.argv[4])
-    .then((r) => console.log(JSON.stringify({ event: 'mirrored', ...r, dir })), (e) => { console.error('mirror failed: ' + e.message); process.exit(1); });
-} else if (process.argv[1] && /r0-relay(\.m?js)?$|relay\.ts$/.test(process.argv[1])) {
-  const env = process.env;
-  const host = env.HOST ?? '127.0.0.1', port = Number(env.PORT ?? 8080);
-  startRelay({
-    gateway: env.R0_GATEWAY ?? 'https://app.r0.computer/api', appDir: env.R0_APP_DIR || undefined, host, port,
-    limitPerMin: Number(env.R0_RELAY_LIMIT ?? 360), trustProxy: env.R0_TRUST_PROXY === '1',
-    log: (x) => console.log(JSON.stringify({ t: new Date().toISOString().slice(0, 16), ...x })),
+/** Checks an app copy made by `mirror` before it is served: every file listed in its build manifest is there with the
+ *  listed hash, and the list adds up to the manifest's root. Throws a plain sentence that says what to do. */
+export function checkAppDir(dir: string): { root: string; files: number } {
+  const again = `Make a fresh copy: node r0-relay.mjs mirror ${dir}`;
+  let m: { root: string; files: Record<string, string> };
+  try { m = JSON.parse(fs.readFileSync(path.join(dir, 'build-manifest.json'), 'utf8')); }
+  catch { throw new Error(`${dir} holds no app copy (no build-manifest.json). ${again}`); }
+  const paths = Object.keys(m?.files ?? {}).sort();
+  if (!paths.length || paths.some((p) => !/^\/[\w./-]+$/.test(p) || p.includes('..'))) throw new Error(`${dir}/build-manifest.json is not a build manifest. ${again}`);
+  const root = createHash('sha256').update(paths.map((p) => `${m.files[p]}  ${p}\n`).join('')).digest('hex');
+  if (root !== m.root) throw new Error(`${dir}/build-manifest.json does not add up to its root hash. ${again}`);
+  for (const p of paths) {
+    let b: Buffer;
+    try { b = fs.readFileSync(path.join(dir, p)); } catch { throw new Error(`${dir}${p} is missing. ${again}`); }
+    if (createHash('sha256').update(b).digest('hex') !== m.files[p]) throw new Error(`${dir}${p} was changed after the copy was made, so users would get an app that is not the published one. ${again}`);
+  }
+  return { root, files: paths.length };
+}
+
+export const USAGE = `r0-relay: a relay for r0 (docs: https://docs.r0.computer/relay.html)
+
+  node r0-relay.mjs                         run the relay (settings below)
+  node r0-relay.mjs mirror <dir> [root]     copy the app into <dir>, every file checked against its build manifest;
+                                            with [root] (64 hex, from node r0.mjs verify-app) it stops on another build
+
+Settings (environment variables): HOST (127.0.0.1), PORT (8080), R0_APP_DIR (serve the copy in this folder),
+R0_GATEWAY (https://app.r0.computer/api), R0_RELAY_LIMIT (360 per IP per minute), R0_TRUST_PROXY=1 (client IP from
+X-Forwarded-For), R0_APP_ORIGIN (https://app.r0.computer, where mirror copies from).`;
+
+/** The command line, as a function so tests can run it. Returns the exit code for a finished command, or the server. */
+export async function relayCli(argv: string[], env: Record<string, string | undefined>, out: (s: string) => void, err: (s: string) => void): Promise<number | http.Server> {
+  const [cmd, ...rest] = argv;
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') { out(USAGE); return 0; }
+  if (cmd === 'mirror') {
+    const [dir, root, extra] = rest;
+    if (!dir || extra !== undefined) { err('usage: node r0-relay.mjs mirror <dir> [root hash]'); return 2; }
+    if (root !== undefined && !/^[0-9a-f]{64}$/.test(root)) { err(`mirror: "${root}" is not a root hash (64 hex characters, as node r0.mjs verify-app prints it).`); return 2; }
+    try { out(JSON.stringify({ event: 'mirrored', ...(await mirrorApp(env.R0_APP_ORIGIN ?? 'https://app.r0.computer', path.resolve(dir), fetch, root)), dir })); return 0; }
+    catch (e: any) { err('mirror failed: ' + e.message); return 1; }
+  }
+  if (cmd !== undefined) { err(`Unknown command "${cmd}".\n\n${USAGE}`); return 2; }
+  const host = env.HOST || '127.0.0.1', portText = env.PORT || '8080', port = Number(portText);
+  if (!/^\d+$/.test(portText) || port > 65535) { err(`PORT=${portText} is not a port number (0 to 65535).`); return 2; }
+  const limitText = env.R0_RELAY_LIMIT ?? '360';
+  if (!/^\d+$/.test(limitText) || Number(limitText) < 1) { err(`R0_RELAY_LIMIT=${limitText} is not a number of requests per minute (1 or more).`); return 2; }
+  let app: { root: string; files: number } | undefined;
+  if (env.R0_APP_DIR) { try { app = checkAppDir(path.resolve(env.R0_APP_DIR)); } catch (e: any) { err(e.message); return 1; } }
+  const gateway = env.R0_GATEWAY || 'https://app.r0.computer/api';
+  const srv = startRelay({
+    gateway, appDir: env.R0_APP_DIR || undefined, host, port, limitPerMin: Number(limitText), trustProxy: env.R0_TRUST_PROXY === '1',
+    log: (x) => out(JSON.stringify({ t: new Date().toISOString().slice(0, 16), ...x })),
   });
-  console.log(JSON.stringify({ event: 'relay_start', host, port, gateway: env.R0_GATEWAY ?? 'https://app.r0.computer/api', app: !!env.R0_APP_DIR }));
+  return await new Promise<number | http.Server>((done) => {
+    srv.once('listening', () => { out(JSON.stringify({ event: 'relay_start', host, port: (srv.address() as any).port, gateway, app: app ? { root: app.root, files: app.files } : false })); done(srv); });
+    srv.once('error', (e: any) => {
+      err(e.code === 'EADDRINUSE' ? `Port ${port} on ${host} is already in use (another relay?). Stop it, or pick another one with PORT=...`
+        : e.code === 'EACCES' ? `Not allowed to listen on port ${port}: ports below 1024 need extra rights. Use PORT=8080 behind your TLS proxy.`
+        : e.code === 'EADDRNOTAVAIL' || e.code === 'ENOTFOUND' ? `HOST=${host} is not an address of this machine.`
+        : `Could not start: ${e.message}`);
+      done(1);
+    });
+  });
+}
+
+// CLI: see USAGE
+if (process.argv[1] && /r0-relay(\.m?js)?$|relay\.ts$/.test(process.argv[1])) {
+  relayCli(process.argv.slice(2), process.env, (s) => console.log(s), (s) => console.error(s)).then((r) => { if (typeof r === 'number') process.exit(r); });
 }

@@ -13,6 +13,7 @@ to the model enclave, so neither the relay nor the gateway can read it.
 | `GET /api/config`, `/api/registry`, `/api/receipts/proof`, `/api/ohttp-keys`, `/api/ohttp-keys-ext`, `/api/health`, `/api/status` | Public, read-only data the app needs. Proxied without client IP or headers. |
 | `POST /api/credits/buy` | Paid credit purchase (x402 on Base Sepolia). Proxied with only the payment headers. |
 | `POST /api/credits/free` | Refused (403): free daily credits are limited per IP address at r0, so they cannot be given out through a relay. |
+| `POST /api/credits/shielded-trial` | Refused (403) for the same reason: the free Shielded trial is counted per IP address at r0. The app then says so when a user sends a trial message; an invite code still works. |
 | Anything else under `/api/` | 404. The relay is not an open proxy. |
 | Other paths | The app files, if `R0_APP_DIR` is set (a copy you made with `mirror`, see below). |
 
@@ -31,6 +32,11 @@ node r0-relay.mjs mirror ./app <root hash>
 # 2. the relay, serving that copy
 HOST=127.0.0.1 PORT=8080 R0_APP_DIR=./app node r0-relay.mjs
 ```
+
+At start the relay checks the copy in `R0_APP_DIR` again, file by file against its build manifest, and refuses to start
+if a file is missing or was changed (make a fresh copy with `mirror`). Its first log line names the root hash it
+serves; compare it with the one on r0's Verify this app list. `node r0-relay.mjs help` prints the commands and
+settings. A port already in use, a bad `PORT` or a folder without a copy stops it with one plain sentence.
 
 Put it behind your own TLS reverse proxy (browsers need HTTPS). Then set `R0_TRUST_PROXY=1` so the rate limit uses the
 client IP from `X-Forwarded-For`. It takes the last address in that header, the one your proxy adds; earlier ones come from

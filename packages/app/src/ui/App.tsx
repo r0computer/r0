@@ -1120,7 +1120,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
       {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
       {!m.verify && !live && (m.restored?.kind === 'chatgpt' || m.restored?.kind === 'claude') && <div class="small muted imported">From {SOURCE_NAME[m.restored.kind]}, imported on {m.restored.at.slice(0, 10)}. Not checked by r0. <button class="act" aria-label="Copy answer" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }}><Icon name="copy" size={13} />Copy</button></div>}
-      {m.shielded && !live && <div class="small muted sh-note"><ShBadge /> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. No hardware check and no receipt for this answer.</div>}
+      {m.shielded && !live && (m.content || m.reasoning) && <div class="small muted sh-note"><ShBadge /> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. No hardware check and no receipt for this answer.</div>}
       {m.verify && !live && (
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { createRelay } from '../src/relay.ts';
+import { createRelay, relayCli, checkAppDir, mirrorApp, TRIAL_REFUSED, USAGE } from '../src/relay.ts';
 import { createApp } from '../../gateway/src/app.ts';
 import { MockUpstream } from '../../gateway/src/upstream/mock.ts';
 import { CreditIssuer } from '../../gateway/src/credits.ts';
@@ -84,6 +84,9 @@ describe('third-party relay', () => {
     const free = await fetch(base + '/api/credits/free', { method: 'POST', body: '{}' });
     expect(free.status).toBe(403);
     expect((await free.json()).error).toMatch(/not available through a third-party relay/);
+    const trial = await fetch(base + '/api/credits/shielded-trial', { method: 'POST', body: '{}' });
+    expect(trial.status).toBe(403); // was a bare 404, and the app then said "used up"
+    expect((await trial.json()).error).toBe(TRIAL_REFUSED);
     expect((await fetch(base + '/api/v1/chat', { method: 'POST', body: '{}' })).status).toBe(404);
     expect((await fetch(base + '/api/attest/report')).status).toBe(404);
     expect((await fetch(base + '/api/relay')).status).toBe(405);
@@ -183,3 +186,58 @@ describe('mirror the app', async () => {
     await expect(mirrorApp('https://x', dir, site(files, evil))).rejects.toThrow(/unsafe path/);
   });
 });
+
+describe('NIGHT-4d: the relay command line says what is wrong, in words', () => {
+  const run = async (argv: string[], env: Record<string, string | undefined> = {}) => {
+    const out: string[] = [], err: string[] = [];
+    const r = await relayCli(argv, env, (x) => out.push(x), (x) => err.push(x));
+    return { r, out: out.join('\n'), err: err.join('\n') };
+  };
+  it('help prints the usage; an unknown word or a stray option no longer starts a relay', async () => {
+    for (const h of ['help', '--help', '-h']) { const x = await run([h]); expect(x.r).toBe(0); expect(x.out).toBe(USAGE); }
+    for (const a of ['--port=9000', 'mirorr', 'start']) { const x = await run([a]); expect(x.r).toBe(2); expect(x.err).toContain(`Unknown command "${a}"`); }
+  });
+  it('mirror: a root that is not 64 hex is refused before anything is fetched; extra words too', async () => {
+    let x = await run(['mirror', '/tmp/x', 'deadbeef']); expect(x.r).toBe(2); expect(x.err).toMatch(/is not a root hash \(64 hex/);
+    x = await run(['mirror', '/tmp/x', 'a'.repeat(64), 'more']); expect(x.r).toBe(2); expect(x.err).toMatch(/^usage:/);
+    x = await run(['mirror']); expect(x.r).toBe(2);
+  });
+  it('bad PORT or limit: a sentence, not a stack trace', async () => {
+    expect((await run([], { PORT: 'abc' })).err).toBe('PORT=abc is not a port number (0 to 65535).');
+    expect((await run([], { PORT: '70000' })).r).toBe(2);
+    expect((await run([], { R0_RELAY_LIMIT: 'lots' })).err).toMatch(/R0_RELAY_LIMIT=lots is not a number/);
+  });
+  it('a port in use: says so and returns 1 (the start line is written only once it listens)', async () => {
+    const a = await run([], { PORT: '0' }); const srv = a.r as http.Server;
+    try {
+      expect(a.out).toMatch(/"event":"relay_start"/);
+      const port = (srv.address() as AddressInfo).port;
+      const b = await run([], { PORT: String(port) });
+      expect(b.r).toBe(1);
+      expect(b.err).toBe(`Port ${port} on 127.0.0.1 is already in use (another relay?). Stop it, or pick another one with PORT=...`);
+      expect(b.out).not.toMatch(/relay_start/);
+    } finally { srv.close(); }
+  });
+  it('R0_APP_DIR: refused when it holds no copy or a changed file; a good copy starts and names its root', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-appdir-'));
+    let x = await run([], { PORT: '0', R0_APP_DIR: path.join(dir, 'none') });
+    expect(x.r).toBe(1); expect(x.err).toMatch(/holds no app copy \(no build-manifest\.json\)\. Make a fresh copy: node r0-relay\.mjs mirror /);
+    const files: Record<string, Uint8Array> = { '/index.html': new TextEncoder().encode('<!doctype html>app'), '/assets/a.js': new TextEncoder().encode('x()') };
+    const { createHash } = await import('node:crypto');
+    const h = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+    const list = Object.fromEntries(Object.entries(files).map(([p, b]) => [p, h(b)]));
+    const root = h(new TextEncoder().encode(Object.keys(list).sort().map((p) => `${list[p]}  ${p}\n`).join('')));
+    const site = (async (u: any) => { const p = new URL(String(u)).pathname; return p === '/build-manifest.json' ? new Response(JSON.stringify({ root, commit: 'c', files: list })) : new Response(files[p === '/' ? '/index.html' : p] as any); }) as typeof fetch;
+    const copy = path.join(dir, 'app');
+    await mirrorApp('https://app.example', copy, site);
+    expect(checkAppDir(copy)).toEqual({ root, files: 2 });
+    const ok = await run([], { PORT: '0', R0_APP_DIR: copy });
+    try { expect(ok.out).toContain(`"app":{"root":"${root}","files":2}`); } finally { (ok.r as http.Server).close(); }
+    fs.appendFileSync(path.join(copy, 'assets/a.js'), ';steal()');
+    x = await run([], { PORT: '0', R0_APP_DIR: copy });
+    expect(x.r).toBe(1); expect(x.err).toMatch(/assets\/a\.js was changed after the copy was made/);
+    fs.rmSync(path.join(copy, 'assets/a.js'));
+    expect(() => checkAppDir(copy)).toThrow(/assets\/a\.js is missing/);
+  });
+});
+

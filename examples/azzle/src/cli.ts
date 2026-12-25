@@ -31,7 +31,8 @@ if (cmd === 'verify') {
   const { deliver, writeDelivery } = await import('./worker.ts');
   const taskId = flag('task-id'), worker = flag('worker'), taskFile = flag('task'), out = flag('out'), model = flag('model'), max = flag('max-tokens'), api = flag('api');
   if (!taskId || !worker || !taskFile || !out) usage();
-  const d = await deliver({ taskId: taskId!, worker: worker!, task: readFileSync(taskFile!, 'utf8'), model, maxTokens: max ? Number(max) : undefined, effort: 'none', ...(api ? { api } : {}) });
+  const d = await deliver({ taskId: taskId!, worker: worker!, task: readFileSync(taskFile!, 'utf8'), model, maxTokens: max ? Number(max) : undefined, effort: 'none', ...(api ? { api } : {}) })
+    .catch((e: any) => { if (e?.delivery) { writeDelivery(out! + '.not-valid', e.delivery); console.error(`${e.message}\nKept in ${out}.not-valid for you to read; do not hand it in.`); process.exit(1); } throw e; });
   writeDelivery(out!, d);
   console.log(`delivered to ${out}\nreceiptHash ${d.receipt.receiptHash} (pass this as workHash)`);
 } else if (cmd === 'nano-open') {
@@ -52,7 +53,13 @@ if (cmd === 'verify') {
   let workHash: string;
   const planOnly = bool('plan-only');
   if (planOnly) workHash = '0x' + '00'.repeat(32); // placeholder: amounts and calldata shape only, not for sending
-  else if (have) workHash = JSON.parse(readFileSync(path.join(have, 'receipt.json'), 'utf8')).receiptHash;
+  else if (have) {
+    // AZZLE-gpu: only a delivery that passes its own verifier against the posted task is prepared for submit.
+    const receipt = JSON.parse(readFileSync(path.join(have, 'receipt.json'), 'utf8'));
+    const res = await verifyDelivery({ receipt, work: new Uint8Array(readFileSync(path.join(have, 'work.md'))), proof: new Uint8Array(readFileSync(path.join(have, 'proof.json'))) }, { task: t.scope });
+    if (!res.valid) { const bad = res.steps.find((x) => !x.ok)!; console.error(`not prepared: ${have} does not pass the verifier (${bad.id}: ${bad.detail})`); process.exit(1); }
+    workHash = res.receiptHash;
+  }
   else {
     const { deliver, writeDelivery } = await import('./worker.ts');
     const d = await deliver({ taskId: taskId!, worker: worker!, task: t.scope, model, effort: 'none' });

@@ -51,6 +51,50 @@ export async function replayNear(e: Evidence, files: Record<string, string> = {}
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/, H32 = /^0x[0-9a-fA-F]{64}$/;
 
+/** AZZLE-gpu (reported by Azzle): the replay only warns when GPU evidence is missing or does not check out, which r0's
+ *  chat shows as a yellow row. A delivery is a claim that the work came from a confidential GPU machine, so here the
+ *  CPU vendor check and the NVIDIA GPU check must both pass. Returns one plain reason per rule that is not met (empty
+ *  when the hardware is proven). Used by the verifier and, before anything is sent, by the worker. */
+export function hardwareProblems(v: Pick<VerificationResult, 'checks'>, e: Evidence): { cpu?: string; gpu?: string } {
+  const c = (id: string) => v.checks.find((x) => x.id === id);
+  const out: { cpu?: string; gpu?: string } = {};
+  // CPU: Intel TDX (quote signed, TCB up to date) or AMD SEV-SNP (report signed by AMD's key service chain).
+  const cpu = [c('intel'), c('amd')].filter(Boolean) as VerificationResult['checks'];
+  if (!cpu.length) out.cpu = 'the evidence has no Intel or AMD hardware check';
+  else if (cpu.some((x) => x.status !== 'pass')) {
+    const bad = cpu.find((x) => x.status !== 'pass')!;
+    out.cpu = bad.status === 'warn' && bad.id === 'intel' && /^TCB status /.test(bad.detail ?? '')
+      ? `Intel reports this machine is not up to date (${bad.detail}); a CPU warning makes the delivery not valid`
+      : `${bad.id === 'intel' ? 'Intel' : 'AMD'} check is "${bad.status}", not "pass": ${bad.detail ?? ''}`.trim();
+  }
+  // GPU: evidence for this request's nonce, NVIDIA's signed result for it in the proof, at least one GPU, and the
+  // same number of GPUs in the report and in NVIDIA's result.
+  const nonce = c('gpu-nonce'), gpu = c('gpu');
+  let listed: number | undefined;
+  try {
+    const ma = (e.report as any)?.model_attestations?.find((m: any) => m?.model_name === e.model) ?? (e.report as any)?.model_attestations?.[0];
+    const pl = JSON.parse(ma?.nvidia_payload);
+    listed = Array.isArray(pl?.evidence_list) ? pl.evidence_list.length : undefined;
+  } catch { listed = undefined; }
+  const res = Array.isArray(e.nras?.response) ? e.nras!.response[1] : undefined;
+  const attested = res && typeof res === 'object' ? Object.keys(res).length : 0;
+  out.gpu = !nonce ? 'the report holds no NVIDIA GPU evidence'
+    : nonce.status !== 'pass' ? (/no nvidia_payload/.test(nonce.detail ?? '') ? 'the report holds no NVIDIA GPU evidence (no nvidia_payload)' : 'the GPU evidence was not made for this request\'s nonce')
+    : !e.nras ? 'the proof holds no NVIDIA attestation result (evidence.nras), so the GPUs are not proven'
+    : !gpu ? 'the GPU check did not run'
+    : gpu.status === 'warn' && /^GPUs could not be checked: /.test(gpu.detail ?? '') ? `NVIDIA's attestation result in the proof does not check out: ${gpu.detail!.slice(27)}`
+    : gpu.status === 'warn' ? `NVIDIA's result carries a warning (${gpu.detail}); a GPU warning makes the delivery not valid`
+    : gpu.status !== 'pass' ? `the GPU check is "${gpu.status}": ${gpu.detail ?? ''}`
+    : !listed ? 'the report lists no GPUs'
+    : listed !== attested ? `the report lists ${listed} GPUs, but NVIDIA's result covers ${attested}`
+    : undefined;
+  if (!out.gpu) delete out.gpu;
+  return out;
+}
+
+/** Skips worth showing next to a valid result (each is listed in the README as "reported, not fatal"). */
+const REPORTED_SKIPS = new Set(['engine-advisory', 'containers', 'engine', 'registry']);
+
 export async function verifyDelivery(d: Delivery, o: VerifyOptions): Promise<Result> {
   const steps: Step[] = [];
   const step = (id: string, ok: boolean, detail: string) => { steps.push({ id, ok, detail }); return ok; };
@@ -84,8 +128,13 @@ export async function verifyDelivery(d: Delivery, o: VerifyOptions): Promise<Res
   const key = v.identity?.e2eeKey?.toLowerCase();
   const attestation = { state: v.state, provider: v.provider, model: v.model, verifiedAt: v.verifiedAt, summary: v.summary };
   if (!step('attestation', (v.state === 'verified' || v.state === 'degraded') && !fails.length && !!key && /^[0-9a-f]{64}$/.test(key) && v.model === p.model,
-    fails.length ? `failed: ${fails.map((c) => `${c.label}: ${c.detail}`).join('; ')}` : !key ? 'the evidence binds no enclave key' : `${v.state}: Intel/AMD and NVIDIA checks replayed offline; enclave key ${key}`)) return done({ attestation });
-  for (const c of v.checks.filter((c) => c.status === 'warn')) info('attestation-warning', `${c.label}: ${c.detail}`);
+    fails.length ? `failed: ${fails.map((c) => `${c.label}: ${c.detail}`).join('; ')}` : !key ? 'the evidence binds no enclave key' : `${v.state}: no check failed in the offline replay; enclave key ${key}`)) return done({ attestation });
+  // AZZLE-gpu: the CPU and GPU checks must pass, not only "not fail" (see hardwareProblems and the README's list).
+  const hw = hardwareProblems(v, p.evidence);
+  if (!step('cpu', !hw.cpu, hw.cpu ?? `${v.checks.find((c) => c.id === 'intel') ? 'Intel TDX' : 'AMD SEV-SNP'} check passed`)) return done({ attestation, enclaveKey: key });
+  const gpuPass = v.checks.find((c) => c.id === 'gpu');
+  if (!step('gpu', !hw.gpu, hw.gpu ?? `NVIDIA GPU check passed: ${gpuPass?.detail ?? ''}`)) return done({ attestation, enclaveKey: key });
+  for (const c of v.checks.filter((c) => c.id !== 'weights' && (c.status === 'warn' || (c.status === 'skip' && REPORTED_SKIPS.has(c.id))))) info(c.status === 'warn' ? 'attestation-warning' : 'attestation-not-checked', `${c.label}: ${c.detail}`);
   const weights = v.checks.find((c) => c.id === 'weights');
   const measured = weights?.status === 'pass';
   info('model', measured ? `model name measured: ${weights!.detail}` : `model name ${p.model} is named by the operator, not proven by measured configuration${weights?.detail ? ` (${weights.detail})` : ''}`);
@@ -160,11 +209,12 @@ export interface VerifierAdapter { domain: string; evaluate(receipt: AzzleReceip
 
 /** valid = the work is the unchanged reply of an attested enclave to exactly the posted task. It says nothing about
  *  the quality of the work. evidenceHash = SHA-256 of the proof file. */
+const warned = (r: Result) => { const w = r.steps.filter((s) => s.id === 'attestation-warning'); return w.length ? `; reported, not fatal: ${w.map((s) => s.detail.split(':')[0]).join('; ')}` : ''; };
 export const r0EnclaveVerifier: VerifierAdapter = {
   domain: 'ai.tee-inference',
   async evaluate(receipt, c) {
     const res = await verifyDelivery({ receipt, work: c.files.work, proof: c.files.proof }, { task: c.task, hash: c.hash, requireMeasuredModel: c.requireMeasuredModel });
     const bad = res.steps.find((s) => !s.ok);
-    return { valid: res.valid, confidence: res.valid ? 1 : 0, evidenceHash: sha256Hex0x(c.files.proof), notes: bad ? `${bad.id}: ${bad.detail}` : `model ${res.model} (${res.modelMeasured ? 'measured' : 'named by the operator'}); quality not assessed` };
+    return { valid: res.valid, confidence: res.valid ? 1 : 0, evidenceHash: sha256Hex0x(c.files.proof), notes: bad ? `${bad.id}: ${bad.detail}` : `model ${res.model} (${res.modelMeasured ? 'measured' : 'named by the operator'}); quality not assessed${warned(res)}` };
   },
 };

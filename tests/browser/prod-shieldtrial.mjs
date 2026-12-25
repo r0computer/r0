@@ -54,7 +54,7 @@ for (let i = 0; i < 6; i++) {
   }
   if (i < 5) {
     const ans = p.locator('.msg.assistant').nth(i);
-    await ans.locator('.sh-note').waitFor({ timeout: 90000 }).catch(async (e) => { await p.screenshot({ path: `${out}/fail-${i}.png`, caret: 'initial' }); throw e; });
+    await ans.locator('.sh-note, .error').first().waitFor({ timeout: 90000 }).catch(async (e) => { await p.screenshot({ path: `${out}/fail-${i}.png`, caret: 'initial' }); throw e; });
     const a = await ans.innerText();
     assert.ok(!/free Shielded messages are used up/.test(a), `message ${i + 1} was refused, not answered (this address claimed today's trial already?)`);
     if (i === 0) { console.log('answer 1: ' + a.slice(0, 300).replace(/\n/g, ' ')); assert.ok(!/\[PERSON_\d\]/.test(a), 'a placeholder was left in the answer'); }

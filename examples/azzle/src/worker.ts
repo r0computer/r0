@@ -12,7 +12,7 @@ import { prepareToken } from '../../../packages/attest/src/credits.ts';
 import { b64url, b64urlDecode, concat, bytesToHex } from '../../../packages/attest/src/bytes.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { sealRequest, taskText, receiptHashOf, sha256Hex0x, b64, enc, dec, type EnclaveProof } from './proof.ts';
-import { replayNear, type AzzleReceipt } from './verify.ts';
+import { replayNear, hardwareProblems, verifyDelivery, type AzzleReceipt } from './verify.ts';
 
 export interface DeliverOptions extends Options {
   taskId: string; worker: string; task: string; model?: string; maxTokens?: number; effort?: 'none' | 'low';
@@ -49,6 +49,9 @@ export async function deliver(o: DeliverOptions): Promise<Delivery> {
     return b64urlDecode(r.data.data);
   });
   if (again.state === 'failed' || again.identity?.e2eeKey?.toLowerCase() !== key.toLowerCase()) throw new Error('the recorded evidence does not replay to the same enclave key; nothing was sent');
+  // AZZLE-gpu: a delivery Azzle's verifier would refuse is not worth the credits. Stop before sending.
+  const hw = hardwareProblems(again, v.evidence);
+  if (hw.cpu || hw.gpu) throw new Error(`the recorded evidence would not make a valid delivery (${[hw.cpu, hw.gpu].filter(Boolean).join('; ')}); nothing was sent. Try again later or pick another model.`);
   const content = taskText(o.taskId, o.worker, o.task);
   const payload = { model: m.id, messages: [{ role: 'user', content }], stream: true as const, max_tokens: Math.min(o.maxTokens ?? m.maxOutput, m.maxOutput), ...(o.effort && m.quick ? { reasoning_effort: o.effort } : {}) };
   const sealed = sealRequest(key, payload);
@@ -89,7 +92,18 @@ export async function deliver(o: DeliverOptions): Promise<Delivery> {
       { type: 'file', uri: 'proof.json', hash: sha256Hex0x(proofBytes), mimeType: 'application/json' },
     ],
   };
-  return { receipt: { ...base, receiptHash: receiptHashOf(base) }, work: answer, proof };
+  const delivery = { receipt: { ...base, receiptHash: receiptHashOf(base) }, work: answer, proof };
+  await mustPassOwnVerifier(delivery, o.task);
+  return delivery;
+}
+
+/** AZZLE-gpu: never hand in what our own verifier does not accept. Checks the bytes writeDelivery will write. The
+ *  request was already sent and paid, so the delivery rides on the error (`.delivery`) and is not lost. */
+export async function mustPassOwnVerifier(d: Delivery, task: string): Promise<void> {
+  const own = await verifyDelivery({ receipt: d.receipt, work: enc.encode(d.work), proof: enc.encode(JSON.stringify(d.proof, null, 1)) }, { task });
+  if (own.valid) return;
+  const bad = own.steps.find((x) => !x.ok)!;
+  throw Object.assign(new Error(`not handed in: this delivery does not pass its own verifier (${bad.id}: ${bad.detail})`), { delivery: d });
 }
 
 /** Writes receipt.json, work.md and proof.json (the proof exactly as hashed in the receipt). */

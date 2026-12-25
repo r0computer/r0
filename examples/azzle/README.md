@@ -3,7 +3,8 @@
 A worker hands in work for an Azzle task together with a proof that the work is the unchanged answer of an open model
 running in attested hardware (models served by NEAR AI; the sample ran in an Intel TDX enclave with NVIDIA GPUs) to exactly the posted task.
 Anyone can check the proof offline. The check does not rely on r0's signature: the enclave key comes from the
-hardware evidence, checked up to the Intel and NVIDIA root certificates built into r0's verifier.
+hardware evidence, checked up to the Intel and NVIDIA root certificates built into r0's verifier. Both the CPU and
+the GPU check must pass: a warning on either makes the delivery not valid.
 
 ## What is in a delivery
 
@@ -34,6 +35,10 @@ exactly as posted. A proof therefore cannot be reused for another task or anothe
 3. The evidence is NEAR hardware evidence (mock or other formats are refused). It is checked again offline, as at the
    time it was captured: Intel's signature on the quote and its TCB status, NVIDIA's signed GPU result, and the key
    binding. The enclave key is taken from this evidence and nowhere else.
+   Any check that fails stops here. Two checks must also pass outright, a warning is not enough (see the list below):
+   `cpu` (Intel TDX quote with TCB status UpToDate, or AMD SEV-SNP report) and `gpu` (NVIDIA's signed result for this
+   request's nonce is in the proof and checks out, with no warning, and the report lists at least one GPU and as many as
+   NVIDIA's result covers).
 4. That key signed `model:sha256(request):sha256(reply)`, with both hashes computed locally.
 5. The one-time secret is the one inside the request, the request opens with it and the enclave key, it is in its one
    canonical JSON form (no duplicate keys or extra characters), and it holds exactly one user message: the posted task
@@ -43,6 +48,36 @@ exactly as posted. A proof therefore cannot be reused for another task or anothe
    the enclave signed in its deploy log) or only named by the operator; r0's receipt and whether it matches. Removing
    r0's receipt from the proof leaves the result unchanged. `--require-measured-model` refuses a proof whose model name
    is not measured.
+
+### Every check of the hardware replay: fatal or reported
+
+Fatal means NOT VALID, with that check's reason as the one line the verifier prints.
+
+| Check | Fatal | Reported only |
+|---|---|---|
+| `report` (the provider's report names this model) | fail | |
+| `intel` (TDX quote signed by Intel) | fail; warn (TCB not UpToDate, or a collateral problem) | |
+| `amd` (SEV-SNP report signed through AMD's key service) | fail | |
+| `debug`, `fresh` (our nonce), `binding` (enclave key in the signed quote), `eventlog`, `compose`, `mrtd`, `quote` | fail | |
+| `gpu-nonce` (GPU evidence made for our nonce) | fail or warn; missing `nvidia_payload` | |
+| `gpu` (NVIDIA's signed result) | fail; warn of any kind: no `evidence.nras` in the proof, a result that does not check out (unreadable, wrong key, expired at capture time), a certificate NVIDIA put on hold, a GPU driver without the fix of an NVIDIA security bulletin; zero GPUs; fewer or more GPUs in the report than in NVIDIA's result | |
+| `engine` (inference software not on r0's list of known-vulnerable builds) | fail | skip (engine not named) |
+| `ohttp-key` (the enclave's OHTTP key) | fail | warn (no OHTTP key in the report: the delivery does not use it) |
+| `code` (signed deploy log) | fail | warn (not provided, or not checkable on AMD yet): the model name then cannot be measured |
+| `weights` (served weights named in measured configuration) | only with `--require-measured-model` | skip (named by the operator), warn (served as an adapter) |
+| `engine-advisory` (engine version against published advisories) | | warn, skip |
+| `containers` (other containers next to the model) | | warn, skip |
+| `operator`, `registry` | | skip |
+
+NVIDIA firmware and driver warnings are fatal on purpose. A delivery claims that the work came from a confidential GPU
+machine, and the person paying cannot ask again later: a GPU whose certificate NVIDIA put on hold, or whose driver
+misses a published security fix, does not back that claim. The evidence is judged as at its capture time, so a
+delivery that was valid stays valid; a bulletin that takes effect later only refuses deliveries captured after its
+date (for example NVIDIA bulletin 5950 from 2027-01-15). The worker then stops before sending and says to try another
+model. The same holds for an Intel TCB that is not up to date.
+
+Reported warnings are printed as `info` lines and named in the adapter's `notes`; they never make a delivery valid or
+not valid.
 
 As an Azzle off-chain `VerifierAdapter`: `r0EnclaveVerifier` in `src/verify.ts` (domain `ai.tee-inference`,
 `evaluate(receipt, { task, files: { work, proof }, hash? })`, confidence 1 or 0, `evidenceHash` = SHA-256 of the proof).
@@ -82,6 +117,10 @@ node examples/azzle/dist/r0-azzle.mjs deliver --task-id v2:nano:12 --worker 0xYo
 
 `task.md` must hold the task exactly as posted, byte for byte; the verifier compares it exactly.
 
+The worker checks the evidence against the hardware rules above before it sends anything, and stops (nothing sent,
+no credits used) if a delivery could not be valid. After the answer arrives it runs its own verifier on the finished
+delivery; one that does not pass is written to `delivery.not-valid` for you to read and is not handed in.
+
 ## Azzle Nano bounty: prepare a submit (never sent)
 
 ```sh
@@ -95,11 +134,20 @@ for byte), does the work into `nano-N/delivery`, and writes `nano-N/unsigned.jso
 approval of exactly the bond, then `submit(taskId, receiptHash)` on the Bounty contract) with the exact USDC and an ETH
 estimate the worker wallet needs, and what it is short of. It only reads from the chain: it loads no key and signs or
 sends nothing. `--delivery DIR` uses a delivery made earlier; `--plan-only` shows the transactions and amounts with a
-zero placeholder hash, without doing the work. Sign and send only after checking the delivery with `verify`.
+zero placeholder hash, without doing the work. With `--delivery` the delivery is verified against the posted scope first,
+and nothing is prepared if it does not pass. Sign and send only after checking the delivery with `verify`.
 
 Only some tasks fit: the work must be text a model can write from the scope alone. A task that needs access to a
 repository, a running site or a workspace cannot be done this way, and its poster may expect a different `workHash`.
 
 Tests: `npx vitest run examples/azzle` (honest delivery, work changed, task changed, other task id, other worker,
 extra system message, extra fields, duplicate keys, own key instead of the enclave's, changed quote, mock evidence,
-wrong opening, receipt removed; Nano: exact-bond approval and calldata).
+wrong opening, receipt removed; GPU: NVIDIA result removed, unreadable or expired, GPU evidence for another nonce or
+none, zero GPUs, a GPU count that differs from NVIDIA's, any GPU or CPU warning, the worker's own check; Nano:
+exact-bond approval and calldata).
+
+## Changes
+
+- 2026-12-25: missing or broken NVIDIA evidence makes a delivery NOT VALID (before, it was only a warning and the
+  result stayed VALID). Reported by Azzle. The table above lists every check; the worker refuses to hand in a delivery
+  its own verifier does not accept.

@@ -101,4 +101,25 @@ describe('S1-trial on the device', () => {
     expect(used).toBeUndefined();
     expect(await trialLib.trialCount(cfg)).toBe(5);
   });
+
+  it('a third-party relay that refuses the trial: its reason is shown on send, nothing sent, not asked again today', async () => {
+    const real = globalThis.fetch;
+    let asked = 0;
+    for (const [status, body, want] of [
+      [403, { error: 'The free Shielded trial is given out by r0 per IP address, so it is not available through a third-party relay. Try it on app.r0.computer.' }, /third-party relay\. Try it on app\.r0\.computer\. Nothing was sent\.$/],
+      [404, { error: 'not found' }, new RegExp('^' + trialLib.TRIAL_NOT_HERE.replace(/[.()]/g, '\\$&') + ' Nothing was sent\\.$')], // a relay from before the fix
+    ] as const) {
+      store.clear(); seen = []; asked = 0;
+      vi.stubGlobal('fetch', (async (u: any, i: any) => String(u).endsWith('/credits/shielded-trial') ? (asked++, new Response(JSON.stringify(body), { status })) : real(u, i)) as typeof fetch);
+      try {
+        expect(await trialLib.claimTrial(cfg)).toBe(0);
+        expect(await trialLib.claimTrial(cfg)).toBe(0);
+        expect(asked).toBe(1); // once a day, like an answered claim
+        const m = await runShielded(cfg, chat('hi'), model(SIM), hooks);
+        expect(m.error).toMatch(want);
+        expect(m.error).not.toContain('used up');
+        expect(seen.length).toBe(0);
+      } finally { vi.stubGlobal('fetch', real); }
+    }
+  });
 });

@@ -12,9 +12,12 @@ import { SHIELDED_TRIAL_ORIGIN } from '../../../attest/src/shieldedTrial.ts';
 import { withLocalReset } from './utcReset.ts';
 
 const KEY = 'shield-trial';
-interface TrialState { key: string; tokens: string[]; /** UTC day of the last answered claim */ day?: string; pending?: { body: string; saved: SavedPending[] } }
+interface TrialState { key: string; tokens: string[]; /** UTC day of the last answered claim */ day?: string; pending?: { body: string; saved: SavedPending[] }; /** why today's claim was refused (a third-party relay) */ refused?: string }
 
 export const TRIAL_USED_UP = "Today's free Shielded messages are used up. They are counted per network address, which phone networks, offices and VPNs often share. They reset at 00:00 UTC. With an invite code (Settings, under Shielded) you can go on. Nothing was sent.";
+/** A relay run by someone else cannot hand out the trial (r0 counts it per IP address). A relay from before 2026-12-25
+ *  answers 404 without a reason; newer ones answer 403 with this sentence. */
+export const TRIAL_NOT_HERE = 'The free Shielded trial is given out by r0 per IP address, so it is not available through a third-party relay. Use an invite code (Settings, under Shielded), or try Shielded on app.r0.computer.';
 export const NOT_IN_TRIAL = 'This Shielded model is not in the free trial. Pick a model marked "Free trial", or add an invite code in Settings, under Shielded. Nothing was sent.';
 
 const locked = <T>(f: () => Promise<T>) => oneAtATime('shield-trial', f);
@@ -49,7 +52,11 @@ export function claimTrial(c: Config): Promise<number> {
       r = await fetch(API + '/credits/shielded-trial', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'application/json' }, body: s.pending!.body });
       j = await r.json();
     } catch { return 0; } // asked again at the next start, with the same requests
-    if (r.status === 429) { await vault.put(KEY, { ...s, pending: undefined, day: today() }); return 0; }
+    if (r.status === 429) { await vault.put(KEY, { ...s, pending: undefined, day: today(), refused: undefined }); return 0; }
+    if (r.status === 403 || r.status === 404) {
+      const why = r.status === 403 && typeof j?.error === 'string' && j.error.length < 400 ? j.error : TRIAL_NOT_HERE;
+      await vault.put(KEY, { ...s, pending: undefined, day: today(), refused: why }); return 0; // not asked again today
+    }
     if (!r.ok || !Array.isArray(j?.responses)) { if (r.status < 500) await vault.put(KEY, { ...s, pending: undefined }); return 0; }
     const { finalizeTokens } = await import('./tokenWork.ts');
     const got = await finalizeTokens(b64urlDecode(t.key), s.pending!.saved, j.responses.map((x: string) => b64urlDecode(x)), SHIELDED_TRIAL_ORIGIN)
@@ -63,6 +70,7 @@ export function claimTrial(c: Config): Promise<number> {
 export function takeTrial(c: Config): Promise<string> {
   return locked(async () => {
     const s = await state(c);
+    if (!s?.tokens.length && s?.refused && s.day === today()) throw Object.assign(new Error(`${s.refused} Nothing was sent.`), { code: 'trial-refused' });
     if (!s?.tokens.length) throw Object.assign(new Error(withLocalReset(TRIAL_USED_UP)), { code: 'trial-used-up' });
     await vault.put(KEY, { ...s, tokens: s.tokens.slice(1) });
     return s.tokens[0];

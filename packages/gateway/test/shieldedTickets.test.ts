@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeAll } from 'vitest';
+import { createHash } from 'node:crypto';
 import { createApp } from '../src/app.ts';
 import { MockUpstream } from '../src/upstream/mock.ts';
 import { CreditIssuer } from '../src/credits.ts';
@@ -54,8 +55,13 @@ describe('S1d part 2: tickets through the relay', () => {
   let f: typeof fetch, cfg: any, o: any, book: InviteBook, tIssuer: CreditIssuer, credIssuer: CreditIssuer;
   beforeAll(async () => {
     const dir = tmp();
-    tIssuer = await CreditIssuer.create({ origin: TICKET_ORIGIN });
     credIssuer = await CreditIssuer.create();
+    // A request names its key by one byte (the last byte of SHA-256 of the key), checked before anything else. Two
+    // random keys share that byte 1 time in 256; a credit request then reached the range check, which passes whenever
+    // the credit key's modulus is the smaller one, and the test below failed (a deploy stopped on it, 2026-12-25).
+    // Keep a ticket key with another byte, so a credit request is always refused at the first check.
+    const keyByte = (i: CreditIssuer) => createHash('sha256').update(i.publicKeyBytes).digest()[31];
+    do tIssuer = await CreditIssuer.create({ origin: TICKET_ORIGIN }); while (keyByte(tIssuer) === keyByte(credIssuer));
     book = new InviteBook(path.join(dir, 'inv.json'));
     const fake = (async (u: any) => String(u) === ZDR_LIST
       ? new Response(JSON.stringify({ data: [{ model_id: 'anthropic/claude-haiku-5.5', provider_name: 'P', tag: 't', safety_retention: false, status: 0, context_length: 1000, max_completion_tokens: 100, pricing: { prompt: '0.000001', completion: '0.000001' } }] }))
@@ -99,17 +105,12 @@ describe('S1d part 2: tickets through the relay', () => {
     expect((await f('/api/v1/shielded/tickets', { method: 'POST', body: JSON.stringify({ code, requests: (await batch(1)).requests }) })).status).toBe(403); // direct: only through the relay
     expect((await shieldedTickets(o, code, [])).status).toBe(400);
     expect((await shieldedTickets(o, code, (await batch(MAX_BATCH + 1)).requests)).status).toBe(400);
-    // A request made for the credit key is refused when its blinded value lies outside the ticket key's range, and a
-    // refused one does not use up the day. Inside that range it cannot be told apart (the answer is a ticket-key
-    // signature, useless as a credit), so try until one is outside it: this made the test fail now and then before.
-    let accepted = 0, st = 0;
-    for (let i = 0; i < 40; i++) {
+    // A request made for the credit key names another key (see beforeAll), so it is refused, and a refused one does
+    // not use up the day.
+    for (let i = 0; i < 5; i++) {
       const cred = await prepareToken(b64urlDecode(cfg.issuerKey), ORIGIN_INFO);
-      st = (await shieldedTickets(o, code, [b64url(cred.request)])).status;
-      if (st !== 200) break;
-      accepted++;
+      expect((await shieldedTickets(o, code, [b64url(cred.request)])).status).toBe(400);
     }
-    expect(st).toBe(400);
-    expect(book.take(code, 50, 'probe')!.left).toBe(0 - accepted || 0);
+    expect(book.take(code, 50, 'probe')!.left).toBe(0);
   });
 });
