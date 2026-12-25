@@ -497,12 +497,15 @@ describe('r0 code in a small project (NIGHT-3d)', () => {
     expect(r).toMatch(/characters of output left out here/);
     expect(r.length).toBeLessThan(31_000);
     expect(await runShell('echo short', tmp(), 5000)).toBe('exit code 0\nshort\n');
+    // FIX-redci: Windows line ends come back as \n (cmd.exe's echo writes \r\n)
+    expect(await runShell(`node -e "process.stdout.write('a\\r\\nb\\r\\n')"`, tmp(), 5000)).toBe('exit code 0\na\nb\n');
   });
   it("r0's credit code and invite are not passed to commands; the rest of the environment is", async () => {
-    const env = commandEnv({ R0_CODE: 'r0c-secret', R0_SHIELDED_INVITE: 'r0i-x', R0_PRIVATE_KEY_FILE: '/k', PATH: '/bin', R0_API: 'keep', HOME: '/h' });
+    const env = commandEnv({ R0_CODE: 'r0c-secret', R0_SHIELDED_INVITE: 'r0i-x', R0_PRIVATE_KEY_FILE: '/k', r0_code: 'lower', R0_Credits_Key: 'mixed', PATH: '/bin', R0_API: 'keep', HOME: '/h' });
     expect(env).toEqual({ PATH: '/bin', R0_API: 'keep', HOME: '/h' });
     const before = process.env.R0_CODE; process.env.R0_CODE = 'r0c-secret';
-    try { expect(await runShell('echo "[$R0_CODE]"', tmp(), 5000)).toBe('exit code 0\n[]\n'); }
+    // FIX-redci: node prints it on every system (cmd.exe does not expand $R0_CODE, so the old echo proved nothing on Windows)
+    try { expect(await runShell(`node -e "console.log(JSON.stringify([process.env.R0_CODE ?? null]))"`, tmp(), 5000)).toBe('exit code 0\n[null]\n'); }
     finally { if (before === undefined) delete process.env.R0_CODE; else process.env.R0_CODE = before; }
   });
   it('/undo force in the terminal', async () => {

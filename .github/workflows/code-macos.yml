@@ -1,10 +1,9 @@
 # r0 code on macOS: the same tests as code-os.yml (fake model, no secrets). Its own file because GitHub has
 # not given this account a Mac runner (Apple silicon or Intel) so far; the docs say macOS is untested until this passes.
+# FIX-redci: run by hand only (Actions > r0 code tests (macOS) > Run workflow) until the account has a Mac runner;
+# on every push it waited 15 minutes for a runner and then marked main red.
 name: r0 code tests (macOS)
 on:
-  push:
-    branches: [main]
-    paths: ['packages/code/**', '.github/workflows/code-macos.yml']
   workflow_dispatch:
 permissions:
   contents: read

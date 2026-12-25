@@ -213,7 +213,8 @@ export class Workspace {
 
 /** NIGHT-3d: r0's own secrets (credit code, Shielded invite) stay out of the commands the model runs: their output goes
  *  to the model, and a test or `env` would print them. Everything else of the user's environment stays. */
-export const PRIVATE_ENV = /^R0_(CODE|SHIELDED_INVITE|PRIVATE_KEY.*|CREDITS?.*)$/;
+// FIX-redci: any case, as Windows looks up environment names without case (`set r0_code=...` is R0_CODE to a command)
+export const PRIVATE_ENV = /^R0_(CODE|SHIELDED_INVITE|PRIVATE_KEY.*|CREDITS?.*)$/i;
 export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k)));
 }
@@ -245,7 +246,8 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     const onStop = () => kill('stopped by the user');
     signal?.addEventListener('abort', onStop, { once: true });
     const done = (s: string) => { ended = true; clearTimeout(t); signal?.removeEventListener('abort', onStop); ok(s); };
-    c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`));
+    // FIX-redci: Windows line ends (\r\n) become \n, so the model sees the same output on every system
+    c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n')));
     c.on('error', (e) => done(`could not start: ${e.message}`));
   });
 }
