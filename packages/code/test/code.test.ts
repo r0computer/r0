@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import { Workspace, SECRETISH, type Ask } from '../src/tools.ts';
 import { diffLines } from '../src/diff.ts';
 import { Agent, type ModelClient, type Reply } from '../src/agent.ts';
-import { McpHub, mcpNotice } from '../src/mcp.ts';
+import { McpHub, mcpNotice, parseAdd } from '../src/mcp.ts';
 import { runCli, findFormatter, shown, untilReset, FREE_USED_UP, homeShort } from '../src/cli.ts';
 import { savedCount } from '../src/r0client.ts';
 
@@ -710,5 +710,128 @@ describe('CODE-proof', () => {
     i2.write('/proof\n/status\n/quit\n'); await r2;
     expect(t2).toContain('Shielded mode: there is no enclave check');
     expect(t2).not.toContain('/proof shows every check of the latest');
+  });
+});
+
+// NIGHT-3f (2026-12-25): MCP servers and /format as a new user meets them. A server that did not start said only
+// "stopped" (its stderr was thrown away) or "spawn x ENOENT"; a server needing a token could not get one; npx servers
+// could not start on Windows; ruff formatted the whole project when no .py file had changed, cargo fmt the whole crate;
+// and after /format the change before it could no longer be undone.
+describe('NIGHT-3f MCP and /format', () => {
+  it('a server that does not start says why, in its own words; a missing program is named', async () => {
+    const d = tmp(), f = path.join(d, 'die.cjs');
+    fs.writeFileSync(f, `process.stderr.write('Usage: srv DIR\\nAt least one directory must be given\\n'); process.exit(2);`);
+    const hub = new McpHub();
+    try {
+      await expect(hub.add('t', { command: process.execPath, args: [f] })).rejects.toThrow(/stopped \(exit code 2\)\. It said:\n {2}Usage: srv DIR\n {2}At least one directory/);
+      await expect(hub.add('t', { command: 'r0-no-such-program-x' })).rejects.toThrow(/"r0-no-such-program-x" was not found\. Is it installed, and on your PATH/);
+    } finally { hub.stopAll(); }
+  });
+  it('a server that stops later is listed as stopped with its words, its tools leave, a call says so', async () => {
+    const d = tmp(), f = path.join(d, 'once.cjs');
+    fs.writeFileSync(f, `require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l); if (m.id === undefined) return;
+      if (m.method === 'tools/call') { process.stderr.write('crashed: out of cheese\\n'); process.exit(1); }
+      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: m.method === 'tools/list' ? { tools: [{ name: 'go' }] } : {} }) + '\\n'); });`);
+    const hub = new McpHub();
+    try {
+      await hub.add('t', { command: process.execPath, args: [f] });
+      expect(await hub.call('mcp__t__go', {}, yes).catch((e) => String(e))).toMatch(/stopped \(exit code 1\)/);
+      await new Promise((r) => setTimeout(r, 100));
+      expect(hub.tools()).toEqual([]);
+      expect(hub.list()).toMatch(/^t: stopped\. It said:\n {2}crashed: out of cheese/);
+      await expect(hub.call('mcp__t__go', {}, yes)).rejects.toThrow(/has stopped \(exit code 1\); \/mcp list shows why/);
+    } finally { hub.stopAll(); }
+  });
+  it('a server that asks something (ping, roots/list) gets an answer instead of hanging', async () => {
+    const d = tmp(), f = path.join(d, 'asks.cjs');
+    // before answering initialize it pings and asks for roots, and waits for both answers
+    fs.writeFileSync(f, `const got = {}; let init;
+      require('node:readline').createInterface({ input: process.stdin }).on('line', (l) => { const m = JSON.parse(l);
+        const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+        if (m.method === 'initialize') { init = m.id; out({ jsonrpc: '2.0', id: 'p1', method: 'ping' }); out({ jsonrpc: '2.0', id: 77, method: 'roots/list' }); return; }
+        if (m.id === 'p1' || m.id === 77) { got[m.id] = m.result ? 'ok' : m.error.code; if (Object.keys(got).length === 2) out({ jsonrpc: '2.0', id: init, result: {} }); return; }
+        if (m.method === 'tools/list') out({ jsonrpc: '2.0', id: m.id, result: { tools: [{ name: 'seen' }] } });
+        if (m.method === 'tools/call') out({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(got) }] } }); });`);
+    const hub = new McpHub();
+    try {
+      expect(await hub.add('t', { command: process.execPath, args: [f] }, 5000)).toEqual(['seen']);
+      expect(await hub.call('mcp__t__seen', {}, yes)).toBe('{"77":-32601,"p1":"ok"}');
+    } finally { hub.stopAll(); }
+  });
+  it('/mcp add takes KEY=VALUE and KEY=$NAME for the server, refuses r0 secrets, shows names not values', async () => {
+    const env = { GH: 'ghp_secretvalue', R0_CODE: 'r0c-x' };
+    expect(parseAdd(['TOKEN=$GH', 'MODE=ro', 'npx', '-y', 'srv', 'A=B'], env)).toEqual({ spec: { command: 'npx', args: ['-y', 'srv', 'A=B'], env: { TOKEN: 'ghp_secretvalue', MODE: 'ro' } } });
+    expect(parseAdd(['npx', 'x'], env)).toEqual({ spec: { command: 'npx', args: ['x'] } });
+    expect(parseAdd(['T=$NOPE', 'npx'], env).error).toMatch(/NOPE is not set/);
+    expect(parseAdd(['T=$R0_CODE', 'npx'], env).error).toMatch(/does not hand its own credit code/);
+    expect(parseAdd(['r0_code=x', 'npx'], env).error).toMatch(/does not hand/);
+    expect(parseAdd(['A=1'], env).error).toMatch(/No program given/);
+    const n = mcpNotice('gh', parseAdd(['TOKEN=$GH', 'npx', 'srv'], env).spec!);
+    expect(n).toContain('and from you TOKEN (values not shown)'); expect(n).not.toContain('ghp_');
+    // the value reaches the server, the rest of the environment does not
+    const d = tmp(), f = path.join(d, 'srv.cjs'); fs.writeFileSync(f, SERVER);
+    const hub = new McpHub();
+    try {
+      await hub.add('t', { command: process.execPath, args: [f], env: { TOKEN: 'v' } });
+      expect(await hub.call('mcp__t__echo', { text: 'x' }, yes)).toMatch(/env:.*TOKEN/);
+    } finally { hub.stopAll(); }
+  });
+  it.runIf(process.platform === 'win32')('Windows: a .cmd server (like npx) starts, with the variables Windows programs need', async () => {
+    const d = tmp(), f = path.join(d, 'srv.cjs'), c = path.join(d, 'my srv.cmd');
+    fs.writeFileSync(f, SERVER); fs.writeFileSync(c, `@"${process.execPath}" "%~dp0srv.cjs"\r\n`);
+    const hub = new McpHub();
+    try {
+      expect(await hub.add('t', { command: c })).toEqual(['echo']);
+      expect(await hub.call('mcp__t__echo', { text: 'a b' }, yes)).toMatch(/^echo:a b env:.*SystemRoot/i);
+    } finally { hub.stopAll(); }
+  });
+  it('formatters get only the files they format, never the whole project; Python needs ruff or black named', () => {
+    const d = tmp(), w = (f: string, s = '') => { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), s); };
+    w('pyproject.toml', '[project]\nname = "x"\n'); expect(findFormatter(d)).toBeUndefined();
+    w('pyproject.toml', '[project]\nname = "x"\n[tool.black]\nline-length = 100\n');
+    let f = findFormatter(d, false)!; expect(f.name).toBe('black'); expect(f.pick(['README.md', 'a.py', 's/b.pyi'])).toEqual(['a.py', 's/b.pyi']);
+    w('pyproject.toml', '[tool.ruff.lint]\nselect = ["E"]\n');
+    f = findFormatter(d, false)!; expect(f.name).toBe('ruff format'); expect(f.pick(['README.md'])).toEqual([]); expect(f.cmd(["it's.py"])).toBe(`ruff format 'it'\\''s.py'`);
+    w('Cargo.toml', '[package]\nname = "x"\nedition = "2021"\n');
+    f = findFormatter(d, false)!; expect(f.cmd(f.pick(['src/main.rs', 'Cargo.toml']))).toBe(`rustfmt --edition 2021 'src/main.rs'`);
+    w('node_modules/.bin/prettier');
+    f = findFormatter(d, false)!; expect(f.cmd(['a.md', 'b.txt'])).toBe(`node_modules/.bin/prettier --write --ignore-unknown 'a.md' 'b.txt'`);
+    expect(findFormatter(d, true)!.cmd(['src\\a b.ts'])).toBe(`node_modules\\.bin\\prettier.cmd --write --ignore-unknown "src\\a b.ts"`);
+  });
+  it('a formatting is one undo step, and the change before it can still be undone after it', () => {
+    const d = tmp(), ws = new Workspace(d, yes), a = path.join(d, 'a.txt'), b = path.join(d, 'b.txt');
+    fs.writeFileSync(b, 'b\n');
+    return ws.call('edit_file', { path: 'a.txt', old_text: 'one', new_text: 'ONE  ' }).then(() => {
+      const before = new Map([[a, fs.readFileSync(a, 'utf8')], [b, 'b\n']]);
+      fs.writeFileSync(a, 'ONE\ntwo\nthree\n'); // the formatter trims; b.txt unchanged
+      expect(ws.record('Format 2 files', before)).toBe(1);
+      expect(ws.undo()).toBe('Undone: Format 2 files.');
+      expect(fs.readFileSync(a, 'utf8')).toBe('ONE  \ntwo\nthree\n');
+      expect(ws.undo()).toMatch(/^Undone: /);
+      expect(fs.readFileSync(a, 'utf8')).toBe('one\ntwo\nthree\n');
+      expect(ws.record('Format 1 file', new Map([[a, 'one\ntwo\nthree\n']]))).toBe(0);
+      expect(ws.undo()).toBe('Nothing to undo.');
+    });
+  });
+  it.runIf(process.platform !== 'win32')('/format end to end: asks, formats only the changed file, says /undo takes it back', async () => {
+    const d = tmp();
+    fs.mkdirSync(path.join(d, 'node_modules/.bin'), { recursive: true });
+    const fake = path.join(d, 'node_modules/.bin/prettier');
+    // a stand-in formatter: upper-cases each file named after --ignore-unknown, logs what it was given
+    fs.writeFileSync(fake, `#!/bin/sh\necho "$@" > "${path.join(d, 'args.log')}"\nshift 2\nfor f in "$@"; do tr a-z A-Z < "$f" > "$f.t" && mv "$f.t" "$f"; done\n`); fs.chmodSync(fake, 0o755);
+    fs.writeFileSync(path.join(d, 'other.txt'), 'untouched\n');
+    const m = script([{ content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'one', new_text: 'uno' })] }, { content: 'Done.' }]);
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (x) => (text += x));
+    const run = runCli({ root: d, client: m, input, output });
+    input.write('change it\ny\n'); await new Promise((r) => setTimeout(r, 200));
+    input.write('/format\ny\n'); await new Promise((r) => setTimeout(r, 500));
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('UNO\nTWO\nTHREE\n');
+    expect(fs.readFileSync(path.join(d, 'args.log'), 'utf8').trim()).toBe('--write --ignore-unknown a.txt');
+    expect(fs.readFileSync(path.join(d, 'other.txt'), 'utf8')).toBe('untouched\n');
+    input.write('/undo\n/undo\n/quit\n'); await run;
+    expect(text).toContain('Format 1 file with prettier (from this project)?');
+    expect(text).toContain('1 file changed by the formatter. /undo takes the formatting back.');
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
   });
 });

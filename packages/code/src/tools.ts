@@ -195,6 +195,15 @@ export class Workspace {
   /** NIGHT-3: the current turn's stop signal (Ctrl+C): a running command and everything it started is stopped */
   signal?: AbortSignal;
 
+  /** NIGHT-3f: a change r0 code made by other means (/format) goes on the undo list too, so /undo first takes the
+   *  formatting back and then the change before it still works (it was refused, the file having changed since). */
+  record(what: string, before: Map<string, string | null>): number {
+    const files = [...before].map(([file, b]) => ({ file, before: b, after: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null }))
+      .filter((x) => x.after !== x.before).map((x) => ({ file: x.file, before: x.before, after: x.after ?? undefined }));
+    if (files.length) this.history.push({ what, files });
+    return files.length;
+  }
+
   /** Puts back the files of the last change. Commands cannot be undone. NIGHT-3d: a file changed again after r0 code
    *  wrote it (by the user in an editor, a command, /format) is not put back, as that would throw the later work away
    *  without a word; `force` does it anyway. */

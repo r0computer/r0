@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Workspace, runShell, homeShort, type Ask } from './tools.ts';
 export { homeShort };
 import { Agent, type ModelClient } from './agent.ts';
-import { McpHub, mcpNotice } from './mcp.ts';
+import { McpHub, mcpNotice, parseAdd } from './mcp.ts';
 import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING, type VerifyResult } from './r0client.ts';
 import { proofLines, proofFile, localTime, type FullCheck } from './proof.ts';
 
@@ -35,7 +35,8 @@ export const HELP = `Type what you want done in this folder. r0 code asks before
                  left alone, /undo force puts it back anyway)
   /format        run this project's formatter on the files changed in this session (asks first)
   /model [id]    show or pick the model (Verified models that passed a live tool test; Shielded ones with an invite)
-  /mcp add NAME COMMAND [ARGS...]   start an MCP server (says what it can see first)
+  /mcp add NAME [KEY=VALUE ...] COMMAND [ARGS...]   start an MCP server (says what it can see first);
+                 KEY=VALUE gives it a variable, KEY=$NAME copies one from your environment
   /mcp list | /mcp remove NAME
   /proof         every check of the latest enclave check: passed, warning, not checked or failed, with the
                  time (each request is checked again); /proof save writes it with the raw evidence to a file
@@ -43,15 +44,27 @@ export const HELP = `Type what you want done in this folder. r0 code asks before
   /clear         start a new conversation (files are not touched)
   /quit          leave`;
 
-/** The project's formatter, by the files it has: [command, why], or undefined. */
-export function findFormatter(root: string): { cmd: (files: string[]) => string; name: string } | undefined {
+/** The project's formatter, by the files it has, or undefined. NIGHT-3f: each formatter gets only the changed files it
+ *  formats (ruff with no file formatted the whole project, gofmt with none failed, cargo fmt formatted the whole crate,
+ *  prettier and biome failed on a file type they do not know); quoting and program names fit Windows too; Python needs
+ *  the project to name ruff or black (a pyproject.toml alone said nothing about which one, or if it is installed). */
+export function findFormatter(root: string, win = process.platform === 'win32'): { name: string; pick: (files: string[]) => string[]; cmd: (files: string[]) => string } | undefined {
   const has = (f: string) => fs.existsSync(path.join(root, f));
-  const q = (fs: string[]) => fs.map((f) => `'${f.replace(/'/g, `'\\''`)}'`).join(' ');
-  if (has('node_modules/.bin/prettier')) return { name: 'prettier (from this project)', cmd: (f) => `node_modules/.bin/prettier --write ${q(f)}` };
-  if (has('node_modules/.bin/biome')) return { name: 'biome (from this project)', cmd: (f) => `node_modules/.bin/biome format --write ${q(f)}` };
-  if (has('go.mod')) return { name: 'gofmt', cmd: (f) => `gofmt -w ${q(f.filter((x) => x.endsWith('.go')))}` };
-  if (has('Cargo.toml')) return { name: 'cargo fmt', cmd: () => 'cargo fmt' };
-  if (has('pyproject.toml') || has('ruff.toml')) return { name: 'ruff format', cmd: (f) => `ruff format ${q(f.filter((x) => x.endsWith('.py')))}` };
+  const read = (f: string) => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return ''; } };
+  const q = (fs: string[]) => fs.map((f) => (win ? `"${f}"` : `'${f.replace(/'/g, `'\\''`)}'`)).join(' ');
+  const bin = (n: string) => (win ? `node_modules\\.bin\\${n}.cmd` : `node_modules/.bin/${n}`);
+  const ext = (...e: string[]) => (f: string[]) => f.filter((x) => e.some((y) => x.toLowerCase().endsWith(y)));
+  const all = (f: string[]) => f;
+  if (has('node_modules/.bin/prettier')) return { name: 'prettier (from this project)', pick: all, cmd: (f) => `${bin('prettier')} --write --ignore-unknown ${q(f)}` };
+  if (has('node_modules/.bin/biome')) return { name: 'biome (from this project)', pick: all, cmd: (f) => `${bin('biome')} format --write --files-ignore-unknown=true --no-errors-on-unmatched ${q(f)}` };
+  if (has('go.mod')) return { name: 'gofmt', pick: ext('.go'), cmd: (f) => `gofmt -w ${q(f)}` };
+  if (has('Cargo.toml')) {
+    const ed = /^\s*edition\s*=\s*"(\d{4})"/m.exec(read('Cargo.toml'))?.[1] ?? '2015'; // Cargo's own default
+    return { name: 'rustfmt', pick: ext('.rs'), cmd: (f) => `rustfmt --edition ${ed} ${q(f)}` };
+  }
+  const py = read('pyproject.toml');
+  if (has('ruff.toml') || has('.ruff.toml') || /^\[tool\.ruff[\].]/m.test(py)) return { name: 'ruff format', pick: ext('.py', '.pyi'), cmd: (f) => `ruff format ${q(f)}` };
+  if (/^\[tool\.black\]/m.test(py)) return { name: 'black', pick: ext('.py', '.pyi'), cmd: (f) => `black -q ${q(f)}` };
   return undefined;
 }
 
@@ -197,20 +210,29 @@ export async function runCli(o: CliOptions): Promise<void> {
         } else if (cmd === '/format') {
           const f = findFormatter(ws.root);
           const files = [...new Set(ws.history.flatMap((h) => h.files.map((x) => ws.rel(x.file))))].filter((x) => fs.existsSync(path.join(ws.root, x)));
-          if (!f) { say('No formatter found in this project (prettier, biome, gofmt, cargo fmt, ruff).'); continue; }
+          if (!f) { say('No formatter found in this project (prettier or biome in node_modules, go.mod, Cargo.toml, ruff.toml, or [tool.ruff] or [tool.black] in pyproject.toml).'); continue; }
           if (!files.length) { say('No files changed in this session.'); continue; }
-          const c = f.cmd(files);
-          if (await ask({ kind: 'command', title: `Format ${files.length} file${files.length === 1 ? '' : 's'} with ${f.name}?`, detail: c })) say(await runShell(c, ws.root, 120_000));
+          const mine = f.pick(files);
+          if (!mine.length) { say(`None of the ${files.length} changed file${files.length === 1 ? '' : 's'} is one ${f.name} formats. Nothing to do.`); continue; }
+          const c = f.cmd(mine);
+          if (await ask({ kind: 'command', title: `Format ${mine.length} file${mine.length === 1 ? '' : 's'} with ${f.name}?`, detail: c })) {
+            const before = new Map(mine.map((x) => { const a = path.join(ws.root, x); return [a, fs.readFileSync(a, 'utf8')] as [string, string]; }));
+            say(await runShell(c, ws.root, 120_000));
+            const n = ws.record(`Format ${mine.length} file${mine.length === 1 ? '' : 's'}`, before);
+            say(n ? `${n} file${n === 1 ? '' : 's'} changed by the formatter. /undo takes the formatting back.` : 'The formatter changed nothing.');
+          }
         } else if (cmd === '/mcp') {
-          const [sub, name, command, ...args] = rest;
-          if (sub === 'list') say(mcp.servers.size ? shown([...mcp.servers.values()].map((s) => `${s.name}: ${s.tools.map((x) => x.name).join(', ') || '(no tools)'}`).join('\n')) : 'No MCP servers.');
+          const [sub, name, ...more] = rest;
+          if (sub === 'list') say(mcp.servers.size ? shown(mcp.list()) : 'No MCP servers.');
           else if (sub === 'remove' && name) { mcp.remove(name); say(`Removed ${name}.`); }
-          else if (sub === 'add' && name && command) {
-            say(mcpNotice(name, { command, args }));
+          else if (sub === 'add' && name && more.length) {
+            const { spec, error } = parseAdd(more);
+            if (!spec) { say(red(error!)); continue; }
+            say(mcpNotice(name, spec));
             if (!(await ask({ kind: 'mcp', title: `Start MCP server ${name}?`, detail: '' }))) { say('Not started.'); continue; }
-            try { const tools = await mcp.add(name, { command, args }); say(`${name}: ${tools.length} tool${tools.length === 1 ? '' : 's'} (${tools.join(', ') || 'none'}). Each call asks you first.`); }
+            try { const tools = await mcp.add(name, spec); say(`${name}: ${tools.length} tool${tools.length === 1 ? '' : 's'} (${tools.join(', ') || 'none'}). Each call asks you first.`); }
             catch (e) { say(red(`Could not start ${name}: ${(e as Error).message}`)); }
-          } else say('Use: /mcp add NAME COMMAND [ARGS...], /mcp list, /mcp remove NAME');
+          } else say('Use: /mcp add NAME [KEY=VALUE ...] COMMAND [ARGS...], /mcp list, /mcp remove NAME');
         } else say(`Unknown command ${cmd}. /help lists them.`);
         continue;
       }
