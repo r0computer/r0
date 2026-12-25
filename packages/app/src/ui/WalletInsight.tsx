@@ -163,14 +163,34 @@ function TokenForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (
   );
 }
 
-// W-suite A4: the approvals an address gave, on screen, each spender checked. Revoking needs a signature in the user's
-// own wallet and is not offered here yet.
+// W-suite A4: the approvals an address gave, on screen, each spender checked. B1: with cfg.walletActions (off until
+// TRADE GO) each active row gets Revoke: approve(spender, 0) signed in the user's own browser wallet (lib/revoke.ts).
 function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker }) {
   const [addr, setAddr] = useState('');
   const [mine, setMine] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  type Row = { chain: string; a: import('../lib/walletInsight.ts').Approval; label?: string; name?: string; src: string };
+  type Row = { chain: string; cid: import('../lib/walletInsight.ts').ChainId; a: import('../lib/walletInsight.ts').Approval; label?: string; name?: string; src: string };
+  // B1: per row (by chain:token:spender) what the revoke is doing or how it ended
+  const [rv, setRv] = useState<Record<string, { busy?: boolean; note?: string; bad?: boolean; done?: boolean }>>({});
+  const [owner, setOwner] = useState('');
+  const revokeOn = !!cfg.walletActions;
+  const eth = (globalThis as any).ethereum as import('../lib/walletAsk.ts').Eth | undefined;
+  const rowKey = (r: Row) => `${r.cid}:${r.a.token}:${r.a.spender}`;
+  async function revoke(r: Row) {
+    const k = rowKey(r), id = run.current;
+    if (!eth || rv[k]?.busy) return;
+    // a new address or a closed sheet drops what this run would still say
+    const put = (v: { busy?: boolean; note?: string; bad?: boolean; done?: boolean }) => { if (run.current === id) setRv((o) => ({ ...o, [k]: v })); };
+    put({ busy: true, note: 'Checking the wallet, the network and today\u2019s allowance\u2026' });
+    try {
+      const R = await import('../lib/revoke.ts');
+      const res = await R.revokeApproval(eth, reader ?? relayReader(cfg), owner, r.cid, r.a, { onStep: (_s, note) => note && put({ busy: true, note }), open: () => run.current === id });
+      const done = res.state === 'already' || (res.state === 'done' && res.after === 0n);
+      if (done) { r.a.amount = 0n; r.a.active = false; r.a.unlimited = false; }
+      put({ done, note: R.resultText(res, r.a.tokenName, r.cid), bad: !done && res.state !== 'unseen' });
+    } catch (x: any) { put({ bad: true, note: x?.message ?? String(x) }); }
+  }
   const [res, setRes] = useState<{ rows: Row[]; report: WalletReport; notes: string[] }>();
   useEffect(() => { getWallet().then((w) => setMine(w?.address)).catch(() => {}); }, []);
   const run = useRef(0);
@@ -202,20 +222,31 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
       const KIND = { contract: 'contract', plain: 'plain address', delegated: 'delegated account' } as const;
       // Riskiest first: active (or unknown), then unlimited, then spenders that are not contracts.
       const rank = (p: import('../lib/walletInsight.ts').Approval) => (p.active || p.amount === undefined ? 4 : 0) + (p.unlimited ? 2 : 0) + (p.spenderKind && p.spenderKind !== 'contract' ? 1 : 0);
-      const rows: Row[] = x.chains.flatMap((c) => c.approvals.map((p) => ({ chain: wi.CHAIN_NAME[c.chain], a: p, label: x.labels?.[p.spender.toLowerCase()], name: x.names?.[p.spender.toLowerCase()]?.name,
+      const rows: Row[] = x.chains.flatMap((c) => c.approvals.map((p) => ({ chain: wi.CHAIN_NAME[c.chain], cid: c.chain, a: p, label: x.labels?.[p.spender.toLowerCase()], name: x.names?.[p.spender.toLowerCase()]?.name,
         src: p.spenderKind === 'contract' ? src[`${c.chain}:${p.spender.toLowerCase()}`] ?? 'source not checked' : p.spenderKind ? KIND[p.spenderKind] : 'not read' })))
         
         .sort((p, q) => rank(q.a) - rank(p.a));
       const text = insightText(x) + '\n\n## Spender source check (approvals view)\n' + (rows.length ? rows.map((r) => `- ${r.chain} ${r.a.tokenName} -> ${r.a.spender}: ${r.src}`).join('\n') : '- no approvals found');
       const active = rows.filter((r) => r.a.active).length;
+      setOwner(a); setRv({});
       setRes({ rows, notes: x.risks, report: { name: `approvals ${short(a)}`, text, summary: `approvals · ${active} active${x.risks.length ? ` · ${x.risks.length} flag${x.risks.length === 1 ? '' : 's'}` : ''}`, kind: 'approvals' } });
     } catch (x: any) { if (id === run.current) setErr(x.message || 'Reading the chain failed.'); }
     finally { if (id === run.current) setBusy(false); }
   }
+  // B1: revokes done here after the read count in the header and go with the report, so the model is not told an
+  // allowance is still active that the user just set to zero
+  const revokedNow = (x: NonNullable<typeof res>) => x.rows.filter((r) => rv[rowKey(r)]?.done);
+  const report = (x: NonNullable<typeof res>): WalletReport => {
+    const done = revokedNow(x);
+    if (!done.length) return x.report;
+    const active = x.rows.filter((r) => r.a.active).length;
+    return { ...x.report, summary: `approvals · ${active} active · ${done.length} revoked just now`,
+      text: x.report.text + '\n\n## Revoked from this device after the read (allowance read back as 0)\n' + done.map((r) => `- ${r.chain} ${r.a.tokenName} -> ${r.a.spender}`).join('\n') };
+  };
   const amount = (a: import('../lib/walletInsight.ts').Approval) => a.amount === undefined ? 'could not be read: may still be active' : !a.active ? 'no longer active' : a.unlimited ? `unlimited ${a.tokenName}` : `${formatUnits(a.amount, a.decimals)} ${a.tokenName}`;
   return (
     <form class="tx-form approvals-form" onSubmit={check}>
-      <p class="small">Which contracts and addresses may take tokens from an address, and how much. Read-only; revoking will need your signature in your own wallet and is not offered here yet.</p>
+      <p class="small">Which contracts and addresses may take tokens from an address, and how much. {revokeOn ? 'Revoke sets one allowance to zero with a transaction you sign in your own wallet; r0 never signs.' : 'Read-only; revoking will need your signature in your own wallet and is not offered here yet.'}</p>
       <label for="ap-addr">Address (Base and Ethereum)</label>
       <input id="ap-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x\u2026" value={addr} maxLength={60}
         onInput={(e) => { setAddr((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'ap-err' : undefined} />
@@ -224,18 +255,28 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
       {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !addr.trim()}><Icon name="shield" size={14} />{busy ? 'Reading\u2026' : 'Check approvals'}</button></div>}
       {res && (
         <div class="tx-result" role="status">
-          <p><b>{res.report.summary}</b></p>
+          <p><b>{report(res).summary}</b></p>
           {res.notes.length > 0 && <ul class="tx-flags">{res.notes.map((n) => <li class="flag-warn"><span class="tx-pill">Check</span> {n}</li>)}</ul>}
+          {revokedNow(res).length > 0 && res.notes.length > 0 && <p class="small muted">The checks above were read before your revoke. Check the address again to read them anew.</p>}
           {res.rows.length ? <ul class="tx-facts small ap-list">{res.rows.map((r) => <li class={r.a.active || r.a.amount === undefined ? 'ap-on' : 'ap-off'}>
             <b>{amount(r.a)}</b> <span class="muted">on {r.chain} to</span> <span class="mono">{r.a.spender}</span>
             {r.a.spenderName && <> · <b>{r.a.spenderName}</b></>}{r.label && <> · <b>{r.label}</b> <span class="muted">(your label)</span></>}{r.name && <> · <b>{r.name}</b></>} <span class="muted">· {r.src}</span>
+            {revokeOn && (() => {
+              const s = rv[rowKey(r)], id = `rv-${rowKey(r).replace(/[^a-z0-9]/gi, '')}`;
+              return <>
+                {eth && (r.a.active || r.a.amount === undefined) && !s?.done && <div class="row"><button type="button" class="btn ghost small" disabled={!!s?.busy} aria-describedby={s ? id : undefined}
+                  aria-label={`Revoke ${r.a.tokenName} on ${r.chain} for ${r.a.spender}`} onClick={() => revoke(r)}>{s?.busy ? 'Revoking\u2026' : 'Revoke'}</button></div>}
+                {s?.note && <p id={id} class={s.bad ? 'error small' : 'small'} role={s.bad ? 'alert' : 'status'}>{s.note}</p>}
+              </>;
+            })()}
           </li>)}</ul> : <p class="small muted">No approvals of the listed tokens found in the searched period.</p>}
-          <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>
+          <div class="row"><button class="btn" type="button" onClick={() => onAttach(report(res))}><Icon name="doc" size={14} />Attach and ask the model</button></div>
         </div>
       )}
       <ul class="small muted plain-list">
         <li>Approvals of a fixed list of common tokens: those found in recent blocks, plus the current allowance of the usual routers and Permit2, whenever it was given. The amount is today's, not the one first approved.</li>
-        <li>Revoke: soon. It will be a transaction you sign in your own wallet; r0 will never sign for you.</li>
+        {revokeOn ? <li>Revoke builds one transaction only: approve(spender, 0) on the listed token. Your wallet must be the checked address; r0 tries it on a copy of the chain first, your wallet asks you, and the allowance is read back after.{!eth && ' To revoke here, open r0 in your wallet app\u2019s browser.'}</li>
+          : <li>Revoke: soon. It will be a transaction you sign in your own wallet; r0 will never sign for you.</li>}
         <li>The relay sees your IP but not the address; the node and the source registry see r0's server, not you.</li>
       </ul>
     </form>

@@ -90,6 +90,9 @@ try {
     assert.match(t, new RegExp(`unlimited USDC on Base to ${PHISH}[^\\n]*plain address`, 'i'));
     assert.match(t, new RegExp(`2 USDC on Base to ${ROUTER}[^\\n]*source published`, 'i'));
     assert.match(t, /Check[\s\S]*0xbbbb/);
+    // W-suite B1 is off unless the gateway says walletActions: no Revoke button, the "soon" line stays
+    assert.equal(await p.getByRole('button', { name: /^Revoke/ }).count(), 0, 'Revoke shown while switched off');
+    await p.getByText('Revoke: soon.').waitFor();
     assert.equal(await p.getByText('Something outside r0 changed').count(), 0, 'page watch warning');
     await p.screenshot({ path: `${out}/a4-approvals-${name}.png`, caret: 'initial' });
     await auditOrThrow(p, `approvals result ${name}`, { dialog: '[role=dialog]' });

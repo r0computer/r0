@@ -311,6 +311,8 @@ async function main() {
       ...(remote ? { remoteMcp: { url: remoteIssuer + '/mcp' } } : {}),
       // W-trade: swaps on Base mainnet in the app. OFF until the owner writes "TRADE GO" in TASK.md and the operator sets it.
       ...(process.env.R0_TRADE_MAINNET === '1' ? { tradeMainnet: true } : {}),
+      // W-suite B1: revoke an approval from the approvals view (the user signs in their own wallet). OFF until TRADE GO.
+      ...(process.env.R0_WALLET_ACTIONS === '1' ? { walletActions: true } : {}),
       // MAIN-test (1): the owner's one-device preview of mainnet swaps; only the token's SHA-256 is public
       ...(tradePreview ? { tradePreview } : {}),
     }),
