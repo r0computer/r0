@@ -30,7 +30,8 @@ export function shown(s: string, exact = false): string {
 export const HELP = `Type what you want done in this folder. r0 code asks before every file change and every command.
   /plan          plan mode: the model may only read, then proposes a plan
   /act           act mode (default): changes and commands, each after your yes
-  /undo          put back the files of the last change (commands cannot be undone)
+  /undo          put back the files of the last change (commands cannot be undone; a file changed since is
+                 left alone, /undo force puts it back anyway)
   /format        run this project's formatter on the files changed in this session (asks first)
   /model [id]    show or pick the model (Verified models that passed a live tool test; Shielded ones with an invite)
   /mcp add NAME COMMAND [ARGS...]   start an MCP server (says what it can see first)
@@ -144,7 +145,7 @@ export async function runCli(o: CliOptions): Promise<void> {
         else if (cmd === '/help') say(HELP);
         else if (cmd === '/plan') { agent.mode = 'plan'; say('Plan mode: the model may only read and will propose a plan.'); }
         else if (cmd === '/act') { agent.mode = 'act'; say('Act mode: changes and commands, each after your yes.'); }
-        else if (cmd === '/undo') say(ws.undo());
+        else if (cmd === '/undo') say(ws.undo(rest[0] === 'force'));
         else if (cmd === '/status') say(status());
         else if (cmd === '/clear') { agent.messages = []; say('New conversation.'); }
         else if (cmd === '/model') {

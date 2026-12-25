@@ -465,3 +465,55 @@ describe('NIGHT-3 first day', () => {
     expect(text).not.toContain('did not pass');
   });
 });
+
+// NIGHT-3d: a small project, used as people do: edits by hand between r0 code's changes, a long failing test run,
+// r0's own secrets in the environment
+import { commandEnv } from '../src/tools.ts';
+describe('r0 code in a small project (NIGHT-3d)', () => {
+  it('undo leaves a file alone that changed after r0 code wrote it, unless forced', async () => {
+    const d = tmp(), ws = new Workspace(d, yes), f = path.join(d, 'a.txt');
+    await ws.edit('a.txt', 'two', 'TWO');
+    fs.writeFileSync(f, 'one\nTWO\nthree\nmy own line\n'); // the user edits the file in an editor
+    expect(ws.undo()).toMatch(/^Not undone: a.txt changed after r0 code wrote it.*Nothing was put back.*\/undo force/);
+    expect(fs.readFileSync(f, 'utf8')).toBe('one\nTWO\nthree\nmy own line\n');
+    expect(ws.undo(true)).toMatch(/Undone: Edit a.txt/);
+    expect(fs.readFileSync(f, 'utf8')).toBe('one\ntwo\nthree\n');
+    // a file r0 code created and the user then filled is not deleted by a plain undo
+    await ws.write('new.txt', 'start\n');
+    fs.writeFileSync(path.join(d, 'new.txt'), 'start\nwork\n');
+    expect(ws.undo()).toMatch(/Not undone: new.txt/);
+    expect(fs.existsSync(path.join(d, 'new.txt'))).toBe(true);
+    // unchanged since: undone as before
+    await ws.edit('a.txt', 'one', 'ONE');
+    expect(ws.undo()).toMatch(/Undone: Edit a.txt/);
+  });
+  it('a long command output keeps its end, where a test run says what failed', async () => {
+    const r = await runShell(`node -e "for (let i = 0; i < 5000; i++) console.log('ok line ' + i); console.log('FAIL test/x.test.ts: expected 2, got 3'); process.exitCode = 1"`, tmp(), 10_000);
+    expect(r).toMatch(/^exit code 1\nok line 0\n/);
+    expect(r).toContain('FAIL test/x.test.ts: expected 2, got 3');
+    expect(r).toMatch(/characters of output left out here/);
+    expect(r.length).toBeLessThan(31_000);
+    expect(await runShell('echo short', tmp(), 5000)).toBe('exit code 0\nshort\n');
+  });
+  it("r0's credit code and invite are not passed to commands; the rest of the environment is", async () => {
+    const env = commandEnv({ R0_CODE: 'r0c-secret', R0_SHIELDED_INVITE: 'r0i-x', R0_PRIVATE_KEY_FILE: '/k', PATH: '/bin', R0_API: 'keep', HOME: '/h' });
+    expect(env).toEqual({ PATH: '/bin', R0_API: 'keep', HOME: '/h' });
+    const before = process.env.R0_CODE; process.env.R0_CODE = 'r0c-secret';
+    try { expect(await runShell('echo "[$R0_CODE]"', tmp(), 5000)).toBe('exit code 0\n[]\n'); }
+    finally { if (before === undefined) delete process.env.R0_CODE; else process.env.R0_CODE = before; }
+  });
+  it('/undo force in the terminal', async () => {
+    const d = tmp(), input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const m = script([{ content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'two', new_text: 'TWO' })] }, { content: 'changed' }]);
+    const p = runCli({ root: d, client: m, input, output });
+    input.write('change it\ny\n');
+    await new Promise((r) => setTimeout(r, 200));
+    fs.appendFileSync(path.join(d, 'a.txt'), 'mine\n');
+    input.write('/undo\n/undo force\n/quit\n');
+    await p;
+    expect(text).toMatch(/Not undone: a.txt/);
+    expect(text).toMatch(/Undone: Edit a.txt/);
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+  });
+});

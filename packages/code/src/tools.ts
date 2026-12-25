@@ -34,7 +34,7 @@ export const TOOLS: ToolDef[] = [
 export class Workspace {
   readonly root: string;
   /** Undo stack: each entry is the files one change touched, with their content before (null: did not exist). */
-  readonly history: { what: string; files: { file: string; before: string | null }[] }[] = [];
+  readonly history: { what: string; files: { file: string; before: string | null; after?: string }[] }[] = [];
   constructor(root: string, readonly ask: Ask, readonly opts: { autoApprove?: boolean; timeoutMs?: number; searchMs?: number } = {}) { this.root = fs.realpathSync(root); }
 
   /** The absolute path inside the root, or an error. Follows symbolic links of existing parts. */
@@ -157,7 +157,7 @@ export class Workspace {
     if (!this.opts.autoApprove && !(await this.ask({ kind: 'write', title: `${what} ${this.rel(f)}?`, detail: d }))) return 'The user did not allow this change. Nothing was written.';
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, after);
-    this.history.push({ what: `${what} ${this.rel(f)}`, files: [{ file: f, before }] });
+    this.history.push({ what: `${what} ${this.rel(f)}`, files: [{ file: f, before, after }] });
     return `Done: ${what.toLowerCase()} ${this.rel(f)}.`;
   }
   async write(p: unknown, content: string) {
@@ -195,13 +195,27 @@ export class Workspace {
   /** NIGHT-3: the current turn's stop signal (Ctrl+C): a running command and everything it started is stopped */
   signal?: AbortSignal;
 
-  /** Puts back the files of the last change. Commands cannot be undone. */
-  undo(): string {
-    const h = this.history.pop();
+  /** Puts back the files of the last change. Commands cannot be undone. NIGHT-3d: a file changed again after r0 code
+   *  wrote it (by the user in an editor, a command, /format) is not put back, as that would throw the later work away
+   *  without a word; `force` does it anyway. */
+  undo(force = false): string {
+    const h = this.history.at(-1);
     if (!h) return 'Nothing to undo.';
+    if (!force) {
+      const moved = h.files.filter(({ file, after }) => after !== undefined && (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null) !== after);
+      if (moved.length) return `Not undone: ${moved.map((x) => this.rel(x.file)).join(', ')} changed after r0 code wrote ${moved.length === 1 ? 'it' : 'them'} (by you, a command or /format). Undo would throw those later changes away. Nothing was put back. /undo force puts back the version from before "${h.what}" anyway.`;
+    }
+    this.history.pop();
     for (const { file, before } of h.files) { if (before === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, before); }
     return `Undone: ${h.what}.`;
   }
+}
+
+/** NIGHT-3d: r0's own secrets (credit code, Shielded invite) stay out of the commands the model runs: their output goes
+ *  to the model, and a test or `env` would print them. Everything else of the user's environment stays. */
+export const PRIVATE_ENV = /^R0_(CODE|SHIELDED_INVITE|PRIVATE_KEY.*|CREDITS?.*)$/;
+export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k)));
 }
 
 export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
@@ -210,20 +224,28 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     // NIGHT-3: its own process group (not on Windows), so a stop or the time limit ends the command and what it started
     // (a shell's children, e.g. npm -> node), not only the shell
     const group = process.platform !== 'win32';
-    const c = spawn(command, { cwd, shell: true, env: process.env, detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '', ended = false;
-    const add = (b: Buffer) => { if (out.length < MAX_OUT) out += b.toString('utf8'); };
+    const c = spawn(command, { cwd, shell: true, env: commandEnv(), detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // NIGHT-3d: a failing test run puts its summary at the end, so the first MAX_OUT/3 characters and the last
+    // 2*MAX_OUT/3 are kept (the start alone hid the failures of a long run from the model)
+    let out = '', tail = '', dropped = 0, ended = false;
+    const HEAD = MAX_OUT / 3, TAIL = MAX_OUT - HEAD;
+    const add = (b: Buffer) => {
+      const t = b.toString('utf8');
+      if (!tail && out.length + t.length <= HEAD) { out += t; return; }
+      if (!tail) { const room = HEAD - out.length; out += t.slice(0, room); tail = t.slice(room); } else tail += t;
+      if (tail.length > TAIL) { dropped += tail.length - TAIL; tail = tail.slice(-TAIL); }
+    };
     c.stdout!.on('data', add); c.stderr!.on('data', add);
     const kill = (why: string) => {
       if (ended) return;
-      out += `\n(${why})`;
+      tail += `\n(${why})`;
       try { if (group && c.pid) process.kill(-c.pid, 'SIGKILL'); else c.kill('SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } }
     };
     const t = setTimeout(() => kill(`stopped after ${timeoutMs / 1000} s`), timeoutMs);
     const onStop = () => kill('stopped by the user');
     signal?.addEventListener('abort', onStop, { once: true });
     const done = (s: string) => { ended = true; clearTimeout(t); signal?.removeEventListener('abort', onStop); ok(s); };
-    c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out.slice(0, MAX_OUT)}${out.length >= MAX_OUT ? '\n(output cut)' : ''}`));
+    c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`));
     c.on('error', (e) => done(`could not start: ${e.message}`));
   });
 }
