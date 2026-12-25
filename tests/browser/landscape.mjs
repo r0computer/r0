@@ -10,7 +10,7 @@ async function notices(width, height) {
   const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true }), p = await ctx.newPage();
   await p.route('**/api/credits/free*', (r) => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"no more today"}' }));
   await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
-  await p.getByText('You are out of credits.').waitFor({ timeout: 30000 });
+  await p.locator('.chip.notice', { hasText: 'Get free or test credits' }).waitFor({ timeout: 30000 }); // a refused claim (429) shows the shared-address note since SA-sharedip
   await p.locator('label.icon input[type=file]').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }); await p.getByText('a.txt').first().waitFor();
   if (browserName === 'chromium') await p.screenshot({ path: `${OUT}/notices-${width}.png`, caret: 'initial' });
   const m = await p.evaluate(() => { const c = document.querySelector('.composer'), r = (s) => c.querySelector(s).getBoundingClientRect(), row = r(':scope > .row'), t = r('textarea'), o = r('.opts-wrap');

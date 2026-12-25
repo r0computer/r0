@@ -118,6 +118,7 @@ import { policyAccepted, acceptPolicy } from '../lib/shieldPolicy.ts';
 import { trialOpen, claimTrial, inTrial } from '../lib/shieldTrial.ts';
 /** SA-sharedip: localStorage key prefix (+ UTC day) for a free-credit claim refused at start. */
 const FREE_REFUSED = 'r0-free-refused-';
+const FREE_WAIT_NOTE = 'Your free credits for today have not arrived yet: r0 could not be reached. They are asked for again on their own.';
 const SHARED_FREE_NOTE = "Today's free credits for your network address were already taken. Phone networks, offices and VPNs often share one address.";
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
@@ -532,6 +533,10 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const [announce, setAnnounce] = useState('');
   const [booted, setBooted] = useState(false);
   const [freeRefused, setFreeRefused] = useState(false); // SA-sharedip
+  // NIGHT-1c: today's free claim was sent (or about to be) but no answer came (no connection): not "out of credits".
+  const [freeWait, setFreeWait] = useState(false);
+  const settleRef = useRef<() => Promise<void>>(async () => {});
+  const freeWaitRef = useRef(false); freeWaitRef.current = freeWait;
   const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished
   const drawerRef = useRef<HTMLElement>(null);
   useSwipeClose(drawerRef, drawer && isPhone(), () => setDrawer(false), 'left'); // U-dismiss: swipe the side menu away on phones
@@ -560,7 +565,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + day) && !localStorage.getItem(FREE_REFUSED + day)) {
         // SA-sharedip: refused (429) means this network address had today's free credits, maybe through another
         // device on a shared address; remembered for the day so the notice can say so and reloads do not ask again.
-        try { await claimToday(); setBal(await credits.spendable(cfg)); } catch (e: any) { if (e?.status === 429) { localStorage.setItem(FREE_REFUSED + day, '1'); setFreeRefused(true); } /* no answer: settle() asks again */ }
+        try { await claimToday(); setBal(await credits.spendable(cfg)); } catch (e: any) { if (e?.status === 429) { localStorage.setItem(FREE_REFUSED + day, '1'); setFreeRefused(true); } else setFreeWait(await credits.freeOpen().catch(() => false)); /* no answer: settle() asks again */ }
       } else if (localStorage.getItem(FREE_REFUSED + day)) setFreeRefused(true);
     })().catch(() => {}).finally(() => setBooted(true));
     // P3e: only the current model's row is checked at start; the others when the picker or Compare is opened (checkRest).
@@ -574,10 +579,12 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       if (cfg.main2?.key) { await credits.mainnet.resumeBuy(cfg).catch(() => undefined); await credits.mainnet.checkDoubt(cfg).catch(() => 0); } // MAIN2-c
       if (trialOpen(cfg)) await claimTrial(cfg).catch(() => 0); // S1-trial: today's free Shielded messages, asked for at start, not next to a message
       const free = await credits.freeOpen() ? await claimToday().catch(() => 0) : 0; // U-freeclaim: the answer to a claim was lost
+      setFreeWait(await credits.freeOpen().catch(() => false));
       if (!bought && !n && !free) return;
       await refresh();
       setNote(free && !bought ? `Your ${free} free credits for today are here.` : bought ? `Your interrupted purchase is complete: ${bought.credits} credits added.` : `${n} credit${n > 1 ? 's' : ''} returned: they had not been used.`);
     };
+    settleRef.current = settle;
     void startup.current.then(settle).catch(() => {});
     const online = () => { void settle().catch(() => {}); };
     addEventListener('online', online);
@@ -595,6 +602,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     document.addEventListener('visibilitychange', back); addEventListener('pageshow', back);
     return () => { clearInterval(t); clearTimeout(rw); removeEventListener('online', online); document.removeEventListener('visibilitychange', back); removeEventListener('pageshow', back); };
   }, []);
+  // NIGHT-1c: a lost free claim is asked for again every 10 s (not only each minute or on the 'online' event, which a
+  // weak connection that never went offline does not fire).
+  useEffect(() => { if (!freeWait) return; const t = setInterval(() => { void settleRef.current().catch(() => {}); }, 10_000); return () => clearInterval(t); }, [freeWait]);
   // Encrypted sync (if turned on): after local changes (debounced), every 2 minutes and when the tab comes back.
   const syncTimer = useRef<any>(undefined);
   const streamingRef = useRef(false);
@@ -924,6 +934,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       if (saveFirst && stored) void refresh().catch(() => {});
     }
     await startup.current; // a fast first message must not race the free-credit claim
+    if (freeWaitRef.current) await settleRef.current().catch(() => {}); // NIGHT-1c: one more try before the message needs them
     setChecked({});
     let shieldMap: ChatShield | undefined; // S1c: placeholders handed out for this turn, stored with the chat
     const run = (model: string, main: boolean, onText: (t: string) => void) => runTurn(cfg, { ...c, model }, {
@@ -1408,7 +1419,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {streaming && live.current && !answeringHere && <div class="chip live-chip"><span>Still answering in "{list.find((x) => x.id === live.current!.id)?.title ?? 'another chat'}".</span><button class="link" onClick={() => open(live.current!.id)}>Open</button></div>}
           {dragging && <div class="drop-hint" aria-hidden="true">Drop a document{curModel?.images ? ' or an image' : ''}. It is read on this device.</div>}
           {booted && !streaming && isLow(bal, (models.find((m) => m.id === chat.model)?.credits ?? 1) + (cmpModel ? models.find((m) => m.id === cmpModel)?.credits ?? 0 : 0)) && <div class="chip notice low short" role="status"><span>{bal} credit{bal === 1 ? '' : 's'} left.</span><button class="link" onClick={() => setSheet('credits')}>Credits</button></div>}
-          {booted && bal === 0 && !streaming && <div class="chip notice short" role="status"><span>{freeRefused ? SHARED_FREE_NOTE : 'You are out of credits.'}</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>}
+          {booted && bal === 0 && !streaming && (freeWait && !freeRefused
+            ? <div class="chip notice short" role="status"><span>{FREE_WAIT_NOTE}</span><button class="link" onClick={() => { void settleRef.current().catch(() => {}); }}>Try now</button></div>
+            : <div class="chip notice short" role="status"><span>{freeRefused ? SHARED_FREE_NOTE : 'You are out of credits.'}</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>)}
           {unsaved.length > 0 && !streaming && <div class="chip notice unsaved" role="alert"><span>{unsaved.length === 1 ? `"${unsaved[0].chat.title}" is` : `${unsaved.length} chats are`} not saved. {unsaved[0].why.replace(/[.\s]*$/, '.')} The newest messages exist only in this tab. Delete old chats or free some space, then save again.
             {' '}<button class="link" onClick={saveAgain}>Save again</button>{unsaved[0].chat.id !== chat.id && <> <button class="link" onClick={() => { if (leaveOk()) setChat(unsaved[0].chat); }}>Open</button></>}</span></div>}
           {noNew?.chat === chat.id && !streaming && <div class="chip notice kept-chip"><span>{noNew.error ? <>No new answer: {noNew.error.replace(/[.\s]*$/, '.')}{errorDoc(noNew.error) && <> <DocLink href={errorDoc(noNew.error)} what="why this message was not sent" /></>}</> : 'Stopped before any text arrived.'} Your earlier answer is kept{noNew.edit ? '; your edited text is back in the box' : ''}.</span><button class="x" onClick={() => setNoNew(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}

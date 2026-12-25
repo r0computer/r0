@@ -18,6 +18,8 @@ import { verifyModel, notCheckedWhy, type Verified } from './verify.ts';
 import { refusedReason } from '../../../attest/src/modelPolicy.ts';
 import { sameModelKey } from './sameModel.ts';
 import * as credits from './credits.ts';
+/** NIGHT-1c: shown instead of "out of credits" while today's free claim waits for an answer from r0. */
+export const FREE_WAIT_ERROR = 'Your free credits for today have not arrived yet: r0 could not be reached. Nothing was sent. They are asked for again on their own; try again in a moment.';
 import { saveEvidence } from './evidence.ts';
 import { recordSend } from './seen.ts';
 import { strictMode, strictRefusal } from './strict.ts';
@@ -285,7 +287,9 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     // P6c: the provider moved the checked instance away before anything was sent; check the model again (a new
     // instance and key) and try once more.
     if (e.code === 'chutes-instance-gone' && instanceRetry && !text) { await verifyModel(c, model.id, true); return attempt(c, chat, model, hooks, signal, failover, false, search, from); }
-    const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
+    // NIGHT-1c: today's free claim got no answer yet (no connection): say that, not "out of credits".
+    const freeWaiting = e.code === 'no-credits' && !search && await credits.freeOpen().catch(() => false);
+    const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : freeWaiting ? FREE_WAIT_ERROR : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
     // Provider trouble (5xx, network) before any text: another provider with the same model may answer.
     const providerDown = !text && e.code !== 'no-credits' && e.code !== 'failover-pricier' && (e.status === undefined || e.status >= 500);
     return { msg: { ...base, ...(text ? mem : {}), content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
