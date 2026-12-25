@@ -162,9 +162,14 @@ export class Workspace {
     const f = this.resolve(p);
     if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string') throw new Error('old_text and new_text are needed');
     if (!(await this.secretOk(f))) return 'The user did not allow opening this file. Nothing was written.';
-    const t = fs.readFileSync(f, 'utf8'), n = t.split(oldText).length - 1;
+    const t = fs.readFileSync(f, 'utf8');
+    // NIGHT-3c: a file with Windows line ends (CRLF) and an old_text written with plain newlines, as models write it:
+    // match it with CRLF and keep the file's line ends in the new text.
+    const crlf = !t.includes(oldText) && oldText.includes('\n') && !oldText.includes('\r') && t.includes('\r\n');
+    const o = crlf ? oldText.replace(/\n/g, '\r\n') : oldText, nt = crlf ? newText.replace(/\r?\n/g, '\r\n') : newText;
+    const n = t.split(o).length - 1;
     if (n !== 1) throw new Error(n ? `old_text appears ${n} times; give more surrounding text` : 'old_text was not found; read the file again');
-    return this.change(f, t.replace(oldText, () => newText), 'Edit', true);
+    return this.change(f, t.replace(o, () => nt), 'Edit', true);
   }
 
   async run(command: string): Promise<string> {
