@@ -482,10 +482,11 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       const nw = flags.network === undefined || flags.network === 'base-sepolia' ? 'base-sepolia' : flags.network === 'base' ? 'base' : undefined;
       if (!nw) { out('--network must be base-sepolia (test USDC, the default) or base (real USDC on Base)'); return 2; }
       if (nw === 'base') {
-        const { JOB_PRICES, R0_MAIN_PAY_TO } = await import('../../attest/src/payCheck.ts');
+        const { JOB_PRICES, R0_MAIN_PAY_TO, R0_HOSTS } = await import('../../attest/src/payCheck.ts');
+        const r0Host = R0_HOSTS.has(new URL(String(net.api ?? 'https://app.r0.computer/api')).hostname.toLowerCase().replace(/\.+$/, ''));
         const { privateKeyToAccount } = await import('viem/accounts');
         const usd = (Number(JOB_PRICES[job as 'check']) / 1e6).toFixed(2);
-        out(`This pays ${usd} real USDC on Base (mainnet, not a test network) from your wallet ${privateKeyToAccount(privateKey).address} to r0's address ${R0_MAIN_PAY_TO || '(none in this program)'}, once, for one ${job}.`);
+        out(`This pays ${usd} real USDC on Base (mainnet, not a test network) from your wallet ${privateKeyToAccount(privateKey).address} to ${r0Host ? `r0's address ${R0_MAIN_PAY_TO}` : `the address that server names (${new URL(String(net.api)).host} is not r0: its address is not checked by this program)`}, once, for one ${job}.`);
         out("r0's spending limits apply: a purchase over them is refused before anything is paid. The payment is checked against these values before your key signs.");
         let yes = flags.yes === true;
         if (!yes && process.stdin.isTTY) {

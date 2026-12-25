@@ -205,7 +205,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         if (authKey) holds.set(authKey, { r: g, until: Number(auth.validBefore) * 1000, credits: pack.credits, q: { from: String(auth.from), nonce: String(auth.nonce), asset: req.asset, payTo: req.payTo, amount: String(req.amount) } });
       }
       // X402-mainnet: the nonce is recorded before money moves (see Main2Guard.intend); not written: nothing is settled
-      if (lim && !lim.intend(String(auth.from ?? ''), String(auth.nonce ?? ''), pack.usd)) return json(503, { error: 'r0 could not record this payment; nothing was charged. Try again in a minute' });
+      if (lim && !lim.intend(String(auth.from ?? ''), String(auth.nonce ?? ''), pack.usd)) { if (held && !prior) { lim.release(held); held = undefined; if (authKey) holds.delete(authKey); } return json(503, { error: 'r0 could not record this payment; nothing was charged. Try again in a minute' }); }
       let s: any, clear = true;
       // SEC-self (F8): only a facilitator's clear refusal (an answer with success false, or a 4xx SettleError) means "not
       // settled". A timeout, a dropped connection or a 5xx may still land onchain while the authorization is valid; the
@@ -219,6 +219,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         if (tx) return issued(tx);
         if (!clear) { log({ event: 'x402_settle_unknown', reason: String(s.errorReason).slice(0, 80) }); return json(503, { error: 'the payment\'s outcome is not known yet; ask again in a minute (nothing is charged twice)' }); }
         if (held) { lim!.release(held); held = undefined; if (authKey) holds.delete(authKey); }
+        lim?.refused(String(auth.from ?? ''), String(auth.nonce ?? '')); // X402-mainnet review (4)
         log({ event: 'x402_settle_fail', reason: String(s.errorReason ?? '').slice(0, 80) });
         return json(402, { error: 'payment settlement failed' });
       }

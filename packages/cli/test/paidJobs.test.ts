@@ -225,7 +225,9 @@ describe('X402-live (b): the jobs on Base mainnet, behind MAIN2', () => {
     const said = lines.join('\n');
     expect(said).toContain("This pays 0.01 real USDC on Base (mainnet, not a test network)");
     expect(said).toContain(privateKeyToAccount(key).address);
-    expect(said).toContain("to r0's address 0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5");
+    // a server that is not r0 names its own address, which this program cannot check: it says so instead of naming r0's
+    expect(said).toContain('to the address that server names (gw is not r0: its address is not checked by this program)');
+    expect(said).not.toContain('0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5');
     expect(said).toMatch(/Not paid: add --yes/);
     expect(g.fac.calls).toEqual([]); expect(g.headers).toEqual([]);                     // nothing signed, nothing sent
     lines.length = 0;
@@ -233,6 +235,12 @@ describe('X402-live (b): the jobs on Base mainnet, behind MAIN2', () => {
     expect(lines.join('\n')).toMatch(/paid with real USDC on Base: transaction 0x/);
     expect(g.mainCap.ledger()).toHaveLength(1);
     expect(await main(['buy', 'notary', H, '--key-file', path.join(dir, 'k'), '--network', 'mainnet', '--yes', '--api', API], () => {}, g.f)).toBe(2);
+    // against r0 itself it names the owner's pinned payee; without --yes it stops before any request
+    const r0lines: string[] = []; let asked = 0;
+    expect(await main(['buy', 'check', 'm', '--key-file', path.join(dir, 'k'), '--network', 'base', '--api', 'https://app.r0.computer/api'], (s) => r0lines.push(s), (async () => { asked++; throw new Error('no network'); }) as any)).toBe(2);
+    expect(r0lines.join('\n')).toContain("This pays 0.01 real USDC on Base (mainnet, not a test network)");
+    expect(r0lines.join('\n')).toContain("to r0's address 0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5");
+    expect(asked).toBe(0);
   });
   it('the job core refuses mainnet unless the gate passes it in', async () => {
     expect(() => createPaidJob({ name: 'x', price: '$0.01', usd: 0.01, payTo: PAY_TO, network: 'eip155:8453', url: 'x', description: 'x', parse: () => ({}), run: async () => ({ ok: true, body: {} }), cap: {} as any, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'r0m-')) })).toThrow(/only Base Sepolia/);

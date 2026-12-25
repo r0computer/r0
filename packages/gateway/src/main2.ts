@@ -103,7 +103,7 @@ export interface Booked { at: string; from: string; usd: number; tx: string; cre
 interface Day { day: string; wallets: Record<string, number>; total: number }
 export interface Reservation { id: string; from: string; usd: number }
 /** X402-mainnet: a payment handed to the facilitator (payer and EIP-3009 nonce), written before it could settle. */
-export interface Intent { at: string; from: string; nonce: string; usd: number }
+export interface Intent { at: string; from: string; nonce: string; usd: number; /** review (4): clearly refused, nothing delivered */ refused?: boolean }
 
 /** Per-day limits with reservations, and an append-only ledger of paid purchases (one JSON line each). */
 export class Main2Guard {
@@ -158,6 +158,13 @@ export class Main2Guard {
     this.intended.add(`${f}:${n}`);
     return true;
   }
+  /** Review (4): the facilitator clearly refused this payment and r0 delivered nothing. A transfer with this nonce that
+   *  appears later (the payer broadcast the authorization themselves) goes to the refund list without stopping sales. */
+  refused(from: string, nonce: string) {
+    const f = from.toLowerCase(), n = nonce.toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(f) || !/^0x[0-9a-f]{64}$/.test(n)) return;
+    try { fs.appendFileSync(this.intentFile, JSON.stringify({ at: new Date(this.now()).toISOString(), from: f, nonce: n, usd: 0, refused: true }) + '\n', { mode: 0o600 }); } catch { /* then it counts as a lost sale: the safe side */ }
+  }
   intents(): Intent[] {
     let t = '';
     try { t = fs.readFileSync(this.intentFile, 'utf8'); } catch { return []; }
@@ -201,7 +208,8 @@ const round = (x: number) => Math.round(x * 1e6) / 1e6;
 
 /** A USDC transfer to the payee, read from the chain. */
 export interface Received { tx: string; from: string; usd: number; /** X402-mainnet: the EIP-3009 nonce the transfer used (read for unbooked transfers only) */ nonce?: string }
-export interface Recon { ok: boolean; booked: number; received: number; missing: string[]; unbooked: string[]; mismatched: string[]; /** SEC-self: unbooked transfers smaller than the cheapest pack */ small: string[]; /** SEC-self (review B3): booked transactions that brought MORE than booked (refund list, no stop) */ overpaid: string[] }
+export interface Recon { ok: boolean; booked: number; received: number; missing: string[]; unbooked: string[]; mismatched: string[]; /** SEC-self: unbooked transfers smaller than the cheapest pack */ small: string[]; /** SEC-self (review B3): booked transactions that brought MORE than booked (refund list, no stop) */ overpaid: string[];
+  /** X402-mainnet review (4): transfers of a payment r0 had clearly refused and not delivered (refund list, no stop) */ refunds: string[] }
 /** SEC-self: the cheapest pack. An unbooked transfer below it cannot be a lost purchase (a purchase pays exactly a pack
  *  price), so it is listed but does not stop sales: otherwise anyone could stop them with a zero or dust transfer. */
 export const MIN_PACK_USD = 0.1;
@@ -219,24 +227,29 @@ export function reconcile(booked: Booked[], received: Received[], minUsd = MIN_P
   const notBooked = [...on.keys()].filter((t) => !bk.has(t));
   // X402-mainnet: a transfer whose authorization r0 itself tried to settle is a lost sale at any price (the paid jobs
   // cost 0.01 and 0.05); only a small transfer r0 never asked for is dust that cannot stop sales.
-  const mine = new Set(intents.map((i) => `${i.from.toLowerCase()}:${i.nonce.toLowerCase()}`));
-  const ours = new Set(received.filter((r) => r.nonce && mine.has(`${r.from.toLowerCase()}:${r.nonce.toLowerCase()}`)).map((r) => r.tx.toLowerCase()));
-  const small = notBooked.filter((t) => !ours.has(t) && on.get(t)! < minUsd - 1e-9), unbooked = notBooked.filter((t) => !small.includes(t));
+  const key = (f: string, n: string) => `${f.toLowerCase()}:${n.toLowerCase()}`;
+  const mine = new Set(intents.filter((i) => !i.refused).map((i) => key(i.from, i.nonce)));
+  const no = new Set(intents.filter((i) => i.refused).map((i) => key(i.from, i.nonce)));
+  const ours = new Set(received.filter((r) => r.nonce && mine.has(key(r.from, r.nonce)) && !no.has(key(r.from, r.nonce))).map((r) => r.tx.toLowerCase()));
+  const refunds = notBooked.filter((t) => received.some((r) => r.tx.toLowerCase() === t && r.nonce && no.has(key(r.from, r.nonce))));
+  const rest = notBooked.filter((t) => !refunds.includes(t));
+  const small = rest.filter((t) => !ours.has(t) && on.get(t)! < minUsd - 1e-9), unbooked = rest.filter((t) => !small.includes(t));
   // SEC-self (review B3): only less than booked is a loss for r0 and stops sales; more (a buyer adding a transfer to the
   // payee in their own settlement transaction) goes to the refund list
   const mismatched = [...bk.keys()].filter((t) => on.has(t) && on.get(t)! < bk.get(t)! - 1e-6);
   const overpaid = [...bk.keys()].filter((t) => on.has(t) && on.get(t)! > bk.get(t)! + 1e-6);
   const sum = (m: Map<string, number>) => round([...m.values()].reduce((a, b) => a + b, 0));
-  return { ok: !missing.length && !unbooked.length && !mismatched.length, booked: sum(bk), received: sum(on), missing, unbooked, mismatched, small, overpaid };
+  return { ok: !missing.length && !unbooked.length && !mismatched.length, booked: sum(bk), received: sum(on), missing, unbooked, mismatched, small, overpaid, refunds };
 }
 
 /** One reconciliation run: stops sales on any mismatch and writes the refund list (paid, not delivered). */
 export function runReconcile(g: Main2Guard, received: Received[], refundFile: string, since?: string, alert?: (line: string) => void): Recon {
   const booked = g.ledger().filter((b) => !since || b.at >= since);
   const r = reconcile(booked, received, MIN_PACK_USD, g.intents());
-  if (r.unbooked.length || r.overpaid.length) {
+  if (r.unbooked.length || r.overpaid.length || r.refunds.length) {
     const over = new Map(booked.map((b) => [b.tx.toLowerCase(), b.usd]));
     const lines = [...received.filter((x) => r.unbooked.includes(x.tx.toLowerCase())).map((x) => `${x.tx} ${x.from} ${x.usd}`),
+      ...received.filter((x) => r.refunds.includes(x.tx.toLowerCase())).map((x) => `${x.tx} ${x.from} ${x.usd} refused-then-paid`),
       ...r.overpaid.map((t) => `${t} overpaid ${Math.round((received.filter((x) => x.tx.toLowerCase() === t).reduce((a, x) => a + x.usd, 0) - (over.get(t) ?? 0)) * 1e6) / 1e6}`)];
     let cur = ''; try { cur = fs.readFileSync(refundFile, 'utf8'); } catch { /* new */ }
     const add = lines.filter((l) => !cur.includes(l.split(' ')[0]));
@@ -270,20 +283,33 @@ export async function receivedBetween(client: any, payTo: string, fromBlock: big
 const USED_EV = parseAbiItem('event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)');
 /** X402-mainnet: the nonce of each transfer not in the ledger, from its transaction's AuthorizationUsed event (by the
  *  same payer). A receipt that cannot be read throws: the run is tried again next hour rather than guessing. */
-export async function addNonces(client: any, received: Received[], booked: Booked[]): Promise<Received[]> {
+export async function addNonces(client: any, received: Received[], booked: Booked[], o: { prices?: number[]; cache?: Map<string, string> } = {}): Promise<Received[]> {
   const bk = new Set(booked.map((b) => b.tx.toLowerCase()));
+  // review (5): only a transfer of exactly a sale price can be a lost sale; dust is never looked up, and a nonce once
+  // read is remembered, so the receipts read per run stay few
+  const prices = o.prices ?? SALE_PRICES_USD, cache = o.cache ?? new Map<string, string>();
   const out: Received[] = [];
   for (const r of received) {
-    if (bk.has(r.tx.toLowerCase())) { out.push(r); continue; }
-    const rc = await client.getTransactionReceipt({ hash: r.tx as `0x${string}` });
-    const used = parseEventLogs({ abi: [USED_EV], logs: rc.logs }).find((u: any) => u.address.toLowerCase() === USDC_BASE.toLowerCase() && String(u.args.authorizer).toLowerCase() === r.from.toLowerCase());
-    out.push(used ? { ...r, nonce: String((used as any).args.nonce).toLowerCase() } : r);
+    const t = r.tx.toLowerCase();
+    if (bk.has(t) || !prices.some((p) => Math.abs(p - r.usd) < 1e-9)) { out.push(r); continue; }
+    if (!cache.has(t)) {
+      const rc = await client.getTransactionReceipt({ hash: r.tx as `0x${string}` });
+      const used = parseEventLogs({ abi: [USED_EV], logs: rc.logs }).find((u: any) => u.address.toLowerCase() === USDC_BASE.toLowerCase() && String(u.args.authorizer).toLowerCase() === r.from.toLowerCase());
+      cache.set(t, used ? String((used as any).args.nonce).toLowerCase() : '');
+    }
+    const n = cache.get(t);
+    out.push(n ? { ...r, nonce: n } : r);
   }
   return out;
 }
+/** Every price r0 sells at on mainnet (credit packs and paid jobs), in USD; kept equal to x402.ts PACKS and
+ *  x402Prices.ts PRICES by a test. */
+export const SALE_PRICES_USD = [0.01, 0.05, 0.1, 0.5, 1];
 
 /** Hourly: everything since the first booking day's start must match. The start block is kept in a small state file. */
 export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; stateFile: string; refundFile: string; everyMs?: number; log?: (m: string) => void; /** MAIN-all: one line to the owner when a mismatch stops sales */ alert?: (line: string) => void }) {
+  const cache = new Map<string, string>();
+  let failed = 0;
   const run = async () => {
     try {
       let st: { from: string; at: string } | undefined;
@@ -291,9 +317,16 @@ export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; s
       const head: bigint = await o.client.getBlockNumber();
       if (!st) { st = { from: String(head), at: new Date().toISOString() }; fs.writeFileSync(o.stateFile, JSON.stringify(st), { mode: 0o600 }); }
       const got = await receivedBetween(o.client, o.payTo, BigInt(st.from), head);
-      const r = runReconcile(g, await addNonces(o.client, got, g.ledger().filter((b) => b.at >= st!.at)), o.refundFile, st.at, o.alert);
+      const r = runReconcile(g, await addNonces(o.client, got, g.ledger().filter((b) => b.at >= st!.at), { cache }), o.refundFile, st.at, o.alert);
+      failed = 0;
       o.log?.(`main2 reconcile: ${r.ok ? 'ok' : 'MISMATCH, sales stopped'} (booked ${r.booked} USD, received ${r.received} USD)`);
-    } catch (e: any) { o.log?.(`main2 reconcile: chain not readable (${String(e?.message ?? e).slice(0, 80)}); tried again next hour`); }
+    } catch (e: any) {
+      // review (5): not failing open for long: the owner hears of it after 3 runs in a row, sales stop after 6
+      failed++;
+      o.log?.(`main2 reconcile: chain not readable (${String(e?.message ?? e).slice(0, 80)}); tried again next hour (${failed} in a row)`);
+      if (failed === 3) try { o.alert?.(`- ALERT ${new Date().toISOString().slice(0, 16)} UTC: mainnet reconciliation could not read Base 3 hours in a row; sales stop after 6.\n`); } catch { /* logged */ }
+      if (failed >= 6 && !g.stopped()) { g.stop(`reconciliation could not read Base ${failed} hours in a row`); try { o.alert?.(`- ALERT ${new Date().toISOString().slice(0, 16)} UTC: mainnet sales STOPPED: reconciliation could not read Base 6 hours in a row. Reopen after checking: tools/main2-off.sh --reopen\n`); } catch { /* the stop holds */ } }
+    }
   };
   setTimeout(run, 60_000).unref();
   return setInterval(run, o.everyMs ?? 3600_000).unref();
