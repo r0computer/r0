@@ -108,6 +108,9 @@ node examples/azzle/dist/r0-azzle.mjs verify examples/azzle/sample/delivery \
 The sample delivery was made live on 2026-12-24 with Qwen 3.6 35B for a placeholder task id and worker
 (`v2:nano:0`, `0x…dEaD`). Verifying it needs no network.
 
+A real delivery, handed in for the Azzle Nano bounty `v2:nano:37` on Base, is in
+[deliveries/nano-37](deliveries/nano-37/README.md) with its own one-line check.
+
 To deliver a task yourself (this sends one request through r0's relay and uses r0's daily free credits):
 
 ```sh
