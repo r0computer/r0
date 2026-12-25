@@ -24,6 +24,13 @@ const wallet = `(() => {
       const bytes = new Uint8Array(params[0].slice(2).match(/../g).map((h) => parseInt(h, 16)));
       const msg = new TextDecoder().decode(bytes); window.__signed.push(msg);
       const d = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+      // NIGHT-2h: localStorage 'wform' = the same signature written as another wallet app writes it, or 'other' = a
+      // different key's signature
+      const f = localStorage.getItem('wform');
+      if (f === 'v0') return '0x' + d + d + '00';
+      if (f === 'upper') return '0x' + (d + d + '1b').toUpperCase();
+      if (f === 'highs') return '0x' + d + (0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n - BigInt('0x' + d)).toString(16).padStart(64, '0') + '1c';
+      if (f === 'other') return '0x' + d + d.split('').reverse().join('') + '1b';
       return '0x' + d + d + '1b';
     }
     throw new Error('unsupported ' + method);
@@ -173,6 +180,28 @@ async function w4100(times, decline = false) {
     }
     r[decline ? 'declined' : 'twice'] = decline ? 'declined: plain sentence, no permission prompt' : 'refused twice: plain sentence with Device key only, which then works';
   }
+  await ctx.close();
+}
+// NIGHT-2h: a vault made with one wallet app unlocks when the same seed's signature comes back written another way
+// (v as 00, upper-case hex, the other valid s), on a phone; a different key's signature is still refused.
+{
+  const { ctx, p } = await page(false, { width: 390, height: 844 });
+  await p.goto(url);
+  await p.getByText('Skip intro').click();
+  await p.getByRole('button', { name: 'Other options' }).click();
+  await p.getByRole('button', { name: 'Use a wallet signature' }).click();
+  await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+  for (const f of ['v0', 'upper', 'highs', 'other', '']) {
+    await p.evaluate((f) => localStorage.setItem('wform', f), f);
+    await p.reload();
+    await p.getByRole('button', { name: 'Unlock' }).click();
+    if (f === 'other') {
+      await p.getByText('This key does not unlock this vault.').waitFor({ timeout: 15000 });
+      continue;
+    }
+    await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+  }
+  r.forms = 'same signature as v 00, upper case or other s unlocks; another key is refused; the usual form still unlocks';
   await ctx.close();
 }
 await w4100(1);

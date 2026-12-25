@@ -184,6 +184,29 @@ async function finishSetup(k: CryptoKey, m: Omit<VaultMeta, 'check' | 'createdAt
   try { await tx(META, 'readwrite', (s) => s.put(full, 'vault')); } finally { creating = false; } // it exists now
   meta = full; key = k;
 }
+async function fits(k: CryptoKey, m: VaultMeta): Promise<boolean> {
+  try { return dec.decode(await open(k, m.check)) === 'r0-ok'; } catch { return false; }
+}
+const SECP_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+/** NIGHT-2h: the ways wallets write one 65-byte signature: as given first, then lower and upper case, v as 27/28 or
+ *  0/1, and s or n - s with v flipped (both valid for the same message and key). Other lengths: as given only. */
+export function sigForms(sig: string): string[] {
+  const out = [sig];
+  const h = sig.slice(2).toLowerCase();
+  if (/^[0-9a-f]{130}$/.test(h)) {
+    const r = h.slice(0, 64), s = BigInt('0x' + h.slice(64, 128)), v = parseInt(h.slice(128), 16);
+    const par = v >= 27 ? v - 27 : v;
+    if (par === 0 || par === 1) {
+      const s2 = (SECP_N - s).toString(16).padStart(64, '0');
+      for (const [ss, p] of [[h.slice(64, 128), par], [s2, 1 - par]] as const)
+        for (const vv of [p + 27, p]) {
+          const x = r + ss + vv.toString(16).padStart(2, '0');
+          out.push('0x' + x, '0x' + x.toUpperCase());
+        }
+    } else out.push('0x' + h, '0x' + h.toUpperCase());
+  }
+  return [...new Set(out)];
+}
 async function checkKey(k: CryptoKey, m: VaultMeta) {
   try { if (dec.decode(await open(k, m.check)) !== 'r0-ok') throw 0; } catch { throw new Error('This key does not unlock this vault.'); }
   await migrate(k);
@@ -285,6 +308,14 @@ export async function unlock(): Promise<void> {
     const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1, m.address);
     if (address.toLowerCase() !== m.address) throw new Error('Please switch to the wallet ' + m.address);
     ikm = enc.encode(sig);
+    // NIGHT-2h: the key comes from the signature's exact text, and wallet apps write the same signature differently
+    // (v as 00/01 or 1b/1c, upper-case hex, the other valid s). Same seed, other app or a wallet update: try those
+    // forms of this one signature before saying the key does not fit. No extra prompt; nothing else is accepted.
+    const salt = b64urlDecode(m.salt), sh = await shredOf(m);
+    for (const f of sigForms(sig)) {
+      const b = enc.encode(f);
+      if (await fits(await aesFrom(join(b, sh), salt), m)) { ikm = b; break; }
+    }
   }
   await checkKey(await aesFrom(join(ikm, await shredOf(m)), b64urlDecode(m.salt)), m);
   return addShred(m, ikm);
