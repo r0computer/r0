@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 
 /** The folder as ~/... when it is inside the home folder (shorter, and no user name on screen). */
@@ -235,6 +236,8 @@ export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Process
   return Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k)));
 }
 
+/** NIGHT-3j: how long the output may stay open after the command itself ended. */
+export const BACKGROUND_GRACE_MS = 2000;
 export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((ok) => {
     if (signal?.aborted) return ok('Not run: stopped by the user.');
@@ -246,13 +249,15 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     // 2*MAX_OUT/3 are kept (the start alone hid the failures of a long run from the model)
     let out = '', tail = '', dropped = 0, ended = false;
     const HEAD = MAX_OUT / 3, TAIL = MAX_OUT - HEAD;
-    const add = (b: Buffer) => {
-      const t = b.toString('utf8');
+    // NIGHT-3j: one decoder per stream, so a character split between two pieces of output is not garbled
+    const dec = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') };
+    const add = (t: string) => {
+      if (!t) return;
       if (!tail && out.length + t.length <= HEAD) { out += t; return; }
       if (!tail) { const room = HEAD - out.length; out += t.slice(0, room); tail = t.slice(room); } else tail += t;
       if (tail.length > TAIL) { dropped += tail.length - TAIL; tail = tail.slice(-TAIL); }
     };
-    c.stdout!.on('data', add); c.stderr!.on('data', add);
+    c.stdout!.on('data', (b: Buffer) => add(dec.out.write(b))); c.stderr!.on('data', (b: Buffer) => add(dec.err.write(b)));
     const kill = (why: string) => {
       if (ended) return;
       tail += `\n(${why})`;
@@ -261,9 +266,24 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     const t = setTimeout(() => kill(`stopped after ${timeoutMs / 1000} s`), timeoutMs);
     const onStop = () => kill('stopped by the user');
     signal?.addEventListener('abort', onStop, { once: true });
-    const done = (s: string) => { ended = true; clearTimeout(t); signal?.removeEventListener('abort', onStop); ok(s); };
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const done = (s: string) => { if (ended) return; ended = true; clearTimeout(t); clearTimeout(grace); signal?.removeEventListener('abort', onStop); ok(s); };
     // FIX-redci: Windows line ends (\r\n) become \n, so the model sees the same output on every system
-    c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n')));
+    const result = (code: number | string | null) => { add(dec.out.end()); add(dec.err.end()); return `exit code ${code}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n'); };
+    c.on('close', (code, sig) => done(result(code ?? sig)));
+    // NIGHT-3j: `npm run dev &` or `server & echo started`: the command ends, but what it left running keeps its output
+    // open, so 'close' came only at the time limit (two minutes, then a wrong "stopped after 120 s"). Now: when the
+    // command has ended and its output is still open 2 s later, what it started is stopped and the model is told why.
+    c.on('exit', (code, sig) => {
+      if (ended) return;
+      grace = setTimeout(() => {
+        if (ended) return;
+        tail += `\n(the command ended, but something it started was still running in the background; r0 code stopped it. A command must finish on its own: to try a server, start it, use it and stop it in one command)`;
+        try { if (group && c.pid) process.kill(-c.pid, 'SIGKILL'); } catch { /* gone */ }
+        c.stdout?.destroy(); c.stderr?.destroy();
+        done(result(code ?? sig));
+      }, BACKGROUND_GRACE_MS);
+    });
     c.on('error', (e) => done(`could not start: ${e.message}`));
   });
 }
