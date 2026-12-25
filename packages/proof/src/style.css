@@ -73,6 +73,7 @@ button:disabled { color: #6f6f6f; border-color: var(--line); cursor: default; }
 .kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; font-size: 14px; }
 .kv dt { color: var(--mut); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
+.kv dd > a { display: inline-block; padding: 4px 0; } /* at least 24 px to tap (WCAG 2.5.8) */
 .mono { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
 .note { margin-top: 12px; font-size: 15px; color: #a8a8a8; }
 .note summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
