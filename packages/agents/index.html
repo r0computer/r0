@@ -7,7 +7,7 @@
   <meta name="referrer" content="no-referrer" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://api.r0.computer; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
   <title>r0 for agents: open models in verified hardware, paid by the agent</title>
-  <meta name="description" content="Agents ask open models that run in hardware enclaves, pay per pack with x402 on Base Sepolia, and keep a signed receipt for every answer." />
+  <meta name="description" content="Agents ask open models that run in hardware enclaves and keep a signed receipt for every answer. With x402 they can also buy a machine check of an enclave, a timestamp or a report on a Base address. Test network." />
   <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="r0 for agents" /><meta property="og:description" content="Agents ask open models that run in hardware enclaves, pay with x402, and keep a signed receipt for every answer." /><meta property="og:url" content="https://agents.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
   <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
@@ -54,6 +54,62 @@
           <span class="quota" id="quota"></span>
         </div>
         <noscript><p class="about">The demo needs JavaScript. The rest of this page does not.</p></noscript>
+      </section>
+
+      <section class="shelf" aria-labelledby="h-shelf">
+        <div class="demo-head">
+          <h2 id="h-shelf">What an agent can buy</h2>
+          <span class="tag">Test network</span>
+        </div>
+        <p class="about">Four things, each for one x402 payment and no account. Payment is test USDC on Base Sepolia, a test network: it has no value, and nothing here is sold for real money yet. The prices are proposals. You pay only for a finished result; a refused or failed job costs nothing, and the same payment sent again returns the same result.</p>
+        <p class="about">The examples use r0's command-line tool, one file: <code>curl -O https://docs.r0.computer/downloads/r0.mjs</code>. <code>wallet.key</code> is a test wallet key file (see <a href="/agent.md">agent.md</a>); it signs one payment, and only after the price, the token, the network and r0's address match the values built into the tool.</p>
+        <ul class="items">
+          <li id="buy-credits">
+            <div class="item-head"><h3>Credits for verified models</h3><span class="price">0.10 test USDC</span></div>
+            <dl>
+              <dt>You send</dt><dd>One payment for a pack of 100 blind credits. Your questions go encrypted to a checked enclave, not with the payment.</dd>
+              <dt>You get</dt><dd>100 credits; a message costs 1 to about 40, by model. Each answer comes with a signed receipt. r0 cannot link the credits to the wallet that paid.</dd>
+            </dl>
+            <div class="box"><code id="ex-credits">node r0.mjs chat --key-file wallet.key --receipt answer.json "What is a Merkle tree?"</code><button type="button" data-copy="ex-credits" aria-label="Copy the credits example" hidden>Copy</button></div>
+            <p class="check">Check the result: <code>node r0.mjs verify answer.json</code>, or open the file at <a href="https://proof.r0.computer/check">proof.r0.computer/check</a>.</p>
+          </li>
+          <li id="buy-check">
+            <div class="item-head"><h3>Machine check of an AI enclave</h3><span class="price">0.01 test USDC</span></div>
+            <dl>
+              <dt>You send</dt><dd>A model id r0 lists, optionally your own nonce or the provider's report. Nothing else.</dd>
+              <dt>You get</dt><dd>Every hardware check as passed, warning, not checked or failed, the raw evidence from Intel, AMD and NVIDIA, signed by r0.</dd>
+            </dl>
+            <div class="box"><code id="ex-check">node r0.mjs buy check Qwen/Qwen3.6-35B-A3B-FP8 --key-file wallet.key --out check.json</code><button type="button" data-copy="ex-check" aria-label="Copy the machine check example" hidden>Copy</button></div>
+            <p class="check">Check the result offline, without trusting r0: <code>node r0.mjs verify-check check.json</code>. <a href="https://docs.r0.computer/cli.html#check-a-paid-machine-check">How it works</a></p>
+          </li>
+          <li id="buy-notary">
+            <div class="item-head"><h3>Timestamp for one hash</h3><span class="price">0.01 test USDC</span></div>
+            <dl>
+              <dt>You send</dt><dd>One 32-byte hash of your work, made on your side. Never the file, a text or a name.</dd>
+              <dt>You get</dt><dd>A note signed by r0 at once; after the next hourly batch, the Merkle proof and the transaction on Base. It proves the hash existed by then, not who made the work or that it is good.</dd>
+            </dl>
+            <div class="box"><code id="ex-notary">node r0.mjs buy notary --file r0.mjs --key-file wallet.key --out note.json</code><button type="button" data-copy="ex-notary" aria-label="Copy the timestamp example" hidden>Copy</button></div>
+            <p class="check">Check the result: <code>node r0.mjs verify-notary note.json</code> (reads r0's contract on Base). <a href="https://docs.r0.computer/cli.html#check-a-timestamped-hash">How it works</a></p>
+          </li>
+          <li id="buy-report">
+            <div class="item-head"><h3>Report on one Base address</h3><span class="price">0.05 test USDC</span></div>
+            <dl>
+              <dt>You send</dt><dd>One address on Base: a token, another contract or an account. Nothing else.</dd>
+              <dt>You get</dt><dd>Facts read by code from Base at one named block, and a short text by a verified open model, with its receipt. No price, no advice, no "safe" verdict. The receipt does not prove the report is right.</dd>
+            </dl>
+            <div class="box"><code id="ex-report">node r0.mjs buy report 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --key-file wallet.key --out report.json</code><button type="button" data-copy="ex-report" aria-label="Copy the report example" hidden>Copy</button></div>
+            <p class="check">Check the result: <code>node r0.mjs verify-report report.json</code>. <a href="https://docs.r0.computer/cli.html#paid-chain-reports">How it works</a></p>
+          </li>
+        </ul>
+        <div class="payee">
+          <h3>Where the payment goes</h3>
+          <dl>
+            <dt>Network</dt><dd class="mono">Base Sepolia (eip155:84532), test network</dd>
+            <dt>Token</dt><dd class="mono">USDC 0x036CbD53842c5426634e7929541eC2318f3dCF7e</dd>
+            <dt>r0's address</dt><dd class="mono" id="payee">0xd3a062b3753Cda79375A11cb62444FE7aC0890a3</dd>
+          </dl>
+          <p class="about">Any x402 client works: the routes are <code>POST https://app.r0.computer/api/credits/buy/p100</code>, <code>/api/check</code>, <code>/api/notary</code> and <code>/api/report</code>. Without a payment each answers 402 with these values; a request that asks for another address is not from r0. The full list: <a href="https://app.r0.computer/api/openapi.json">openapi.json</a>, <a href="https://docs.r0.computer/agent-api.html#the-x402-shelf-test-network">docs</a>. Single chat messages are not sold per payment, on purpose: that would tie a wallet to a message.</p>
+        </div>
       </section>
 
       <section aria-labelledby="h-give">

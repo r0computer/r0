@@ -58,7 +58,7 @@ export { R0, R0Error, type R0Options, type Completion, type Chunk, type Completi
 
 const MARK: Record<string, string> = { pass: '[ ok ]', fail: '[FAIL]', warn: '[warn]', skip: '[skip]' };
 const USAGE = `usage:
-  r0 chat [--model ID] [--receipt FILE] [--state FILE] [--no-pace] [--no-cache-salt] [--reasoning] [--strict] "question" | -   (- reads the question from standard input)
+  r0 chat [--model ID] [--key-file FILE | --pool FILE] [--receipt FILE] [--state FILE] [--no-pace] [--no-cache-salt] [--reasoning] [--strict] "question" | -   (- reads the question from standard input)
   r0 verify <receipt.json>
   r0 verify-share <app.r0.computer/#/s/... link | shared file>
   r0 verify-enclave [--model ID | --provider ID] [--direct] [--strict] [--ear [--ear-key FILE]]
@@ -101,6 +101,40 @@ export function printChecks(checks: Check[], out: (s: string) => void) {
 /** Reads the question from standard input (`r0 chat -`, item 80), at most 1 MB. */
 const MAX_STDIN = 1_000_000;
 /** U-codes: the credits file of `serve` and `mcp` (--pool, or ~/.r0/agent-credits.json). */
+/** Where the blind credits come from for serve, endpoint and chat: a test wallet key file (x402 packs), a credit code
+ *  (R0_CODE), a pool file, or the free tier (undefined). A number is an exit code: nothing was sent. */
+async function creditSource(flags: Record<string, string | boolean>, net: Record<string, unknown>, out: (l: string) => void): Promise<{ tokens?: import('./agent.ts').TokenSource } | number> {
+  const { x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
+  const codePool = poolOf(TokenPool);
+  const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
+  const havePool = typeof flags.pool === 'string' && fs.existsSync(flags.pool);
+  if (!keyFile && !process.env.R0_CODE && !havePool && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, --pool FILE (credits you already have), or --free (the public free tier, for trying it out).'); return 2; }
+  let tokens;
+  if (keyFile) {
+    const st = fs.statSync(keyFile);
+    if (st.mode & 0o077) out(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
+    const k = fs.readFileSync(keyFile, 'utf8').trim();
+    if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { out(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+    const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
+    fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
+    const pool = new TokenPool(poolFile, fs);
+    tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => out(`bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
+    out(`credits: ${pool.left()} in ${poolFile} (bearer tokens: keep this file private)`);
+  }
+  else if (process.env.R0_CODE) { // U-codes: from the environment, not an argument (the process list shows arguments)
+    const pool = codePool(flags);
+    tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool });
+    out(`credits from your code are kept in ${pool.file} (bearer tokens: keep this file private); the code is claimed once, at the first request`);
+  }
+  else if (havePool) { // OC1: spend credits already in a pool file; nothing is bought
+    const { savedCredits } = await import('./agent.ts');
+    const pool = codePool(flags);
+    tokens = savedCredits({ ...net, pool });
+    out(`credits: ${pool.left()} in ${pool.file} (bearer tokens: keep this file private); nothing is bought when they run out`);
+  }
+  return { tokens };
+}
+
 function poolOf(TP: typeof import('./agent.ts').TokenPool) {
   return (flags: Record<string, string | boolean>) => {
     const file = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
@@ -239,36 +273,13 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       // and every receipt kept in ~/.r0/receipts.jsonl.
       const ep = cmd === 'endpoint';
       // W6. Secrets come from files, never from arguments (they would show in the process list and shell history).
-      const { serve, x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
-      const codePool = poolOf(TokenPool);
+      const { serve, TokenPool } = await import('./agent.ts');
       const port = typeof flags.port === 'string' ? Number(flags.port) : 8790;
       if (!Number.isInteger(port) || port < 0 || port > 65535) { out('--port must be a port number'); return 2; }
-      const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
-      const havePool = typeof flags.pool === 'string' && fs.existsSync(flags.pool);
-      if (!keyFile && !process.env.R0_CODE && !havePool && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, --pool FILE (credits you already have), or --free (the public free tier, for trying it out).'); return 2; }
-      let tokens;
-      if (keyFile) {
-        const st = fs.statSync(keyFile);
-        if (st.mode & 0o077) out(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
-        const k = fs.readFileSync(keyFile, 'utf8').trim();
-        if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { out(`${keyFile} must hold a hex private key (test network only)`); return 2; }
-        const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
-        fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
-        const pool = new TokenPool(poolFile, fs);
-        tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => out(`bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
-        out(`credits: ${pool.left()} in ${poolFile} (bearer tokens: keep this file private)`);
-      }
-      else if (process.env.R0_CODE) { // U-codes: from the environment, not an argument (the process list shows arguments)
-        const pool = codePool(flags);
-        tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool });
-        out(`credits from your code are kept in ${pool.file} (bearer tokens: keep this file private); the code is claimed once, at the first request`);
-      }
-      else if (havePool) { // OC1: spend credits already in a pool file; nothing is bought
-        const { savedCredits } = await import('./agent.ts');
-        const pool = codePool(flags);
-        tokens = savedCredits({ ...net, pool });
-        out(`credits: ${pool.left()} in ${pool.file} (bearer tokens: keep this file private); nothing is bought when they run out`);
-      }
+      const src = await creditSource(flags, net, out);
+      if (typeof src === 'number') return src;
+      const tokens = src.tokens;
+      const keyFile = typeof flags['key-file'] === 'string', havePool = typeof flags.pool === 'string' && fs.existsSync(flags.pool);
       const r0dir = path.join(os.homedir(), '.r0');
       let token = typeof flags['token-file'] === 'string' ? fs.readFileSync(flags['token-file'], 'utf8').trim() : undefined;
       let onReceipt: ((r: unknown, model: string) => void) | undefined;
@@ -336,7 +347,17 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       if (state && fs.existsSync(state)) {
         try { seen = JSON.parse(fs.readFileSync(state, 'utf8')); } catch { out(`${state} is not a saved key log head (bad JSON); nothing was sent. Remove it to start fresh.`); return 2; }
       }
-      const res = await chat({ ...net, question, model: typeof flags.model === 'string' ? flags.model : undefined, receipt: typeof flags.receipt === 'string', keyLogSeen: seen, pace: flags['no-pace'] !== true, cacheSalt: flags['no-cache-salt'] !== true, strict: flags.strict === true });
+      // AGENTS-PAGE: chat pays like serve does: --key-file (x402 packs, test USDC), R0_CODE or --pool; else the free tier.
+      // Notes about credits go to standard error so the answer on standard output stays clean.
+      let paid: Pick<Parameters<typeof chat>[0], 'tokens' | 'onUnanswered'> = {};
+      if (typeof flags['key-file'] === 'string' || typeof flags.pool === 'string' || process.env.R0_CODE) {
+        const src = await creditSource({ ...flags, free: true }, net, (l) => process.stderr.write(l + '\n'));
+        if (typeof src === 'number') return src;
+        const t = src.tokens;
+        if (!t) { out(`${flags.pool} does not exist: no credits there. Nothing was sent.`); return 2; }
+        paid = { tokens: (n) => t.take(n), onUnanswered: (k, e) => t.failed?.(k, e) };
+      }
+      const res = await chat({ ...net, ...paid, question, model: typeof flags.model === 'string' ? flags.model : undefined, receipt: typeof flags.receipt === 'string', keyLogSeen: seen, pace: flags['no-pace'] !== true, cacheSalt: flags['no-cache-salt'] !== true, strict: flags.strict === true });
       if (state && res.keyLog.ok && res.keyLog.accept) fs.writeFileSync(state, JSON.stringify(res.keyLog.accept) + '\n');
       if (res.sent && typeof flags.receipt === 'string' && res.receipt) { fs.writeFileSync(flags.receipt, JSON.stringify(res.receipt, null, 1) + '\n', { mode: 0o600 }); fs.chmodSync(flags.receipt, 0o600); } // mode applies only to new files (review 65b)
       const strictWhy = !res.sent && 'strict' in res ? res.strict : undefined;

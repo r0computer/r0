@@ -5,6 +5,7 @@ import { pick, liveOffered, reflow, quota, refused, safeLink, showing, when, typ
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const md = fs.readFileSync(new URL('../public/agent.md', import.meta.url), 'utf8');
 const run = (id: number, ok = true) => ({ id, startedAt: '2026-12-22T15:00:00Z', endedAt: '2026-12-22T15:00:09Z', ok, model: 'm', steps: [] });
+const ADDRESSES = ['0x036CbD53842c5426634e7929541eC2318f3dCF7e', '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'];
 const base: DemoState = { network: 'Base Sepolia (testnet)', limit: 5, used: 1, canRun: true };
 
 describe('agents.r0.computer (X7)', () => {
@@ -54,8 +55,9 @@ describe('agents.r0.computer (X7)', () => {
     expect(md).toMatch(/remote servers inside hardware enclaves/);
     expect(md).not.toMatch(/private (AI|chat)/i);
     expect(md).not.toMatch(/[^\x00-\x7f]/); // plain ASCII, no Turkish or other special characters
-    // no key-shaped values in the examples
-    expect(md).not.toMatch(/0x[0-9a-fA-F]{40,}/);
+    // no key-shaped values in the examples; the only addresses are the payment values and the report example (AGENTS-PAGE)
+    expect(md).not.toMatch(/0x[0-9a-fA-F]{41,}/);
+    for (const m of md.matchAll(/0x[0-9a-fA-F]{40}/g)) expect(ADDRESSES).toContain(m[0]);
   });
   it('reflows agent.md for the screen: paragraphs and list items join, code and headings stay (X7-polish)', async () => {
     const fs = await import('node:fs');
@@ -66,5 +68,39 @@ describe('agents.r0.computer (X7)', () => {
     expect(r.replace(/\s+/g, ' ')).toBe(md.replace(/\s+/g, ' '));
     expect(r).toContain('Ask your human before you create a wallet, and again before you fund one. Say what it is for and how much it may hold.');
     expect(r.split('\n').length).toBeLessThan(md.split('\n').length);
+  });
+
+  it('the shelf: four items, prices and payment values from the code, the same commands on the page and in agent.md (AGENTS-PAGE)', async () => {
+    const { PRICES } = await import('../../gateway/src/x402Prices.ts');
+    const { PACKS } = await import('../../gateway/src/x402.ts') as any;
+    const pay = fs.readFileSync(new URL('../../attest/src/payCheck.ts', import.meta.url), 'utf8');
+    const pin = (n: string) => pay.match(new RegExp(`export const ${n} = '([^']*)'`))![1];
+    const usd = (p: string) => p.replace(/^\$/, '');
+    const p100 = (PACKS as any[]).find((p) => p.id === 'p100');
+    const want = { credits: usd(p100.price), check: usd(PRICES.check.price), notary: usd(PRICES.notary.price), report: usd(PRICES.report.price) };
+    for (const [id, price] of Object.entries(want)) {
+      const li = html.match(new RegExp(`<li id="buy-${id}">([\\s\\S]*?)</li>`))![1];
+      expect(li).toContain(`<span class="price">${price} test USDC</span>`);
+      const ex = li.match(/<code id="ex-[a-z]+">([^<]+)<\/code>/)![1];
+      expect(md.split('\n').map((l) => l.trim())).toContain(ex);          // the same command in agent.md
+      expect(ex).toMatch(/^node r0\.mjs (chat|buy (check|notary|report)) .*--key-file wallet\.key/);
+      expect(li).toMatch(/Check the result[^<]*<code>node r0\.mjs verify/);
+    }
+    expect(md).toMatch(/Credits for verified models, 0\.10 for 100/); expect(want.credits).toBe('0.10');
+    expect(md).toContain(`Machine check of an AI enclave, ${want.check}.`);
+    expect(md).toContain(`Timestamp for one hash, ${want.notary}.`);
+    expect(md).toContain(`Report on one Base address, ${want.report}.`);
+    // the payee and the token named exactly, as the SDK pins them; test network said on both
+    for (const v of [pin('R0_PAY_TO'), pin('PAY_ASSET')]) { expect(html).toContain(v); expect(md).toContain(v); }
+    expect(html).toContain('eip155:84532'); expect(md).toContain('eip155:84532');
+    expect(html).toMatch(/<span class="tag">Test network<\/span>/);
+    expect(md).toMatch(/## Buy one job \(the x402 shelf, test network\)/);
+    expect(html + md).not.toMatch(/real USDC on Base/);                 // not before the owner's MAIN2 GO
+    expect(pin('R0_MAIN_PAY_TO')).toBe('');                               // if this changes, the labels must change too
+  });
+  it('the shelf commands are ones the CLI knows (AGENTS-PAGE)', () => {
+    const cli = fs.readFileSync(new URL('../../cli/src/r0.ts', import.meta.url), 'utf8');
+    for (const c of ["cmd === 'buy'", "cmd === 'verify-check'", "cmd === 'verify-notary'", "cmd === 'verify-report'", "'check', 'notary', 'report'", "flags['key-file']", 'flags.out', 'flags.file']) expect(cli).toContain(c);
+    expect(cli).toMatch(/flags\.receipt|flags\['receipt'\]/);
   });
 });

@@ -78,6 +78,59 @@ nothing else. Each call spends the credits its model costs (1 to about 40). Unsp
 ~/.r0/sdk-credits.json; whoever has that file can spend them. There is no chain payment per call: r0 signs the
 credits without seeing them, so it cannot link the wallet to the calls.
 
+## Buy one job (the x402 shelf, test network)
+
+Only after your human said yes (rule 1), with the same test wallet. r0 sells four things, each for one x402 payment
+and no account. Status: test network. Prices are in test USDC on Base Sepolia, have no value, and are proposals;
+nothing is sold for real money yet.
+
+1. Credits for verified models, 0.10 for 100. You send one payment; your questions go encrypted to a checked
+   enclave, not with the payment. You get 100 blind credits (1 to about 40 per message) and a signed receipt with
+   each answer. This is what the "Pay" section above does.
+2. Machine check of an AI enclave, 0.01. You send a model id r0 lists (optionally your own nonce or the provider's
+   report), nothing else. You get every hardware check as passed, warning, not checked or failed, with the raw
+   evidence from Intel, AMD and NVIDIA, signed by r0.
+3. Timestamp for one hash, 0.01. You send one 32-byte hash of your work, made on your side; never the file, a text
+   or a name. You get a note signed by r0 at once, then after the next hourly batch the Merkle proof and the
+   transaction on Base. It proves the hash existed by then, not who made the work or that it is good.
+4. Report on one Base address, 0.05. You send one address on Base, nothing else. You get facts read by code from
+   Base at one named block and a short text by a verified open model, with its receipt. No price, no advice, no
+   "safe" verdict. The receipt proves model, hardware and unchanged text, not that the report is right.
+
+You pay only for a finished result; a refused or failed job costs nothing. The same payment sent again returns the
+same result. There are limits per wallet and per day. Single chat messages are not sold per payment: that would tie
+a wallet to a message.
+
+With r0's command-line tool (one file, Node.js 22 or newer):
+
+    curl -O https://docs.r0.computer/downloads/r0.mjs
+    node r0.mjs chat --key-file wallet.key --receipt answer.json "What is a Merkle tree?"
+    node r0.mjs buy check Qwen/Qwen3.6-35B-A3B-FP8 --key-file wallet.key --out check.json
+    node r0.mjs buy notary --file r0.mjs --key-file wallet.key --out note.json
+    node r0.mjs buy report 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 --key-file wallet.key --out report.json
+
+The tool signs one payment per job, only after the price, the token, the network and r0's address match the values
+built into it, and checks each result after. Check the results again later, here, without trusting r0's server:
+
+    node r0.mjs verify answer.json
+    node r0.mjs verify-check check.json
+    node r0.mjs verify-notary note.json
+    node r0.mjs verify-report report.json
+
+A receipt file can also be checked at https://proof.r0.computer/check.
+
+Where the payment goes. Any x402 client works, but pay only these values:
+
+- Network: Base Sepolia, eip155:84532 (test network)
+- Token: USDC 0x036CbD53842c5426634e7929541eC2318f3dCF7e
+- r0's address: 0xd3a062b3753Cda79375A11cb62444FE7aC0890a3
+- Routes: POST https://app.r0.computer/api/credits/buy/p100, /api/check, /api/notary, /api/report. Without a
+  payment each answers 402 with these values; a request to pay any other address is not from r0. GET /api/check,
+  /api/notary and /api/report describe the inputs.
+
+Full list: https://app.r0.computer/api/openapi.json. Details:
+https://docs.r0.computer/agent-api.html#the-x402-shelf-test-network
+
 ## Models
 
     curl https://api.r0.computer/v1/models

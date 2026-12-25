@@ -64,6 +64,35 @@ for (const width of [320, 390, 1280]) {
   await p.context().close();
 }
 
+// AGENTS-PAGE: the x402 shelf: four items with price, in/out, a copyable call and a check; payment values named; test network
+for (const width of [320, 390, 1280]) {
+  const p = await open({ viewport: { width, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  const shelf = p.locator('section.shelf');
+  await shelf.getByRole('heading', { level: 2, name: 'What an agent can buy' }).waitFor();
+  assert.equal((await shelf.locator('.tag').textContent()).trim(), 'Test network');
+  const items = await shelf.locator('.items > li').evaluateAll((l) => l.map((x) => [x.id, x.querySelector('.price').textContent, x.querySelectorAll('dt').length, x.querySelector('code[id^="ex-"]').textContent, !!x.querySelector('.check code')]));
+  assert.deepEqual(items.map((i) => [i[0], i[1]]), [['buy-credits', '0.10 test USDC'], ['buy-check', '0.01 test USDC'], ['buy-notary', '0.01 test USDC'], ['buy-report', '0.05 test USDC']]);
+  for (const i of items) { assert.equal(i[2], 2, `${i[0]}: what goes in, what comes out`); assert.match(i[3], /^node r0\.mjs /); assert.ok(i[4], `${i[0]}: how to check the result`); }
+  assert.equal(await p.locator('#payee').innerText(), '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3');
+  const copies = shelf.locator('button[data-copy]');
+  assert.equal(await copies.count(), 4);
+  for (const box of await copies.evaluateAll((l) => l.map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height, r.right]; }))) {
+    assert.ok(box[0] >= 44 && box[1] >= 44, `copy button at least 44 px (${box})`); assert.ok(box[2] <= width, 'copy button on screen');
+  }
+  await copies.nth(1).click();
+  await p.locator('button[data-copy="ex-check"]', { hasText: /Copied|Selected/ }).waitFor();
+  if (width === 1280) assert.equal(await p.evaluate(() => navigator.clipboard.readText()), 'node r0.mjs buy check Qwen/Qwen3.6-35B-A3B-FP8 --key-file wallet.key --out check.json');
+  await noOverflow(p, width);
+  if (out) await shelf.screenshot({ path: `${out}/agents-shelf-${width}.png`, caret: 'initial' });
+  await p.context().close();
+}
+{
+  const q = await open({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+  assert.ok(await q.locator('#buy-report').isVisible(), 'the shelf works without JavaScript');
+  assert.equal(await q.locator('section.shelf button[data-copy]:visible').count(), 0, 'no dead copy buttons without JavaScript');
+  await q.context().close();
+}
+
 // keyboard: Tab to the switch, Enter, the agent view gets focus and shows the plain text
 {
   const p = await open({ viewport: { width: 390, height: 844 } });

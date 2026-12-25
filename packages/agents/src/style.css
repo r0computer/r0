@@ -78,6 +78,19 @@ button:disabled { opacity: .5; cursor: default; }
 .rows a { justify-self: start; display: inline-flex; align-items: center; min-height: 44px; color: var(--fg-strong); }
 .rows span { color: var(--mut); font-size: .875rem; }
 
+/* X402-live AGENTS-PAGE: the shelf */
+.items { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 12px; }
+.items > li { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); scroll-margin-top: 16px; }
+.item-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.price { font: 500 .875rem/1.4 var(--font-mono); color: var(--fg-strong); white-space: nowrap; }
+.items dl, .payee dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 16px; margin: 12px 0 0; }
+.items dt, .payee dt { font: 500 .75rem/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--mut); margin-top: 8px; }
+.items dd, .payee dd { margin: 0; font-size: .9375rem; color: #c8c8c8; min-width: 0; }
+.items .box { max-width: none; }
+.check { margin: 10px 0 0; font-size: .875rem; color: #a8a8a8; }
+.payee { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-left: 2px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
+.payee dd.mono { overflow-wrap: anywhere; color: var(--fg); }
+
 /* the agent view: plain monospace text */
 .plain-note { margin: 28px 0 0; color: var(--mut); font-size: .875rem; }
 .plain { margin: 12px 0 32px; padding: 16px; overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -93,6 +106,9 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
   .human > section { padding: 40px 0; }
   .human > .demo { padding: 28px; }
   .uses { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .items { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .items dl, .payee dl { grid-template-columns: 110px minmax(0, 1fr); }
+  .items dt, .payee dt { margin-top: 2px; }
   .rows li { grid-template-columns: 200px minmax(0, 1fr); align-items: center; padding: 6px 0; }
   .plain code { font-size: .875rem; }
 }
