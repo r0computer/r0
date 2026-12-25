@@ -148,7 +148,10 @@ export class Workspace {
 
   private async change(f: string, after: string, what: string, secretChecked = false): Promise<string> {
     if (!secretChecked && !(await this.secretOk(f))) return 'The user did not allow opening this file. Nothing was written.';
-    const before = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null;
+    const raw = fs.existsSync(f) ? fs.readFileSync(f) : null, before = raw ? raw.toString('utf8') : null;
+    // NIGHT-3c: a file that is not UTF-8 text (Latin-1, UTF-16, binary) would come back with every other non-ASCII
+    // byte turned into U+FFFD, and undo could not bring it back: such a file is never changed.
+    if (raw && (raw.includes(0) || !Buffer.from(before!, 'utf8').equals(raw))) return `${this.rel(f)} is not UTF-8 text, so r0 code does not change it (writing it back would damage its other characters). Nothing was written. Convert it to UTF-8 first, or change it yourself.`;
     if (before === after) return 'No change: the file already has this content.';
     const d = diffLines(before ?? '', after, before === null ? '/dev/null' : this.rel(f), this.rel(f));
     if (!this.opts.autoApprove && !(await this.ask({ kind: 'write', title: `${what} ${this.rel(f)}?`, detail: d }))) return 'The user did not allow this change. Nothing was written.';
@@ -174,6 +177,7 @@ export class Workspace {
     if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string') throw new Error('old_text and new_text are needed');
     if (!(await this.secretOk(f))) return 'The user did not allow opening this file. Nothing was written.';
     const t = fs.readFileSync(f, 'utf8');
+    if (t.includes('\uFFFD') && !Buffer.from(t, 'utf8').equals(fs.readFileSync(f))) return this.change(f, t, 'Edit', true); // not UTF-8: change() refuses and says why
     // NIGHT-3c: a file with Windows line ends (CRLF) and an old_text written with plain newlines, as models write it:
     // match it with CRLF and keep the file's line ends in the new text.
     const crlf = !t.includes(oldText) && oldText.includes('\n') && !oldText.includes('\r') && t.includes('\r\n');

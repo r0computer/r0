@@ -240,6 +240,11 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     expect(fs.readFileSync(path.join(d, 'crlf.txt'), 'utf8')).toBe('x\r\nz\r\n'); // replaced, line ends kept
     expect(await ws.write('new.txt', 'a\nb\n')).toMatch(/Done/);
     expect(fs.readFileSync(path.join(d, 'new.txt'), 'utf8')).toBe('a\nb\n'); // a new file is written as given
+    const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x78, 0x0a]); // 'café\nx\n' in Latin-1
+    fs.writeFileSync(path.join(d, 'latin.txt'), latin);
+    expect(await ws.edit('latin.txt', 'x', 'y')).toMatch(/latin.txt is not UTF-8 text.*Nothing was written/);
+    expect(await ws.write('latin.txt', 'new\n')).toMatch(/not UTF-8 text/);
+    expect(fs.readFileSync(path.join(d, 'latin.txt')).equals(latin)).toBe(true); // byte for byte unchanged
     fs.writeFileSync(path.join(d, 'small.ts'), 'const needle = 1;\n');
     expect(ws.search('needle', '.')).toBe('small.ts:1: const needle = 1;\n(1 file over 2 MB not searched: read_file with a line range reads them)');
   });
