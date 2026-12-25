@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { agentHandler, x402Credits, TokenPool, serve } from '../src/agent.ts';
+import { agentHandler, x402Credits, TokenPool, serve, freeUsedUp } from '../src/agent.ts';
 import { createApp } from '../../gateway/src/app.ts';
 import { MockUpstream } from '../../gateway/src/upstream/mock.ts';
 import { CreditIssuer } from '../../gateway/src/credits.ts';
@@ -303,5 +303,32 @@ describe('U-tools: tool calls and JSON answers', () => {
     expect((await ask('hello')).r0).not.toHaveProperty('valid_json');
     const s = { type: 'json_schema', json_schema: { name: 'x', schema: { type: 'object' } } };
     await ask('hello', { response_format: s }); expect(opened.at(-1).response_format).toEqual(s);
+  });
+});
+
+describe('NIGHT-4e: free tier used up on the command line', () => {
+  const usedUp = (base: typeof fetch) => ((u: any, i: any) => String(u).endsWith('/credits/free')
+    ? Promise.resolve(Response.json({ error: "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits." }, { status: 429 }))
+    : base(u, i)) as typeof fetch;
+
+  it('r0 serve --free says how to go on (R0_CODE or --key-file), streamed or not', async () => {
+    const h = agentHandler({ api: API, fetchImpl: usedUp(f), freeHint: 'agent-api.html#start-it' });
+    const r = await post(h, { messages: [{ role: 'user', content: 'hi' }] });
+    expect(r.status).toBe(429);
+    const m: string = ((await r.json()) as any).error.message;
+    expect(m).toMatch(/^Today's free credits are used up/);
+    expect(m).toContain('R0_CODE');
+    expect(m).toContain('--key-file FILE');
+    expect(m).toContain('https://docs.r0.computer/agent-api.html#start-it');
+    const s = await (await post(h, { stream: true, messages: [{ role: 'user', content: 'hi' }] })).text();
+    expect(s).toContain('R0_CODE');
+  });
+
+  it('no hint with paid credits, for other errors, or without freeHint (the SDK adds its own)', async () => {
+    expect(freeUsedUp("Today's free credits are used up.", false, 'x')).toBe("Today's free credits are used up.");
+    expect(freeUsedUp('some other failure', true, 'x')).toBe('some other failure');
+    const m: string = ((await (await post(agentHandler({ api: API, fetchImpl: usedUp(f) }), { messages: [{ role: 'user', content: 'hi' }] })).json()) as any).error.message;
+    expect(m).toMatch(/^Today's free credits are used up/);
+    expect(m).not.toContain('R0_CODE');
   });
 });

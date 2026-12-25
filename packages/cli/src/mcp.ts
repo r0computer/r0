@@ -7,6 +7,7 @@
 import type { ChatMessage } from '../../attest/src/client.ts';
 import { chat, sendable, verifyEnclave, verifyReceiptFile, DEFAULT_API, type Options } from './sdk.ts';
 import type { TokenSource } from './agent.ts';
+import { freeUsedUp } from './agent.ts';
 
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 export const MAX_LINE = 4_000_000;
@@ -15,7 +16,9 @@ const MAX_MESSAGES = 200;
 export interface McpOptions extends Options { tokens?: TokenSource; strict?: boolean; version?: string; log?: (line: string) => void;
   /** M1: the remote server at mcp.r0.computer. The checks and the encryption run on r0's server, not the user's machine,
    *  so every text that says "this computer" says so instead, and answers carry REMOTE_LABEL. */
-  remote?: boolean }
+  remote?: boolean;
+  /** NIGHT-4e: docs page the free-tier-used-up error points to (set by `r0 mcp`) */
+  freeHint?: string }
 
 export const REMOTE_LABEL = "Checks run on r0's server. For checks on your own machine, use the local version.";
 
@@ -158,7 +161,7 @@ export function mcpHandler(o: McpOptions) {
           return ok(r);
         } catch (e: any) {
           log(`${name} failed: ${e?.message ?? e}`);
-          return ok(toolError(`r0 could not do this: ${e?.message ?? e}`));
+          return ok(toolError(`r0 could not do this: ${freeUsedUp(String(e?.message ?? e), !o.tokens && !o.remote, o.freeHint)}`));
         }
       }
       default: return bad(-32601, `method not found: ${String(msg.method).slice(0, 60)}`);

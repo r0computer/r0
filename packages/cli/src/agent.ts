@@ -337,6 +337,12 @@ export function plainError(e: any): string {
   const code = e?.cause?.code;
   return `r0 could not be reached, or the connection broke off (${typeof code === 'string' && /^[A-Z0-9_]{2,40}$/.test(code) ? code : m}). Check the internet connection of this computer and try again`;
 }
+/** NIGHT-4e: the gateway's free-tier message says "use a code or buy credits"; on the command line this says how. */
+export function freeUsedUp(m: string, free: boolean, doc?: string): string {
+  return doc && free && /free credits/i.test(m) && /used up/i.test(m)
+    ? `${m} To go on now, start it again with a credit code in R0_CODE (r0c-...) or --key-file FILE (a Base Sepolia test wallet key that holds test USDC) instead of --free: https://docs.r0.computer/${doc}`
+    : m;
+}
 const isJson = (t: string): boolean => { try { JSON.parse(t); return true; } catch { return false; } };
 
 /** `r0 serve` spends the owner's credits, and any website can send a form-like request to 127.0.0.1 without asking the
@@ -382,7 +388,7 @@ function cleanMessages(x: unknown): ChatMessage[] | string {
   return out;
 }
 
-export interface ServeOptions extends Options { /** paid credits; without, the public free tier is used (for trying it out) */ tokens?: TokenSource; /** if set, callers must send Authorization: Bearer <token> */ token?: string; strict?: boolean; log?: (line: string) => void;
+export interface ServeOptions extends Options { /** NIGHT-4e: docs page (path#anchor) that the free-tier-used-up error points to, set by the r0 commands (the SDK has its own hint) */ freeHint?: string; /** paid credits; without, the public free tier is used (for trying it out) */ tokens?: TokenSource; /** if set, callers must send Authorization: Bearer <token> */ token?: string; strict?: boolean; log?: (line: string) => void;
   /** OC1: each receipt as it arrives, to keep on this computer (r0 endpoint writes them to ~/.r0/receipts.jsonl) */
   onReceipt?: (receipt: unknown, model: string) => void;
   /** S1-dev: Shielded models ("shielded/..."), only when named, with an invite code; tickets kept in `pool` */
@@ -461,7 +467,7 @@ export function agentHandler(o: ServeOptions) {
         return Response.json({ id, object: 'chat.completion', created, model: res.model,
           choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: ended(res) }],
           usage: res.usage, r0: r0Of(res) }, { headers: res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {} });
-      } catch (e: any) { const m = plainError(e); log(`error ${m}`); return err(e?.status === 429 ? 429 : 502, m, 'r0_error'); }
+      } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); log(`error ${m}`); return err(e?.status === 429 ? 429 : 502, m, 'r0_error'); }
     }
 
     // Streaming: OpenAI chunk format; the last chunk carries the r0 receipt, then [DONE].
@@ -481,7 +487,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = plainError(e); send({ error: { message: m, type: 'r0_error' } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send({ error: { message: m, type: 'r0_error' } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },

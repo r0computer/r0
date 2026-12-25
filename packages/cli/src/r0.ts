@@ -70,7 +70,7 @@ const USAGE = `usage:
   r0 endpoint [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--strict]   (r0 serve for coding tools: a local key, receipts kept on this computer)
   r0 mcp (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
   r0 advisories
-  r0 verify-download [--state FILE] <file>   (is this r0.mjs or r0-relay.mjs one r0 published in its key log?)
+  r0 verify-download [--state FILE] <file>   (is this file (r0.mjs, r0-relay.mjs, or node.mjs / browser.mjs of the SDK) one r0 published in its key log?)
   r0 sync-delete [--state FILE] (- | --code-file FILE)   (deletes the synced copy; the sync code is read from standard input or a file)
 options: --api URL (default ${DEFAULT_API}), --json, --relay URL (a third-party OHTTP relay), --config FILE (from r0 save-config FILE: no direct request to r0), --plain-ohttp (RFC 9458 messages)`;
 
@@ -103,6 +103,16 @@ async function readStdin(): Promise<string> {
   let n = 0;
   for await (const c of process.stdin) { n += (c as Buffer).length; if (n > MAX_STDIN) throw new Error('the question on standard input is larger than 1 MB'); parts.push(c as Buffer); }
   return Buffer.concat(parts).toString('utf8');
+}
+
+/** The opencode.json that `r0 endpoint` prints. NIGHT-4e: the same as docs.r0.computer/opencode (tools on for the
+ *  models that passed the tool test, sharing off so OpenCode never uploads a session to a share link). */
+export function openCodeConfig(port = 8790) {
+  const m = (name: string) => ({ name, tool_call: true });
+  return { $schema: 'https://opencode.ai/config.json',
+    provider: { r0: { npm: '@ai-sdk/openai-compatible', name: 'r0 (verified)', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: '{file:~/.r0/local-key}' },
+      models: { 'Qwen/Qwen3.6-35B-A3B-FP8': m('Qwen3.6 35B A3B (r0)'), 'tinfoil/gpt-oss-120b': m('gpt-oss 120B (r0)'), 'z-ai/glm-5.3-flash': m('GLM 5.3 Flash (r0)') } } },
+    model: 'r0/Qwen/Qwen3.6-35B-A3B-FP8', share: 'disabled' };
 }
 
 export async function main(argv: string[], out: (s: string) => void = console.log, fetchImpl?: typeof fetch, stdin: () => Promise<string> = readStdin): Promise<number> {
@@ -272,14 +282,14 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         shielded = { invite, pool: new TokenPool(tf, fs) };
         out(`Shielded models on (R0_SHIELDED_INVITE): only when a request names one ("shielded/..."; list them with GET /v1/models?shielded=1). Their provider reads what is sent; personal data is swapped on this computer first. Tickets are kept in ${tf}`);
       }
-      const s = await serve({ ...net, port, tokens, token, strict, onReceipt, shielded, log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
+      const s = await serve({ ...net, port, tokens, token, strict, onReceipt, shielded, freeHint: 'agent-api.html#start-it', log: (l) => out(`${new Date().toISOString().slice(11, 19)} ${l}`) });
       const a = s.address() as { port: number };
       out(`r0 agent endpoint on http://127.0.0.1:${a.port}/v1 (OpenAI-compatible: POST /v1/chat/completions, GET /v1/models, GET /v1/models/{model})${token ? '; send Authorization: Bearer <token>' : ''}`);
       out(keyFile ? 'paying with x402 blind credits (Base Sepolia test USDC only)' : havePool && !process.env.R0_CODE ? 'paying with the blind credits in the pool file' : tokens ? 'paying with the blind credits from your code' : 'using the public free tier (limited per day)');
       if (ep) {
         out(`local key: in ${path.join(r0dir, 'local-key')} (send it as the API key; only programs on this computer can use it)`);
         out(`receipts: ${path.join(r0dir, 'receipts.jsonl')}; a message is never sent when a check fails${strict ? ', nor when one warns (--strict)' : ' (add --strict to refuse on warnings too)'}`);
-        out(`OpenCode: put this in opencode.json (docs.r0.computer/opencode):\n${JSON.stringify({ $schema: 'https://opencode.ai/config.json', provider: { r0: { npm: '@ai-sdk/openai-compatible', name: 'r0 (verified)', options: { baseURL: `http://127.0.0.1:${a.port}/v1`, apiKey: '{file:~/.r0/local-key}' }, models: { 'Qwen/Qwen3.6-35B-A3B-FP8': { name: 'Qwen3.6 35B A3B (r0)' } } } }, model: 'r0/Qwen/Qwen3.6-35B-A3B-FP8' }, null, 2)}`);
+        out(`OpenCode: put this in opencode.json (docs.r0.computer/opencode):\n${JSON.stringify(openCodeConfig(a.port), null, 2)}`);
       }
       await new Promise<void>((done) => { process.once('SIGINT', done); process.once('SIGTERM', done); });
       s.close();
@@ -304,7 +314,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       }
       else if (process.env.R0_CODE) tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool: poolOf(TokenPool)(flags) });
       say(`r0 MCP server ready (${keyFile ? 'paying with x402 blind credits, Base Sepolia test USDC only' : tokens ? 'paying with the blind credits from your code' : 'public free tier, limited per day'})`);
-      await runMcp({ ...net, tokens, strict: flags.strict === true, version: R0_VERSION, log: (l) => say(`r0 ${new Date().toISOString().slice(11, 19)} ${l}`) });
+      await runMcp({ ...net, tokens, strict: flags.strict === true, version: R0_VERSION, freeHint: 'mcp.html#without-npm', log: (l) => say(`r0 ${new Date().toISOString().slice(11, 19)} ${l}`) });
       return 0;
     }
     if (cmd === 'chat') {

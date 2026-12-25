@@ -101,3 +101,21 @@ describe('W6b MCP server', () => {
     expect(JSON.parse(lines[0]).error.message).toContain('g\u00fcn\u20ac');
   });
 });
+
+describe('NIGHT-4e: free tier used up', () => {
+  it('r0_chat on the free tier says how to go on; the remote server does not', async () => {
+    const usedUp = ((u: any, i: any) => String(u).endsWith('/credits/free')
+      ? Promise.resolve(Response.json({ error: "Today's free credits are used up. They reset at 00:00 UTC. You can also use a code or buy credits." }, { status: 429 }))
+      : f(u, i)) as typeof fetch;
+    const call = async (remote?: boolean) => {
+      const r: any = await mcpHandler({ api: API, fetchImpl: usedUp, version: '0.1.0', remote, freeHint: 'mcp.html#without-npm' })(rpc(1, 'tools/call', { name: 'r0_chat', arguments: { question: 'hi' } }));
+      return { isError: r.result.isError, text: r.result.content[0].text as string };
+    };
+    const local = await call();
+    expect(local.isError).toBe(true);
+    expect(local.text).toContain("Today's free credits are used up");
+    expect(local.text).toContain('R0_CODE');
+    expect(local.text).toContain('https://docs.r0.computer/mcp.html#without-npm');
+    expect((await call(true)).text).not.toContain('R0_CODE');
+  });
+});
