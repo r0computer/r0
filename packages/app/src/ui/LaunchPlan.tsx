@@ -249,7 +249,7 @@ export function LaunchPlan({ cfg }: { cfg: Config }) {
             <button class={`btn sm ${st.promises === NOTHING_PROMISED ? '' : 'ghost'}`} disabled={!free} aria-pressed={st.promises === NOTHING_PROMISED} onClick={() => void save({ ...st, promises: NOTHING_PROMISED })}>Nothing promised</button>
           </div>
           <Text st={st} save={save} free={free} k="wallet" label="Launch wallet" help="The wallet that will launch the token or become its admin. Only this wallet can tie a token to the plan." ph="0x…" />
-          {free && (window as any).ethereum && <button class="link small" onClick={async () => { try { const { walletAccount } = await import('../lib/walletAsk.ts'); const a = await walletAccount((window as any).ethereum); void save({ ...st, wallet: a.toLowerCase() }); } catch (e: any) { setErr(e?.message ?? String(e)); } }}>Use this browser's wallet</button>}
+          {free && (window as any).ethereum && <button class="link small" onClick={async () => { try { const { walletAccount } = await import('../lib/walletAsk.ts'); const a = await walletAccount((window as any).ethereum); setErr(''); void save({ ...st, wallet: a.toLowerCase() }); } catch (e: any) { setErr(e?.message ?? String(e)); } }}>Use this browser's wallet</button>}
           <Text st={st} save={save} free={free} k="links" label="Links (optional, one per line)" area ph="https://…" />
           <Text st={st} save={save} free={free} k="image" label="Picture address (optional)" help="https:// or ipfs://, if the picture already exists. Compared as text; the card never loads it." />
           <Text st={st} save={save} free={free} k="shareAt" label="Where your share sits (optional)" help="Addresses, if not the launch wallet." area />
@@ -416,15 +416,17 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
   const message = validToken ? signText(tk, r.receiptHash) : '';
   useEffect(() => { setMade(undefined); }, [token, sig]);
   const copy = async (t: string, ok: string) => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(t)) ? ok : 'Could not copy: select it and copy it.'); };
+  const [asking, setAsking] = useState(false); const [wErr, setWErr] = useState('');
   async function signHere() {
-    setErr('');
+    if (asking) return; // NIGHT-2: one wallet request at a time; its answer is said under the button
+    setWErr(''); setAsking(true);
     try {
       const eth = (window as any).ethereum;
       if (!eth) throw new Error('This browser has no wallet. Sign the message in your wallet app and paste the signature.');
       // FIX-wallet4100: one permission prompt more on 4100, plain errors
       const { walletPersonalSign } = await import('../lib/walletAsk.ts');
-      setSig((await walletPersonalSign(eth, message, { want: plan.wallet, wrong: (a) => `This browser's wallet is ${a}, not the plan's launch wallet ${plan.wallet}.` })).sig);
-    } catch (e: any) { setErr(e?.message ?? String(e)); }
+      setSig((await walletPersonalSign(eth, message, { want: plan.wallet, wrong: (a) => `This browser's wallet is ${a}, not the plan's launch wallet ${plan.wallet}. Switch accounts in the wallet, or sign in the launch wallet's app and paste the signature.` })).sig);
+    } catch (e: any) { setWErr(e?.message ?? String(e)); } finally { setAsking(false); }
   }
   async function make() {
     setBusy(true); setErr('');
@@ -465,9 +467,10 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
         <p class="small">Sign this message with the launch wallet {plan.wallet}. It ties the token to this plan; it is not a transaction and costs nothing.</p>
         <pre class="lc-msg mono small" tabIndex={0}>{message}</pre>
         <div class="row wrap">
-          {(window as any).ethereum && <button class="btn" onClick={signHere}>Sign with this browser's wallet</button>}
+          {(window as any).ethereum && <button class="btn" disabled={asking} onClick={signHere}>Sign with this browser's wallet</button>}
           <button class="btn ghost" onClick={() => void copy(message, 'Message copied.')}><Icon name="copy" size={14} />Copy message</button>
         </div>
+        {asking ? <p class="small muted" role="status">Waiting for your wallet. Open the wallet app to sign or decline.</p> : wErr && <p class="error small" role="alert">{wErr}</p>}
         <div class="lc-field"><label for="lc-sig">Signature</label><textarea id="lc-sig" {...CODE_FIELD} class="mono" rows={3} value={sig} onInput={(e) => setSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
       </div>}
       {note && <p class="small" role="status">{note}</p>}

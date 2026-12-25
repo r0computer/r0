@@ -48,8 +48,12 @@ const ctx = await device();
 await ctx.exposeBinding('__testSign', async (_s, msgHex) => current.signMessage({ message: { raw: msgHex } }));
 await ctx.exposeBinding('__testAccount', async () => current.address);
 await ctx.addInitScript(() => {
+  globalThis.__r0WalletWaitMs = 1500; // NIGHT-2: a silent wallet gives the button back after 1.5 s here (60 s in use)
+  window.__signs = 0;
   window.ethereum = { request: async ({ method, params }) => {
     if (method === 'eth_requestAccounts') return [await window.__testAccount()];
+    if (method === 'personal_sign' && window.__fault === 'decline') throw Object.assign(new Error('User denied message signature.'), { code: 4001 });
+    if (method === 'personal_sign' && window.__fault === 'silent') { window.__signs++; return new Promise(() => {}); }
     if (method === 'personal_sign') return window.__testSign(params[0]);
     throw new Error('unsupported ' + method);
   } };
@@ -62,6 +66,22 @@ await page.getByText('Test list on this computer only').waitFor({ timeout: 30_00
 await page.getByRole('heading', { name: 'Prove a track record without showing the wallet' }).waitFor();
 await audit(page, 'track start');
 if (shots) await page.screenshot({ path: `${shots}/track-make.png`, fullPage: true });
+
+// NIGHT-2: the wallet declines; then a wallet that never answers: one request only (a second tap does nothing), a line
+// says where to look, and the wait ends with a plain sentence and the button back
+const oldBtn = page.getByRole('button', { name: "Sign with this browser's wallet: old wallet" });
+await page.evaluate(() => { window.__fault = 'decline'; });
+await oldBtn.click();
+await page.getByText('You declined in the wallet. Nothing was signed or sent.').waitFor();
+await page.evaluate(() => { window.__fault = 'silent'; });
+await oldBtn.click();
+await page.getByText('Waiting for your wallet. Open the wallet app to sign or decline.').waitFor();
+assert.ok(await oldBtn.isDisabled(), 'sign button open while the wallet is asked');
+assert.equal(await page.getByText('You declined in the wallet').count(), 0, 'the old error stayed during a new request');
+await page.getByText(/^The wallet has not answered for 3 seconds\. Open the wallet app/).waitFor({ timeout: 10_000 });
+assert.equal(await page.evaluate(() => window.__signs), 1);
+await oldBtn.and(page.locator(':enabled')).waitFor();
+await page.evaluate(() => { window.__fault = ''; });
 
 // an outsider wallet is refused before any proof
 current = outsider;

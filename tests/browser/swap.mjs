@@ -121,7 +121,7 @@ try {
   assert.match(card, /Approve exactly 100 USDC/);
   await sheet.getByText(/Per-trade limit: 50 USDC; change it in Settings/).waitFor();
   await sheet.getByText(/and in a separate request your wallet address/).waitFor();
-  await sheet.getByText(/signing will ask it to switch/).waitFor();
+  await sheet.getByText('Your wallet is on Base; Buy will ask it to switch to Base Sepolia (test network).').waitFor();
   await sheet.locator('button:enabled', { hasText: 'Buy' }).waitFor({ timeout: 10000 });
   await p.screenshot({ path: `${out}/w7-swap-card-mobile.png`, fullPage: true, caret: 'initial' });
   await sheet.locator('.swap-details summary').click();

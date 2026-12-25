@@ -109,3 +109,87 @@ describe('transactions', () => {
     expect(plainWalletError(new Error('The price moved since this card was shown.')).message).toMatch(/price moved/); // r0's own text stays
   });
 });
+
+// NIGHT-2: a wallet that never answers, refuses or does not know the network, or changes account/network mid-flow.
+import { ensureChain, stillSame, noAnswer, netName, walletWaitMs, NO_ANSWER, stillWaiting } from '../src/lib/walletAsk.ts';
+describe('NIGHT-2 wallet faults', () => {
+  const never = () => new Promise(() => {});
+  const withWait = async (ms: number, f: () => Promise<void>) => { (globalThis as any).__r0WalletWaitMs = ms; try { await f(); } finally { delete (globalThis as any).__r0WalletWaitMs; } };
+  it('default wait is a minute; a silent wallet gives the button back with a plain sentence', async () => {
+    expect(walletWaitMs()).toBe(60_000);
+    await withWait(30, async () => {
+      const w = { request: never };
+      const e: any = await walletAccount(w).catch((x) => x);
+      expect(e.code).toBe(NO_ANSWER);
+      expect(e.message).toMatch(/has not answered for 0 seconds.*Open the wallet app.*Nothing was signed or sent/);
+    });
+    expect(noAnswer(60_000).message).toMatch(/for 60 seconds/);
+  });
+  it('a signature waits twice as long as an account request', async () => {
+    await withWait(40, async () => {
+      let n = 0;
+      const w = { request: ({ method }: any) => method === 'eth_requestAccounts' ? Promise.resolve([A]) : new Promise((ok) => setTimeout(() => ok('0x' + (++n)), 60)) };
+      expect((await walletPersonalSign(w, 'hi')).sig).toBe('0x1');
+    });
+  });
+  it('already on the network: no switch asked', async () => {
+    const w = fake({ eth_chainId: ['0x14a34'] });
+    expect(await ensureChain(w, 84532)).toBe(84532);
+    expect(w.calls).toEqual(['eth_chainId']);
+  });
+  it('switch refused: says where the wallet stayed and that nothing was sent', async () => {
+    const w = fake({ eth_chainId: ['0x2105'], wallet_switchEthereumChain: [err(4001)] });
+    const e: any = await ensureChain(w, 84532).catch((x) => x);
+    expect(e.message).toBe('The wallet stayed on Base. Nothing was sent. Tap again and accept the switch to Base Sepolia (test network), or switch in the wallet first.');
+  });
+  it('unknown network (4902): asks to add it, then switches', async () => {
+    let chain = '0x1';
+    const calls: any[] = [];
+    const w = { request: async ({ method, params }: any) => {
+      calls.push({ method, params });
+      if (method === 'eth_chainId') return chain;
+      if (method === 'wallet_switchEthereumChain') { if (!calls.some((c) => c.method === 'wallet_addEthereumChain')) throw err(4902, 'Unrecognized chain'); chain = params[0].chainId; return null; }
+      if (method === 'wallet_addEthereumChain') return null;
+      throw err(4200);
+    } };
+    expect(await ensureChain(w, 84532)).toBe(84532);
+    const add = calls.find((c) => c.method === 'wallet_addEthereumChain').params[0];
+    expect(add).toMatchObject({ chainId: '0x14a34', chainName: 'Base Sepolia', rpcUrls: ['https://sepolia.base.org'], nativeCurrency: { symbol: 'ETH', decimals: 18 } });
+  });
+  it('MetaMask-style -32603 "Unrecognized chain ID" also counts as unknown', async () => {
+    let chain = '0x1';
+    const w = { request: async ({ method, params }: any) => {
+      if (method === 'eth_chainId') return chain;
+      if (method === 'wallet_switchEthereumChain') { if (chain === '0x1') throw err(-32603, 'Unrecognized chain ID "0x14a34". Try adding the chain using wallet_addEthereumChain first.'); return null; }
+      if (method === 'wallet_addEthereumChain') { chain = params[0].chainId; return null; } // this wallet switches on add
+      throw err(4200);
+    } };
+    expect(await ensureChain(w, 84532)).toBe(84532);
+  });
+  it('add refused: plain sentence, nothing sent', async () => {
+    const w = fake({ eth_chainId: ['0x1'], wallet_switchEthereumChain: [err(4902)], wallet_addEthereumChain: [err(4001)] });
+    expect((await ensureChain(w, 84532).catch((x) => x)).message).toMatch(/^The wallet stayed on Ethereum\. Nothing was sent\./);
+  });
+  it('wallet says yes but stays on another network', async () => {
+    const w = fake({ eth_chainId: ['0x89'], wallet_switchEthereumChain: [null] });
+    expect((await ensureChain(w, 8453).catch((x) => x)).message).toBe('Your wallet is still on Polygon, not Base. Nothing was sent. Switch to Base in the wallet, then tap again.');
+  });
+  it('switch never answered: the wait ends with a plain sentence', async () => {
+    await withWait(30, async () => {
+      const w = { request: ({ method }: any) => method === 'eth_chainId' ? Promise.resolve('0x1') : never() };
+      expect(((await ensureChain(w, 84532).catch((x) => x)) as any).code).toBe(NO_ANSWER);
+    });
+  });
+  it('stillSame: account or network changed between steps', async () => {
+    await expect(stillSame(fake({ eth_accounts: [[A]], eth_chainId: ['0x14a34'] }), A, 84532, 'Nothing was sent.')).resolves.toBeUndefined();
+    expect((await stillSame(fake({ eth_accounts: [[B]], eth_chainId: ['0x14a34'] }), A, 84532, 'Step 1 was sent.').catch((x) => x)).message)
+      .toBe('The wallet switched to account 0x7099…79c8 during this. Step 1 was sent. Switch back to 0xf39f…2266 in the wallet, then tap again.');
+    expect((await stillSame(fake({ eth_accounts: [[A]], eth_chainId: ['0x2105'] }), A, 84532, 'Nothing was sent.').catch((x) => x)).message)
+      .toBe('The wallet moved to Base during this. Nothing was sent. Switch back to Base Sepolia (test network) in the wallet, then tap again.');
+  });
+  it('netName and stillWaiting', async () => {
+    expect(netName(8453)).toBe('Base'); expect(netName(999)).toBe('network 999'); expect(netName(NaN)).toBe('an unknown network');
+    let hit = 0; stillWaiting(() => hit++, 5); const stop = stillWaiting(() => hit += 10, 5); stop();
+    await new Promise((ok) => setTimeout(ok, 20)); expect(hit).toBe(1);
+  });
+});

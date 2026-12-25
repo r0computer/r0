@@ -18,7 +18,7 @@ const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'ht
 
 export { mayBeOrder } from '../lib/orderCheck.ts';
 import { mayBeOrder } from '../lib/orderCheck.ts';
-import { afterTxError, isDeclined, walletAccount, walletCode } from '../lib/walletAsk.ts';
+import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName } from '../lib/walletAsk.ts';
 
 /** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
  *  and by Send, which opens the filled card at once instead of sending an order to the model. */
@@ -100,7 +100,7 @@ async function waitCalls(eth: any, id: string): Promise<{ ok: boolean; hashes: s
   throw new Error('No confirmation after 3 minutes. Check the transactions in your wallet.');
 }
 
-type Step = { what: string; state: 'wait' | 'sign' | 'mining' | 'done' | 'failed'; hash?: string; note?: string };
+type Step = { what: string; state: 'wait' | 'sign' | 'mining' | 'done' | 'failed'; hash?: string; note?: string; trade?: boolean };
 
 export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Config; intent: Intent; /** W-trade-chat: e.g. 'Dollars are paid in USDC.' */ note?: string; onExplain: (r: { name: string; text: string; summary: string }) => void; /** W-wallet-create: "I already have a wallet" opens Account */ onAccount?: () => void }) {
   const [S, setS] = useState<typeof import('../lib/swap.ts')>();
@@ -213,13 +213,16 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     setErr('');
     if (walletKind === 'base') return signBase(); // no await before it: the wallet window must open inside the tap
     if (!eth) { setErr('No browser wallet found in this browser.'); return; }
+    let sentSteps = 0, n = 0, tradeAt = -1;
+    // what was sent when a flow stops at step i (0-based): said with every stop, so nobody has to guess
+    const sentText = (i: number, again = true) => i === 0 ? 'Nothing was sent.'
+      : tradeAt >= 0 && i > tradeAt ? `The trade was sent; step ${i + 1} of ${n} (setting the approval back to 0) was not. You can set it to 0 later from your wallet's approvals list.`
+      : `Step ${i + 1} of ${n} and after were not sent; the steps marked done above were.${again ? ' Tap Buy to try again with a fresh quote.' : ''}`;
     try {
       const acct = await walletAccount(eth); // FIX-wallet4100: one permission prompt more on 4100, plain errors
-      if (String(acct).toLowerCase() !== owner.toLowerCase()) throw new Error(`Switch your browser wallet to ${owner}, the wallet connected in Account.`);
-      let cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16);
-      if (cid !== N.chainId) { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x' + N.chainId.toString(16) }] }); cid = parseInt(await eth.request({ method: 'eth_chainId' }), 16); }
-      setChainId(cid);
-      if (cid !== N.chainId) throw new Error(`Your wallet is not on ${N.name}. Nothing was sent.`);
+      if (String(acct).toLowerCase() !== owner.toLowerCase()) throw new WalletError(`This browser's wallet is on ${acct.slice(0, 6)}…${acct.slice(-4)}, not ${owner.slice(0, 6)}…${owner.slice(-4)}, the wallet connected in Account. Nothing was sent. Switch accounts in the wallet, then tap Buy again.`);
+      // NIGHT-2: switch (or add, then switch) with plain sentences for a refusal, an unknown network or no answer
+      const cid = await ensureChain(eth, N.chainId).finally(() => walletChainId(eth).then(setChainId, () => {}));
       // A fresh quote right before signing, so the minimum amount out matches the pool now.
       const fresh = await S.getQuote(await reader(), cur.current ?? intent, owner);
       const plan = S.buildPlan(fresh, owner, slip, undefined, builder);
@@ -242,14 +245,17 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       const stop = S.blockers(fresh, { capUsdc: cap, capOk: S.allowCovers(allowed, fresh, slip, usdNow), slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }), price: fpc, usd: usdNow, needSecond: !N.test, second });
       if (stop.length) { setQ(fresh); setQAt(Date.now()); keepChecks(fresh, fsim, fpc); throw new Error(stop.join(' ')); }
       setQ(fresh); setQAt(Date.now()); keepChecks(fresh, fsim, fpc);
-      const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait' }));
+      n = plan.txs.length; tradeAt = plan.txs.findIndex((t) => t.to.toLowerCase() === S.NETS[NET].router.toLowerCase());
+      const st: Step[] = plan.txs.map((t) => ({ what: t.what, state: 'wait', trade: t.to.toLowerCase() === S.NETS[NET].router.toLowerCase() }));
       setSteps([...st]);
       // W-trade-chat: approval and swap in one wallet prompt when the wallet can run them together (EIP-5792, all or
       // nothing); otherwise one prompt per transaction, as before.
       if (plan.txs.length > 1 && await atomicOk(eth, owner, N.chainId)) {
         for (const x of st) { x.state = 'sign'; x.note = 'Confirm both in one wallet prompt.'; }
         setSteps([...st]);
-        const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] });
+        await stillSame(eth, owner, N.chainId, 'Nothing was sent.');
+        const quiet = stillWaiting(() => { for (const x of st) x.note = TX_WAIT_NOTE; setSteps([...st]); });
+        const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] }).finally(quiet);
         for (const x of st) { x.state = 'mining'; x.note = 'Waiting for the network.'; }
         setSteps([...st]);
         const res = await waitCalls(eth, typeof id === 'string' ? id : id?.id);
@@ -261,8 +267,12 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       for (let i = 0; i < plan.txs.length; i++) {
         if (!open.current) return; // the card was closed: nothing more is asked of the wallet
         const t = plan.txs[i];
+        // NIGHT-2: a wallet that changed account or network since the last step stops here, before it is asked
+        sentSteps = i;
+        await stillSame(eth, owner, N.chainId, sentText(i, false));
         st[i] = { ...st[i], state: 'sign', note: plan.txs.length > 1 ? `Step ${i + 1} of ${plan.txs.length}: confirm it in your wallet.` : 'Confirm it in your wallet.' }; setSteps([...st]);
-        const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] });
+        const quiet = stillWaiting(() => { if (st[i].state === 'sign') { st[i] = { ...st[i], note: TX_WAIT_NOTE }; setSteps([...st]); } });
+        const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] }).finally(quiet);
         st[i] = { ...st[i], state: 'mining', hash, note: 'Waiting for the network.' }; setSteps([...st]);
         const ok = await waitReceipt(hash);
         st[i] = { ...st[i], state: ok ? 'done' : 'failed', note: ok ? undefined : 'Reverted onchain: nothing was swapped by this step.' }; setSteps([...st]);
@@ -271,7 +281,9 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     } catch (e: any) {
       // FIX-wallet4100: wallet errors in plain words; on 4100 the permission is asked again and the user taps again
       // (a transaction is never sent again by itself)
-      const m = isDeclined(e) || (walletCode(e) === undefined && /reject|denied|cancel/i.test(String(e?.message))) ? 'You declined in the wallet. Nothing more was sent.'
+      const part = ' ' + sentText(sentSteps);
+      const m = e instanceof WalletError && e.code !== 4100 ? e.message
+        : isDeclined(e) || (walletCode(e) === undefined && /reject|denied|cancel/i.test(String(e?.message))) ? 'You declined in the wallet.' + part
         : walletCode(e) !== undefined ? (await afterTxError(eth, e, 'The wallet did not send it')).message : e?.message ?? String(e);
       setErr(m);
       setSteps((s) => s?.map((x) => (x.state === 'sign' ? { ...x, state: 'failed', note: 'Not sent.' } : x)));
@@ -379,7 +391,9 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const short = !!q && !!plan && q.balance !== undefined && q.balance < (q.intent.out !== undefined ? S.maxInFor(q, slip) : q.intent.amountIn);
   const shortStop = short ? stop.filter((x) => !/^Your wallet has /.test(x)) : stop;
   // A finished swap cannot be signed again from this card: another trade needs a new request.
-  const finished = !!steps?.length && steps.every((x) => x.state === 'done');
+  // NIGHT-2: once the trade step itself is done the card is finished, also when a later step (setting the approval
+  // back to 0) was declined: Buy must not offer a second trade.
+  const finished = !!steps?.length && (steps.every((x) => x.state === 'done') || steps.some((x) => x.trade && x.state === 'done'));
   const canSign = !!q && !!plan && (walletKind === 'browser' || (walletKind === 'base' && N.test && !!baseLib)) && stop.length === 0 && (!over || allowOnce) && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
   const sum = q && plan ? S.cardSummary(q, plan, usd) : undefined;
   const two = !!plan && plan.txs.length > 1 && atomic === false && walletKind === 'browser';
@@ -430,6 +444,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       </div>
       {walletKind === 'base' && plan && !finished && !short && <p class="small muted">You confirm it once in the Coinbase Wallet window with your passkey{plan.txs.length > 1 ? ' (the exact approval and the trade together)' : ''}.</p>}
       {two && !finished && <p class="small muted">{`Your wallet asks twice: step 1 of ${plan!.txs.length} approves exactly what this order pays, step 2 is the trade.`}</p>}
+      {/* NIGHT-2: outside Details, so a phone sees it before the wallet asks */}
+      {walletKind === 'browser' && chainId !== undefined && chainId !== N.chainId && !finished && <p class="small muted">Your wallet is on {netName(chainId)}; Buy will ask it to switch to {N.name}.</p>}
       {walletKind === 'browser' && atomic && plan && plan.txs.length > 1 && !finished && <p class="small muted">One prompt in your wallet: the exact approval and the trade together, all or nothing.</p>}
       {short && payTok && N.test && <p class="small muted">{payTok.native ? 'Test ETH comes from a Base Sepolia faucet.' : "Test USDC comes from Circle's faucet: pick Base Sepolia and paste your address (Account has it, with a QR code)."} Test money has no value.</p>}
       <p class="small">Trades are public on Base.</p>
@@ -443,7 +459,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
           <Select id="sw-slip" label="Slippage limit" value={slip} onChange={(v) => setSlip(Number(v))} options={SLIPS.map((x) => ({ value: x, label: `${x / 100}%` }))} />
         </div>
         <p class="small muted">{`Per-trade limit: ${cap ?? S.DEFAULT_CAP_USDC} USDC${cap ? '' : ' (default)'}; change it in Settings, Trades. An order above it asks first.`}</p>
-        {walletKind === 'browser' && chainId !== undefined && chainId !== N.chainId && <p class="small muted">Your wallet is on another network; signing will ask it to switch to {N.name}.</p>}
+
         {!N.test && <label class="small check"><input type="checkbox" checked={builder} onChange={(e) => setBuilder((e.target as HTMLInputElement).checked)} /> Mark this trade as made through r0 (Base builder code bc_92a85pxr, added to the end of the swap's data). It changes nothing in the trade and r0 takes no fee.</label>}
         <p class="small muted">Amounts come from what you typed. You sign each transaction in your own wallet; r0 and the model never sign or send, and give no buy or sell advice.</p>
         <p class="small muted">Who sees what: the quote is read through r0's relay, so r0's server and its node provider see this quote request{owner ? ', and in a separate request your wallet address (for the balance)' : ''}, but not your IP address; your message stays on this device and the model does not see the order. Once you sign, the trade is public on {N.test ? 'the test network' : 'Base'}: anyone can see your address, the tokens and the amounts.{walletKind === 'base' ? ' Coinbase Wallet runs your wallet: Coinbase sees the trade, and its window sees your IP address.' : ''}</p>

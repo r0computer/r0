@@ -90,6 +90,21 @@ const IDEA = 'A token for a small harbour town that funds its lighthouse museum.
 try {
   // 1. The creator opens #/launch: a finished sample card and one button
   const A = await ctxOf('creator');
+  // NIGHT-2: a browser wallet on the creator's phone that can decline, stay silent or be on another account
+  let walletAcct = creator, walletFault = '';
+  await A.ctx.exposeBinding('__lcSign', async (_s, hex) => walletAcct.signMessage({ message: { raw: hex } }));
+  await A.ctx.exposeBinding('__lcWallet', async () => ({ addr: walletAcct.address, fault: walletFault }));
+  await A.ctx.addInitScript(() => {
+    globalThis.__r0WalletWaitMs = 1500;
+    window.ethereum = { request: async ({ method, params }) => {
+      const w = await window.__lcWallet();
+      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [w.addr];
+      if (method === 'personal_sign' && w.fault === 'decline') throw Object.assign(new Error('User rejected'), { code: 4001 });
+      if (method === 'personal_sign' && w.fault === 'silent') return new Promise(() => {});
+      if (method === 'personal_sign') return window.__lcSign(params[0]);
+      throw Object.assign(new Error('unsupported ' + method), { code: 4200 });
+    } };
+  });
   cur = A.p;
   await A.p.goto(url);
   await A.p.getByText('Skip intro').click();
@@ -170,6 +185,26 @@ try {
     await A.p.locator('#lc-sig').fill(await who.signMessage({ message: msg }));
     await A.p.getByRole('button', { name: 'Check and make the launch card' }).click();
   };
+  // NIGHT-2: the browser wallet: another account, a refusal, no answer; each said under the button, then it signs
+  await A.p.locator('#lc-token').fill(HONEST);
+  const signBtn = A.p.getByRole('button', { name: "Sign with this browser's wallet" });
+  const under = A.p.locator('.lc-sign .error[role=alert]');
+  walletAcct = other;
+  await signBtn.click();
+  await under.filter({ hasText: new RegExp(`^This browser's wallet is ${other.address.toLowerCase()}, not the plan's launch wallet .* Switch accounts in the wallet, or sign in the launch wallet's app and paste the signature\\.$`) }).waitFor();
+  walletAcct = creator; walletFault = 'decline';
+  await signBtn.click();
+  await under.filter({ hasText: 'You declined in the wallet. Nothing was signed or sent.' }).waitFor();
+  walletFault = 'silent';
+  await signBtn.click();
+  await A.p.locator('.lc-sign').getByText('Waiting for your wallet. Open the wallet app to sign or decline.').waitFor();
+  assert.ok(await signBtn.isDisabled(), 'sign button open while the wallet is asked');
+  await under.filter({ hasText: /^The wallet has not answered for 3 seconds\./ }).waitFor({ timeout: 10000 });
+  walletFault = '';
+  await signBtn.click();
+  await A.p.waitForFunction(() => /^0x[0-9a-f]{130}$/i.test(document.querySelector('#lc-sig')?.value ?? ''));
+  assert.equal(await under.count(), 0, 'an old wallet error stayed after signing');
+  await shot(A.p, 'lcard-6-wallet');
   await signFor(THEIRS);
   await A.p.locator('.lc-make .error').waitFor({ timeout: 60000 });
   assert.match(await A.p.locator('.lc-make .error').innerText(), /someone else's token/);

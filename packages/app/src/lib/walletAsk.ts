@@ -36,9 +36,80 @@ export function plainWalletError(e: any, what = 'The wallet could not do this'):
 }
 export const isDeclined = (e: any) => walletCode(e) === DECLINED;
 
-async function ask(eth: Eth, method: string, params?: unknown[]): Promise<any> {
-  try { return await eth.request(params ? { method, params } : { method }); }
-  catch (e: any) { if (e && typeof e === 'object' && walletCode(e) === undefined) try { e.walletRaw = true; } catch { /* frozen */ } throw e; }
+/** NIGHT-2: how long r0 waits for a wallet that does not answer a request that sends nothing (accounts, network,
+ *  message signature) before it gives the button back. A wallet app in the background, a locked wallet or a closed
+ *  prompt can leave a request open for ever. Transactions are never given up on this way (see stillWaiting). */
+export const walletWaitMs = (): number => Number((globalThis as any).__r0WalletWaitMs) || 60_000;
+const secs = (ms: number) => `${Math.round(ms / 1000)} seconds`;
+export const NO_ANSWER = -1; // r0's own code for "the wallet did not answer in time"
+export function noAnswer(ms = walletWaitMs()): WalletError {
+  return new WalletError(`The wallet has not answered for ${secs(ms)}. Open the wallet app (it may be locked or have a request waiting), close any open request, then try again. Nothing was signed or sent.`, NO_ANSWER);
+}
+
+async function ask(eth: Eth, method: string, params?: unknown[], waitMs = walletWaitMs()): Promise<any> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, no) => { t = setTimeout(() => no(noAnswer(waitMs)), waitMs); });
+  try { return await Promise.race([eth.request(params ? { method, params } : { method }), late]); }
+  catch (e: any) { if (e && typeof e === 'object' && !(e instanceof WalletError) && walletCode(e) === undefined) try { e.walletRaw = true; } catch { /* frozen */ } throw e; }
+  finally { clearTimeout(t); }
+}
+
+/** For a transaction (never given up on, a late answer may still send it): calls `note` once the wallet has been
+ *  quiet for half the wait, so the screen can say where to look. Returns a function that cancels the note. */
+export function stillWaiting(note: () => void, ms = walletWaitMs() / 2): () => void {
+  const t = setTimeout(note, ms);
+  return () => clearTimeout(t);
+}
+export const TX_WAIT_NOTE = 'Still waiting for your wallet. Open the wallet app to confirm or decline it there. Closing this card does not cancel a request the wallet already has.';
+
+/** Networks r0 asks a wallet to use, with what a wallet needs to add one it does not know. */
+export const NETS: Record<number, { name: string; rpc: string; explorer: string }> = {
+  8453: { name: 'Base', rpc: 'https://mainnet.base.org', explorer: 'https://basescan.org' },
+  84532: { name: 'Base Sepolia (test network)', rpc: 'https://sepolia.base.org', explorer: 'https://sepolia.basescan.org' },
+};
+const OTHER: Record<number, string> = { 1: 'Ethereum', 10: 'OP Mainnet', 137: 'Polygon', 42161: 'Arbitrum One', 11155111: 'Sepolia' };
+export const netName = (id: number | undefined) => id === undefined || Number.isNaN(id) ? 'an unknown network' : NETS[id]?.name ?? OTHER[id] ?? `network ${id}`;
+
+/** The network the wallet is on now (a number), or NaN when the wallet gives something unreadable. */
+export async function walletChainId(eth: Eth): Promise<number> {
+  try { const c = await ask(eth, 'eth_chainId'); return typeof c === 'string' ? parseInt(c, 16) : typeof c === 'number' ? c : NaN; }
+  catch (e) { throw plainWalletError(e, 'The wallet did not say which network it is on'); }
+}
+
+/** Puts the wallet on `want`: asks it to switch; a wallet that does not know the network is asked to add it (r0's
+ *  known networks only), then to switch. Every refusal ends in a plain sentence that says nothing was sent and what to
+ *  do next. Returns the network the wallet is on afterwards (always `want`). */
+export async function ensureChain(eth: Eth, want: number): Promise<number> {
+  const name = netName(want), hex = '0x' + want.toString(16);
+  const before = await walletChainId(eth);
+  if (before === want) return want;
+  try {
+    try { await ask(eth, 'wallet_switchEthereumChain', [{ chainId: hex }]); }
+    catch (e: any) {
+      const c = walletCode(e);
+      const unknown = c === 4902 || (c === -32603 && /unrecognized|unknown chain|not.*added/i.test(String(e?.message ?? e?.data?.originalError?.message ?? '')));
+      if (!unknown || !NETS[want]) throw e;
+      await ask(eth, 'wallet_addEthereumChain', [{ chainId: hex, chainName: NETS[want].name.replace(/ \(.*\)$/, ''), nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [NETS[want].rpc], blockExplorerUrls: [NETS[want].explorer] }]);
+      if (await walletChainId(eth) !== want) await ask(eth, 'wallet_switchEthereumChain', [{ chainId: hex }]);
+    }
+  } catch (e: any) {
+    if (e instanceof WalletError) throw e;
+    if (isDeclined(e)) throw new WalletError(`The wallet stayed on ${netName(before)}. Nothing was sent. Tap again and accept the switch to ${name}, or switch in the wallet first.`, DECLINED);
+    if (walletCode(e) === 4902) throw new WalletError(`The wallet does not know ${name} and did not add it. Add ${name} in the wallet, then tap again. Nothing was sent.`, 4902);
+    throw plainWalletError(e, `The wallet did not switch to ${name}`);
+  }
+  const now = await walletChainId(eth);
+  if (now !== want) throw new WalletError(`Your wallet is still on ${netName(now)}, not ${name}. Nothing was sent. Switch to ${name} in the wallet, then tap again.`);
+  return now;
+}
+
+/** Between two transactions of one flow: the wallet must still be on the same account and network. `done` says what
+ *  was already sent, for the sentence. Reads only (eth_accounts, eth_chainId); throws a plain WalletError. */
+export async function stillSame(eth: Eth, owner: string, chainId: number, done: string): Promise<void> {
+  const a = first(await ask(eth, 'eth_accounts').catch(() => undefined));
+  if (a && a.toLowerCase() !== owner.toLowerCase()) throw new WalletError(`The wallet switched to account ${a.slice(0, 6)}…${a.slice(-4)} during this. ${done} Switch back to ${owner.slice(0, 6)}…${owner.slice(-4)} in the wallet, then tap again.`);
+  const c = await walletChainId(eth);
+  if (c !== chainId) throw new WalletError(`The wallet moved to ${netName(c)} during this. ${done} Switch back to ${netName(chainId)} in the wallet, then tap again.`);
 }
 const first = (a: unknown): string | undefined => Array.isArray(a) && typeof a[0] === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a[0]) ? a[0] : undefined;
 
@@ -75,12 +146,12 @@ export async function walletPersonalSign(eth: Eth, message: string, opts: { want
     check(address);
     const hex = hexOf(message);
     let sig: unknown;
-    try { sig = await ask(eth, 'personal_sign', [hex, address]); }
+    try { sig = await ask(eth, 'personal_sign', [hex, address], 2 * walletWaitMs()); }
     catch (e) {
       if (walletCode(e) !== NOT_AUTHORIZED) throw e;
       address = await permitAgain(eth);
       check(address);
-      sig = await ask(eth, 'personal_sign', [hex, address]); // the one retry; a second 4100 ends here
+      sig = await ask(eth, 'personal_sign', [hex, address], 2 * walletWaitMs()); // the one retry; a second 4100 ends here
     }
     if (typeof sig !== 'string' || !/^0x[0-9a-fA-F]+$/.test(sig)) throw new WalletError('The wallet gave no signature. Try again.');
     return { address, sig };

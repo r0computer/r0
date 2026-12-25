@@ -80,6 +80,17 @@ export function TrackMakePage() {
   const [idx, setIdx] = useState<Index>(); const [err, setErr] = useState(''); const [pick, setPick] = useState('');
   const [oldSig, setOldSig] = useState(''); const [oldAddr, setOldAddr] = useState<{ addr?: string; inList?: boolean; why?: string }>();
   const [list, setList] = useState<{ addresses: string[]; nodes: Uint8Array }>();
+  // NIGHT-2: one wallet request at a time; a line says where to look while it waits; an old error goes on success
+  const [asking, setAsking] = useState<'' | 'old' | 'new'>('');
+  // the wallet's answer is said under the button that asked (the page's own error line is screens above on a phone)
+  const [wErr, setWErr] = useState<{ which: 'old' | 'new'; text: string }>();
+  const askWallet = (which: 'old' | 'new', text: string, want: string | undefined, done: (sig: string) => void) => {
+    if (asking) return;
+    setAsking(which); setWErr(undefined);
+    walletSign(text, want).then((r) => done(r.sig), (e) => setWErr({ which, text: e.message })).finally(() => setAsking(''));
+  };
+  const waitLine = (which: 'old' | 'new') => asking === which ? <p class="small muted" role="status">Waiting for your wallet. Open the wallet app to sign or decline.</p>
+    : wErr?.which === which ? <p class="error small" role="alert">{wErr.text}</p> : null;
   const [wallet, setWallet] = useState(''); const [busy, setBusy] = useState(''); const [secs, setSecs] = useState(0);
   const [made, setMade] = useState<{ tag: string; proof: Uint8Array; ms: number; digest: string }>();
   const [newSig, setNewSig] = useState(''); const [card, setCard] = useState<{ link?: string; file: Blob }>(); const [note, setNote] = useState('');
@@ -156,9 +167,10 @@ export function TrackMakePage() {
           <p class="small">This is not a transaction and costs nothing. The signature stays on this device. Sign it only on this site.</p>
           <pre class="lc-msg mono small" tabIndex={0}>{msg}</pre>
           <div class="row wrap">
-            {(window as any).ethereum && <button class="btn" disabled={!!busy} onClick={() => walletSign(msg).then((r) => setOldSig(r.sig), (e) => setErr(e.message))}>Sign with this browser's wallet: old wallet</button>}
+            {(window as any).ethereum && <button class="btn" disabled={!!busy || !!asking} onClick={() => askWallet('old', msg, undefined, setOldSig)}>Sign with this browser's wallet: old wallet</button>}
             <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(msg)) ? 'Message copied.' : 'Could not copy.'); }}>Copy message</button>
           </div>
+          {waitLine('old')}
           <div class="lc-field"><label for="track-oldsig">Old wallet's signature</label><textarea id="track-oldsig" {...CODE_FIELD} class="mono" rows={3} value={oldSig} disabled={!!busy} onInput={(e) => setOldSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
           {oldAddr?.why && <p class="error small" role="alert">{oldAddr.why}</p>}
           {oldAddr?.addr && <p class={`small ${oldAddr.inList ? '' : 'error'}`} role="status">Signed by {oldAddr.addr} (shown on this screen only). {oldAddr.inList ? 'It is in the list.' : 'It is not in this list, so no proof can be made with it.'}</p>}
@@ -177,9 +189,10 @@ export function TrackMakePage() {
           <p class="small">It shows that the new wallet's holder publishes this card.</p>
           <pre class="lc-msg mono small" tabIndex={0}>{cardText}</pre>
           <div class="row wrap">
-            {(window as any).ethereum && <button class="btn" onClick={() => walletSign(cardText, w).then((r) => setNewSig(r.sig), (e) => setErr(e.message))}>Sign with this browser's wallet: new wallet</button>}
+            {(window as any).ethereum && <button class="btn" disabled={!!asking} onClick={() => askWallet('new', cardText, w, setNewSig)}>Sign with this browser's wallet: new wallet</button>}
             <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(cardText)) ? 'Message copied.' : 'Could not copy.'); }}>Copy message</button>
           </div>
+          {waitLine('new')}
           <div class="lc-field"><label for="track-newsig">New wallet's signature</label><textarea id="track-newsig" {...CODE_FIELD} class="mono" rows={3} value={newSig} onInput={(e) => setNewSig((e.target as HTMLTextAreaElement).value)} placeholder="0x…" /></div>
           <button class="btn block" disabled={!/^0x[0-9a-fA-F]{130}$/.test(newSig.trim())} onClick={makeCard}>Make the track card</button>
         </section>}
