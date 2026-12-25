@@ -240,7 +240,12 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     expect(fs.readFileSync(path.join(d, 'crlf.txt'), 'utf8')).toBe('x\r\nz\r\n'); // replaced, line ends kept
     expect(await ws.write('new.txt', 'a\nb\n')).toMatch(/Done/);
     expect(fs.readFileSync(path.join(d, 'new.txt'), 'utf8')).toBe('a\nb\n'); // a new file is written as given
-    const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x78, 0x0a]); // 'café\nx\n' in Latin-1
+    fs.writeFileSync(path.join(d, 'min.js'), 'a\n' + 'x'.repeat(2_000_000) + '\nlast\n'); // one line of 2 MB in the middle
+    expect(await ws.read('min.js', 3, 3)).toBe('3: last');
+    expect(await ws.read('min.js', 2, 2)).toBe('(line 2 is longer than 800000 bytes, not shown; ask from line 3 for the rest)');
+    expect(await ws.read('min.js', 1, 3)).toBe('1: a\n(line 2 is longer than 800000 bytes, not shown; ask from line 3 for the rest)');
+    fs.rmSync(path.join(d, 'min.js'));
+        const latin = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x78, 0x0a]); // 'café\nx\n' in Latin-1
     fs.writeFileSync(path.join(d, 'latin.txt'), latin);
     expect(await ws.edit('latin.txt', 'x', 'y')).toMatch(/latin.txt is not UTF-8 text.*Nothing was written/);
     expect(await ws.write('latin.txt', 'new\n')).toMatch(/not UTF-8 text/);

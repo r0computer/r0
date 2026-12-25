@@ -233,7 +233,7 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
  *  MAX_READ characters are returned, and a range past the end says how many lines the file has. */
 export function readLines(f: string, a: number, b: number): string {
   const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(1 << 20), out: string[] = [];
-  let n = 0, size = 0, rest = Buffer.alloc(0), pos = 0, cut = false;
+  let n = 0, size = 0, rest = Buffer.alloc(0), pos = 0, cut = false, skipLine = false;
   const take = (line: Buffer) => {
     n++;
     if (n < a || n > b || cut) return;
@@ -246,11 +246,13 @@ export function readLines(f: string, a: number, b: number): string {
       const got = fs.readSync(fd, buf, 0, buf.length, pos); if (!got) break; pos += got;
       let chunk = Buffer.concat([rest, buf.subarray(0, got)]), i: number;
       if (chunk.includes(0)) return '(binary file, not shown)';
-      while ((i = chunk.indexOf(10)) >= 0 && n < b && !cut) { take(chunk.subarray(0, i)); chunk = chunk.subarray(i + 1); }
+      while ((i = chunk.indexOf(10)) >= 0 && n < b && !cut) { if (skipLine) skipLine = false; else take(chunk.subarray(0, i)); chunk = chunk.subarray(i + 1); }
+      if (skipLine) chunk = chunk.subarray(chunk.length); // still inside the over-long line
       rest = Buffer.from(chunk);
       if (n >= b || cut) break;
+      if (rest.length > MAX_READ * 4) { if (n + 1 >= a) return [...out, `(line ${n + 1} is longer than ${MAX_READ * 4} bytes, not shown; ask from line ${n + 2} for the rest)`].join('\n'); rest = Buffer.alloc(0); n++; skipLine = true; }
     }
-    if (n < b && !cut && rest.length) take(rest); // last line without a newline
+    if (n < b && !cut && rest.length && !skipLine) take(rest); // last line without a newline
   } finally { fs.closeSync(fd); }
   if (cut) out.push(`(cut at ${MAX_READ} characters: ask for a shorter range from line ${a + out.length})`);
   if (!out.length) return `(the file has ${n} line${n === 1 ? '' : 's'}; nothing in lines ${a}-${b === Infinity ? 'end' : b})`;
