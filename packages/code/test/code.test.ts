@@ -212,6 +212,9 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
   it('more secret files ask first', () => {
     for (const f of ['.git-credentials', 'db/.pgpass', '.htpasswd', '.dockercfg', 'infra/terraform.tfstate', 'infra/terraform.tfstate.backup', 'prod.tfvars']) expect(SECRETISH.test(f), f).toBe(true);
     for (const f of ['src/credentials.ts.bak', 'README.md', 'tfvars.md', 'git-credentials.md']) expect(SECRETISH.test(f), f).toBe(false);
+    // NIGHT-3e: other files that usually hold keys
+    for (const f of ['.envrc', 'api/.dev.vars', '.dev.vars.production', 'kubeconfig', 'ops/kubeconfig.yaml', '.s3cfg', '.boto', 'vault.kdbx', 'gcp/service-account.json', 'service_account_prod.json', '.docker/config.json', 'home/.ssh/config', '.gnupg/pubring.kbx', '.kube/config', '.aws/config', 'x\\.ssh\\known_hosts']) expect(SECRETISH.test(f), f).toBe(true);
+    for (const f of ['src/kube.ts', 'docs/ssh.md', 'envrc.md', 'src/serviceAccount.ts', 'docker/config.json', 'sshd/config', 'aws.ts']) expect(SECRETISH.test(f), f).toBe(false);
   });
   it('a big file: only its start is read', async () => {
     const d = tmp(), ws = new Workspace(d, yes); const big = path.join(d, 'big.log');
@@ -516,4 +519,40 @@ describe('r0 code in a small project (NIGHT-3d)', () => {
     expect(text).toMatch(/Undone: Edit a.txt/);
     expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
   });
+  it('NIGHT-3e: a message that got no answer is not sent later with the next one; a turn that broke off says what was done', async () => {
+    const d = tmp();
+    let n = 0; const seen: any[] = [];
+    const m: ModelClient = { async complete(p) {
+      n++; seen.push(JSON.parse(JSON.stringify(p.messages)));
+      if (n === 1) throw new Error('r0 could not be reached, or the connection broke off (fetch failed). Check the internet connection of this computer and try again');
+      if (n === 2) return { content: null, tool_calls: [call('read_file', { path: 'a.txt' })] };
+      if (n === 3) throw new Error('r0 could not be reached (fetch failed)');
+      return { content: 'ok' };
+    } };
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: d, client: m, input, output });
+    input.write('delete the tests folder\n'); await new Promise((ok) => setTimeout(ok, 60));
+    expect(text).toContain('Not answered: r0 could not be reached');
+    expect(text).toContain('Your message is not kept in the conversation');
+    input.write('explain a.txt\n'); await new Promise((ok) => setTimeout(ok, 60));
+    // the second request carries only the new message, not the one the user was told got no answer
+    expect(JSON.stringify(seen[1])).not.toContain('delete the tests folder');
+    expect(text).toContain('Broke off: r0 could not be reached');
+    expect(text).toContain('The steps above were done. Say "go on" to continue');
+    input.write('go on\n'); await new Promise((ok) => setTimeout(ok, 60));
+    expect(JSON.stringify(seen[3])).toContain('explain a.txt'); // a task that broke off midway stays, so "go on" works
+    input.write('/quit\n'); await run;
+  });
+  it('NIGHT-3e: Ctrl+C before the first answer drops the message too', async () => {
+    const d = tmp(), ctrl = new AbortController(); const seen: any[] = [];
+    const m: ModelClient = { async complete(p, s) { seen.push(JSON.parse(JSON.stringify(p.messages))); if (seen.length === 1) { ctrl.abort(); throw Object.assign(new Error('aborted'), { name: 'AbortError' }); } return { content: 'ok' }; } };
+    const ag = new Agent(new Workspace(d, yes), m, 'x');
+    await ag.turn('rewrite everything', () => {}, ctrl.signal).catch(() => {});
+    expect(ag.lastEnd).toBe('dropped');
+    await ag.turn('hello', () => {});
+    expect(JSON.stringify(seen[1])).not.toContain('rewrite everything');
+    expect(ag.lastEnd).toBe('done');
+  });
 });
+

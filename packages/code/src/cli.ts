@@ -66,6 +66,11 @@ export function untilReset(now = new Date()): string {
 export const FREE_USED_UP = (now = new Date(), everyone = false) => `Today's free credits${everyone ? ' for everyone' : ''} are used up. Nothing was sent. They come back at 00:00 UTC (in ${untilReset(now)}).
 To go on now: start again with a credit code, R0_CODE=r0c-... npx @r0computer/code
 More: https://docs.r0.computer/code.html#credits`;
+/** NIGHT-3e: after a turn that ended without an answer, what happened to the message and what to do next. */
+export function endNote(end: 'dropped' | 'partial', changed: boolean): string {
+  return end === 'dropped' ? 'Your message is not kept in the conversation, so it is not sent later with the next one. Type it again to try again.'
+    : `The steps above were done${changed ? ' (/undo puts back the last file change)' : ''}. Say "go on" to continue, or ask something else.`;
+}
 const isFreeUsedUp = (e: unknown) => (e as { status?: number })?.status === 429 || /free credits are used up/i.test(String((e as Error)?.message ?? ''));
 
 export async function runCli(o: CliOptions): Promise<void> {
@@ -183,8 +188,9 @@ export async function runCli(o: CliOptions): Promise<void> {
           else if (e.type === 'stop') say(yellow(shown(e.reason)));
         }, ctrl.signal);
       } catch (e) {
-        say(ctrl.signal.aborted ? red('Stopped.') : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`Not sent or not answered: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
+        say(ctrl.signal.aborted ? red('Stopped.') : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
       } finally { ctrl = undefined; ws.signal = undefined; }
+      if (agent.lastEnd !== 'done') say(dim(endNote(agent.lastEnd, ws.history.length > 0)));
       say(dim(status()));
       const l = freeLeft();
       if (l !== undefined && l <= 3 && !warnedLow) { warnedLow = true; say(yellow(l === 0 ? `No free credits left today. They come back at 00:00 UTC (in ${untilReset()}).` : `Only ${l} free credit${l === 1 ? '' : 's'} left today (each step costs about 1).`)); }

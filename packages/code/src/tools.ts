@@ -20,7 +20,7 @@ const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
 export const SEARCH_MS = 8_000;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
 /** Files that usually hold secrets: read only after a yes. */
-export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?)$|(^|[\\/])\.?secrets?[\\/]/i; // both separators (Windows)
+export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?|\.envrc|\.dev\.vars(\..*)?|kubeconfig(\.[a-z]+)?|\.s3cfg|\.boto|.*\.kdbx|service[-_]?account.*\.json|\.docker[\\/]config\.json)$|(^|[\\/])(\.?secrets?|\.ssh|\.gnupg|\.kube|\.aws)[\\/]/i; // both separators (Windows); NIGHT-3e: direnv, wrangler, kube, docker, cloud keys, .ssh/.gnupg/.aws folders
 
 export const TOOLS: ToolDef[] = [
   { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules and build output.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },

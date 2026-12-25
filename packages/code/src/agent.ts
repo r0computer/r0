@@ -30,6 +30,10 @@ export class Agent {
   messages: Msg[] = [];
   mode: 'act' | 'plan' = 'act';
   spent = 0; calls = 0;
+  /** NIGHT-3e: how the last turn ended without an answer: 'dropped' = no answer came for the user's message (no network,
+   *  credits used up, Ctrl+C before the first reply), so it was taken back out and the next message does not carry it;
+   *  'partial' = it broke off after some steps had already run. */
+  lastEnd: 'done' | 'dropped' | 'partial' = 'done';
   verification?: { state: string; provider: string };
   constructor(readonly ws: Workspace, readonly client: ModelClient, public model: string, readonly mcp?: McpHub) {}
 
@@ -41,10 +45,17 @@ export class Agent {
   async turn(text: string, on: (e: Event) => void, signal?: AbortSignal): Promise<void> {
     if (!this.messages.length || this.messages[0].role !== 'system') this.messages.unshift({ role: 'system', content: systemPrompt(this.ws.root, this.mode === 'plan') });
     else this.messages[0] = { role: 'system', content: systemPrompt(this.ws.root, this.mode === 'plan') };
+    const mark = this.messages.length;
     this.messages.push({ role: 'user', content: text });
+    this.lastEnd = 'done';
+    // NIGHT-3e: the user was told "Nothing was sent" / "Stopped": their message must not ride along with the next one
+    // (a task they gave up on would then be carried out after all)
+    const drop = () => { this.messages.length = mark; this.lastEnd = 'dropped'; };
     for (let step = 0; step < MAX_STEPS; step++) {
-      if (signal?.aborted) { on({ type: 'stop', reason: 'stopped by you' }); return; }
-      const r = await this.client.complete({ model: this.model, messages: this.messages, tools: this.tools() }, signal);
+      if (signal?.aborted) { if (step === 0) drop(); else this.lastEnd = 'partial'; on({ type: 'stop', reason: 'stopped by you' }); return; }
+      let r: Reply;
+      try { r = await this.client.complete({ model: this.model, messages: this.messages, tools: this.tools() }, signal); }
+      catch (e) { if (step === 0) drop(); else this.lastEnd = 'partial'; throw e; }
       this.calls++; this.spent += r.credits ?? 0;
       if (r.verification) this.verification = r.verification;
       on({ type: 'status', verification: this.verification, credits: this.spent, calls: this.calls });
