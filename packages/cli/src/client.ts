@@ -31,7 +31,9 @@ export interface R0Options extends Options {
   /** Refuse when a check only warns, too. */ strict?: boolean;
   /** Start each request with one line telling the model its own name (models often guess it wrong). Default off: your messages are sent as given. */ identityHint?: boolean;
   /** Base Sepolia node for reading token details when a pack is bought. */ rpc?: string;
-  /** Base mainnet node for receipt anchors (since 2026-12-21). */ rpcBase?: string;
+  /** Base mainnet node for receipt anchors (since 2026-12-21), and for token details when network is 'base'. */ rpcBase?: string;
+  /** Where privateKey or wallet pays: 'base-sepolia' (default, test USDC) or 'base' (real USDC on Base mainnet, only while
+   *  r0 sells it; credits bought this way are kept apart and spent only with this setting). */ network?: 'base-sepolia' | 'base';
   /** Called after a credit pack was bought with x402: how many credits, and the Base Sepolia transaction when r0 names it. */
   onBuy?: (credits: number, tx?: string) => void;
   /** S1-dev: an invite code (r0i-...) for Shielded models. They are used only when a call names one ("shielded/..."); the
@@ -66,6 +68,8 @@ export class R0 {
     if (o.shieldedInvite !== undefined && (typeof o.shieldedInvite !== 'string' || !/^r0i-/i.test(o.shieldedInvite.trim()))) throw new R0Error('shieldedInvite must be an invite code (r0i-...)', 'invalid_request_error');
     if (typeof o.creditsFile === 'string' && !NODE) throw new R0Error('creditsFile needs a file system; give creditsStore instead', 'invalid_request_error');
     if (o.credits && o.credits !== true && !(Array.isArray(o.credits) && o.credits.length && o.credits.every((x) => typeof x === 'string'))) throw new R0Error('credits must be a list of credits, or true for the ones already saved', 'invalid_request_error');
+    if (o.network !== undefined && o.network !== 'base-sepolia' && o.network !== 'base') throw new R0Error("network must be 'base-sepolia' or 'base'", 'invalid_request_error');
+    if (o.network !== undefined && !o.privateKey && !o.wallet) throw new R0Error('network applies to privateKey or wallet only (the wallet that pays for credits)', 'invalid_request_error');
     if (o.privateKey) {
       if (!/^(0x)?[0-9a-fA-F]{64}$/.test(o.privateKey)) throw new R0Error('privateKey must be 64 hex characters, with or without 0x', 'invalid_request_error'); // never repeats the value
       this.o = { ...o, privateKey: (o.privateKey.startsWith('0x') ? o.privateKey : '0x' + o.privateKey) as `0x${string}` };
@@ -98,7 +102,7 @@ export class R0 {
   }
   private handle(r: Request): Promise<Response> {
     this.handler ??= Promise.all([this.tokens(), this.o.shieldedInvite ? this.shieldedPool() : undefined]).then(([tokens, shPool]) => {
-      const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, tokens: _t, onBuy: _ob, identityHint: _ih, shieldedInvite, shieldedTicketsFile: _stf, ...rest } = this.o;
+      const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, network: _n, tokens: _t, onBuy: _ob, identityHint: _ih, shieldedInvite, shieldedTicketsFile: _stf, ...rest } = this.o;
       return agentHandler({ ...rest, tokens, ...(shieldedInvite && shPool ? { shielded: { invite: shieldedInvite.trim(), pool: shPool } } : {}) });
     });
     return this.handler.then((h) => h(r));

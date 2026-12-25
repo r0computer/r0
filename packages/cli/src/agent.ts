@@ -21,7 +21,7 @@ const NETWORK = 'eip155:84532';
 
 export interface TokenSource { take(n: number): Promise<string[]>; left(): number; /** the tokens of a request that failed, with its error */ failed?(tokens: string[], e: unknown): void }
 /** A signed purchase, written down before it is sent, so a lost answer does not lose the credits. */
-interface Buying { pack: string; credits: number; issuerKey: string; header: string; body: string; saved: SavedPending[]; at: number }
+interface Buying { pack: string; credits: number; issuerKey: string; header: string; body: string; saved: SavedPending[]; at: number; /** MAIN2-c: paid with real USDC on Base */ net?: 'base' }
 interface Doubt { tokens: string[]; at: number; each?: boolean }
 
 /** Where unspent credits are written down, as text (for example a localStorage entry in a web page). Whoever can read it
@@ -137,10 +137,10 @@ export const NOT_OURS_TEXT = 'r0 did not accept the credits sent: they were not 
 
 /** The key id of the issuer that signs this gateway's credits, from its configuration, kept for 10 minutes. Undefined
  *  for a gateway that does not name one: then the pool is not split. */
-function issuerOf(o: Options) {
+function issuerOf(o: Options, main = false) {
   let at = 0, p: Promise<string | undefined> | undefined;
   return () => {
-    if (!p || Date.now() - at > 600_000) { at = Date.now(); p = config(o).then((c: any) => (typeof c?.issuerKey === 'string' && c.issuerKey ? issuerKeyId(c.issuerKey) : undefined)); p.catch(() => { p = undefined; }); }
+    if (!p || Date.now() - at > 600_000) { at = Date.now(); p = config(o).then((c: any) => { const k = main ? c?.main2?.key : c?.issuerKey; return typeof k === 'string' && k ? issuerKeyId(k) : undefined; }); p.catch(() => { p = undefined; }); }
     return p;
   };
 }
@@ -209,15 +209,23 @@ export function codeCredits(o: Options & { code: string; pool: TokenPool }): Tok
   };
 }
 
-/** Buys a pack of blind credits with x402 (Base Sepolia only) from `privateKey` or `wallet` when the pool runs low. */
-export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: Payer; pack?: string; pool: TokenPool; rpc?: string; onBuy?: (credits: number, tx?: string) => void }): TokenSource {
+/** MAIN2-c: credits bought with real USDC on Base are signed for this origin (= the gateway's MAIN2_ORIGIN). */
+export const MAIN_CREDIT_ORIGIN = ['credits-base.r0.computer'];
+export const MAIN_NETWORK_ID = 'eip155:8453';
+
+/** Buys a pack of blind credits with x402 from `privateKey` or `wallet` when the pool runs low. Base Sepolia test USDC
+ *  by default; `network: 'base'` (MAIN2-c): real USDC on Base mainnet, only while r0 sells it (its config carries main2),
+ *  with r0's mainnet credit key checked against the key log and the payee pinned in this code. Those credits are spent
+ *  only by this setting and kept apart in the credits file (their own key). */
+export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: Payer; pack?: string; pool: TokenPool; rpc?: string; rpcBase?: string; network?: 'base-sepolia' | 'base'; onBuy?: (credits: number, tx?: string) => void }): TokenSource {
   let buying: Promise<void> | undefined, last: string | undefined;
-  const api = o.api ?? DEFAULT_API, f = o.fetchImpl ?? fetch, issuer = issuerOf(o);
+  const main = o.network === 'base', net = main ? 'base' as const : undefined;
+  const api = o.api ?? DEFAULT_API, f = o.fetchImpl ?? fetch, issuer = issuerOf(o, main);
   /** Sends the signed payment. The purchase stays in the pool file until its credits are there or it is surely unpaid. */
   async function finish(b: Buying, first: boolean): Promise<boolean> {
     const pending = (why: string) => new Error(`the purchase is not confirmed yet (${why}); it is asked for again with the next call, and no new payment is made meanwhile`);
     // Through the relay (U-buyrelay): r0's gateway sees the wallet that pays but not this computer's address.
-    const r = await config(o).then((c) => buyCall(relayOpts(o, c), b.pack, b.body, b.header)).catch(() => { throw pending('no complete answer from r0'); });
+    const r = await config(o).then((c) => buyCall(relayOpts(o, c), b.pack, b.body, b.header, b.net)).catch(() => { throw pending('no complete answer from r0'); });
     const j = r.json;
     if (!r.ok) {
       const why = String(j.error ?? r.status);
@@ -233,30 +241,37 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
     return true;
   }
   async function buy() {
-    for (const b of o.pool.buying) if (b.pack !== 'code' && await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
+    for (const b of o.pool.buying) if (b.pack !== 'code' && b.net === net && await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
     const [{ prepareToken }, { b64url, b64urlDecode }, { x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia }] = await Promise.all([
       import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('@x402/core/client'), import('@x402/core/http'), import('@x402/evm/exact/client'), import('viem/accounts'), import('viem'), import('viem/chains')]);
+    const { base } = await import('viem/chains');
     // The credits are signed with the key in this configuration. A key made for one buyer would let r0 recognise the
     // credits later, so it must be in the public key log, like for a message, before anything is paid.
-    const cfg: any = await config(o), kl = await verifyKeyLog({ api: o.api, fetchImpl: o.fetchImpl, relayUrl: o.relayUrl, plainOhttp: o.plainOhttp, tlsProbe: o.tlsProbe, savedConfig: o.savedConfig, config: cfg });
+    const cfg: any = await config(o);
+    if (main && !(typeof cfg?.main2?.key === 'string' && cfg.main2.key)) throw new Error('nothing was paid: this r0 server does not sell credits for real USDC on Base right now');
+    const key: string = main ? cfg.main2.key : cfg.issuerKey;
+    const kl = await verifyKeyLog({ api: o.api, fetchImpl: o.fetchImpl, relayUrl: o.relayUrl, plainOhttp: o.plainOhttp, tlsProbe: o.tlsProbe, savedConfig: o.savedConfig, config: cfg,
+      ...(main ? { extraUses: [{ kind: 'main2-credit-key' as const, value: key, label: 'mainnet credit key', required: true, newest: { level: 'fail' as const, graceMs: 24 * 3600_000 } }] } : {}) });
     if (!kl.ok) throw new Error('nothing was paid: the key that signs credits did not pass the check against r0\'s public key log');
     // Through the relay as well: a direct request just before the purchase would show r0 the address that is about to buy.
-    const pl = await ohttpJson(relayOpts(o, cfg), 'GET', '/credits/packs'), packs: any = pl.data;
+    const pl = await ohttpJson(relayOpts(o, cfg), 'GET', main ? '/credits/base/packs' : '/credits/packs'), packs: any = pl.data;
     if (pl.status !== 200 || !Array.isArray(packs?.packs)) throw new Error(`nothing was paid: r0's price list did not load (status ${pl.status})`);
-    if (packs.network !== NETWORK) throw new Error(`r0 offers payment on ${packs.network}; this client pays on Base Sepolia (${NETWORK}) only`);
+    const want = main ? MAIN_NETWORK_ID : NETWORK;
+    if (packs.network !== want) throw new Error(`r0 offers payment on ${packs.network}; this setting pays on ${main ? 'Base' : 'Base Sepolia'} (${want}) only`);
     const pack = packs.packs.find((x: any) => x.id === (o.pack ?? 'p100'));
     if (!pack || pack.credits !== PACK_PRICES[pack.id]?.credits) throw new Error(`no credit pack ${o.pack ?? 'p100'} as this client knows it`);
-    const pend = await Promise.all(Array.from({ length: pack.credits }, () => prepareToken(b64urlDecode(cfg.issuerKey))));
+    const pend = await Promise.all(Array.from({ length: pack.credits }, () => main ? prepareToken(b64urlDecode(key), MAIN_CREDIT_ORIGIN) : prepareToken(b64urlDecode(key))));
     const body = JSON.stringify({ requests: pend.map((t) => b64url(t.request)) });
-    const r1 = await buyCall(relayOpts(o, cfg), pack.id, body);
+    const r1 = await buyCall(relayOpts(o, cfg), pack.id, body, undefined, net);
+    if (main && r1.status === 404) throw new Error('nothing was paid: this r0 server does not sell credits for real USDC on Base right now');
     if (r1.status !== 402) throw new Error(`expected a payment request, got ${r1.status}`);
     const pr = http.decodePaymentRequiredHeader(r1.paymentRequired!);
-    checkPaymentRequest(pr, pack.id, new URL(api, 'http://local').hostname);
+    checkPaymentRequest(pr, pack.id, new URL(api, 'http://local').hostname, main ? 'main' : 'test');
     const account: Payer = o.wallet ?? privateKeyToAccount(o.privateKey!);
-    const pub = viem.createPublicClient({ chain: baseSepolia, transport: viem.http(o.rpc ?? 'https://sepolia.base.org') });
+    const pub = viem.createPublicClient({ chain: main ? base : baseSepolia, transport: viem.http(main ? o.rpcBase ?? 'https://mainnet.base.org' : o.rpc ?? 'https://sepolia.base.org') });
     const signer = { address: account.address, signTypedData: (m: any) => account.signTypedData(m), readContract: (a: any) => pub.readContract(a) };
-    const payload = await new x402Client().register(NETWORK as any, new ExactEvmScheme(signer as any)).createPaymentPayload(pr);
-    const b: Buying = { pack: pack.id, credits: pack.credits, issuerKey: cfg.issuerKey, header: http.encodePaymentSignatureHeader(payload), body, saved: pend.map((t) => t.save()), at: Date.now() };
+    const payload = await new x402Client().register(want as any, new ExactEvmScheme(signer as any)).createPaymentPayload(pr);
+    const b: Buying = { pack: pack.id, credits: pack.credits, issuerKey: key, header: http.encodePaymentSignatureHeader(payload), body, saved: pend.map((t) => t.save()), at: Date.now(), ...(net ? { net } : {}) };
     o.pool.startBuy(b); // written down before it is sent
     await finish(b, true);
   }

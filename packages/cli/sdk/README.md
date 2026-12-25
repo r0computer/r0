@@ -46,6 +46,11 @@ Give exactly one of these:
   in once), or `true` for the ones already saved.
 - `tokens`: your own source of credits.
 
+Real USDC on Base mainnet (soon: r0 does not sell credits this way yet, and the SDK refuses with "nothing was paid"
+until it does): add `network: 'base'` to `privateKey` or `wallet`. The SDK checks r0's mainnet credit key against the
+public key log, pays only the token, amount and payee written in its code, and keeps those credits apart in the credits
+file; they are spent only by a client with the same setting. `rpcBase` names your own Base node.
+
 Unspent credits are kept in `~/.r0/sdk-credits.json` (Node.js), or where `creditsStore: { load, save }` puts them.
 Whoever can read them can spend them.
 One file can hold credits from several r0 servers (app.r0.computer, a local demo, your own gateway): each
