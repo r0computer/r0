@@ -1,5 +1,5 @@
 // Per-answer verification: a status toggle under each answer that expands into plain-sentence checks.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Msg } from '../lib/chats.ts';
 import type { Config } from '../lib/api.ts';
@@ -24,6 +24,18 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
   const [ev, setEv] = useState<Evidence | null>();
   const [later, setLater] = useState<RecheckResult>();
   const [anchor, setAnchor] = useState<AnchorResult | 'busy'>();
+  // NIGHT-1: on a phone the panel opened below the fold, so the tap looked like it did nothing. When it opens low on
+  // the screen, its toggle line is brought to the top of the chat (only on the user's tap, never while reading).
+  const metaRef = useRef<HTMLDivElement>(null), tapped = useRef(false);
+  useEffect(() => {
+    if (!open || !tapped.current) return;
+    tapped.current = false;
+    requestAnimationFrame(() => {
+      const sec = document.getElementById(`vp-${idx}`);
+      if (!sec || !metaRef.current || sec.getBoundingClientRect().top < innerHeight * 0.6) return;
+      metaRef.current.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    });
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     if (m.receipt && !rc) verifyReceiptLocal(m.receipt, cfg.receiptSigner, cfg.receiptPqKeyId).then(setRc).catch(() => setRc([]));
@@ -48,8 +60,8 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
   return (
     <div class="mverify">
       {m.failover && <div class="failover small" role="note"><Icon name="next" size={12} />The first provider could not answer ({m.failover.reason}), {m.content ? 'so another provider running the same open model answered. Its enclave was checked separately; the checks name it.' : 'so r0 tried the same open model at another provider. No answer came from there either.'}</div>}
-      <div class="meta small">
-        <button class={`vtoggle pill ${s.cls}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <div class="meta small" ref={metaRef}>
+        <button class={`vtoggle pill ${s.cls}`} aria-expanded={open} aria-controls={id} onClick={() => { tapped.current = !open; setOpen(!open); }}>
           {s.text}<span class="muted">{open ? 'Hide checks' : 'Show checks'}</span>
         </button>
         {m.receipt && <button class="link" onClick={onReceipt}>Receipt</button>}

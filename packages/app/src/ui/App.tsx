@@ -103,6 +103,7 @@ import { scan, redact, describe as describeFindings, guardEnabled, setGuardEnabl
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import { ShareSheet } from './Share.tsx';
 import { anchorWords, explorerTx, type AnchorOutcome } from '../../../attest/src/anchorCheck.ts';
+import { receiptLink, shareableReceipt } from '../../../attest/src/receiptLink.ts';
 import { LinkSheet } from './LinkSheet.tsx';
 import { useFollow } from './follow.ts';
 import { useFound } from './found.ts';
@@ -1671,7 +1672,7 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
     }
     download(name, new Blob([JSON.stringify(make(x), null, indent)], { type: 'application/json' }));
   };
-  const share = (x: Receipt) => ({ ...x, salt: undefined, content: undefined }) as Receipt;
+  const share = shareableReceipt;
   const words = base && base !== 'busy' ? anchorWords(base) : undefined;
   const [ev, setEv] = useState<Evidence>();
   useEffect(() => { if (nonce) loadEvidence(nonce).then(setEv).catch(() => {}); }, [nonce]);
@@ -1691,6 +1692,8 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
         {base === 'busy' && <p class="small muted">Checking Base…</p>}
       </div>
       {(!base || (base !== 'busy' && base.state !== 'anchored')) && <button class="btn ghost" onClick={onBase}>{base ? 'Check again' : 'Check on Base'}</button>}
+      <a class="btn ghost" href={receiptLink(base && base !== 'busy' && base.state === 'anchored' && !r.anchor ? { ...r, anchor: base.proof } : r)} target="_blank" rel="noopener noreferrer">Check on proof.r0.computer</a>
+      <p class="small muted">Opens r0's public checker with the shareable receipt in the link (hashes only, no chat text; the part after # never reaches a server). No file to save or pick.</p>
       <button class="btn" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}.json`, (x) => x, 2)}>Download with conversation (private)</button>
       <button class="btn ghost" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}-hashes.json`, share, 2)}>Download shareable (hashes only)</button>
       <p class="small muted">Once its batch is stored on Base (about every hour), a downloaded file also carries the proof, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>

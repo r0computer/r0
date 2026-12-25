@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildTree, ANCHOR_CONTRACT, MAINNET_ANCHOR_CONTRACT, ROOT_ANCHORED, ANCHORED_AT } from '../../packages/attest/src/anchorCheck.ts';
 import { contentHash, leafOf, newSalt, receiptHash } from '../../packages/attest/src/receipt.ts';
+import { receiptLink } from '../../packages/attest/src/receiptLink.ts';
 const [U = 'http://127.0.0.1:14190/', OUT = '/tmp/pf'] = process.argv.slice(2);
 fs.mkdirSync(OUT, { recursive: true });
 const w = (n) => '0x' + n.toString(16).padStart(64, '0');
@@ -65,6 +66,16 @@ async function run(width, height, path) {
   await file({ kind: 'r0-answer-proof', receipt: { ...good, anchor: { v: 1, chainId: 84532, contract: ANCHOR_CONTRACT, root, proof: proofs.get(leaves[4]), block: 74670759 } } }); await title(/Anchored on Base Sepolia in batch 11/); // proof in the file: no list needed
   await file(good); await title(/Could not be checked/); await file({ ...good, format: undefined }); await title(/Issued before proofs/);
   st.list = true; st.nodes = false; await file(good); await title(/Base Sepolia could not be read/); await file(mainBatch[0]); await title(/Base could not be read/);
+  // NIGHT-1: a receipt link from the app is checked on load, without a file; a fresh one says to keep the link.
+  if (path === 'check/') {
+    st.nodes = true; st.list = true;
+    const at = (x) => new URL('check/', U).href + receiptLink(x).slice(receiptLink(x).indexOf('#'));
+    await page.goto(at(good)); assert.match(await title(/Anchored on Base Sepolia in batch 11/), /block 74,670,759/);
+    assert.equal(await page.locator('#rc-name').innerText(), 'Receipt from the link');
+    await page.goto(at(fresh)); assert.match(await title(/Not anchored yet/), /Keep this page or its link/);
+    await page.goto(new URL('check/', U).href + '#r=ab$c'); await title(/Cannot read this link/);
+    await page.goto(at(mainBatch[2])); await title(/Anchored on Base in batch 2/); // hash change on the same page
+  }
   const all = sent.join('\n');
   for (const s of ['SECRET', leaves[4], good.receiptHash, good.salt, good.core.contentHash]) assert.ok(!all.includes(s.replace(/^0x/, '')), 'a request held ' + s.slice(0, 12));
   assert.deepEqual(errors, []); await ctx.close();

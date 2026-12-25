@@ -48,6 +48,12 @@ if (!/Not anchored yet \(next batch in about \d+ min\)/.test(words)) fail('sheet
 const [dl] = await Promise.all([p.waitForEvent('download'), sheet.getByRole('button', { name: /hashes only/ }).click()]);
 const file = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
 if (file.format !== 2 || file.salt || file.content) fail('shareable file: ' + Object.keys(file));
+// NIGHT-1: "Check on proof.r0.computer" carries the same shareable receipt after the # (no file to save and pick).
+const proofLink = sheet.getByRole('link', { name: 'Check on proof.r0.computer' });
+const href = await proofLink.getAttribute('href');
+if (!href.startsWith('https://proof.r0.computer/check/#r=') || await proofLink.getAttribute('target') !== '_blank' || !/noreferrer/.test(await proofLink.getAttribute('rel'))) fail('proof link: ' + href.slice(0, 60));
+const inLink = JSON.parse(Buffer.from(href.split('#r=')[1], 'base64url').toString());
+if (JSON.stringify(inLink) !== JSON.stringify(file) || inLink.salt || inLink.content) fail('proof link holds another receipt than the shareable file');
 if (errors.length) fail('page errors');
 console.log(JSON.stringify({ ok: true, status: cls, link: !!link, text: t.replace(/\s+/g, ' ').slice(0, 200) }));
 await b.close();

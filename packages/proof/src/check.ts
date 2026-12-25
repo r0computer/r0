@@ -5,6 +5,7 @@ import type { Receipt } from '../../attest/src/receipt.ts';
 import { netOf, type Reader } from './chain.ts';
 import { h, out } from './dom.ts';
 import { utc } from './format.ts';
+import { receiptFromHash } from '../../attest/src/receiptLink.ts';
 
 const MAX = 20_000_000;
 
@@ -31,7 +32,7 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>) {
 
   let run = 0;
   const show = (cls: string, ...kids: (Node | string)[]) => { res.className = 'result ' + cls; res.replaceChildren(...kids); };
-  const check = async (text: string) => {
+  const check = async (text: string, viaLink = false) => {
     const me = ++run;
     let r: Receipt;
     try { r = receiptIn(text); } catch (e: any) { show('warn', h('h3', {}, 'Cannot read this file'), h('p', {}, e.message)); return; }
@@ -46,7 +47,7 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>) {
     } catch (e: any) { o = { state: 'unknown', why: String(e?.message ?? e).slice(0, 100) }; }
     if (me !== run) return; // another file was chosen meanwhile
     const w = anchorWords(o);
-    show(o.state === 'anchored' ? 'ok' : o.state === 'mismatch' ? 'bad' : 'warn', h('h3', {}, w.title), h('p', {}, w.text), ...(o.state === 'anchored' ? [h('dl', { class: 'kv' },
+    show(o.state === 'anchored' ? 'ok' : o.state === 'mismatch' ? 'bad' : 'warn', h('h3', {}, w.title), h('p', {}, w.text), ...(viaLink && o.state === 'pending' ? [h('p', {}, 'Keep this page or its link: opening it again checks again. The link holds only the shareable receipt, no chat text.')] : []), ...(o.state === 'anchored' ? [h('dl', { class: 'kv' },
       h('dt', {}, 'Model'), h('dd', {}, String(r.core.model).slice(0, 128)),
       h('dt', {}, 'Stored'), h('dd', {}, utc(o.time)),
       h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, o.proof.root),
@@ -62,6 +63,16 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>) {
   };
   file.addEventListener('change', () => { take(file.files?.[0]); file.value = ''; });
   go.addEventListener('click', () => { if (paste.value.trim()) { name.textContent = 'No file chosen'; check(paste.value); } else show('warn', h('p', {}, 'Choose a receipt file or paste its text first.')); });
+  // NIGHT-1: a receipt link from the app (#r=...) is checked at once. The hash stays, so opening the link again later
+  // checks again (a fresh receipt is stored on Base within the hour); it holds only the shareable form.
+  const fromLink = () => {
+    let text: string | undefined;
+    try { text = receiptFromHash(location.hash); } catch (e: any) { name.textContent = 'Receipt from the link'; show('warn', h('h3', {}, 'Cannot read this link'), h('p', {}, e.message)); return; }
+    if (text === undefined) return;
+    name.textContent = 'Receipt from the link'; paste.value = ''; check(text, true);
+  };
+  fromLink();
+  addEventListener('hashchange', fromLink);
   // text dragged into the text field stays the browser's business
   const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
   box.addEventListener('dragover', (e) => { if (files(e)) { e.preventDefault(); pick.classList.add('over'); } });
