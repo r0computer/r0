@@ -11,14 +11,21 @@ export function fold(s: string): string {
   // U-manychats: only characters outside ASCII are looked at one by one; the rest is done by the engine at once.
   return s.replace(/[^\x00-\x7f]/gu, foldChar).replace(/[A-Z]+/g, (x) => x.toLowerCase());
 }
+// SA-searchfold: letters that do not split into base + accent (Polish ł, Nordic ø, Turkish dotless ı, Croatian đ,
+// Maltese ħ), Greek final sigma, and full-width forms (phone keyboards in Japanese, Chinese, Korean). One char to one
+// char only, so offsets still map back; two-letter forms (ß, æ, œ, ligatures) stay as they are.
+const SAME: Record<string, string> = { ł: 'l', Ł: 'l', ø: 'o', Ø: 'o', ı: 'i', đ: 'd', Đ: 'd', ħ: 'h', Ħ: 'h', ŧ: 't', Ŧ: 't', ς: 'σ' };
 function foldChar(ch: string): string {
+  if (SAME[ch]) return SAME[ch];
+  const c = ch.charCodeAt(0);
+  if (c >= 0xff01 && c <= 0xff5e) return String.fromCharCode(c - 0xfee0).toLowerCase();
   const base = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const f = (base.length === 1 ? base : ch).toLowerCase();
-  return f.length === ch.length ? f : ch;
+  return f.length === ch.length ? (SAME[f] ?? f) : ch;
 }
 
 export function terms(q: string): string[] {
-  return fold(q).split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 0).slice(0, 8);
+  return fold(q.replace(HIDDEN, '')).split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 0).slice(0, 8);
 }
 
 function snippetAt(text: string, at: number, len: number, width = 60): Hit['snippet'] {
@@ -40,7 +47,9 @@ export function findAll(text: string, ts: string[], max = 500): [number, number]
   for (const t of ts) for (let i = folded.indexOf(t); i >= 0 && out.length < max; i = folded.indexOf(t, i + t.length)) out.push(at ? [at[i], at[i + t.length]] : [i, i + t.length]);
   return out.sort((a, b) => a[0] - b[0]);
 }
-const MARKS = /[\u0300-\u036f]/;
+// Accents written as marks of their own, and characters that do not show: soft hyphen, zero-width space/joiners, word joiner, BOM.
+const MARKS = /[\u0300-\u036f\u00ad\u200b-\u200d\u2060\ufeff]/;
+const HIDDEN = /[\u00ad\u200b-\u200d\u2060\ufeff]/g;
 
 interface Part { text: string; folded: string; msg?: number; doc?: string }
 // Folded once per chat object, so typing stays quick with long documents. Gone with the chats (dropSearchCache).
@@ -48,7 +57,7 @@ const partsOf = new WeakMap<Chat, Part[]>();
 function parts(c: Chat): Part[] {
   let p = partsOf.get(c);
   if (!p) {
-    const one = (text: string, msg?: number, doc?: string): Part => { const t = text.normalize('NFC'); return { text: t, folded: fold(t), msg, doc }; };
+    const one = (text: string, msg?: number, doc?: string): Part => { const t = text.normalize('NFC').replace(HIDDEN, ''); return { text: t, folded: fold(t), msg, doc }; };
     const of = (m: Msg, i: number) => [one(m.content, i), ...(m.alt ? [one(m.alt.content, i)] : []), ...docsOf(m).map((d) => one(d.name, i)), ...imagesOf(m).map((x) => one(x.name, i)), ...docsOf(m).map((d) => one(d.text ?? '', i, d.name))];
     partsOf.set(c, (p = [one(c.title), ...c.messages.flatMap(of)]));
   }

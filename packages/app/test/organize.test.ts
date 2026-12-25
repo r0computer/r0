@@ -81,13 +81,18 @@ describe('pins and folders', () => {
 });
 
 describe('U-manychats', () => {
-  /** fold as it was before: every character on its own. The offsets into the original text depend on it. */
+  /** fold as it was before: every character on its own. The offsets into the original text depend on it.
+   *  SA-searchfold added the one-to-one letters (ł ø ı đ ħ ŧ, final sigma) and full-width forms. */
+  const SAME: Record<string, string> = { ł: 'l', Ł: 'l', ø: 'o', Ø: 'o', ı: 'i', đ: 'd', Đ: 'd', ħ: 'h', Ħ: 'h', ŧ: 't', Ŧ: 't', ς: 'σ' };
   const slowFold = (s: string) => {
     let out = '';
     for (const ch of s) {
+      const c = ch.codePointAt(0)!;
+      if (SAME[ch]) { out += SAME[ch]; continue; }
+      if (c >= 0xff01 && c <= 0xff5e) { out += String.fromCharCode(c - 0xfee0).toLowerCase(); continue; }
       const base = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const f = (base.length === 1 ? base : ch).toLowerCase();
-      out += f.length === ch.length ? f : ch;
+      out += f.length === ch.length ? (SAME[f] ?? f) : ch;
     }
     return out;
   };
