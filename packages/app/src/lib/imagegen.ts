@@ -64,7 +64,8 @@ export async function generateImage(c: Config, m: ImageModel, prompt: string, o:
   if (strictMode()) { const why = strictRefusal(v as any); if (why) throw new Error(why); }
   const path = '/v1/images/generations';
   const sess = encryptRequest(v.identity.e2eeKey, path, { model: m.id, prompt: text, n: 1, size, response_format: 'b64_json', ...(Number.isSafeInteger(o.seed) ? { seed: o.seed } : {}) });
-  const tokens = await credits.take(c, m.credits, m.id, !!o.incognito);
+  const purse = await credits.purseFor(c, m.credits); // MAIN2-c: one pocket per request, free and test credits first
+  const tokens = await purse.take(c, m.credits, m.id, !!o.incognito);
   if (tokens.length !== m.credits) throw new Error('You are out of credits. Get free daily credits or buy more in Credits.');
   try {
     const headers: [string, string][] = [['x-r0-model', m.id], ['x-r0-credits', tokens.join(',')], ...Object.entries(sess.headers)];
@@ -78,7 +79,7 @@ export async function generateImage(c: Config, m: ImageModel, prompt: string, o:
     const out = openImageReply(sess, raw);
     return { bytes: out.bytes, type: out.type, v, prompt: text, size };
   } catch (e) {
-    await credits.afterFailure(c, tokens, e, m.id, !!o.incognito).catch(() => {}); // like chat (U-refund)
+    await purse.afterFailure(c, tokens, e, m.id, !!o.incognito).catch(() => {}); // like chat (U-refund)
     throw e;
   }
 }

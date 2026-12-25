@@ -49,7 +49,8 @@ export async function transcribe(c: Config, m: AudioModel, file: { name: string;
   if (strictMode()) { const why = strictRefusal(v as any); if (why) throw new Error(why); }
   const form = multipart({ model: m.id.slice(m.id.indexOf('/') + 1), response_format: 'json' }, file);
   const s = sealRequest(v.identity.e2eeKem === 'x25519' ? KEM_DHKEM_X25519 : KEM_XWING, hexToBytes(v.identity.e2eeKey), form.body);
-  const tokens = await credits.take(c, m.credits, m.id, !!o.incognito);
+  const purse = await credits.purseFor(c, m.credits); // MAIN2-c: one pocket per request, free and test credits first
+  const tokens = await purse.take(c, m.credits, m.id, !!o.incognito);
   if (tokens.length !== m.credits) throw new Error('You are out of credits. Get free daily credits or buy more in Credits.');
   try {
     const headers: [string, string][] = [['x-r0-model', m.id], ['x-r0-credits', tokens.join(',')], ['ehbp-encapsulated-key', s.encHex], ['x-r0-enclave-host', v.identity.host ?? ''], ['x-r0-content-type', form.contentType]];
@@ -66,7 +67,7 @@ export async function transcribe(c: Config, m: AudioModel, file: { name: string;
     if (typeof j?.text !== 'string') throw new Error('The transcript could not be read.');
     return { text: j.text.trim(), v };
   } catch (e) {
-    await credits.afterFailure(c, tokens, e, m.id, !!o.incognito).catch(() => {}); // like chat (U-refund)
+    await purse.afterFailure(c, tokens, e, m.id, !!o.incognito).catch(() => {}); // like chat (U-refund)
     throw e;
   }
 }

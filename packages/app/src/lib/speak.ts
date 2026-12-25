@@ -89,7 +89,8 @@ export async function synthesize(c: Config, m: AudioModel, text: string, o: { vo
   const body = enc.encode(JSON.stringify({ model: m.id.slice(m.id.indexOf('/') + 1), input: text, voice, response_format: 'wav' }));
   const s = sealRequest(v.identity.e2eeKem === 'x25519' ? KEM_DHKEM_X25519 : KEM_XWING, hexToBytes(v.identity.e2eeKey), body);
   if (o.signal?.aborted) throw new DOMException('stopped', 'AbortError');
-  const tokens = await credits.take(c, m.credits, m.id, !!o.incognito);
+  const purse = await credits.purseFor(c, m.credits); // MAIN2-c: one pocket per request, free and test credits first
+  const tokens = await purse.take(c, m.credits, m.id, !!o.incognito);
   if (tokens.length !== m.credits) throw new Error('You are out of credits. Get free daily credits or buy more in Credits.');
   try {
     const headers: [string, string][] = [['x-r0-model', m.id], ['x-r0-credits', tokens.join(',')], ['ehbp-encapsulated-key', s.encHex], ['x-r0-enclave-host', v.identity.host ?? ''], ['x-r0-content-type', 'application/json']];
@@ -105,7 +106,7 @@ export async function synthesize(c: Config, m: AudioModel, text: string, o: { vo
     if (!isWav(wav)) throw new Error('The reply was not WAV audio: refused.');
     return { wav, v };
   } catch (e) {
-    await credits.afterFailure(c, tokens, e, m.id, !!o.incognito).catch(() => {}); // like chat (U-refund)
+    await purse.afterFailure(c, tokens, e, m.id, !!o.incognito).catch(() => {}); // like chat (U-refund)
     throw e;
   }
 }
