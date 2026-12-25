@@ -101,6 +101,12 @@ try {
     assert.match(known, /0x000000000022d473030f116ddee9f6b43ac78ba3 · Permit2 \(Uniswap token approval contract\)/);
     assert.match(known, /A well-known contract can still be used against you/);
     await p.locator('.tx-result').screenshot({ path: `${out}/permit2-named.png`, caret: 'initial' });
+    // NIGHT-2c: legacy typed data (v1) shows its fields instead of 'missing types'
+    await box.fill(JSON.stringify({ method: 'eth_signTypedData', params: [[{ type: 'string', name: 'Message', value: 'Log in to Example' }], '0x' + '11'.repeat(20)] }));
+    await p.getByRole('button', { name: 'Check on this device' }).click();
+    await p.locator('.tx-result').getByText(/Old typed-data format \(eth_signTypedData v1\): it names no contract or network/).waitFor({ timeout: 30000 });
+    assert.match(await p.locator('.tx-result').innerText(), /message to sign · nothing flagged/);
+    assert.equal(await p.locator('#tx-err').count(), 0, 'legacy typed data was refused');
 
     // A result belongs to its text: change the text while the first check still runs, and no result may show under it.
     slow = 250;

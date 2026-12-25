@@ -57,7 +57,10 @@ assert.match(await buyMsg.innerText(), /Nothing was paid/);
 assert.equal(buys, 0, 'a purchase request went out');
 await shot('3-no-wallet');
 
-// 4. The address gets credits again (new day, other network): Ask again adds them and the note goes.
+// 4. The address gets credits again (new day, other network): Ask again adds them and the note goes. Local stacks only:
+// on production this would take real free credits from the public tier.
+const local = /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url);
+if (local) {
 refuse = false;
 await again.scrollIntoViewIfNeeded(); await again.click();
 const added = dlg.getByRole('button', { name: "Get today's free credits" }).locator('xpath=following-sibling::p[@role="status"][1]');
@@ -65,6 +68,7 @@ await added.filter({ hasText: /Added \d+ free credits/ }).waitFor();
 assert.ok(await inView(added));
 assert.equal(await dlg.getByText('A code or test credits below work today.').count(), 0);
 assert.equal(await dlg.getByRole('button', { name: "Get today's free credits" }).count(), 1);
+}
 assert.deepEqual(errors, []);
-console.log('ok freetaken', browserName);
+console.log('ok freetaken', browserName, local ? '' : '(steps 1-3; no real claim on production)');
 await b.close();

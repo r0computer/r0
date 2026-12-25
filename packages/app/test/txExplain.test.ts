@@ -354,4 +354,25 @@ describe('W-suite A1: hashes, simulation, ownership changes', () => {
       expect(sortedFlags(e)[0].level).toBe('danger');
     }
   });
+
+  it('NIGHT-2c: an unknown typed message with a spender and an unlimited amount nested in an object: looked up and flagged', async () => {
+    const td = { types: { EIP712Domain: [], Order: [] }, primaryType: 'Order', domain: { name: 'Market', chainId: 8453, verifyingContract: ROUTER }, message: { trader: ME, permit: { spender: PHISH, amount: maxUint256.toString() }, legs: [{ recipient: PHISH }] } };
+    const { e, txt, flags } = await run(JSON.stringify(td));
+    expect(e.addresses).toContainEqual([PHISH, 'spender']);
+    expect(e.addresses).toContainEqual([PHISH, 'recipient']);
+    expect(flags[0].level).toBe('danger');
+    expect(flags[0].text).toContain('plain address');
+    expect(txt).toContain('The field "permit.amount" is an unlimited amount.');
+  });
+
+  it('NIGHT-2c: legacy typed data (eth_signTypedData v1) is shown as its fields, not refused', async () => {
+    const req = JSON.stringify({ method: 'eth_signTypedData', params: [[{ type: 'string', name: 'Message', value: 'Log in to Example' }, { type: 'uint32', name: 'Nonce', value: 1337 }], ME] });
+    const { e, txt } = await run(req);
+    expect(e.kind).toBe('message');
+    expect(txt).toContain('old typed-data format (eth_signTypedData v1).');
+    expect(txt).toContain('NOTE: Old typed-data format (eth_signTypedData v1): it names no contract or network');
+    expect(txt).toContain('- Message (string): "Log in to Example"');
+    expect(txt).toContain('- Nonce (uint32): "1337"');
+    expect(() => parseInput(JSON.stringify({ method: 'eth_signTypedData', params: [[{ nope: 1 }], ME] }))).toThrow('no fields r0 can read');
+  });
 });

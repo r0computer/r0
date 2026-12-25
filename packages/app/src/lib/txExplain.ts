@@ -185,7 +185,9 @@ function fromJson(j: any, fb: Chain): Explained {
       return fromTx(p[0], fb);
     }
     if (m.startsWith('eth_signTypedData')) {
-      const td = p.find((x: unknown) => typeof x === 'object' || (typeof x === 'string' && x.trim().startsWith('{')));
+      const v1 = p.find((x: unknown) => Array.isArray(x));
+      if (v1) return fromLegacyTyped(v1);
+      const td =p.find((x: unknown) => typeof x === 'object' || (typeof x === 'string' && x.trim().startsWith('{')));
       if (typeof td !== 'string') return fromTyped(td, fb);
       let inner: unknown;
       try { inner = JSON.parse(td); } catch { throw new Error('The typed data inside this request does not parse. Paste it exactly as the site or wallet showed it.'); }
@@ -468,8 +470,20 @@ function fromTyped(td: any, fb: Chain): Explained {
     // Unknown type: show the fields, and catch the usual names.
     const flat = firstOf(e, Object.entries(m), 16, 'fields').map(([k, v]) => [quote(k, 30).slice(1, -1), typeof v === 'object' ? quote(JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? String(x) : x)), 80) : quote(v, 80)] as [string, string]);
     e.steps.push({ fn: `typed message ${quote(pt, 40)} (not in r0's list)`, args: flat });
-    for (const k of ['spender', 'operator', 'to', 'recipient', 'delegate']) if (isAddr(m[k])) e.addresses.push([m[k], k]);
-    for (const [k, v] of Object.entries(m)) { const b = typeof v === 'string' || typeof v === 'number' ? toBig(v) : undefined; if (b !== undefined && b >= UNLIMITED && /amount|value|allowance/i.test(k)) e.flags.push({ level: 'warn', text: `The field ${quote(k, 30)} is an unlimited amount.` }); }
+    // Fields nested in objects and lists count too (a "permit": {spender, amount} inside an order), up to a fixed size.
+    let seen = 0;
+    const walk = (o: unknown, path: string, depth: number) => {
+      if (!o || typeof o !== 'object' || depth > 5) return;
+      for (const [k, v] of Object.entries(o as object)) {
+        if (++seen > 400) return;
+        const p = Array.isArray(o) ? `${path}[${k}]` : path ? `${path}.${k}` : k;
+        if (!Array.isArray(o) && /^(spender|operator|to|recipient|delegate)$/.test(k) && isAddr(v)) e.addresses.push([v, k]);
+        const b = typeof v === 'string' || typeof v === 'number' ? toBig(v) : undefined;
+        if (b !== undefined && b >= UNLIMITED && !Array.isArray(o) && /amount|value|allowance/i.test(k)) e.flags.push({ level: 'warn', text: `The field ${quote(p, 60)} is an unlimited amount.` });
+        if (v && typeof v === 'object') walk(v, p, depth + 1);
+      }
+    };
+    walk(m, '', 0);
     e.flags.push({ level: 'warn', text: 'This kind of signature is not in r0\'s list, so this device cannot say what it allows. It shows the fields as they are. Only sign if you trust the site and know why it asks.' });
   }
   return e;
@@ -501,6 +515,18 @@ function seaportOrder(e: Explained, m: any, longLived: (x: unknown, what: string
 }
 
 const hostOf = (s: string) => { try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : 'https://' + s).host.toLowerCase(); } catch { return undefined; } };
+
+/** Legacy typed data (eth_signTypedData v1): a list of {type, name, value}. It names no contract or chain, so no
+ *  token contract accepts it as a permit; the fields are shown as they are. */
+function fromLegacyTyped(list: unknown[]): Explained {
+  const rows = list.filter((x: any) => x && typeof x === 'object' && typeof x.name === 'string' && 'value' in x) as { name: string; type?: unknown; value: unknown }[];
+  if (!rows.length) throw new Error('This legacy typed-data request has no fields r0 can read.');
+  const e = blank('message');
+  e.facts.push(`A request to sign ${rows.length} named field${rows.length === 1 ? '' : 's'} in the old typed-data format (eth_signTypedData v1).`);
+  e.flags.push({ level: 'info', text: 'Old typed-data format (eth_signTypedData v1): it names no contract or network, so no token contract accepts it as an approval. What it means depends on the site that asks; attach it to have each field explained.' });
+  for (const r of firstOf(e, rows, 16, 'fields')) e.quoted.push([quote(r.name, 30).slice(1, -1) + (typeof r.type === 'string' ? ` (${quote(r.type, 20).slice(1, -1)})` : ''), typeof r.value === 'object' ? quote(JSON.stringify(r.value), 120) : quote(r.value, 200)]);
+  return e;
+}
 
 function fromMessage(text: string, fb: Chain): Explained {
   let msg = text;
