@@ -157,7 +157,18 @@ export class Workspace {
     this.history.push({ what: `${what} ${this.rel(f)}`, files: [{ file: f, before }] });
     return `Done: ${what.toLowerCase()} ${this.rel(f)}.`;
   }
-  async write(p: unknown, content: string) { const f = this.resolve(p); return this.change(f, content, fs.existsSync(f) ? 'Replace' : 'Create'); }
+  async write(p: unknown, content: string) {
+    const f = this.resolve(p);
+    if (!fs.existsSync(f)) return this.change(f, content, 'Create');
+    // NIGHT-3c: replacing a file that uses Windows line ends with text in plain newlines keeps its CRLF (else the
+    // diff to approve shows every line changed)
+    let after = content;
+    if (typeof content === 'string' && !content.includes('\r') && content.includes('\n') && fs.statSync(f).size <= 50_000_000) {
+      const t = fs.readFileSync(f, 'utf8'), lf = (t.match(/\n/g) ?? []).length;
+      if (lf && (t.match(/\r\n/g) ?? []).length === lf) after = content.replace(/\n/g, '\r\n');
+    }
+    return this.change(f, after, 'Replace');
+  }
   async edit(p: unknown, oldText: unknown, newText: unknown) {
     const f = this.resolve(p);
     if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string') throw new Error('old_text and new_text are needed');

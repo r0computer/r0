@@ -236,6 +236,10 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     expect(await ws.read('crlf.txt')).toBe('x\r\ny\r\n'); // the whole-file read is unchanged
     expect(await ws.edit('crlf.txt', 'x\ny', 'x\nz\nw')).toMatch(/Done/); // plain newlines from the model, CRLF kept in the file
     expect(fs.readFileSync(path.join(d, 'crlf.txt'), 'utf8')).toBe('x\r\nz\r\nw\r\n');
+    expect(await ws.write('crlf.txt', 'x\nz\n')).toMatch(/Done/);
+    expect(fs.readFileSync(path.join(d, 'crlf.txt'), 'utf8')).toBe('x\r\nz\r\n'); // replaced, line ends kept
+    expect(await ws.write('new.txt', 'a\nb\n')).toMatch(/Done/);
+    expect(fs.readFileSync(path.join(d, 'new.txt'), 'utf8')).toBe('a\nb\n'); // a new file is written as given
     fs.writeFileSync(path.join(d, 'small.ts'), 'const needle = 1;\n');
     expect(ws.search('needle', '.')).toBe('small.ts:1: const needle = 1;\n(1 file over 2 MB not searched: read_file with a line range reads them)');
   });
