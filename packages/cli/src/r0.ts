@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { verifyShare } from './sdk.ts';
+import { statusLines } from './statusText.ts';
 import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
@@ -449,14 +450,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'status') {
       const s = await status({ ...net });
       if (json) { out(JSON.stringify(s, null, 1)); return 0; }
-      out(`mode ${s.mode}, last round ${s.lastRun ?? 'not yet'}`);
-      const day = Date.now() - 24 * 3600_000;
-      for (const t of s.targets) {
-        const pts = t.points.filter((p) => Date.parse(p.t) >= day);
-        const last = t.points.at(-1);
-        out(`${(last?.state ?? 'none').padEnd(11)} ${t.name} (${t.provider}): verified in ${pts.filter((p) => p.state === 'verified').length} of ${pts.length} checks in 24 h${last?.why ? `; last issue: ${last.why}` : ''}`);
-        for (const c of [...(t.changes ?? [])].reverse().slice(0, 10)) out(`            changed ${c.t.slice(0, 16).replace('T', ' ')} UTC: ${c.what} ${c.from.slice(0, 24)} -> ${c.to.slice(0, 24)}`);
-      }
+      for (const line of statusLines(s)) out(line);
       return 0;
     }
     if (cmd === 'verify-download') {

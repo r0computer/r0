@@ -118,7 +118,9 @@ export function StatusPage() {
     return () => { stop = true; if (timer) clearTimeout(timer); };
   }, []);
   const models = data?.targets.filter((t) => t.kind === 'model') ?? [];
-  const providers = data?.targets.filter((t) => t.kind === 'provider') ?? [];
+  // NIGHT-4c: a provider is checked here only while it answers no messages; once its models are listed the old card
+  // (no check in the last day) would still say "not answering yet" for up to 7 days.
+  const providers = data?.targets.filter((t) => t.kind === 'provider' && t.points.some((p) => Date.now() - Date.parse(p.t) < 24 * 3600_000)) ?? [];
   return (
     <div class="page">
       <a href="#/" class="back"><Icon name="back" size={14} /><Mark size={16} />r0</a>
