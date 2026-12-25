@@ -76,7 +76,9 @@ export async function runCli(o: CliOptions): Promise<void> {
   rl.on('close', () => { closed = true; waiting?.(null); });
   const next = (prompt: string): Promise<string | null> => { out.write(prompt); if (lines.length) return Promise.resolve(lines.shift()!); if (closed) return Promise.resolve(null); return new Promise((ok) => (waiting = ok)); };
 
+  let ctrl: AbortController | undefined;
   const ask: Ask = async (q) => {
+    if (ctrl?.signal.aborted) return false;
     say('');
     say(bold(yellow(shown(q.title))));
     if (q.kind === 'write') say(shown(q.detail).split('\n').map((l) => (l.startsWith('+') && !l.startsWith('+++') ? green(l) : l.startsWith('-') && !l.startsWith('---') ? red(l) : l.startsWith('@@') ? dim(l) : l)).join('\n'));
@@ -115,12 +117,21 @@ export async function runCli(o: CliOptions): Promise<void> {
     if (v.state === 'verified') { agent.verification = { state: v.state, provider: v.provider }; say(green(`Enclave verified (${v.provider}): the hardware report, its signatures and the model's key all checked out.`)); }
     else if (v.state === 'degraded') { agent.verification = { state: v.state, provider: v.provider }; say(yellow(`Enclave partly verified (${v.provider}): the check passed with a warning. /status shows the model; --strict refuses these.`)); }
     else if (v.state === 'slow' || v.state === 'unknown') say(dim('Enclave not checked yet: it is checked before the first request.'));
+    else if (v.state === 'unreachable') say(yellow(`Enclave not checked: ${shown(v.reason ?? 'r0 could not be reached').replace(/\.?$/, '.').slice(0, 240)} Nothing is sent until a check passes.`));
     else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200)}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.`));
   }
   say(dim('Try: explain this project'));
-  let ctrl: AbortController | undefined;
-  const onSig = () => { if (ctrl) { ctrl.abort(); say(dim('\n(stopping)')); } else { say(''); rl.close(); } };
+  // NIGHT-3: Ctrl+C during a turn stops it (the request is cancelled, an open Allow? prompt counts as no, nothing more is
+  // sent) and comes back to the prompt; at the prompt it leaves. In a terminal readline reads Ctrl+C itself and never
+  // raises the process signal, so both are wired to this.
+  const onSig = () => {
+    if (ctrl) {
+      if (!ctrl.signal.aborted) { ctrl.abort(); say(dim('\n(stopping: nothing more is sent)')); }
+      if (waiting) { const w = waiting; waiting = undefined; w(''); }
+    } else { say(''); rl.close(); }
+  };
   process.on('SIGINT', onSig);
+  rl.on('SIGINT', onSig);
   try {
     for (;;) {
       const line = await next(`\n${agent.mode === 'plan' ? 'plan' : 'r0'}> `);
@@ -163,6 +174,7 @@ export async function runCli(o: CliOptions): Promise<void> {
       }
       if (!(await consent())) continue;
       ctrl = new AbortController();
+      ws.signal = ctrl.signal;
       try {
         await agent.turn(t, (e) => {
           if (e.type === 'text') { if (e.text.trim()) say('\n' + shown(e.text.trim())); }
@@ -170,8 +182,8 @@ export async function runCli(o: CliOptions): Promise<void> {
           else if (e.type === 'stop') say(yellow(shown(e.reason)));
         }, ctrl.signal);
       } catch (e) {
-        say(ctrl.signal.aborted ? red('Stopped.') : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`Not sent or not answered: ${(e as Error).message}`));
-      } finally { ctrl = undefined; }
+        say(ctrl.signal.aborted ? red('Stopped.') : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`Not sent or not answered: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
+      } finally { ctrl = undefined; ws.signal = undefined; }
       say(dim(status()));
       const l = freeLeft();
       if (l !== undefined && l <= 3 && !warnedLow) { warnedLow = true; say(yellow(l === 0 ? `No free credits left today. They come back at 00:00 UTC (in ${untilReset()}).` : `Only ${l} free credit${l === 1 ? '' : 's'} left today (each step costs about 1).`)); }

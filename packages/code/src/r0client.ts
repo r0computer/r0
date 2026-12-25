@@ -47,7 +47,8 @@ export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelCl
     async verify(model) {
       if (!r0.models.verify) return { state: 'unknown', provider: '' };
       try { const v: any = await r0.models.verify(model); const bad = (v.checks ?? []).find((c: any) => c.status === 'fail'); return { state: v.state, provider: v.provider ?? '', ...(bad ? { reason: String(bad.label ?? bad.id) } : {}) }; }
-      catch (e) { return { state: 'failed', provider: '', reason: (e as Error).message }; }
+      // NIGHT-3: r0 not reachable (no network) is not a failed check: said as 'not checked'
+      catch (e) { const m = (e as Error).message; return { state: /could not be reached|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m) ? 'unreachable' : 'failed', provider: '', reason: m }; }
     },
     /** S1-dev: Shielded models that take tools (r0 code needs them), when an invite is set */
     async shielded(): Promise<string[]> { try { return (await r0.models.list({ shielded: true })).data.filter((m) => m.r0.tools).map((m) => m.id); } catch { return []; } },

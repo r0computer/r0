@@ -17,6 +17,7 @@ export interface Ask { (q: { kind: 'write' | 'command' | 'secret' | 'mcp'; title
 export interface ToolDef { name: string; description: string; parameters: Record<string, unknown>; readOnly: boolean }
 
 const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
+export const SEARCH_MS = 8_000;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
 /** Files that usually hold secrets: read only after a yes. */
 export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?)$|(^|[\\/])\.?secrets?[\\/]/i; // both separators (Windows)
@@ -34,7 +35,7 @@ export class Workspace {
   readonly root: string;
   /** Undo stack: each entry is the files one change touched, with their content before (null: did not exist). */
   readonly history: { what: string; files: { file: string; before: string | null }[] }[] = [];
-  constructor(root: string, readonly ask: Ask, readonly opts: { autoApprove?: boolean; timeoutMs?: number } = {}) { this.root = fs.realpathSync(root); }
+  constructor(root: string, readonly ask: Ask, readonly opts: { autoApprove?: boolean; timeoutMs?: number; searchMs?: number } = {}) { this.root = fs.realpathSync(root); }
 
   /** The absolute path inside the root, or an error. Follows symbolic links of existing parts. */
   resolve(p: unknown): string {
@@ -80,8 +81,11 @@ export class Workspace {
 
   list(p: string, depth: number): string {
     const start = this.resolve(p), out: string[] = [];
+    let hidden = 0;
     const walk = (dir: string, d: number) => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => x.name.localeCompare(y.name))) {
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { hidden++; return; } // NIGHT-3: unreadable folder
+      for (const e of entries.sort((x, y) => x.name.localeCompare(y.name))) {
         if (out.length >= MAX_LIST) return;
         if (SKIP.has(e.name)) continue;
         const full = path.join(dir, e.name);
@@ -90,7 +94,7 @@ export class Workspace {
       }
     };
     walk(start, depth);
-    return out.join('\n') + (out.length >= MAX_LIST ? `\n(stopped at ${MAX_LIST} entries)` : '') || '(empty)';
+    return (out.join('\n') + (out.length >= MAX_LIST ? `\n(stopped at ${MAX_LIST} entries)` : '') + (hidden ? `\n(${hidden} folder${hidden === 1 ? '' : 's'} could not be read)` : '')).trim() || '(empty)';
   }
 
   async read(p: unknown, s?: number, e?: number): Promise<string> {
@@ -111,9 +115,15 @@ export class Workspace {
   search(text: string, p: string): string {
     if (!text) throw new Error('text is empty');
     const hits: string[] = [];
+    // NIGHT-3: a very large project (or a slow disk) must not hold the terminal for minutes: the search stops after
+    // SEARCH_MS and says how far it got, so the model can search a smaller folder
+    const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0;
     const walk = (dir: string) => {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (hits.length >= 100) return;
+      let entries: fs.Dirent[];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { unread++; return; }
+      for (const e of entries) {
+        if (hits.length >= 100 || late) return;
+        if ((++files & 63) === 0 && Date.now() > until) { late = true; return; }
         if (SKIP.has(e.name)) continue;
         const full = path.join(dir, e.name);
         if (e.isDirectory()) { walk(full); continue; }
@@ -121,15 +131,19 @@ export class Workspace {
         let real = full;
         if (e.isSymbolicLink()) { try { real = this.resolve(this.rel(full)); } catch { continue; } if (!fs.statSync(real).isFile()) continue; }
         else if (!e.isFile()) continue;
-        if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real)) || fs.statSync(real).size > 2_000_000) continue; // never searched: secrets and big files
-        const t = fs.readFileSync(real, 'utf8');
+        let t: string;
+        try {
+          if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real)) || fs.statSync(real).size > 2_000_000) continue; // never searched: secrets and big files
+          t = fs.readFileSync(real, 'utf8');
+        } catch { unread++; continue; }
         if (t.includes('\0')) continue;
         t.split('\n').forEach((l, i) => { if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`); });
       }
     };
     const start = this.resolve(p);
     fs.statSync(start).isDirectory() ? walk(start) : walk(path.dirname(start));
-    return hits.join('\n') || 'no match';
+    const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : ''].filter(Boolean).join('\n');
+    return [hits.join('\n') || (late ? 'no match so far' : 'no match'), notes].filter(Boolean).join('\n');
   }
 
   private async change(f: string, after: string, what: string, secretChecked = false): Promise<string> {
@@ -156,8 +170,10 @@ export class Workspace {
   async run(command: string): Promise<string> {
     if (!command.trim()) throw new Error('command is empty');
     if (!this.opts.autoApprove && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${command}\n(in ${homeShort(this.root)})` }))) return 'The user did not allow this command. It was not run.';
-    return runShell(command, this.root, this.opts.timeoutMs ?? 120_000);
+    return runShell(command, this.root, this.opts.timeoutMs ?? 120_000, this.signal);
   }
+  /** NIGHT-3: the current turn's stop signal (Ctrl+C): a running command and everything it started is stopped */
+  signal?: AbortSignal;
 
   /** Puts back the files of the last change. Commands cannot be undone. */
   undo(): string {
@@ -168,14 +184,26 @@ export class Workspace {
   }
 }
 
-export function runShell(command: string, cwd: string, timeoutMs: number): Promise<string> {
+export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((ok) => {
-    const c = spawn(command, { cwd, shell: true, env: process.env });
-    let out = '';
+    if (signal?.aborted) return ok('Not run: stopped by the user.');
+    // NIGHT-3: its own process group (not on Windows), so a stop or the time limit ends the command and what it started
+    // (a shell's children, e.g. npm -> node), not only the shell
+    const group = process.platform !== 'win32';
+    const c = spawn(command, { cwd, shell: true, env: process.env, detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', ended = false;
     const add = (b: Buffer) => { if (out.length < MAX_OUT) out += b.toString('utf8'); };
-    c.stdout.on('data', add); c.stderr.on('data', add);
-    const t = setTimeout(() => { c.kill('SIGKILL'); out += `\n(stopped after ${timeoutMs / 1000} s)`; }, timeoutMs);
-    c.on('close', (code) => { clearTimeout(t); ok(`exit code ${code}\n${out.slice(0, MAX_OUT)}${out.length >= MAX_OUT ? '\n(output cut)' : ''}`); });
-    c.on('error', (e) => { clearTimeout(t); ok(`could not start: ${e.message}`); });
+    c.stdout!.on('data', add); c.stderr!.on('data', add);
+    const kill = (why: string) => {
+      if (ended) return;
+      out += `\n(${why})`;
+      try { if (group && c.pid) process.kill(-c.pid, 'SIGKILL'); else c.kill('SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } }
+    };
+    const t = setTimeout(() => kill(`stopped after ${timeoutMs / 1000} s`), timeoutMs);
+    const onStop = () => kill('stopped by the user');
+    signal?.addEventListener('abort', onStop, { once: true });
+    const done = (s: string) => { ended = true; clearTimeout(t); signal?.removeEventListener('abort', onStop); ok(s); };
+    c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out.slice(0, MAX_OUT)}${out.length >= MAX_OUT ? '\n(output cut)' : ''}`));
+    c.on('error', (e) => done(`could not start: ${e.message}`));
   });
 }

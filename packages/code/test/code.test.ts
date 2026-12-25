@@ -345,3 +345,93 @@ describe('cli', () => {
     fs.writeFileSync(path.join(d, 'go.mod'), 'module x'); expect(findFormatter(d)?.name).toBe('gofmt');
   });
 });
+
+// NIGHT-3 (2026-12-25): what people do on the first day. Found with a real terminal (pty): Ctrl+C during a request or at
+// an Allow? prompt did not stop the turn (readline takes Ctrl+C itself), a running command survived it, offline read as a
+// failed check, and a search of a very large project had no limit.
+import { runShell } from '../src/tools.ts';
+import { r0Client } from '../src/r0client.ts';
+describe('NIGHT-3 first day', () => {
+  const unix = process.platform !== 'win32';
+  it.runIf(unix)('a stopped command ends with everything it started', async () => {
+    const d = tmp(), ac = new AbortController();
+    const p = runShell(`sh -c "sleep 1; echo late > late.txt" & sleep 1; echo late2 > late2.txt`, d, 10_000, ac.signal);
+    setTimeout(() => ac.abort(), 150);
+    expect(await p).toMatch(/stopped by the user/);
+    await new Promise((ok) => setTimeout(ok, 1300));
+    expect(fs.existsSync(path.join(d, 'late.txt')) || fs.existsSync(path.join(d, 'late2.txt'))).toBe(false);
+  });
+  it.runIf(unix)('the time limit also ends the children', async () => {
+    const d = tmp();
+    expect(await runShell(`sh -c "sleep 1; echo late > late.txt" & sleep 1`, d, 150)).toMatch(/stopped after 0.15 s/);
+    await new Promise((ok) => setTimeout(ok, 1300));
+    expect(fs.existsSync(path.join(d, 'late.txt'))).toBe(false);
+  });
+  it('a command that reads input gets none at once (it does not wait until the time limit)', async () => {
+    const t = Date.now();
+    expect(await runShell(`node -e "process.stdin.resume(); process.stdin.on('end', () => process.exit(0))"`, tmp(), 5000)).toMatch(/^exit code 0/);
+    expect(Date.now() - t).toBeLessThan(3000);
+  });
+  it('a stop before the command starts runs nothing', async () => {
+    const ac = new AbortController(); ac.abort();
+    expect(await runShell('echo x > x.txt', tmp(), 5000, ac.signal)).toBe('Not run: stopped by the user.');
+  });
+  it('search of a very large project stops at its time limit and says so', () => {
+    const d = tmp();
+    for (let i = 0; i < 300; i++) fs.writeFileSync(path.join(d, `f${i}.txt`), 'nothing\n');
+    const r = new Workspace(d, yes, { searchMs: 0 }).search('needle', '.');
+    expect(r).toMatch(/^no match so far\n\(stopped after 0 s and \d+ entries: search a smaller folder for the rest\)$/);
+    expect(new Workspace(d, yes).search('needle', '.')).toBe('no match');
+  });
+  it.runIf(unix && process.getuid?.() !== 0)('an unreadable folder is skipped and named, not a failed tool', () => {
+    const d = tmp(); fs.mkdirSync(path.join(d, 'locked')); fs.writeFileSync(path.join(d, 'locked', 'x.txt'), 'needle'); fs.chmodSync(path.join(d, 'locked'), 0);
+    try {
+      const ws = new Workspace(d, yes);
+      expect(ws.list('.', 3)).toMatch(/locked\/\n\(1 folder could not be read\)$/);
+      expect(ws.search('needle', '.')).toMatch(/^no match\n\(1 file or folder could not be read\)$/);
+    } finally { fs.chmodSync(path.join(d, 'locked'), 0o755); }
+  });
+  it('Ctrl+C at an Allow? prompt: the change is refused, the turn stops, nothing more is sent, the prompt comes back', async () => {
+    const d = tmp();
+    const m = script([{ content: null, tool_calls: [call('write_file', { path: 'new.txt', content: 'x' })] }, { content: 'should never be asked' }]);
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: d, client: m, input, output });
+    input.write('make a file\n');
+    for (let i = 0; i < 50 && !text.includes('Allow?'); i++) await new Promise((ok) => setTimeout(ok, 10));
+    process.emit('SIGINT' as any);
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(text).toContain('(stopping: nothing more is sent)');
+    expect(text).toContain('The user did not allow this change. Nothing was written.');
+    expect(text).toContain('stopped by you');
+    input.write('/status\n/quit\n'); await run;
+    expect(m.seen.length).toBe(1);
+    expect(fs.existsSync(path.join(d, 'new.txt'))).toBe(false);
+    expect(text).toMatch(/1 request · act mode/);
+  });
+  it('Ctrl+C while the model thinks cancels the request and comes back to the prompt', async () => {
+    let aborted = false;
+    const slow: ModelClient = { complete: (_p, signal) => new Promise((_ok, no) => signal?.addEventListener('abort', () => { aborted = true; no(Object.assign(new Error('aborted'), { name: 'AbortError' })); })) };
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: tmp(), client: slow, input, output });
+    input.write('explain\n');
+    await new Promise((ok) => setTimeout(ok, 30));
+    process.emit('SIGINT' as any);
+    await new Promise((ok) => setTimeout(ok, 30));
+    input.write('/quit\n'); await run;
+    expect(aborted).toBe(true);
+    expect(text).toContain('Stopped.');
+  });
+  it('offline: the start says the enclave was not checked (not that it failed), and nothing is sent', async () => {
+    const c = r0Client({ chat: { completions: { create: async () => ({}) } }, models: { list: async () => ({ data: [] }), verify: async () => { throw new Error('r0 could not be reached, or the connection broke off (fetch failed). Check the internet connection of this computer and try again'); } } });
+    const v = await c.verify('m');
+    expect(v.state).toBe('unreachable');
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: tmp(), client: script([]), input, output, verify: async () => v });
+    input.write('/quit\n'); await run;
+    expect(text).toContain('Enclave not checked: r0 could not be reached, or the connection broke off (fetch failed). Check the internet connection of this computer and try again. Nothing is sent until a check passes.');
+    expect(text).not.toContain('did not pass');
+  });
+});
