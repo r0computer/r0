@@ -155,6 +155,10 @@ export class Workspace {
     if (before === after) return 'No change: the file already has this content.';
     const d = diffLines(before ?? '', after, before === null ? '/dev/null' : this.rel(f), this.rel(f));
     if (!this.opts.autoApprove && !(await this.ask({ kind: 'write', title: `${what} ${this.rel(f)}?`, detail: d }))) return 'The user did not allow this change. Nothing was written.';
+    // NIGHT-3i: the file was saved by someone else (the user's editor, a running build) while the question was open:
+    // writing now would throw that work away unseen, and /undo would bring back the older text. Read it again first.
+    const now = fs.existsSync(f) ? fs.readFileSync(f) : null;
+    if (raw === null ? now !== null : now === null || !now.equals(raw)) return `${this.rel(f)} changed on disk while the user was being asked (saved in an editor?), so the change shown was not written. Nothing was written. Read the file again and propose the change on its current text.`;
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, after);
     this.history.push({ what: `${what} ${this.rel(f)}`, files: [{ file: f, before, after }] });
