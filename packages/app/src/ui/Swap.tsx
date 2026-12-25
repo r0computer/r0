@@ -20,6 +20,7 @@ export { mayBeOrder } from '../lib/orderCheck.ts';
 import { mayBeOrder } from '../lib/orderCheck.ts';
 import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName } from '../lib/walletAsk.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
+import { approvalLanded, REPLACED_NOTE, slowNote, unseenText, watchTx, type TxRead } from '../lib/txWatch.ts';
 
 /** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
  *  and by Send, which opens the filled card at once instead of sending an order to the model. */
@@ -191,18 +192,6 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     auto.current++; quote();
   }, [now]);
 
-  async function waitReceipt(hash: string): Promise<boolean> {
-    const read = await reader();
-    for (let i = 0; i < 90; i++) {
-      const [r] = await read(NET, [{ method: 'eth_getTransactionReceipt', params: [hash] }]).catch(() => [{} as any]);
-      const st = (r?.result as any)?.status;
-      if (st === '0x1') return true;
-      if (st === '0x0') return false;
-      await new Promise((ok) => setTimeout(ok, 2000));
-    }
-    throw new Error('No confirmation after 3 minutes. Check the transaction in your wallet.');
-  }
-
   async function sign() {
     if (running.current) return;
     running.current = true; setSigning(true);
@@ -272,12 +261,32 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         sentSteps = i;
         await stillSame(eth, owner, N.chainId, sentText(i, false));
         st[i] = { ...st[i], state: 'sign', note: plan.txs.length > 1 ? `Step ${i + 1} of ${plan.txs.length}: confirm it in your wallet.` : 'Confirm it in your wallet.' }; setSteps([...st]);
+        // read before the wallet is asked: on Base a trade can land before the next read
+        const rd = await reader(), read: TxRead = (c) => rd(NET, c);
+        const rcv = st[i].trade ? N.tokens[fresh.intent.receive] as import('../lib/swap.ts').Tok | undefined : undefined;
+        const before = rcv ? await tokenBalance(rcv, owner).catch(() => undefined) : undefined;
         const quiet = stillWaiting(() => { if (st[i].state === 'sign') { st[i] = { ...st[i], note: TX_WAIT_NOTE }; setSteps([...st]); } });
         const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] }).finally(quiet);
         st[i] = { ...st[i], state: 'mining', hash, note: 'Waiting for the network.' }; setSteps([...st]);
-        const ok = await waitReceipt(hash);
-        st[i] = { ...st[i], state: ok ? 'done' : 'failed', note: ok ? undefined : 'Reverted onchain: nothing was swapped by this step.' }; setSteps([...st]);
-        if (!ok) return;
+        // NIGHT-2e: a sped-up or cancelled transaction gets a new hash; the step is judged by what it does
+        const w = await watchTx(read, hash, owner, { waitMs: 15 * 60_000, slowMs: 180_000, open: () => open.current,
+          onSlow: () => { st[i] = { ...st[i], note: slowNote(3) }; setSteps([...st]); } });
+        if (w.state === 'done') { st[i] = { ...st[i], state: 'done', note: undefined }; setSteps([...st]); continue; }
+        if (w.state === 'reverted') { st[i] = { ...st[i], state: 'failed', note: 'Reverted onchain: nothing was swapped by this step.' }; setSteps([...st]); return; }
+        if (w.state === 'unseen') {
+          if (!open.current) return;
+          st[i] = { ...st[i], state: 'failed', note: 'Not confirmed.' }; setSteps([...st]);
+          throw new WalletError(unseenText(w, 15, 'tap Buy again') + (i + 1 < n ? ` Step ${i + 2} of ${n} was not sent.` : ''));
+        }
+        // replaced: an approval is judged by the allowance, the trade by the bought token arriving
+        const ok = st[i].trade
+          ? (rcv && before !== undefined ? await arrived(rcv, before, 5) : undefined)
+          : await approvalLanded(read, t.to, owner, t.data);
+        if (ok) { st[i] = { ...st[i], state: 'done', note: REPLACED_NOTE + (st[i].trade ? ' The tokens arrived.' : ' The approval is in place.'), hash: undefined }; setSteps([...st]); continue; }
+        st[i] = { ...st[i], state: 'failed', note: REPLACED_NOTE, hash: undefined }; setSteps([...st]);
+        throw new WalletError(ok === undefined
+          ? `${REPLACED_NOTE} r0 cannot tell whether it did the same. Check your wallet's activity list${i + 1 < n ? `; step ${i + 2} of ${n} was not sent` : ''}.`
+          : `${REPLACED_NOTE} The new one did not do this step (it was probably a cancel)${st[i].trade ? ': nothing was swapped' : ''}.${i + 1 < n ? ` Step ${i + 2} of ${n} was not sent.` : ''} Tap Buy for a fresh quote if you still want it.`);
       }
     } catch (e: any) {
       // FIX-wallet4100: wallet errors in plain words; on 4100 the permission is asked again and the user taps again
@@ -344,6 +353,16 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
     const [r] = await (await reader())(NET, [call]);
     if (typeof r?.result !== 'string') throw new Error('Could not read your balance through r0\'s relay. Nothing was sent.');
     return BigInt(r.result === '0x' ? 0 : r.result);
+  }
+  /** The bought token's balance went up since `before` (read `tries` times, 2 s apart). */
+  async function arrived(t: import('../lib/swap.ts').Tok, before: bigint, tries: number): Promise<boolean | undefined> {
+    let seen: bigint | undefined;
+    for (let i = 0; i < tries; i++) {
+      seen = await tokenBalance(t, owner!).catch(() => seen);
+      if (seen !== undefined && seen > before) return true;
+      if (i < tries - 1) await new Promise((ok) => setTimeout(ok, 2000));
+    }
+    return seen === undefined ? undefined : false;
   }
   async function landed(w: { token: import('../lib/swap.ts').Tok; up: boolean; before: bigint }): Promise<boolean> {
     for (let i = 0; i < 90; i++) {

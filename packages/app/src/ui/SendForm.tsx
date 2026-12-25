@@ -55,7 +55,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
       const S = await import('../lib/sendFunds.ts');
       const r = await S.sendFunds(eth, read(), { asset, amount: rev.amount, to: rev.to }, { onStep: (_s, n) => { if (n && id === run.current) setNote(n); }, open: () => id === run.current });
       if (id !== run.current) return;
-      setDone({ text: S.sendResultText(r, rev.text), hash: r.hash, ok: r.state === 'done' }); setNote('');
+      setDone({ text: S.sendResultText(r, rev.text), hash: r.hash, ok: r.state === 'done' || (r.state === 'replaced' && r.arrived === true) }); setNote('');
     } catch (x: any) { if (id === run.current) { setErr(x?.message ?? String(x)); setNote(''); } }
     finally { if (id === run.current) setBusy(false); }
   }

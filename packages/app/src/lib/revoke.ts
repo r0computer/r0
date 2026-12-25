@@ -9,6 +9,7 @@
 // on a copy of the latest state (eth_simulateV1 through the relay); it must succeed and leave the allowance at zero.
 // After: the receipt, then the allowance is read back and shown.
 import { TOKENS, CHAIN_NAME, type ChainId, type Reader, type Approval } from './walletInsight.ts';
+import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
 import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError } from './walletAsk.ts';
 
 export const CHAIN_IDS: Record<ChainId, number> = { base: 8453, ethereum: 1 };
@@ -55,7 +56,9 @@ export type RevokeResult =
   | { state: 'done'; hash: string; after?: bigint }
   | { state: 'already'; }
   | { state: 'reverted'; hash: string }
-  | { state: 'unseen'; hash: string };
+  | { state: 'unseen'; hash: string; known?: boolean }
+  /** NIGHT-2e: the wallet sped it up or cancelled it; `after` is the allowance read once the nonce was used */
+  | { state: 'replaced'; hash: string; after?: bigint };
 
 export interface RevokeOpts { pollMs?: number; waitMs?: number; onStep?: (s: RevokeStep, note?: string) => void; open?: () => boolean }
 
@@ -83,15 +86,21 @@ export async function revokeApproval(eth: Eth, read: Reader, owner: string, chai
     if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new WalletError('The wallet gave no transaction hash. Check its activity list before trying again.');
     sent = true;
     step('mining', 'Sent. Waiting for the network.');
-    const end = Date.now() + (o.waitMs ?? 180_000);
-    while (Date.now() < end) {
-      const [r] = await read(chain, [{ method: 'eth_getTransactionReceipt', params: [hash] }]).catch(() => [{} as { result?: unknown }]);
-      const st = (r?.result as any)?.status;
-      if (st === '0x1') return { state: 'done', hash, after: await readAllowance(read, tx, owner).catch(() => undefined) };
-      if (st === '0x0') return { state: 'reverted', hash };
-      await new Promise((ok) => setTimeout(ok, o.pollMs ?? 2000));
+    const w = await watchTx((c) => read(chain, c), hash, owner, { pollMs: o.pollMs, waitMs: o.waitMs ?? 600_000, slowMs: 180_000, open: o.open,
+      onSlow: () => step('mining', slowNote(3)) });
+    if (w.state === 'done') return { state: 'done', hash, after: await readAllowance(read, tx, owner).catch(() => undefined) };
+    if (w.state === 'reverted') return { state: 'reverted', hash };
+    if (w.state === 'replaced') {
+      // a node may be a block behind: read up to three times for the zero
+      let after: bigint | undefined;
+      for (let i = 0; i < 3; i++) {
+        after = await readAllowance(read, tx, owner).catch(() => undefined);
+        if (after === 0n) break;
+        await new Promise((ok) => setTimeout(ok, o.pollMs ?? 2000));
+      }
+      return { state: 'replaced', hash, after };
     }
-    return { state: 'unseen', hash };
+    return { state: 'unseen', hash, known: w.state === 'unseen' ? w.known : undefined };
   } catch (e: any) {
     if (sent) throw e;
     if (e instanceof WalletError && e.code !== 4100) throw e;
@@ -107,7 +116,12 @@ export function resultText(r: RevokeResult, tokenName: string, chain: ChainId): 
   switch (r.state) {
     case 'already': return `Already zero on ${net} today. Nothing was sent.`;
     case 'reverted': return `The transaction failed on ${net} (reverted): the allowance did not change. Only the network fee was paid.`;
-    case 'unseen': return `Sent, but not confirmed after 3 minutes. Check it in your wallet before trying again.`;
+    case 'unseen': return r.known === false
+      ? `The network has not seen this transaction after 10 minutes: your wallet may have dropped it. Check its activity list before trying again.`
+      : `Sent, but not confirmed after 10 minutes. It may still land: check your wallet's activity list before trying again.`;
+    case 'replaced': return r.after === 0n ? `${REPLACED_NOTE} The allowance is 0 now: the spender can no longer take your ${tokenName}.`
+      : r.after === undefined ? `${REPLACED_NOTE} The allowance could not be read back; check again in a minute.`
+      : `${REPLACED_NOTE} The allowance did not change (it was probably a cancel). Tap Revoke to try again.`;
     case 'done': return r.after === 0n ? `Revoked on ${net}: the spender can no longer take your ${tokenName}.`
       : r.after === undefined ? `Confirmed on ${net}. The allowance could not be read back; check again in a minute.`
       : `Confirmed on ${net}, but the allowance reads ${r.after} again: something approved it after. Check your wallet.`;

@@ -11,6 +11,7 @@ import { encodeFunctionData, decodeFunctionResult, namehash, parseAbi } from 'vi
 import type { Reader } from './walletInsight.ts';
 import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
 import { imitates } from './addressBook.ts';
+import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
 import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError } from './walletAsk.ts';
 
 export const CHAIN_ID = 8453;
@@ -145,7 +146,11 @@ export async function simulateSend(read: Reader, asset: Asset, from: string, to:
 }
 
 export type SendStep = 'checking' | 'sign' | 'mining';
-export type SendResult = { state: 'done' | 'reverted' | 'unseen'; hash: string };
+export type SendResult =
+  | { state: 'done' | 'reverted'; hash: string }
+  | { state: 'unseen'; hash: string; known?: boolean }
+  /** NIGHT-2e: the wallet sped it up or cancelled it; `arrived` from the recipient's balance (undefined: not readable) */
+  | { state: 'replaced'; hash: string; arrived?: boolean };
 export interface SendOpts { pollMs?: number; waitMs?: number; onStep?: (s: SendStep, note?: string) => void; open?: () => boolean; maxUsd?: number }
 
 /** Runs the send the user reviewed. Every stop before the wallet is asked says "Nothing was sent". */
@@ -172,20 +177,26 @@ export async function sendFunds(eth: Eth, read: Reader, p: { asset: Asset; amoun
     if (o.open && !o.open()) throw new Error('Closed. Nothing was sent.');
     await stillSame(eth, from, CHAIN_ID, 'Nothing was sent.');
     step('sign', `Confirm it in your wallet: ${amt} to ${p.to.address.slice(0, 6)}…${p.to.address.slice(-4)}. Check that the wallet shows the same full address.`);
+    // NIGHT-2e: the recipient's balance before, so a sped-up send (new hash) can still be seen arriving
+    const before = await balanceOf(read, p.asset, p.to.address).catch(() => undefined);
     const quiet = stillWaiting(() => step('sign', TX_WAIT_NOTE));
     const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: tx.to, data: tx.data, value: '0x' + tx.value.toString(16), chainId: '0x' + CHAIN_ID.toString(16) }] }).finally(quiet);
     if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new WalletError('The wallet gave no transaction hash. Check its activity list before trying again.');
     sent = true;
     step('mining', 'Sent. Waiting for the network.');
-    const end = Date.now() + (o.waitMs ?? 180_000);
-    while (Date.now() < end) {
-      const [r] = await onBase(read)([{ method: 'eth_getTransactionReceipt', params: [hash] }]).catch(() => [{} as { result?: unknown }]);
-      const st = (r?.result as any)?.status;
-      if (st === '0x1') return { state: 'done', hash };
-      if (st === '0x0') return { state: 'reverted', hash };
+    const w = await watchTx(onBase(read), hash, from, { pollMs: o.pollMs, waitMs: o.waitMs ?? 600_000, slowMs: 180_000, open: o.open,
+      onSlow: () => step('mining', slowNote(3)) });
+    if (w.state === 'done' || w.state === 'reverted') return { state: w.state, hash };
+    if (w.state === 'unseen') return { state: 'unseen', hash, known: w.known };
+    // replaced: did the recipient's balance go up by the amount? (read up to three times; a node may lag a block)
+    let arrived: boolean | undefined;
+    for (let i = 0; i < 3 && before !== undefined; i++) {
+      const now = await balanceOf(read, p.asset, p.to.address).catch(() => undefined);
+      arrived = now === undefined ? arrived : now - before >= p.amount;
+      if (arrived) break;
       await new Promise((ok) => setTimeout(ok, o.pollMs ?? 2000));
     }
-    return { state: 'unseen', hash };
+    return { state: 'replaced', hash, arrived };
   } catch (e: any) {
     if (sent) throw e;
     if (e instanceof WalletError && e.code !== 4100) throw e;
@@ -198,5 +209,9 @@ export async function sendFunds(eth: Eth, read: Reader, p: { asset: Asset; amoun
 export function sendResultText(r: SendResult, amt: string): string {
   return r.state === 'done' ? `Sent: ${amt} arrived on Base (confirmed).`
     : r.state === 'reverted' ? `The transaction failed on Base (reverted): nothing was moved. Only the network fee was paid.`
-    : 'Sent, but not confirmed after 3 minutes. Check it in your wallet before sending again.';
+    : r.state === 'replaced' ? (r.arrived ? `${REPLACED_NOTE} ${amt} arrived (the recipient's balance went up by it).`
+      : r.arrived === false ? `${REPLACED_NOTE} The recipient's balance did not go up (it was probably a cancel): nothing was moved.`
+      : `${REPLACED_NOTE} The recipient's balance could not be read; check your wallet's activity list before sending again.`)
+    : r.state === 'unseen' && r.known === false ? 'The network has not seen this transaction after 10 minutes: your wallet may have dropped it. Check its activity list before sending again.'
+    : 'Sent, but not confirmed after 10 minutes. It may still land: check your wallet\'s activity list before sending again.';
 }

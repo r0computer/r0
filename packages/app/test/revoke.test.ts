@@ -10,13 +10,15 @@ const pad = (a: string) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 (globalThis as any).__r0WalletWaitMs = 200;
 
-function node(o: { allowance?: (n: number) => string | undefined; sim?: any; receipt?: string | null } = {}) {
+function node(o: { allowance?: (n: number) => string | undefined; sim?: any; receipt?: string | null; nonce?: number; count?: number } = {}) {
   const asked: string[] = []; let reads = 0;
   const read: Reader = async (_chain, calls) => calls.map((c) => {
     asked.push(c.method);
     if (c.method === 'eth_call') { const v = (o.allowance ?? (() => '0x' + 'f'.repeat(64)))(reads++); return v === undefined ? { error: 'no' } : { result: v }; }
     if (c.method === 'eth_simulateV1') return { result: [o.sim ?? { status: '0x1', logs: [{ address: USDC, topics: [APPROVAL, pad(ME), pad(SPENDER)], data: '0x' + '0'.repeat(64) }] }] }; // shape after the gateway's trimSimulation
     if (c.method === 'eth_getTransactionReceipt') return { result: o.receipt === null ? null : { status: o.receipt ?? '0x1' } };
+    if (c.method === 'eth_getTransactionByHash') return o.nonce === undefined ? { error: 'no such transaction' } : { result: { nonce: '0x' + o.nonce.toString(16) } };
+    if (c.method === 'eth_getTransactionCount') return { result: '0x' + (o.count ?? 0).toString(16) };
     return { error: 'unexpected' };
   });
   return { read, asked };
@@ -106,9 +108,21 @@ describe('revokeApproval', () => {
     expect((await revokeApproval(wallet().eth, node({ receipt: '0x0' }).read, ME, 'base', A, { pollMs: 1 })).state).toBe('reverted');
     const u = await revokeApproval(wallet().eth, node({ receipt: null }).read, ME, 'base', A, { pollMs: 1, waitMs: 20 });
     expect(u.state).toBe('unseen');
-    expect(resultText(u, 'USDC', 'base')).toMatch(/not confirmed/);
+    expect(resultText(u, 'USDC', 'base')).toMatch(/has not seen this transaction after 10 minutes: your wallet may have dropped it/);
+    const k = await revokeApproval(wallet().eth, node({ receipt: null, nonce: 4, count: 4 }).read, ME, 'base', A, { pollMs: 1, waitMs: 20 });
+    expect(k).toMatchObject({ state: 'unseen', known: true });
+    expect(resultText(k, 'USDC', 'base')).toMatch(/not confirmed after 10 minutes. It may still land/);
     const again = await revokeApproval(wallet().eth, node().read, ME, 'base', A, { pollMs: 1 });
     expect(resultText(again, 'USDC', 'base')).toMatch(/approved it after/);
+  });
+  it('NIGHT-2e: sped up or cancelled in the wallet (nonce used, no receipt for the hash): judged by the allowance', async () => {
+    // first read is the check before sending (unlimited), then 0: the replacement revoked it
+    const sped = await revokeApproval(wallet().eth, node({ receipt: null, nonce: 4, count: 5, allowance: (i) => (i === 0 ? '0x' + 'f'.repeat(64) : '0x0') }).read, ME, 'base', A, { pollMs: 1 });
+    expect(sped).toEqual({ state: 'replaced', hash: '0x' + '12'.repeat(32), after: 0n });
+    expect(resultText(sped, 'USDC', 'base')).toMatch(/replaced this transaction.*allowance is 0 now/);
+    const cancelled = await revokeApproval(wallet().eth, node({ receipt: null, nonce: 4, count: 5 }).read, ME, 'base', A, { pollMs: 1 });
+    expect(cancelled.state).toBe('replaced');
+    expect(resultText(cancelled, 'USDC', 'base')).toMatch(/did not change \(it was probably a cancel\)\. Tap Revoke to try again/);
   });
   it('the simulation must show Approval(owner, spender, 0) from that token', async () => {
     const t = revokeTx('base', A);

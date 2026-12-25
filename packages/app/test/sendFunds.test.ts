@@ -20,8 +20,8 @@ const RES = parseAbi(['function addr(bytes32 node) view returns (address)', 'fun
 const feed = (usd: number) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
 (globalThis as any).__r0WalletWaitMs = 200;
 
-function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: any; receipt?: string; names?: Record<string, string> } = {}) {
-  const asked: string[] = [];
+function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: any; receipt?: string | null; names?: Record<string, string>; replaced?: boolean; friendAfter?: bigint } = {}) {
+  const asked: string[] = []; let friendReads = 0;
   const read: Reader = async (chain, calls) => calls.map((c: any) => {
     asked.push(c.method);
     if (c.method === 'eth_getBalance') return { result: '0x' + (o.eth ?? 10n ** 18n).toString(16) };
@@ -29,6 +29,8 @@ function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: an
       const { to, data } = c.params[0]; const t = to.toLowerCase();
       if (t === ETH_FEED) return o.ethUsd === null ? { error: 'x' } : { result: feed(o.ethUsd ?? 3000) };
       if (t === USDC_FEED) return { result: feed(1) };
+      // NIGHT-2e: the recipient's USDC balance: 100 before the send, then friendAfter
+      if (t === USDC && data.startsWith('0x70a08231') && o.friendAfter !== undefined && data.slice(-40) === FRIEND.slice(2).toLowerCase()) return { result: '0x' + (friendReads++ === 0 ? 100n : o.friendAfter).toString(16) };
       if (t === USDC && data.startsWith('0x70a08231')) return { result: '0x' + (o.usdc ?? 500n * 10n ** 6n).toString(16) };
       // name records: forward only, for names in o.names (name -> address), on the chain of that name
       const reg = REGISTRY[chain].registry.toLowerCase();
@@ -51,7 +53,9 @@ function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: an
       const d = decodeFunctionData({ abi: parseAbi(['function transfer(address,uint256)']), data: call.data });
       return { result: [{ status: '0x1', logs: [{ address: USDC, topics: [TRANSFER, pad(call.from), pad(d.args[0])], data: '0x' + d.args[1].toString(16).padStart(64, '0') }] }] };
     }
-    if (c.method === 'eth_getTransactionReceipt') return { result: { status: o.receipt ?? '0x1' } };
+    if (c.method === 'eth_getTransactionReceipt') return { result: o.replaced || o.receipt === null ? null : { status: o.receipt ?? '0x1' } };
+    if (c.method === 'eth_getTransactionByHash') return o.replaced ? { result: { nonce: '0x9' } } : { error: 'no such transaction' };
+    if (c.method === 'eth_getTransactionCount') return { result: '0xa' };
     return { error: 'unexpected ' + c.method };
   });
   return { read, asked };
@@ -165,6 +169,16 @@ describe('sendFunds', () => {
   it('reverted and unseen are said plainly', async () => {
     const r = await sendFunds(wallet().eth, node({ receipt: '0x0' }).read, { asset: 'USDC', amount: 1n, to: to() }, { pollMs: 1 });
     expect(sendResultText(r, '1 USDC')).toMatch(/reverted\): nothing was moved/);
+    const u = await sendFunds(wallet().eth, node({ receipt: null }).read, { asset: 'USDC', amount: 1n, to: to() }, { pollMs: 1, waitMs: 15 });
+    expect(sendResultText(u, '1 USDC')).toMatch(/has not seen this transaction after 10 minutes.*before sending again/);
+  });
+  it('NIGHT-2e: a send sped up or cancelled in the wallet is judged by the recipient balance', async () => {
+    const sped = await sendFunds(wallet().eth, node({ replaced: true, friendAfter: 100n + 5n }).read, { asset: 'USDC', amount: 5n, to: to() }, { pollMs: 1 });
+    expect(sped).toEqual({ state: 'replaced', hash: '0x' + '34'.repeat(32), arrived: true });
+    expect(sendResultText(sped, '0.000005 USDC')).toMatch(/replaced this transaction.*0.000005 USDC arrived/);
+    const cancelled = await sendFunds(wallet().eth, node({ replaced: true, friendAfter: 100n }).read, { asset: 'USDC', amount: 5n, to: to() }, { pollMs: 1 });
+    expect(cancelled).toMatchObject({ state: 'replaced', arrived: false });
+    expect(sendResultText(cancelled, '0.000005 USDC')).toMatch(/did not go up \(it was probably a cancel\): nothing was moved/);
   });
   it('the simulation check reads the Transfer of exactly that amount to that address', async () => {
     const wrongTo = node({ sim: { status: '0x1', logs: [{ address: USDC, topics: [TRANSFER, pad(ME), pad(LOOKALIKE)], data: pad('0x1') }] } });

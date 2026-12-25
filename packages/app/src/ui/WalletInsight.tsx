@@ -192,9 +192,9 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
     try {
       const R = await import('../lib/revoke.ts');
       const res = await R.revokeApproval(eth, reader ?? relayReader(cfg), owner, r.cid, r.a, { onStep: (_s, note) => note && put({ busy: true, note }), open: () => run.current === id });
-      const done = res.state === 'already' || (res.state === 'done' && res.after === 0n);
+      const done = res.state === 'already' || ((res.state === 'done' || res.state === 'replaced') && res.after === 0n);
       if (done) { r.a.amount = 0n; r.a.active = false; r.a.unlimited = false; }
-      put({ done, note: R.resultText(res, r.a.tokenName, r.cid), bad: !done && res.state !== 'unseen' });
+      put({ done, note: R.resultText(res, r.a.tokenName, r.cid), bad: !done && res.state !== 'unseen' && !(res.state === 'replaced' && res.after === undefined) });
     } catch (x: any) { put({ bad: true, note: x?.message ?? String(x) }); }
   }
   const [res, setRes] = useState<{ rows: Row[]; report: WalletReport; notes: string[] }>();

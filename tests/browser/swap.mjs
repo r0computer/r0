@@ -252,7 +252,7 @@ try {
   await p.keyboard.press('Escape'); await s2.waitFor({ state: 'detached' });
   assert.equal(await users(), before, 'the exact-output order went to the model');
   await box2.fill('');
-  assert.deepEqual([...methods].sort(), ['eth_call', 'eth_gasPrice', 'eth_getTransactionReceipt']);
+  assert.deepEqual([...methods].sort(), ['eth_call', 'eth_gasPrice', 'eth_getBalance', 'eth_getTransactionByHash', 'eth_getTransactionReceipt']); // NIGHT-2e: the bought ETH balance and the transaction's nonce (replaced or not), reads only
   assert.deepEqual(direct, [], 'the browser called a node or the chain route directly');
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ ok: true, sends: sends.length }));
