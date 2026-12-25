@@ -34,7 +34,7 @@ import { keepWarm } from '../lib/warm.ts';
 import { openModelsOnly } from '../../../attest/src/modelPolicy.ts';
 import { ModelPicker, ShBadge } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
-import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
+import { betterSibling, imageTarget, sameModelKey, webTarget } from '../lib/sameModel.ts';
 import { Account } from './Account.tsx';
 import { getWallet, inCoinbaseWallet, mainnetPayRefusal, type PayWallet } from '../lib/wallet.ts';
 import { lastChecks } from '../lib/lastChecks.ts';
@@ -55,7 +55,7 @@ import { stripInvisible } from '../lib/hiddenText.ts';
 import { visible as visibleChars } from '../lib/linkCheck.ts';
 import { cleanPaste, pasteNote } from '../lib/paste.ts';
 import { DocChips, attached, type AttachedDoc } from './DocChips.tsx';
-import { ImageChips } from './ImageChips.tsx';
+import { ImageChips, ImagesElsewhere } from './ImageChips.tsx';
 import { docsOf, docFields, imagesOf, nameList, MAX_DOCS } from '../lib/msgDocs.ts';
 import { matchStocks, keptStockList, type StockHit } from '../lib/stockMatch.ts';
 import { stockMode, setStockMode, missingRecords, fetchRecords, isRecord, type StockMode } from '../lib/stockAuto.ts';
@@ -522,6 +522,20 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     void verifyModel(cfg, webCand.id).then((x) => note1(webCand.id, x)).catch(() => {}).finally(() => setWebBusy(false));
   };
   useEffect(() => { setWeb(false); setWebElse(false); }, [chat.id]);
+  // NIGHT-1e: pictures given while the model cannot read images wait (not attached) for a one-tap switch to one that can.
+  const [heldPics, setHeldPics] = useState<File[]>([]);
+  const [imgElseOff, setImgElseOff] = useState(false);
+  const imgCand = imageTarget(models, chat.model, vmap, last);
+  const [imgBusy, setImgBusy] = useState(false);
+  const checkImg = (to = imgCand) => {
+    if (!cfg || !to || pickable(vmap[to.id])) return;
+    setImgBusy(true);
+    void verifyModel(cfg, to.id).then((x) => note1(to.id, x)).catch(() => {}).finally(() => setImgBusy(false));
+  };
+  useEffect(() => { setHeldPics([]); setImgElseOff(false); }, [chat.id]);
+  useEffect(() => { if (heldPics.length && curModel?.images) { const f = heldPics; setHeldPics([]); void attachAll(f); } }, [heldPics, curModel?.id]);
+  const imgElse = !shChat && !curModel?.images && !imgElseOff && (heldPics.length > 0 || imgs.length > 0);
+  useEffect(() => { if (imgElse) checkImg(); }, [imgElse, imgCand?.id]);
   const modelName = (id?: string) => (models.find((m) => m.id === id) ?? shModels.find((m) => m.id === id))?.name ?? id ?? '';
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState('');
@@ -1224,6 +1238,14 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   }
   async function attachAll(files: File[]) {
     setNote('');
+    if (!curModel?.images && !shChat && imgCand) {
+      const pics = files.filter((f) => !isAudioFile(f) && isImageFile(f));
+      if (pics.length) {
+        files = files.filter((f) => !pics.includes(f));
+        setHeldPics((h) => [...h, ...pics.filter((f) => !h.some((x) => x.name === f.name && x.size === f.size))].slice(0, Math.max(0, MAX_IMAGES - imgsNow.current.length)));
+        setImgElseOff(false); setAnnounce(`${curModel?.name ?? 'This model'} does not read images. The image is not attached yet.`);
+      }
+    }
     const kinds = new Set<string>(), left: string[] = [];
     let room = MAX_DOCS - docsNow.current.length - reading.length;
     const round = readRound.current;
@@ -1440,6 +1462,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}
           {webElse && !curModel?.webSearch && <SearchElsewhere cfg={cfg} to={webCand} same={!!webCand && !!curModel && sameModelKey(webCand) === sameModelKey(curModel)} v={webCand && vmap[webCand.id]} busy={webBusy} name={curModel?.name ?? 'This model'}
             onClose={() => setWebElse(false)} onSwitch={() => { setChat((x) => ({ ...x, model: webCand!.id })); setWebElse(false); setWeb(true); setCompare(false); }} />}
+          {imgElse && <ImagesElsewhere cfg={cfg} to={imgCand} same={!!imgCand && !!curModel && sameModelKey(imgCand) === sameModelKey(curModel)} v={imgCand && vmap[imgCand.id]} busy={imgBusy}
+            name={curModel?.name ?? 'This model'} n={heldPics.length || imgs.length} held={heldPics.length > 0}
+            onClose={() => { setHeldPics([]); setImgElseOff(true); box.current?.focus(); }} onSwitch={() => { setChat((x) => ({ ...x, model: imgCand!.id })); setCompare(false); box.current?.focus(); }} />}
           {guard && <GuardPanel guard={guard} incognito={!!chat.incognito} demo={cfg.mode === 'demo'}
             onRedact={() => { const t = redact(draft, guard.msg); setDraft(t); setGuard(guard.doc.length ? { ...guard, msg: [] } : undefined); box.current?.focus(); setAnnounce('Removed from the message.'); }}
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
@@ -1484,7 +1509,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           <DocChips docs={docs} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
           <div class="row">
             <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word, Excel or PowerPoint files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read on your device, sent only encrypted.`}>
-              <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
+              <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images || (!shChat && imgCand) ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
             <textarea ref={box} rows={1} dir="auto" {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); setStockAsk(undefined); }}

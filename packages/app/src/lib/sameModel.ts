@@ -60,3 +60,13 @@ export function betterSibling<T extends M>(models: T[], current: string, vmap: R
   // A model verified now, or verified before on this device and being checked again, is kept.
   return best.id !== current && now >= 3 && checkRank(vmap[best.id], last[best.id], best.checkedAt, best.checkedPartly) < now ? best : undefined;
 }
+
+/** NIGHT-1e: where a picture can go when the current model cannot read images: the same open weights at a provider
+ *  that reads them, else the model that reads images with the best check result on this device, then the cheapest. */
+export function imageTarget<T extends M & { credits: number }>(models: T[], current: string, vmap: Record<string, Verified | undefined> = {}, last: Record<string, LastCheck> = {}): T | undefined {
+  const cur = models.find((m) => m.id === current), can = models.filter((m) => m.images);
+  const same = cur ? can.filter((m) => sameModelKey(m) === sameModelKey(cur)) : [];
+  if (same.length) return bestOf(same, vmap, last);
+  const rank = (m: T) => checkRank(vmap[m.id], last[m.id], m.checkedAt, m.checkedPartly);
+  return can.map((m, i) => ({ m, i })).sort((a, b) => rank(a.m) - rank(b.m) || a.m.credits - b.m.credits || a.i - b.i)[0]?.m;
+}
