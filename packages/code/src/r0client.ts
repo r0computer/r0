@@ -52,11 +52,16 @@ export interface R0Like {
   models: { list(p?: { shielded?: boolean }): Promise<{ data: { id: string; r0: { credits?: number; context: number; tools?: boolean } }[] }>; verify?(model: string): Promise<{ state: string; provider?: string; model?: string; verifiedAt?: string; checks?: { status: string; label?: string; id?: string; detail?: string; by?: string }[]; identity?: { measurement?: string; teeType?: string } }> };
 }
 
-export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelClient & { prices(): Promise<Record<string, number>>; shielded(): Promise<string[]>; verify(model: string): Promise<VerifyResult> } {
+export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelClient & { context(model: string): Promise<{ context?: number; maxOutput: number }>; prices(): Promise<Record<string, number>>; shielded(): Promise<string[]>; verify(model: string): Promise<VerifyResult> } {
   let prices: Promise<Record<string, number>> | undefined;
   const price = () => (prices ??= r0.models.list().then((l) => Object.fromEntries(l.data.map((m) => [m.id, m.r0.credits ?? 0]))).catch(() => ({} as Record<string, number>)));
+  // NIGHT-3h: each model's context, for fitting a long conversation (Verified list, and Shielded when it is offered)
+  let ctx: Promise<Record<string, number>> | undefined;
+  const contexts = () => (ctx ??= Promise.all([r0.models.list().catch(() => ({ data: [] })), r0.models.list({ shielded: true }).catch(() => ({ data: [] }))])
+    .then(([a, b]) => Object.fromEntries([...a.data, ...b.data].filter((m) => Number(m.r0?.context) > 0).map((m) => [m.id, Number(m.r0.context)]))));
   return {
     prices: price,
+    async context(model) { return { context: (await contexts().catch(() => ({} as Record<string, number>)))[model], maxOutput: opts.maxTokens ?? 4096 }; },
     /** C-launch: the enclave check alone, at the start (sends no text, costs nothing). Each request checks again. */
     async verify(model) {
       if (!r0.models.verify) return { state: 'unknown', provider: '' };

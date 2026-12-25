@@ -3,16 +3,18 @@
 import { TOOLS, type Workspace } from './tools.ts';
 import type { McpHub } from './mcp.ts';
 import type { RequestCheck } from './proof.ts';
+import { charBudget, fitMessages, fitNote } from './fit.ts';
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export type Msg = { role: 'system' | 'user'; content: string } | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] } | { role: 'tool'; tool_call_id: string; content: string };
 export interface Reply { content: string | null; tool_calls?: ToolCall[]; verification?: { state: string; provider: string }; /** CODE-proof: the enclave check of this request */ proof?: RequestCheck; credits?: number }
-export interface ModelClient { complete(p: { model: string; messages: Msg[]; tools: { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }[] }, signal?: AbortSignal): Promise<Reply> }
+export interface ModelClient { /** NIGHT-3h: the model's context in tokens and the answer's token limit, when known */ context?(model: string): Promise<{ context?: number; maxOutput: number }>; complete(p: { model: string; messages: Msg[]; tools: { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }[] }, signal?: AbortSignal): Promise<Reply> }
 export type Event =
   | { type: 'text'; text: string }
   | { type: 'tool'; name: string; args: string; result: string }
   | { type: 'status'; verification?: { state: string; provider: string }; credits: number; calls: number }
-  | { type: 'stop'; reason: string };
+  | { type: 'stop'; reason: string }
+  | { type: 'note'; text: string };
 
 const MAX_STEPS = 30;
 
@@ -48,16 +50,21 @@ export class Agent {
   async turn(text: string, on: (e: Event) => void, signal?: AbortSignal): Promise<void> {
     if (!this.messages.length || this.messages[0].role !== 'system') this.messages.unshift({ role: 'system', content: systemPrompt(this.ws.root, this.mode === 'plan') });
     else this.messages[0] = { role: 'system', content: systemPrompt(this.ws.root, this.mode === 'plan') };
-    const mark = this.messages.length;
+    let mark = this.messages.length;
     this.messages.push({ role: 'user', content: text });
+    const lim = await this.client.context?.(this.model).catch(() => undefined);
+    let noted = false;
     this.lastEnd = 'done';
     // NIGHT-3e: the user was told "Nothing was sent" / "Stopped": their message must not ride along with the next one
     // (a task they gave up on would then be carried out after all)
     const drop = () => { this.messages.length = mark; this.lastEnd = 'dropped'; };
     for (let step = 0; step < MAX_STEPS; step++) {
       if (signal?.aborted) { if (step === 0) drop(); else this.lastEnd = 'partial'; on({ type: 'stop', reason: 'stopped by you' }); return; }
+      // NIGHT-3h: fitted to the model before every request; said once per task
+      const tools = this.tools();
+      if (lim) { const f = fitMessages(this.messages, mark, charBudget(lim.context, lim.maxOutput), JSON.stringify(tools).length); mark -= f.removed; if ((f.shortened || f.dropped) && !noted) { noted = true; on({ type: 'note', text: fitNote(f, this.model) }); } }
       let r: Reply;
-      try { r = await this.client.complete({ model: this.model, messages: this.messages, tools: this.tools() }, signal); }
+      try { r = await this.client.complete({ model: this.model, messages: this.messages, tools }, signal); }
       catch (e) { if (step === 0) drop(); else this.lastEnd = 'partial'; throw e; }
       this.calls++; this.spent += r.credits ?? 0;
       if (r.verification) this.verification = r.verification;

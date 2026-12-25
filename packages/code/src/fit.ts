@@ -1,0 +1,60 @@
+// NIGHT-3h: a long session must not outgrow the model.
+// r0 code kept every message and every tool output (up to 60,000 characters each) for the whole session. After a few
+// big files the request was longer than the model can read, the provider refused it, and every later message failed the
+// same way until the user happened to type /clear. Now, before each request, the conversation is fitted to the model:
+// older tool outputs are shortened first (oldest first; the model can run the tool again), then the oldest whole
+// exchanges are left out. The current task (from the user's latest message on) is never left out, only its older tool
+// outputs shortened. Rough count: about 3.2 characters a token (code and JSON pack fewer characters per token than prose).
+import type { Msg } from './agent.ts';
+
+export const CHARS_PER_TOKEN = 3.2;
+/** r0's gateway takes at most 1.5 MB of encrypted body; NEAR's envelope is hex (two characters a byte). */
+export const MAX_BODY_CHARS = 700_000;
+export const STUB_KEEP = 300;
+const size = (x: unknown) => JSON.stringify(x).length;
+export const roughTokens = (chars: number) => Math.ceil(chars / CHARS_PER_TOKEN);
+
+/** Characters that fit: the model's context minus its answer and a tenth for the rough count, and the body limit. */
+export function charBudget(context: number | undefined, maxOutput: number): number {
+  const byContext = context && context > 0 ? Math.floor((context - maxOutput) * 0.9 * CHARS_PER_TOKEN) : Infinity;
+  return Math.max(4_000, Math.min(byContext, MAX_BODY_CHARS));
+}
+
+export const stubOf = (content: string) => `[Output left out to fit the model's context. It began: ${content.slice(0, STUB_KEEP)}${content.length > STUB_KEEP ? '…' : ''}] Run the tool again if you need it.`;
+const isStub = (c: unknown) => typeof c === 'string' && c.startsWith('[Output left out to fit');
+
+export type Fit = { shortened: number; dropped: number; /** messages taken out (keepFrom moves back by this) */ removed: number; chars: number; fits: boolean };
+
+/** Fits `messages` (changed in place) into `budget` characters together with `extra` (the tool list). `keepFrom` is the
+ *  index of the current task's user message. */
+export function fitMessages(messages: Msg[], keepFrom: number, budget: number, extra = 0): Fit {
+  let chars = size(messages) + extra, shortened = 0, dropped = 0, removed = 0;
+  if (chars <= budget) return { shortened, dropped, removed, chars, fits: true };
+  // 1. tool outputs, oldest first; the newest one stays whole (the model is working on it)
+  const lastTool = messages.map((m) => m.role).lastIndexOf('tool');
+  for (let i = 0; i < messages.length && chars > budget; i++) {
+    const m = messages[i];
+    if (m.role !== 'tool' || i === lastTool || typeof m.content !== 'string' || isStub(m.content) || m.content.length <= STUB_KEEP + 120) continue;
+    const before = size(m); m.content = stubOf(m.content); chars -= before - size(m); shortened++;
+  }
+  // 2. the oldest whole exchanges (a user message and everything up to the next one), never the current task
+  const start = messages[0]?.role === 'system' ? 1 : 0;
+  while (chars > budget) {
+    const next = messages.findIndex((m, i) => i > start && m.role === 'user');
+    if (start >= keepFrom || next === -1 || next > keepFrom) break;
+    const gone = messages.splice(start, next - start);
+    keepFrom -= gone.length; removed += gone.length;
+    chars -= gone.reduce((n, m) => n + size(m) + 1, 0);
+    dropped++;
+  }
+  return { shortened, dropped, removed, chars, fits: chars <= budget };
+}
+
+export function fitNote(f: Fit, model: string): string {
+  const parts = [f.shortened ? `${f.shortened} older tool output${f.shortened === 1 ? ' was' : 's were'} shortened` : '', f.dropped ? `the ${f.dropped} oldest exchange${f.dropped === 1 ? ' was' : 's were'} left out` : ''].filter(Boolean);
+  return `The conversation is getting longer than ${model} can read at once: ${parts.join(' and ')}. The model may read a file again. /clear starts a new conversation (files are kept).`;
+}
+
+const CONTEXT_ERROR = /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input)[^.]{0,40}too long|longer than the maximum|too large|\b413\b/i;
+export const isContextError = (e: unknown) => (e as { status?: number })?.status === 413 || CONTEXT_ERROR.test(String((e as Error)?.message ?? e ?? ''));
+export const contextErrorText = (model: string) => `This conversation is longer than ${model} can read at once. Type /clear to start a new one (your files are kept), or /model to pick a model with a larger context.`;

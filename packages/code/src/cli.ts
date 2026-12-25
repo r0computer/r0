@@ -4,6 +4,7 @@
 import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isContextError, contextErrorText } from './fit.ts';
 import { Workspace, runShell, homeShort, type Ask } from './tools.ts';
 export { homeShort };
 import { Agent, type ModelClient } from './agent.ts';
@@ -306,9 +307,10 @@ export async function runCli(o: CliOptions): Promise<void> {
           if (e.type === 'text') { if (e.text.trim()) say('\n' + shown(e.text.trim())); }
           else if (e.type === 'tool') say(dim(shown(`· ${e.name} ${e.args.length > 120 ? e.args.slice(0, 120) + '…' : e.args} -> ${e.result.split('\n')[0].slice(0, 120)}`)));
           else if (e.type === 'stop') say(yellow(shown(e.reason)));
+          else if (e.type === 'note') say(yellow(e.text));
         }, ctrl.signal);
       } catch (e) {
-        say(ctrl.signal.aborted ? red('Stopped.') : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
+        say(ctrl.signal.aborted ? red('Stopped.') : isContextError(e) ? red(contextErrorText(agent.model)) : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
       } finally { ctrl = undefined; ws.signal = undefined; }
       if (agent.lastEnd !== 'done') say(dim(endNote(agent.lastEnd, ws.history.length > 0)));
       say(dim(status()));
