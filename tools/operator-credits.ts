@@ -23,6 +23,7 @@ const n = Number(flag('credits') ?? 40);
 const raw = argv.includes('--raw'); if (raw) argv.splice(argv.indexOf('--raw'), 1);
 const reqs = Number(flag('requests') ?? 1);
 if (!Number.isInteger(reqs) || reqs < 1 || reqs > 10) { console.error('--requests: 1 to 10'); process.exit(2); }
+if (!Number.isInteger(n) || n < 1 || n > 64) { console.error('--credits: 1 to 64 (checked before anything is counted against the grant)'); process.exit(2); }
 const api = flag('api') ?? 'https://app.r0.computer/api';
 const why = argv.join(' ').trim();
 if (!why) { console.error('usage: operator-credits [--credits N] [--api URL] "why"'); process.exit(2); }

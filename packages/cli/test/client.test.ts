@@ -165,6 +165,7 @@ describe('free tier used up (X7, found by a fresh agent following agent.md)', ()
     expect(e).toBeInstanceOf(R0Error);
     expect(e.status).toBe(429);
     expect(e.message).toMatch(/^Today's free credits are used up\. They reset at 00:00 UTC\. You can also use a code or buy credits\./);
+    expect(e.message).toMatch(/Nothing was sent\. To go on now, pass the `code` option \(a credit code, r0c-\.\.\.\) or a Base Sepolia test `privateKey` instead of `free: true`: https:\/\/docs\.r0\.computer\/build\.html#options$/); // NIGHT-4a
   });
 });
 

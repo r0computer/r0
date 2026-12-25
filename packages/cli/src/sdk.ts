@@ -432,6 +432,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
     if (m.e2ee === 'ehbp') return sealedChat(o, { ...common, providerModel: m.id.slice(m.id.indexOf('/') + 1), cacheSecret, kem: id.e2eeKem ?? 'xwing', host: id.host ?? '' });
     return privateChat(o, { ...common, pace: p.pace, ...(p.tap ? { tap: p.tap } : {}) });
   };
+  let respent = 0; // NIGHT-4a: retries after a credit the gateway had seen before
   for (let again = m.e2ee === 'chutes-v1'; ;again = false) {
     try {
       for await (const ev of stream()) {
@@ -444,6 +445,14 @@ export async function chat(p: Options & { question?: string; model?: string; rec
       }
       break;
     } catch (e: any) {
+      // NIGHT-4a: the gateway refused a credit it had seen before (a copy of the credits file, or a list pasted twice).
+      // It checks credits before anything goes to the model, so nothing was sent: the others in that set are asked
+      // about later and come back if good, and the request goes again with the next credits, at most twice.
+      if (e?.status === 402 && e?.message === 'token already spent' && p.tokens && held?.length && !text && !reasoning && !called.calls().length) {
+        p.onUnanswered?.(held, e); held = undefined;
+        if (respent++ < 2) continue;
+        throw Object.assign(new Error(SPENT_TEXT), { status: 402, type: 'r0_error' });
+      }
       // The provider moved the checked instance away before anything was sent to it: check the model again (a new
       // instance and key) and try once more, under the same rules as the first check.
       if (!again || e?.code !== 'chutes-instance-gone' || text || called.calls().length) { if (p.tokens && held?.length) p.onUnanswered?.(held, text || reasoning || called.calls().length ? { started: true } : e); throw e; }
@@ -572,3 +581,6 @@ export async function ctCerts(o: Options & { domain?: string; list?: Issuance[];
 
 /** Review 127: fetches /config once, directly, for later runs through --relay (`r0 save-config FILE`). */
 export async function fetchConfig(o: Options) { return config({ ...o, savedConfig: undefined }); }
+
+/** NIGHT-4a: shown when credits were refused as used three times in a row. */
+export const SPENT_TEXT = 'r0 refused the credits sent: they had been used before (perhaps by another program, or a copy of the same credits file). Nothing was sent to the model and nothing more was charged. The others sent with them are checked with the gateway and come back if unused; add new credits or a code to go on';

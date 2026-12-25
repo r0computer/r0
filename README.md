@@ -16,7 +16,11 @@ The app runs at [app.r0.computer](https://app.r0.computer). Documentation: [docs
 | `packages/attest` | Attestation and encryption library shared by the app, the gateway and the command line: Intel TDX, AMD SEV-SNP and NVIDIA GPU evidence checks, Oblivious HTTP, end-to-end encryption to the enclave, receipts. |
 | `packages/gateway` | The r0 gateway: relays encrypted requests to the inference providers, signs receipts, keeps the public key log, anchors receipt batches onchain. |
 | `packages/relay` | A relay a third party can run between users and the gateway, so the gateway does not see user IP addresses. |
-| `packages/cli` | `r0`, the command line and small SDK: verify receipts, enclaves and app builds. |
+| `packages/cli` | `r0`, the command line (verify receipts, enclaves and app builds) and the client published as `@r0computer/sdk`. |
+| `packages/code` | r0 code, the terminal coding agent published as `@r0computer/code` (MIT; the npm package's `bin/r0-code.mjs` is built from this folder). |
+| `packages/proof` | proof.r0.computer: reads r0's two contracts on Base from the visitor's own browser and checks receipts. |
+| `packages/agents` | agents.r0.computer: the public demo of an agent that pays for its own verified answers. |
+| `packages/apihome` | The home page of api.r0.computer. |
 | `packages/enclave` | The service for running a model in an enclave r0 operates itself (planned). |
 | `contracts` | `R0AttestationRegistry` and `R0ReceiptAnchor` (Solidity, Foundry). |
 | `docs` | Architecture, security model and threat list, providers, relay, command line. |

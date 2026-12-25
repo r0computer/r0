@@ -51,6 +51,8 @@ Whoever can read them can spend them.
 One file can hold credits from several r0 servers (app.r0.computer, a local demo, your own gateway): each
 credit names the key that signed it, and a server is sent only its own. A credit a server still refuses is moved to
 `refused` in the file and not sent again.
+A credit the server says was used before (a copy of the file, or a list given twice) is set aside, nothing reaches the
+model, and the request goes again with the next credits, at most twice; the others sent with it come back if unused.
 
 ## API
 

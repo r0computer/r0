@@ -51,6 +51,8 @@ export class R0Error extends Error {
 }
 
 /** Whatever goes wrong inside a check reaches the caller as an R0Error. */
+/** NIGHT-4a: the free tier says "use a code or buy credits"; this says where that goes in the SDK (and the packages built on it). */
+const FREE_SDK_HINT = ' To go on now, pass the `code` option (a credit code, r0c-...) or a Base Sepolia test `privateKey` instead of `free: true`: https://docs.r0.computer/build.html#options';
 const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instanceof R0Error ? e : new R0Error(plainError(e), 'r0_error'); });
 
 /** A web page (or its worker), where requests carry the website's name. */
@@ -111,7 +113,7 @@ export class R0 {
     const res = await this.handle(new Request('http://localhost/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), signal: stop.signal }));
     if (!p.stream || !res.ok) {
       const j: any = await res.json();
-      if (!res.ok) throw new R0Error(j.error?.message ?? 'failed', j.error?.type ?? 'r0_error', res.status);
+      if (!res.ok) { const m = String(j.error?.message ?? 'failed'); throw new R0Error(res.status === 429 && this.o.free && /free credits/i.test(m) ? m + FREE_SDK_HINT : m, j.error?.type ?? 'r0_error', res.status); }
       return j as Completion;
     }
     return chunks(res.body!, stop);

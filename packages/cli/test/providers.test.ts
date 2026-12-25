@@ -32,6 +32,8 @@ import { ReceiptBook } from '../../gateway/src/receipts.ts';
 import { inProcessFetch } from '../../gateway/test/helpers.ts';
 import { openChutesRequest, deriveKey, LABEL } from '../../attest/src/chutesE2e.ts';
 import { randomBytes, bytesToHex, hexToBytes, enc } from '../../attest/src/bytes.ts';
+import { prepareToken } from '../../attest/src/credits.ts';
+import { SPENT_TEXT } from '../src/sdk.ts';
 
 const V = JSON.parse(readFileSync(new URL('../../attest/test/fixtures/chutes/chutes-e2e-v1-vectors.json', import.meta.url), 'utf8')).v1;
 const API = 'http://gw/api', CH = 'chutes/Qwen/Qwen4-35B-A3B-TEE';
@@ -39,7 +41,7 @@ const CHUTE = 'f4b3e1af-1a2d-5791-b824-9e2432cb6d3e', INST = '11111111-2222-4333
 const SECRET = 'my passport number is X1234567';
 const b64e = (b: Uint8Array) => btoa(String.fromCharCode(...b)), b64d = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const logs: string[] = [], opened: any[] = [];
-let f: typeof fetch, demo: typeof fetch, up: ChutesUpstream, freeClaims = 0;
+let f: typeof fetch, demo: typeof fetch, up: ChutesUpstream, freeClaims = 0, issuerRef: CreditIssuer;
 
 beforeAll(async () => {
   setLogSink((l) => logs.push(l));
@@ -64,7 +66,7 @@ beforeAll(async () => {
   await up.refresh();
   const tmp = (n: string) => mkdtempSync(path.join(os.tmpdir(), n));
   const book = new ReceiptBook(tmp('r0prov-book-'), ('0x' + bytesToHex(randomBytes(32))) as any, () => ({ writable: false } as any), bytesToHex(randomBytes(32)));
-  const issuer = await CreditIssuer.create();
+  const issuer = await CreditIssuer.create(); issuerRef = issuer;
   const keylog = new KeyLog(path.join(tmp('r0prov-kl-'), 'keylog.json'), { address: book.signer, sign: (m) => book.signText(m) });
   const keyRing = await KeyRing.open(path.join(tmp('r0prov-ring-'), 'k.json'), { onNew: (k) => keylog.add('ohttp-key', bytesToHex(k.config)) });
   keylog.add('credit-issuer-key', issuer.publicKeyB64); keylog.add('receipt-signer', book.signer); keylog.add('receipt-pq-key', book.pqKeyId);
@@ -110,6 +112,26 @@ describe('command line and SDK: every provider the app uses', () => {
       await expect(chat({ api: API, fetchImpl: f, model: CH, question: 'hi' })).rejects.toThrow(/gone/); // one retry only
       expect(n).toBe(-97);
     } finally { up.chat = real as any; }
+  });
+  it('NIGHT-4a: a credit used before is set aside and the request goes again with the next ones; three in a row stop plainly', async () => {
+    const buy = async (n: number) => { const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(issuerRef.publicKeyBytes))); const r = await issuerRef.issue(pend.map((x) => x.request)); return Promise.all(pend.map((x, i) => x.finalize(r[i]))); };
+    const [used, ...good] = await buy(4);
+    expect((await issuerRef.redeem([used])).ok).toBe(true); // spent elsewhere (a copy of the credits file)
+    const list = [used, ...good], given: string[][] = [], doubt: string[][] = [];
+    const r = await chat({ api: API, fetchImpl: demo, model: MOCK_B_MODELS[0].id, question: 'hi', tokens: async (n) => { const t = list.splice(0, n); given.push(t); return t; }, onUnanswered: (t) => doubt.push(t) });
+    expect(r.sent && r.answer).toMatch(/simulated provider B/);
+    expect(given.map((g) => g.length)).toEqual([1, 1]);
+    expect(doubt).toEqual([[used]]);
+    // Only used credits: two more tries, then a plain sentence (nothing reached the model: the gateway checks first).
+    const spent = await buy(3); for (const t of spent) expect((await issuerRef.redeem([t])).ok).toBe(true);
+    const doubt2: string[][] = [];
+    await expect(chat({ api: API, fetchImpl: demo, model: MOCK_B_MODELS[0].id, question: 'hi', tokens: async (n) => spent.splice(0, n), onUnanswered: (t) => doubt2.push(t) })).rejects.toThrow(SPENT_TEXT);
+    expect(doubt2.length).toBe(3);
+    // Another refusal keeps its words and is not retried.
+    const bad = await buy(1);
+    const tries: number[] = [];
+    await expect(chat({ api: API, fetchImpl: demo, model: MOCK_B_MODELS[0].id, question: 'hi', tokens: async (n) => { tries.push(n); return ['x' + bad[0].slice(1)]; } })).rejects.toThrow(/token/);
+    expect(tries.length).toBe(1);
   });
   it('a check that fails on the second instance sends nothing to it', async () => {
     const real = up.chat.bind(up), sent = opened.length;
