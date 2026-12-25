@@ -4,6 +4,8 @@
 // COMMAND ...), so keys in the environment do not reach it by accident. Every call of one of its tools needs a yes. What a tool returns
 // goes to the model.
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Ask } from './tools.ts';
 
 export interface ServerSpec { command: string; args?: string[]; env?: Record<string, string> }
@@ -29,11 +31,20 @@ export function parseAdd(words: string[], env: NodeJS.ProcessEnv = process.env):
   return { spec: { command: words[i], args: words.slice(i + 1), ...(Object.keys(vars).length ? { env: vars } : {}) } };
 }
 
-/** NIGHT-3f: on Windows npx, npm and most installed tools are .cmd files, which Node starts only through cmd.exe. */
-function winCommand(command: string, args: string[]): { file: string; args: string[]; verbatim: boolean } {
-  if (process.platform !== 'win32' || /\.(exe|com)$/i.test(command)) return { file: command, args, verbatim: false };
+/** NIGHT-3f: on Windows npx, npm and most installed tools are .cmd files, which Node starts only through cmd.exe. The
+ *  program is looked up on PATH with PATHEXT first, as Windows does, so a missing one is named (cmd.exe would only
+ *  answer "exit code 1"); undefined when it is not found. */
+function winCommand(command: string, args: string[]): { file: string; args: string[]; verbatim: boolean } | undefined {
+  if (process.platform !== 'win32') return { file: command, args, verbatim: false };
+  const exts = (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const tries = (base: string) => (path.extname(base) ? [base, ...exts.map((e) => base + e)] : exts.map((e) => base + e));
+  const dirs = /[\\/]/.test(command) ? [''] : [process.cwd(), ...(process.env.PATH || '').split(';').filter(Boolean)];
+  let found: string | undefined;
+  for (const d of dirs) { for (const f of tries(d ? path.join(d, command) : command)) { try { if (fs.statSync(f).isFile()) { found = f; break; } } catch { /* next */ } } if (found) break; }
+  if (!found) return undefined;
+  if (/\.(exe|com)$/i.test(found)) return { file: found, args, verbatim: false };
   const quote = (a: string) => (/^[A-Za-z0-9_\-.:\\/@=+,]+$/.test(a) ? a : `"${a.replace(/"/g, '""')}"`);
-  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[command, ...args].map(quote).join(' ')}"`], verbatim: true };
+  return { file: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"${[found, ...args].map(quote).join(' ')}"`], verbatim: true };
 }
 
 /** What adding this server means, said plainly before it is started. */
@@ -59,6 +70,7 @@ class Server {
     for (const k of baseEnvNames()) if (process.env[k]) env[k] = process.env[k]!;
     Object.assign(env, this.spec.env ?? {});
     const c = winCommand(this.spec.command, this.spec.args ?? []);
+    if (!c) { this.noStart = true; throw new Error(this.notFound()); }
     // NIGHT-3f: what the server writes to stderr is kept (last 2,000 characters) to say why it did not start or stopped;
     // it used to be thrown away, so a missing argument or a crash read only "stopped"
     this.p = spawn(c.file, c.args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, windowsVerbatimArguments: c.verbatim });
@@ -66,7 +78,7 @@ class Server {
     this.p.stdin!.on('error', () => { /* the server is gone; its exit says why */ });
     const fail = (e: Error) => { for (const w of this.wait.values()) w.no(e); this.wait.clear(); };
     this.p.on('error', (e: NodeJS.ErrnoException) => { this.noStart = true; fail(new Error(e.code === 'ENOENT'
-      ? `the program "${this.spec.command}" was not found. Is it installed, and on your PATH (${process.platform === 'win32' ? 'where' : 'which'} ${this.spec.command})?`
+      ? this.notFound()
       : `could not run "${this.spec.command}": ${e.message}`)); });
     this.p.on('exit', (code, sig) => {
       this.exited = true;
@@ -101,6 +113,9 @@ class Server {
   }
   private send(m: unknown) { if (!this.exited && this.p?.stdin?.writable) this.p.stdin.write(JSON.stringify(m) + '\n'); }
   /** The last lines the server wrote to stderr, as a plain note (control characters taken out). */
+  private notFound(): string {
+    return `the program "${this.spec.command}" was not found. Is it installed, and on your PATH (${process.platform === 'win32' ? 'where' : 'which'} ${this.spec.command})?`;
+  }
   said(): string {
     if (this.noStart) return '';
     const t = this.err.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim();
