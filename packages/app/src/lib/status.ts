@@ -5,7 +5,8 @@ export { CHANGE_LABEL, type ChangeField };
 export interface StatusChange { t: string; what: ChangeField; from: string; to: string }
 /** Item 150: a deploy-log event of one enclave instance (from r0's watch). */
 export interface LogEvent { t: string; instance: string; kind: 'grew' | 'restarted'; count: number; addedCount?: number; added?: string[]; before?: number; since: string; repeats?: number; last?: string }
-export interface StatusTarget { id: string; name: string; provider: string; kind: 'model' | 'provider'; points: StatusPoint[]; changes?: StatusChange[]; logEvents?: LogEvent[]; /** enclave instances whose deploy log r0 compared in the last 7 days */ instances?: number; /** instances whose log was too long to compare */ uncompared?: number; /** a signed EAR result from the latest round is available */ ear?: boolean; /** the latest facts r0's watch saw */ seen?: Partial<Record<ChangeField, string>> }
+export interface StatusTarget { id: string; name: string; provider: string; kind: 'model' | 'provider'; points: StatusPoint[]; changes?: StatusChange[]; logEvents?: LogEvent[]; /** enclave instances whose deploy log r0 compared in the last 7 days */ instances?: number; /** instances whose log was too long to compare */ uncompared?: number; /** a signed EAR result from the latest round is available */ ear?: boolean; /** the latest facts r0's watch saw */ seen?: Partial<Record<ChangeField, string>>; /** U-variants: each enclave measurement accepted in the last 7 days, newest first */ variants?: Variant[] }
+export interface Variant { m: string; first: string; last: string; gpu?: string; tdx?: string; snp?: string }
 
 const shortVal = (v: string) => (v.length > 40 ? `${v.slice(0, 18)}…${v.slice(-8)}` : v);
 /** One plain line per change, newest first. */

@@ -284,7 +284,8 @@ Prints r0's own attestation checks of each model and provider over the last 24 h
 status page), and every change in their measured software seen in the last 7 days: enclave measurement, container
 configuration, latest deployed code, inference engine or code release. A model served by several enclaves at once
 (each with its own measurement and firmware) answers from either one; moving between values seen in the last day is
-not listed again, while a value never seen before, or one back after more than a day, is.
+not listed again, while a value never seen before, or one back after more than a day, is. The status page (and the
+`variants` list in `/api/status`) shows each such enclave variant of the last 7 days with when r0 first and last saw it.
 
 ## Hardware advisories
 

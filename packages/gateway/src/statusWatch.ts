@@ -27,9 +27,14 @@ export interface StatusTarget { id: string; name: string; provider: string; kind
   /** SA-flap: per field, each accepted value and when r0 last saw it (kept RECENT_MS). A model served by several
    *  enclaves answers from a different one each round; moving between values seen in the last day is not a change. */
   recent?: Partial<Record<ChangeField, Record<string, string>>>;
+  /** U-variants: each enclave measurement accepted in the last 7 days, with first/last seen and the firmware seen with it. */
+  variants?: Record<string, Variant>;
   /** Item 150: per enclave instance, the length and hash-chain head of its attested deploy log as r0 last saw it (`at` = last seen). */
   logMarks?: Record<string, LogMark>; logEvents?: LogEvent[]; /** instances whose last log was too long to compare */ logUncompared?: Record<string, { at: string }> }
 
+/** U-variants: one enclave software set of a model (public as short facts). */
+export interface Variant { first: string; last: string; gpu?: string; tdx?: string; snp?: string }
+const VARIANT_FIELDS = ['gpu', 'tdx', 'snp'] as const, MAX_VARIANTS = 16;
 const MAX_CHANGES = 100, RECENT_MS = 24 * 3600_000, MAX_RECENT = 16;
 const MAX_LOG_EVENTS = 50, MAX_INSTANCES = 64, MAX_ADDED = 10, MARK_KEEP_MS = 30 * 24 * 3600_000, KEY_MAX = 100, LINE_MAX = 300, REPEAT_MS = 24 * 3600_000;
 
@@ -118,6 +123,11 @@ export class StatusWatch {
       (cur.changes ??= []).push({ t: p.t, what: k, from: before, to: v });
       accept();
     }
+    if (facts.measurement) {
+      const vs = cur.variants ??= {}, m = facts.measurement;
+      vs[m] = { first: vs[m]?.first ?? p.t, last: p.t, ...Object.fromEntries(VARIANT_FIELDS.filter((k) => facts[k]).map((k) => [k, plainLine(facts[k]!, 160)])) };
+    }
+    if (cur.variants) cur.variants = Object.fromEntries(Object.entries(cur.variants).filter(([, x]) => Date.parse(x.last) >= cutoff).sort((a, b) => a[1].last.localeCompare(b[1].last)).slice(-MAX_VARIANTS));
     if (cur.changes) cur.changes = cur.changes.filter((c) => Date.parse(c.t) >= cutoff).slice(-MAX_CHANGES);
     if (dl) { const ev = trackLog(cur, dl, p.t, this.now() - MARK_KEEP_MS); if (ev) log({ event: 'status_deploy_log', kind: ev.kind }); }
     if (cur.logEvents) cur.logEvents = cur.logEvents.filter((c) => Date.parse(c.t) >= cutoff).slice(-MAX_LOG_EVENTS);
@@ -170,11 +180,12 @@ export class StatusWatch {
       'GET /status': async () => json(200, {
         mode: this.upstream.mode, lastRun: this.lastRun, everyMinutes: 30,
         offered: this.upstream.models().map((m) => m.id),
-        targets: ((ears) => Object.values(this.targets).map(({ logMarks, logUncompared, pending, recent: _recent, ...x }) => {
+        targets: ((ears) => Object.values(this.targets).map(({ logMarks, logUncompared, pending, recent: _recent, variants, ...x }) => {
+          const vl = Object.entries(variants ?? {}).map(([m, v]) => ({ m: m.slice(0, 16), ...v })).sort((a, b) => b.last.localeCompare(a.last));
           // Review 151: count only instances r0 actually compared in the last 7 days.
           const recent = (r?: Record<string, { at: string }>) => Object.values(r ?? {}).filter((m) => Date.parse(m.at) >= this.now() - KEEP_MS).length;
           const n = recent(logMarks), u = recent(logUncompared);
-          return { ...x, ...(n ? { instances: n } : {}), ...(u ? { uncompared: u } : {}), ...(ears[x.id] ? { ear: true } : {}) };
+          return { ...x, ...(vl.length ? { variants: vl } : {}), ...(n ? { instances: n } : {}), ...(u ? { uncompared: u } : {}), ...(ears[x.id] ? { ear: true } : {}) };
         }))(this.liveEars()),
       }, { 'cache-control': 'max-age=60' }),
       'GET /status/feed.xml': async () => ({ status: 200, headers: { 'content-type': 'application/atom+xml; charset=utf-8', 'cache-control': 'max-age=300' },

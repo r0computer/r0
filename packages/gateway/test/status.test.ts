@@ -120,6 +120,28 @@ describe('StatusWatch', () => {
     expect((w2.targets[id].changes ?? []).map((c) => `${c.from.slice(0, 2)}>${c.to.slice(0, 2)}`)).toEqual(['aa>bb', 'bb>cc', 'cc>aa']);
   }, 30_000);
 
+  it('lists each enclave variant of the last 7 days with first and last seen, newest first (U-variants)', async () => {
+    let now = Date.parse('2026-12-19T12:00:00Z');
+    let measurement = 'aa'.repeat(48);
+    const up = new MultiUpstream([
+      { id: 'near-ai', name: 'NEAR AI', up: await MockUpstream.create(0) },
+      { id: 'tinfoil', name: 'Tinfoil', up: idleUpstream('tinfoil'), publicReport: async () => ({ status: 200, contentType: 'application/json', body: enc({ provider: 'tinfoil', host: meta.host, document: doc }) }) },
+    ]);
+    const verifyTinfoil = async (_d: any, nonce: string) => ({ state: 'verified' as const, provider: 'tinfoil', model: 'router', nonce, verifiedAt: new Date(now).toISOString(), checks: [],
+      summary: 'Verified: router v0.0.191', identity: { provider: 'tinfoil', model: 'router', teeType: 'sev-snp', rtmr: [], measurement } });
+    const w = new StatusWatch(up, undefined, { now: () => now, verifyTinfoil });
+    const id = 'provider:tinfoil';
+    const round = async (m: string, gap = 30 * 60_000) => { measurement = m; now += gap; await w.runOnce(); };
+    const A = 'aa'.repeat(48), B = 'bb'.repeat(48);
+    await round(A); const tA = new Date(now).toISOString();
+    await round(B); const tB = new Date(now).toISOString();
+    await round(A); const tA2 = new Date(now).toISOString();
+    const vs = async () => JSON.parse(JSON.stringify((await w.routes()['GET /status']({} as any)).body)).targets.find((t: any) => t.id === id).variants;
+    expect(await vs()).toEqual([{ m: 'aa'.repeat(8), first: tA, last: tA2 }, { m: 'bb'.repeat(8), first: tB, last: tB }]);
+    await round(A, 8 * 24 * 3600_000); // B not seen for more than 7 days: gone
+    expect((await vs()).map((v: any) => v.m)).toEqual(['aa'.repeat(8)]);
+  }, 30_000);
+
   it("Intel's verdict counts as changed only when two rounds in a row agree (hosts at different TCB levels do not flap)", async () => {
     let now = Date.parse('2026-12-19T12:00:00Z');
     let intel = { status: 'UpToDate', advisories: [] as string[], evaluation: 20 };

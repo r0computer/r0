@@ -9,7 +9,7 @@ import * as vault from '../lib/vault.ts';
 import { recheckState, recheckDue, type RecheckState } from '../lib/revocation.ts';
 import { API, cachedConfig, loadConfig, providerName, type Config } from '../lib/api.ts';
 import { verifyModel, verifyProvider, type Verified } from '../lib/verify.ts';
-import { buckets, summary, stateWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget } from '../lib/status.ts';
+import { buckets, summary, stateWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget, type Variant } from '../lib/status.ts';
 import { advisoryLinks } from '../../../attest/src/intelTcb.ts';
 
 const ago = (iso?: string) => {
@@ -61,6 +61,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
           <ul>{changes.map((c) => <li key={c.t + c.what}><span class="muted">{new Date(c.t).toLocaleString()}</span> {c.text}</li>)}</ul>
         </details>
       ) : <p class="small muted">No change in software or Intel's verdict seen in the last 7 days.</p>}
+      {(t.variants?.length ?? 0) > 1 && <Variants vs={t.variants!} />}
       {logs.length > 0 ? (
         <details class="small changes">
           <summary>{logs.length === 1 ? '1 deploy log event' : `${logs.length} deploy log events`} in the last 7 days</summary>
@@ -86,6 +87,19 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
         </table>
       )}
     </li>
+  );
+}
+
+/** U-variants: a model served by several enclaves with different measured software, each one with when r0 saw it. */
+function Variants({ vs }: { vs: Variant[] }) {
+  const when = (t: string) => new Date(t).toLocaleString();
+  return (
+    <details class="small changes variants">
+      <summary>Runs on {vs.length} enclave variants (last 7 days)</summary>
+      <p class="muted">The provider serves this model from more than one enclave, each with its own measured software. Every one passed r0's check when it answered; an answer can come from any of them. Switching between them is not listed as a change.</p>
+      <ul>{vs.map((v) => <li key={v.m}><span class="mono">{v.m}…</span> <span class="muted">first seen {when(v.first)}, last seen {when(v.last)}</span>
+        {(v.gpu || v.tdx || v.snp) && <ul class="mono">{v.gpu && <li>GPU: {v.gpu}</li>}{v.tdx && <li>TDX module: {v.tdx}</li>}{v.snp && <li>SEV-SNP: {v.snp}</li>}</ul>}</li>)}</ul>
+    </details>
   );
 }
 
