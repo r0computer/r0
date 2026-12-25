@@ -55,6 +55,7 @@ import { RegistryWatch } from './registryWatch.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
+import type { MainSale } from './x402Job.ts';
 import { checkSaleRoutes } from './checkSale.ts';
 import { notarySaleRoutes } from './notarySale.ts';
 import { reportSaleRoutes, sdkWriter, RunCounter, reportRunsFile } from './reportSale.ts';
@@ -225,6 +226,16 @@ async function main() {
   const testCap = new Main2Guard(path.join(DATA, 'test-sales-ledger.jsonl'), path.join(DATA, 'test-sales-off'), Date.now, testSalesLimits(process.env), 'Test-network purchases');
   const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), shielded: () => (shielded ? shieldCredits : undefined), cap: testCap, ...(pk ? { smart: pk } : {}) });
 
+  // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
+  // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
+  const gate = main2Gate({ env: process.env, taskFile: path.join(os.homedir(), 'work', 'TASK.md'), offFile: path.join(DATA, 'main2-off'), cdpFile: path.join(SECRETS, 'cdp.env'),
+    hot: [payTo, ...(mainnetKey ? [privateKeyToAccount(mainnetKey).address] : [])] });
+  // X402-live (b): while the gate is open, the paid jobs are also sold on Base mainnet at /<job>/base, with the same
+  // ledger, limits and hourly reconciliation as mainnet credit sales. Closed gate: no mainnet route exists.
+  const mainRpc = process.env.R0_MAIN2_RPC ?? 'https://base-rpc.publicnode.com';
+  const mainGuard = gate.on ? new Main2Guard(path.join(DATA, 'main2-ledger.jsonl'), path.join(DATA, 'main2-off')) : undefined;
+  const mainSale: MainSale | undefined = gate.on ? { payTo: gate.payTo, facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }), cap: mainGuard!, lookup: mainnetPaidLookup(mainRpc) } : undefined;
+
   // X402-check: one paid machine check per x402 call (test network). Own signing key (in the key log), own limits and
   // ledger apart from credit sales; tools/test-sales-off.sh-style stop file .data/check-sales-off.
   const checkSecret = secretFile('check-key', () => bytesToHex(randomBytes(32)));
@@ -233,7 +244,7 @@ async function main() {
   const checkRoutes = checkSaleRoutes({
     deps: { upstream, engineBlocks: () => blocks.get(), amdKds, nrasApiKey, build: `r0 gateway (app build ${appRoot})`, secret: () => checkSecret },
     publicKey: checkKey, payTo, demo: upstream.mode === 'demo', facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
-    cap: new Main2Guard(path.join(DATA, 'check-sales-ledger.jsonl'), path.join(DATA, 'check-sales-off'), Date.now, JOB_LIMITS, 'Paid checks', 'checks'),
+    main: mainSale, cap: new Main2Guard(path.join(DATA, 'check-sales-ledger.jsonl'), path.join(DATA, 'check-sales-off'), Date.now, JOB_LIMITS, 'Paid checks', 'checks'),
   });
   // X402-notary: one paid 32-byte hash into the hourly receipt batch (own note key, own limits, stop file .data/notary-sales-off)
   const notarySecret = secretFile('notary-key', () => bytesToHex(randomBytes(32)));
@@ -242,7 +253,7 @@ async function main() {
   const notaryRoutes = notarySaleRoutes({
     book: receipts, chain: () => ({ chainId: chain.info.chainId, anchor: chain.info.anchor, network: chain.info.network }), secret: () => notarySecret, publicKey: notaryKey,
     payTo, facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
-    cap: new Main2Guard(path.join(DATA, 'notary-sales-ledger.jsonl'), path.join(DATA, 'notary-sales-off'), Date.now, JOB_LIMITS, 'Notary entries', 'notary entries'),
+    main: mainSale, cap: new Main2Guard(path.join(DATA, 'notary-sales-ledger.jsonl'), path.join(DATA, 'notary-sales-off'), Date.now, JOB_LIMITS, 'Notary entries', 'notary entries'),
   });
 
   // X402-report: one paid report on a Base contract or address (facts by code, text by a Verified model with its
@@ -256,19 +267,14 @@ async function main() {
       return Promise.all(pend.map((p, i) => p.finalize(resps[i])));
     } }),
     payTo, facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
-    cap: new Main2Guard(path.join(DATA, 'report-sales-ledger.jsonl'), path.join(DATA, 'report-sales-off'), Date.now, JOB_LIMITS, 'Paid reports', 'reports'),
+    main: mainSale, cap: new Main2Guard(path.join(DATA, 'report-sales-ledger.jsonl'), path.join(DATA, 'report-sales-off'), Date.now, JOB_LIMITS, 'Paid reports', 'reports'),
   });
 
-  // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
-  // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
-  const gate = main2Gate({ env: process.env, taskFile: path.join(os.homedir(), 'work', 'TASK.md'), offFile: path.join(DATA, 'main2-off'), cdpFile: path.join(SECRETS, 'cdp.env'),
-    hot: [payTo, ...(mainnetKey ? [privateKeyToAccount(mainnetKey).address] : [])] });
   let mainRoutes: Record<string, any> = {};
   let mainIssuer: CreditIssuer | undefined;
   if (gate.on) {
     mainIssuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'main2-credit-key.json'), spent: new FileSpentStore(path.join(DATA, 'main2-credits-spent.txt')), origin: MAIN2_ORIGIN });
-    const guard = new Main2Guard(path.join(DATA, 'main2-ledger.jsonl'), path.join(DATA, 'main2-off'));
-    const rpc = process.env.R0_MAIN2_RPC ?? 'https://base-rpc.publicnode.com';
+    const guard = mainGuard!, rpc = mainRpc;
     const mp = createPayments(mainIssuer!, { payTo: gate.payTo, network: BASE_MAINNET, allowMainnet: true, prefix: '/credits/base', guard, settledFile: path.join(DATA, 'main2-settled.txt'), lookup: mainnetPaidLookup(rpc),
       facilitator: new HTTPFacilitatorClient({ url: CDP_FACILITATOR, createAuthHeaders: cdpAuthHeaders(gate.cdp) }) });
     mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
@@ -333,7 +339,7 @@ async function main() {
   });
   // X-openapi: describes the network the gateway sells on (mainnet route only while MAIN2 is on)
   const jobs = JOB_DOCS(PRICES);
-  const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS, jobs }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS, jobs }));
+  const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS, jobs, jobsMain: true }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS, jobs }));
   const openapiRoute = { 'GET /openapi.json': async () => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }, body: openapi }) };
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, busy: new BusyBoard(path.join(DATA, 'provider-busy.json')), spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),

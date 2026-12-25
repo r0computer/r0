@@ -6,20 +6,19 @@
 // result, so an answer lost on the way is asked for again with the same signed payment, never paid twice.
 import { config, relayOpts, verifyCheckFile, verifyNotary, verifyReportFile, DEFAULT_API, type Options } from './sdk.ts';
 import { ohttpFetch, collectBody } from '../../attest/src/client.ts';
-import { checkJobPaymentRequest, PAY_NETWORK } from '../../attest/src/payCheck.ts';
+import { checkJobPaymentRequest, PAY_NETWORK, MAIN_NETWORK } from '../../attest/src/payCheck.ts';
 import { enc, dec } from '../../attest/src/bytes.ts';
 import type { Payer } from './agent.ts';
 
 export type PaidJob = 'check' | 'notary' | 'report';
-export interface PaidOptions extends Options { privateKey?: `0x${string}`; wallet?: Payer; rpc?: string; rpcBase?: string; /** tries when the outcome is unclear (default 4) */ tries?: number; wait?: (ms: number) => Promise<void> }
-export interface Paid<T> { result: T; payment: { network: string; testNetwork: true; tx?: string } }
+export interface PaidOptions extends Options { privateKey?: `0x${string}`; wallet?: Payer; rpc?: string; rpcBase?: string; /** 'base': real USDC on Base mainnet, only while r0 sells it there (MAIN2) and its payee is pinned in this code */ network?: 'base-sepolia' | 'base'; /** tries when the outcome is unclear (default 4) */ tries?: number; wait?: (ms: number) => Promise<void> }
 
 const sleep = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 async function call(o: PaidOptions, cfg: any, job: PaidJob, body: Uint8Array, payment?: string) {
-  const r = await ohttpFetch(relayOpts(o, cfg), 'POST', '/' + job, [['content-type', 'application/json'], ...(payment ? [['payment-signature', payment] as [string, string]] : [])], body);
+  const r = await ohttpFetch(relayOpts(o, cfg), 'POST', '/' + job + (o.network === 'base' ? '/base' : ''), [['content-type', 'application/json'], ...(payment ? [['payment-signature', payment] as [string, string]] : [])], body);
   const raw = await collectBody(r);
   let json: any = {};
   try { json = JSON.parse(dec.decode(raw)); } catch { /* not JSON */ }
@@ -31,18 +30,20 @@ async function call(o: PaidOptions, cfg: any, job: PaidJob, body: Uint8Array, pa
  *  or the server's reason when no result came. */
 export async function paidJob(o: PaidOptions, job: PaidJob, input: object): Promise<{ body: any; tx?: string }> {
   if (!o.privateKey && !o.wallet) throw new Error('a paid job needs privateKey or wallet (Base Sepolia test USDC); nothing was paid');
-  const [{ x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia }] = await Promise.all([
+  const main = o.network === 'base';
+  const [{ x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia, base }] = await Promise.all([
     import('@x402/core/client'), import('@x402/core/http'), import('@x402/evm/exact/client'), import('viem/accounts'), import('viem'), import('viem/chains')]);
   const cfg: any = await config(o);
   const body = enc.encode(JSON.stringify(input));
   const first = await call(o, cfg, job, body);
+  if (main && first.status === 404) throw new Error(`nothing was paid: this r0 server does not sell the ${job} for real USDC on Base right now`);
   if (first.status !== 402 || !first.paymentRequired) throw new Error(`nothing was paid: expected a payment request, got ${first.status}${first.json?.error ? ` (${String(first.json.error).slice(0, 120)})` : ''}`);
   const pr = http.decodePaymentRequiredHeader(first.paymentRequired);
-  checkJobPaymentRequest(pr, job, new URL(o.api ?? DEFAULT_API, 'http://local').hostname);
+  checkJobPaymentRequest(pr, job, new URL(o.api ?? DEFAULT_API, 'http://local').hostname, main ? 'main' : 'test');
   const account: Payer = o.wallet ?? privateKeyToAccount(o.privateKey!);
-  const pub = viem.createPublicClient({ chain: baseSepolia, transport: viem.http(o.rpc ?? 'https://sepolia.base.org') });
+  const pub = viem.createPublicClient({ chain: main ? base : baseSepolia, transport: viem.http(main ? o.rpcBase ?? 'https://mainnet.base.org' : o.rpc ?? 'https://sepolia.base.org') });
   const signer = { address: account.address, signTypedData: (m: any) => account.signTypedData(m), readContract: (a: any) => pub.readContract(a) };
-  const payload = await new x402Client().register(PAY_NETWORK as any, new ExactEvmScheme(signer as any)).createPaymentPayload(pr);
+  const payload = await new x402Client().register((main ? MAIN_NETWORK : PAY_NETWORK) as any, new ExactEvmScheme(signer as any)).createPaymentPayload(pr);
   const header = http.encodePaymentSignatureHeader(payload);
   const wait = o.wait ?? sleep, tries = Math.max(1, o.tries ?? 4);
   let why = 'no answer from r0';
@@ -59,6 +60,7 @@ export async function paidJob(o: PaidOptions, job: PaidJob, input: object): Prom
 }
 
 const tx = (t?: string) => (t && HEX32.test(t) ? t : undefined);
+const paidOn = (o: PaidOptions, t?: string) => (o.network === 'base' ? { network: MAIN_NETWORK, testNetwork: false as const, tx: tx(t) } : { network: PAY_NETWORK, testNetwork: true as const, tx: tx(t) });
 
 /** A paid machine check of a model's enclave, on a nonce made here; verified here (signature, evidence, every check
  *  repeated offline). `key`: pin r0's check-key from the key log. */
@@ -68,7 +70,7 @@ export async function paidCheck(o: PaidOptions & { model: string; key?: string }
   const { body, tx: t } = await paidJob(o, 'check', { model: o.model, nonce });
   if (body?.check?.input?.nonce !== nonce) throw new Error('the check r0 returned is not on this nonce (paid; keep the file and report it)');
   const verdict = await verifyCheckFile(body, { key: o.key });
-  return { result: body, verdict, payment: { network: PAY_NETWORK, testNetwork: true as const, tx: tx(t) } };
+  return { result: body, verdict, payment: paidOn(o, t) };
 }
 
 /** A paid timestamp for one 32-byte hash (made on this side; nothing else is sent). The note comes at once; its
@@ -79,7 +81,7 @@ export async function paidNotary(o: PaidOptions & { hash: string; key?: string }
   const { body, tx: t } = await paidJob(o, 'notary', { hash });
   if (body?.note?.hash !== hash) throw new Error('the note r0 returned is for another hash (paid; keep the file and report it)');
   const status = await verifyNotary(body, o);
-  return { result: body, status, payment: { network: PAY_NETWORK, testNetwork: true as const, tx: tx(t) } };
+  return { result: body, status, payment: paidOn(o, t) };
 }
 
 /** A paid report on one Base address: facts read at one block, text by a Verified model, with its receipt; the receipt
@@ -89,5 +91,5 @@ export async function paidReport(o: PaidOptions & { address: string }) {
   const { body, tx: t } = await paidJob(o, 'report', { address: o.address });
   if (String(body?.report?.facts?.address ?? '').toLowerCase() !== o.address.toLowerCase()) throw new Error('the report r0 returned is for another address (paid; keep the file and report it)');
   const verdict = await verifyReportFile(body, o);
-  return { result: body, verdict, payment: { network: PAY_NETWORK, testNetwork: true as const, tx: tx(t) } };
+  return { result: body, verdict, payment: paidOn(o, t) };
 }

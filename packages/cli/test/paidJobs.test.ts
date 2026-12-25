@@ -27,13 +27,14 @@ const API = 'http://gw/api';
 const key = ('0x' + bytesToHex(randomBytes(32))) as `0x${string}`;
 const H = '0x' + 'ab'.repeat(32);
 const PAY_TO = '0x' + '11'.repeat(20);
+const MAIN_PAY_TO = '0x' + '33'.repeat(20);
 
-async function gateway(o: { notaryPrice?: string; flaky?: number } = {}) {
+async function gateway(o: { notaryPrice?: string; flaky?: number; main?: boolean } = {}) {
   setLogSink(() => {});
   let n = 0;
   const fac = {
     calls: [] as string[],
-    async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} } as any; },
+    async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }, { x402Version: 2, scheme: 'exact', network: 'eip155:8453' }], extensions: [], signers: {} } as any; },
     async verify(p: any) { this.calls.push('verify'); return { isValid: true, payer: p?.payload?.authorization?.from } as any; },
     async settle() { this.calls.push('settle'); n++; return { success: true, transaction: '0x' + n.toString(16).padStart(64, '0'), network: 'eip155:84532' } as any; },
   };
@@ -48,7 +49,9 @@ async function gateway(o: { notaryPrice?: string; flaky?: number } = {}) {
   keylog.add('receipt-signer', book.signer);
   const secret = '44'.repeat(32), notaryKey = bytesToHex(ed25519.getPublicKey(hexToBytes(secret)));
   const cap = (n: string) => new Main2Guard(path.join(dir, n + '.jsonl'), path.join(dir, n + '-off'), Date.now, { walletUsdPerDay: 0.5, totalUsdPerDay: 5 }, n, n);
-  const notary = notarySaleRoutes({ book, chain: () => chain.info, secret: () => secret, publicKey: notaryKey, payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('notary') });
+  const mainCap = cap('main2');
+  const notary = notarySaleRoutes({ book, chain: () => chain.info, secret: () => secret, publicKey: notaryKey, payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('notary'),
+    ...(o.main ? { main: { payTo: MAIN_PAY_TO, facilitator: fac as any, cap: mainCap } } : {}) });
   const check = checkSaleRoutes({ deps: { upstream: { models: () => [] } } as any, publicKey: 'k', payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('check') });
   const dearer = o.notaryPrice ? createPaidJob<{ hash: string }>({ name: 'notary2', price: o.notaryPrice, usd: 0.02, payTo: PAY_TO, facilitator: fac as any, url: 'x', description: 'x', parse: () => ({ hash: H }), run: async () => ({ ok: true, body: {} }), cap: cap('n2'), dir: path.join(dir, 'jobs') }) : undefined;
   const headers: string[] = [];
@@ -60,8 +63,9 @@ async function gateway(o: { notaryPrice?: string; flaky?: number } = {}) {
         const h = r.headers['payment-signature'];
         if (h) { headers.push(h); if (flaky > 0) { flaky--; return { status: 503, headers: { 'content-type': 'application/json' }, body: { error: 'the payment\'s outcome is not known yet; send the same request again in a minute (nothing is charged twice)' } }; } }
         return dearer ? dearer.handle(r) : notary['POST /notary'](r);
-      } }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
-  return { f: inProcessFetch(app.handle, 'agent-machine'), fac, headers, notaryKey };
+      },
+      ...(notary['POST /notary/base'] ? { 'POST /notary/base': async (r: any) => { const h = r.headers['payment-signature']; if (h) headers.push(h); return notary['POST /notary/base'](r); } } : {}) }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
+  return { f: inProcessFetch(app.handle, 'agent-machine'), fac, headers, notaryKey, notary, mainCap };
 }
 
 describe('X402-live: SDK paid jobs', () => {
@@ -107,9 +111,8 @@ describe('X402-live: SDK paid jobs', () => {
     await expect(paidNotary({ api: API, privateKey: key, hash: '0x12' })).rejects.toThrow(/64 hex/);
     await expect(paidJob({ api: API }, 'notary', { hash: H })).rejects.toThrow(/privateKey or wallet.*nothing was paid/);
   });
-  it('R0: r0.paid needs a paying wallet and the test network', async () => {
+  it('R0: r0.paid needs a paying wallet', async () => {
     await expect(new R0({ free: true, api: API }).paid.notary(H)).rejects.toThrow(/give privateKey or wallet.*Nothing was paid/);
-    await expect(new R0({ privateKey: key, network: 'base', api: API, creditsFile: false }).paid.report('0x' + '22'.repeat(20))).rejects.toThrow(/test network only/);
     const g = await gateway();
     const r = await new R0({ privateKey: key, api: API, fetchImpl: g.f, creditsFile: false }).paid.notary(H);
     expect(r.result.note.hash).toBe(H);
@@ -156,5 +159,35 @@ describe('X402-live: r0 buy (CLI)', () => {
     expect(fs.statSync(path.join(dir, 'n.json')).mode & 0o777).toBe(0o600);
     expect(await main(['buy', 'credits', 'x'], () => {}, g.f)).toBe(2);
     expect(await main(['buy', 'notary', h], () => {}, g.f)).toBe(2); // no key file
+  });
+});
+
+describe('X402-live (b): the jobs on Base mainnet, behind MAIN2', () => {
+  it('closed gate: no mainnet route; the GET says it is not sold on Base; the SDK says nothing was paid', async () => {
+    const g = await gateway();
+    expect(g.notary['POST /notary/base']).toBeUndefined();
+    const info: any = await g.notary['GET /notary']({} as any);
+    expect(info.body.mainnet).toMatch(/not sold for real USDC on Base yet/);
+    await expect(paidNotary({ api: API, fetchImpl: g.f, privateKey: key, hash: H, network: 'base' })).rejects.toThrow(/nothing was paid: this r0 server does not sell the notary for real USDC on Base/);
+    expect(g.fac.calls).toEqual([]);
+  });
+  it('open gate: /notary/base asks for USDC on Base to the mainnet payee, books into the mainnet ledger, says it is not the test network', async () => {
+    const g = await gateway({ main: true });
+    const r = await new R0({ privateKey: key, network: 'base', api: API, fetchImpl: g.f, creditsFile: false }).paid.notary(H);
+    expect(r.payment).toMatchObject({ network: 'eip155:8453', testNetwork: false });
+    const p: any = decodePaymentSignatureHeader(g.headers.at(-1)!);
+    expect(p.accepted).toMatchObject({ network: 'eip155:8453', payTo: MAIN_PAY_TO, amount: '10000', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' });
+    expect(g.mainCap.ledger()).toHaveLength(1);
+    const info: any = await g.notary['GET /notary']({} as any);
+    expect(info.body.mainnet).toMatchObject({ route: 'https://app.r0.computer/api/notary/base', network: 'eip155:8453', payTo: MAIN_PAY_TO });
+  });
+  it('from r0\'s own hosts every mainnet job payment is refused while r0\'s mainnet payee is not pinned in the SDK', () => {
+    const a = { scheme: 'exact', network: 'eip155:8453', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', amount: '10000', maxTimeoutSeconds: 300, payTo: MAIN_PAY_TO };
+    expect(() => checkJobPaymentRequest({ accepts: [a] }, 'notary', 'app.r0.computer', 'main')).toThrow(/not r0's address/);
+    expect(() => checkJobPaymentRequest({ accepts: [a] }, 'notary', 'my-gateway.example', 'main')).not.toThrow();
+    expect(() => checkJobPaymentRequest({ accepts: [{ ...a, network: 'eip155:84532' }] }, 'notary', 'my-gateway.example', 'main')).toThrow(/not a payment on Base/);
+  });
+  it('the job core refuses mainnet unless the gate passes it in', async () => {
+    expect(() => createPaidJob({ name: 'x', price: '$0.01', usd: 0.01, payTo: PAY_TO, network: 'eip155:8453', url: 'x', description: 'x', parse: () => ({}), run: async () => ({ ok: true, body: {} }), cap: {} as any, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'r0m-')) })).toThrow(/only Base Sepolia/);
   });
 });

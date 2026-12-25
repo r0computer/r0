@@ -10,6 +10,7 @@ export interface OpenApiOpts {
   packs: Pack[];
   /** public origin + path the gateway is served under */ server?: string;
   /** X402-live: the paid jobs (always on the Base Sepolia test network until MAIN2 GO) */ jobs?: JobDoc[];
+  /** X402-live (b): the jobs are also sold on Base mainnet at /<job>/base (only while MAIN2 is on) */ jobsMain?: boolean;
 }
 
 /** X402-live: one paid job route in the document (POST /<id>, with GET /<id> describing it for free) */
@@ -68,14 +69,15 @@ export function openApiDoc(o: OpenApiOpts) {
       },
     };
   }
-  for (const j of o.jobs ?? []) {
-    paths[`/${j.id}`] = {
+  for (const j of o.jobs ?? []) for (const main of o.jobsMain ? [false, true] : [false]) {
+    const net = main ? 'eip155:8453' : TEST_NET, where = main ? 'USDC on Base' : 'test USDC on Base Sepolia, the test network';
+    paths[main ? `/${j.id}/base` : `/${j.id}`] = {
       post: {
-        operationId: `paid_${j.id}`,
-        summary: `${j.summary} (${j.price} in test USDC on Base Sepolia, the test network)`,
-        description: `${j.description} Paid with one x402 call (scheme "exact", ${TEST_NET}, test USDC only; no account). Settled only for a finished result; the same payment sent again returns the same result for 7 days; one request at a time per wallet, daily limits per wallet and in total.`,
+        operationId: `paid_${j.id}${main ? '_base' : ''}`,
+        summary: `${j.summary} (${j.price} in ${where})`,
+        description: `${j.description} Paid with one x402 call (scheme "exact", ${net}, ${main ? 'USDC' : 'test USDC only'}; no account). Settled only for a finished result; the same payment sent again returns the same result for 7 days; one request at a time per wallet, daily limits per wallet and in total.`,
         tags: ['jobs'],
-        'x-payment-info': { price: { mode: 'fixed', currency: 'USD', amount: j.usd.toFixed(6) }, protocols: [{ x402: {} }], network: TEST_NET, testNetwork: true },
+        'x-payment-info': { price: { mode: 'fixed', currency: 'USD', amount: j.usd.toFixed(6) }, protocols: [{ x402: {} }], network: net, testNetwork: !main },
         requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: j.required, properties: j.body } } } },
         responses: {
           200: { description: `Paid: ${j.output}, plus payment {network, testNetwork, tx}`, content: { 'application/json': { schema: { type: 'object' } } } },
@@ -85,7 +87,7 @@ export function openApiDoc(o: OpenApiOpts) {
           503: { description: 'The job could not run or its payment outcome is not known yet; nothing is charged twice', content: { 'application/json': { schema: ERROR } } },
         },
       },
-      get: { summary: `What ${j.id} takes and costs`, security: [], responses: { 200: { description: 'Price, network, input, output and limits', content: { 'application/json': { schema: { type: 'object' } } } } } },
+      ...(main ? {} : { get: { summary: `What ${j.id} takes and costs`, security: [], responses: { 200: { description: 'Price, network, input, output and limits', content: { 'application/json': { schema: { type: 'object' } } } } } } }),
     };
   }
   if (o.jobs?.some((j) => j.id === 'notary')) paths['/notary/proof'] = { get: { summary: 'Where a notarized hash is: status, Merkle proof, root and transaction', security: [], parameters: [{ name: 'hash', in: 'query', required: true, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{64}$' } }], responses: { 200: { description: 'Status and proof', content: { 'application/json': { schema: { type: 'object' } } } } } } };

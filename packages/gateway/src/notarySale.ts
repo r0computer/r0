@@ -3,7 +3,7 @@
 // The hash enters the hourly receipt batch only after its payment is settled; the daily gas cap of the anchoring
 // (spendGuard) applies as for every batch. No content, file, text or name is ever taken.
 import { json, type Handler } from './types.ts';
-import { createPaidJob, TEST_NETWORK } from './x402Job.ts';
+import { paidJobRoutes, mainInfo, TEST_NETWORK, type MainSale } from './x402Job.ts';
 import { makeNotaryNote, signNotaryNote, notaryHash, notaryLeaf, isHash32, NOTARY_LIMITS } from '../../attest/src/notary.ts';
 import { PRICES } from './x402Prices.ts';
 import { JOB_LISTINGS } from './bazaar.ts';
@@ -26,9 +26,9 @@ export function parseNotaryInput(body: Uint8Array): { hash: string } | string {
   return { hash: x.hash.toLowerCase() };
 }
 
-export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId: number; anchor?: string; network: string }; secret: () => string; publicKey: string; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup; now?: () => number }): Record<string, Handler> {
+export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId: number; anchor?: string; network: string }; secret: () => string; publicKey: string; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup; /** X402-live (b): also sold on Base mainnet (only while MAIN2 is open) */ main?: MainSale; now?: () => number }): Record<string, Handler> {
   const now = o.now ?? Date.now;
-  const job = createPaidJob<{ hash: string }>({
+  const jobRoutes = paidJobRoutes<{ hash: string }>('/notary', {
     listing: JOB_LISTINGS.notary,
     name: 'notary', price: PRICES.notary.price, usd: PRICES.notary.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
     url: NOTARY_URL, description: 'A timestamp on Base for one 32-byte hash: a signed note at once, the Merkle proof and transaction after the next hourly batch (paid on the Base Sepolia test network)',
@@ -39,9 +39,9 @@ export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId:
       return { ok: true, body: signNotaryNote(note, o.secret()) };
     },
     onPaid: (body: any) => { o.book.addNotary(body.note.leaf); },
-  });
+  }, o.main);
   return {
-    'POST /notary': (r) => job.handle(r),
+    ...jobRoutes,
     'GET /notary/proof': async (r) => {
       const hash = (r.query.get('hash') ?? '').toLowerCase();
       if (!isHash32(hash)) return json(400, { error: 'hash: 0x and 64 hex characters' });
@@ -55,7 +55,7 @@ export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId:
     },
     'GET /notary': async () => json(200, {
       what: 'A timestamp for one 32-byte hash of your work, paid with one x402 call (no account). Payment on the Base Sepolia test network (test USDC only); the timestamp goes into r0\'s hourly batch on Base.',
-      price: PRICES.notary.price, network: TEST_NETWORK, testNetwork: true, payTo: o.payTo, asset: 'USDC',
+      price: PRICES.notary.price, network: TEST_NETWORK, testNetwork: true, payTo: o.payTo, asset: 'USDC', mainnet: mainInfo('/notary', o.main),
       input: { hash: '0x and 64 hex characters, made on your side (for example SHA-256 of your file). Nothing else: no file, text or name.' },
       output: 'a note signed by r0 at once; after the next hourly batch, GET /api/notary/proof?hash= gives the Merkle proof and the transaction on Base',
       limits: NOTARY_LIMITS, signingKey: o.publicKey, keyLog: 'https://app.r0.computer/api/keylog/entries', anchoredOn: o.chain().network, docs: NOTARY_DOCS,

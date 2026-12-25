@@ -86,6 +86,14 @@ describe('X402-live: the paid jobs in openapi.json', () => {
     // the mainnet variant (MAIN2 on) still sells the jobs on the test network only, and says so
     const m: any = openApiDoc({ network: 'eip155:8453', prefix: '/credits/base', packs: PACKS, jobs: JOB_DOCS(PRICES) });
     expect(m.paths['/notary'].post['x-payment-info'].network).toBe('eip155:84532');
+    expect(m.paths['/notary/base']).toBeUndefined();
+    // X402-live (b): with MAIN2 on, the jobs are also listed at /<job>/base on Base
+    const on: any = openApiDoc({ network: 'eip155:8453', prefix: '/credits/base', packs: PACKS, jobs: JOB_DOCS(PRICES), jobsMain: true });
+    for (const id of ['check', 'notary', 'report']) {
+      expect(on.paths[`/${id}/base`].post['x-payment-info']).toMatchObject({ network: 'eip155:8453', testNetwork: false });
+      expect(on.paths[`/${id}/base`].post.summary).not.toMatch(/test/);
+      expect(on.paths[`/${id}`].post['x-payment-info'].testNetwork).toBe(true);
+    }
     expect(JSON.stringify(doc)).not.toMatch(/shielded/i);
   });
 });

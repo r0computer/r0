@@ -59,7 +59,8 @@ export declare class R0 {
      *  holds the text only when the verdict allows it; `fromEnclave` is true when the enclave's signed reply opened to it. */
     verifyShare(input: string): Promise<SharedAnswerCheck>;
   };
-  /** r0's x402 shelf on the Base Sepolia test network (test USDC only), paid from privateKey or wallet: one payment per
+  /** r0's x402 shelf on the Base Sepolia test network (test USDC; with network 'base', real USDC on Base only while r0
+   *  sells it there and its payee is pinned in the SDK: refused until then), paid from privateKey or wallet: one payment per
    *  call, checked against the prices and r0's address pinned in the SDK before signing, settled only for a finished
    *  result. Each result is checked here; `payment.tx` is the settlement on Base Sepolia. */
   readonly paid: {
@@ -71,7 +72,7 @@ export declare class R0 {
     report(address: string): Promise<{ result: { report: { facts: Record<string, any>; text: string; model: string; provider: string; limits: string }; receipt: Receipt }; verdict: { ok: boolean; match: { ok: boolean; why: string[] }; receipt: { ok: boolean; checks: Check[] } }; payment: PaidPayment }>;
   };
 }
-export interface PaidPayment { network: 'eip155:84532'; testNetwork: true; tx?: string }
+export interface PaidPayment { network: 'eip155:84532' | 'eip155:8453'; testNetwork: boolean; tx?: string }
 
 export interface SharedAnswerCheck {
   verdict: 'verified' | 'partly' | 'demo' | 'failed' | 'unchecked'; why: string; ok: boolean; checks: Check[]; fromEnclave: boolean;

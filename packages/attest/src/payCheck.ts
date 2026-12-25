@@ -33,19 +33,21 @@ export function checkPaymentRequest(pr: any, packId: string, host: string, net: 
   if (R0_HOSTS.has(host.toLowerCase().replace(/\.+$/, '')) && (!payTo || a.payTo.toLowerCase() !== payTo.toLowerCase())) no("not r0's address");
 }
 
-/** X402-live: what a device may sign for one paid job (units of test USDC). Same rules as a pack: one way to pay, Base
+/** X402-live: what a device may sign for one paid job (units of USDC, test USDC on Base Sepolia; the same on Base for (b)). Same rules as a pack: one way to pay, Base
  *  Sepolia, test USDC, this exact amount, short validity, and r0's pinned address when r0's own host asks. */
 export const JOB_PRICES: Record<'check' | 'notary' | 'report', string> = { check: '10000', notary: '10000', report: '50000' };
 
-export function checkJobPaymentRequest(pr: any, job: string, host: string): void {
+export function checkJobPaymentRequest(pr: any, job: string, host: string, net: 'test' | 'main' = 'test'): void {
   const no = (why: string): never => { throw new Error(`the payment request does not fit the ${job} (${why}); nothing was signed`); };
   const units = (JOB_PRICES as Record<string, string>)[job], a = pr?.accepts?.[0];
   if (!units) no(`unknown job ${job}`);
   if (!Array.isArray(pr?.accepts) || pr.accepts.length !== 1) no('not exactly one way to pay');
-  if (a.scheme !== 'exact' || a.network !== PAY_NETWORK) no('not a payment on Base Sepolia');
-  if (String(a.asset).toLowerCase() !== PAY_ASSET.toLowerCase()) no('another token');
+  const [network, asset, payTo] = net === 'main' ? [MAIN_NETWORK, MAIN_ASSET, R0_MAIN_PAY_TO] : [PAY_NETWORK, PAY_ASSET, R0_PAY_TO];
+  if (a.scheme !== 'exact' || a.network !== network) no(net === 'main' ? 'not a payment on Base' : 'not a payment on Base Sepolia');
+  if (String(a.asset).toLowerCase() !== asset.toLowerCase()) no('another token');
   if (String(a.amount) !== units) no('another amount');
   if (!(Number.isInteger(a.maxTimeoutSeconds) && a.maxTimeoutSeconds > 0 && a.maxTimeoutSeconds <= MAX_PAY_SECONDS)) no('valid for too long');
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(a.payTo))) no('no valid address');
-  if (R0_HOSTS.has(host.toLowerCase().replace(/\.+$/, '')) && a.payTo.toLowerCase() !== R0_PAY_TO.toLowerCase()) no("not r0's address");
+  // MAIN2: while r0's mainnet payee is not pinned (empty), every mainnet request from r0's own hosts is refused here
+  if (R0_HOSTS.has(host.toLowerCase().replace(/\.+$/, '')) && (!payTo || a.payTo.toLowerCase() !== payTo.toLowerCase())) no("not r0's address");
 }

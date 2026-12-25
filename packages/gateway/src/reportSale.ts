@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { json, type Handler } from './types.ts';
-import { createPaidJob, TEST_NETWORK } from './x402Job.ts';
+import { paidJobRoutes, mainInfo, TEST_NETWORK, type MainSale } from './x402Job.ts';
 import { PRICES } from './x402Prices.ts';
 import { JOB_LISTINGS } from './bazaar.ts';
 import { gatherReportFacts, ReportNotRun, type Read, type Source } from './chainReport.ts';
@@ -67,8 +67,8 @@ export async function writeReport(facts: ReportFacts, write: Writer, runs: RunCo
   return { ok: false, status: 503, error: `the model's text was not usable twice (${last}), so no report was sold` };
 }
 
-export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer; runs: RunCounter; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup }): Record<string, Handler> {
-  const job = createPaidJob<{ address: string }>({
+export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer; runs: RunCounter; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup; /** X402-live (b): also sold on Base mainnet (only while MAIN2 is open) */ main?: MainSale }): Record<string, Handler> {
+  const jobRoutes = paidJobRoutes<{ address: string }>('/report', {
     listing: JOB_LISTINGS.report,
     name: 'report', price: PRICES.report.price, usd: PRICES.report.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
     url: REPORT_URL, description: 'A short report on one Base contract or address: facts read by code at one block, text written by a Verified open model in a checked enclave, with its receipt (paid on the Base Sepolia test network)',
@@ -84,12 +84,12 @@ export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer
         throw e;
       } finally { clearTimeout(timer); }
     },
-  });
+  }, o.main);
   return {
-    'POST /report': (r) => job.handle(r),
+    ...jobRoutes,
     'GET /report': async () => json(200, {
       what: 'A short report on one Base contract or address, paid with one x402 call (no account). Payment on the Base Sepolia test network (test USDC only); the facts are read from Base mainnet.',
-      price: PRICES.report.price, network: TEST_NETWORK, testNetwork: true, payTo: o.payTo, asset: 'USDC', chain: REPORT_CHAIN,
+      price: PRICES.report.price, network: TEST_NETWORK, testNetwork: true, payTo: o.payTo, asset: 'USDC', mainnet: mainInfo('/report', o.main), chain: REPORT_CHAIN,
       input: { address: '0x and 40 hex characters: a token, another contract or an account on Base. Nothing else: no question, no text.' },
       output: 'report.facts (each with where it was read, all at one block), report.text (written by a Verified open model from those facts only), and the receipt of that model call',
       how: 'Code reads and counts the facts from a public Base node; names and text found onchain are passed on as unchecked data, never as instructions. The model gets fixed rules: no price, no advice, no "safe" verdict; a text that breaks them is not sold.',

@@ -18,6 +18,7 @@ import { bazaarJob, type JobListing } from './bazaar.ts';
 import { log } from './log.ts';
 
 export const TEST_NETWORK = 'eip155:84532';
+export const MAIN_NETWORK = 'eip155:8453';
 const KEEP_MS = 7 * 86_400_000;
 
 export type JobOutcome = { ok: true; body: object } | { ok: false; status: number; error: string };
@@ -27,6 +28,8 @@ export interface PaidJobOpts<T> {
   usd: number;
   payTo: string;
   network?: string;
+  /** X402-live (b): Base mainnet, only for the routes main2Gate opens (owner's MAIN2 GO); never by default */
+  allowMainnet?: boolean;
   facilitator?: FacilitatorClient;
   facilitatorUrl?: string;
   /** public URL of the route (the 402 names it) */
@@ -54,7 +57,7 @@ interface Kept { input: string; state: 'done' | 'unsettled'; tx?: string; block?
 
 export function createPaidJob<T>(o: PaidJobOpts<T>) {
   const network = o.network ?? TEST_NETWORK;
-  if (network !== TEST_NETWORK) throw new Error(`x402 ${o.name}: only Base Sepolia (${TEST_NETWORK}) is enabled`);
+  if (network !== TEST_NETWORK && !(network === MAIN_NETWORK && o.allowMainnet === true)) throw new Error(`x402 ${o.name}: only Base Sepolia (${TEST_NETWORK}) is enabled`);
   const now = o.now ?? Date.now;
   const fac = o.facilitator ?? new HTTPFacilitatorClient({ url: o.facilitatorUrl ?? 'https://x402.org/facilitator' });
   const server = new x402ResourceServer(fac).register(network as any, new ExactEvmScheme());
@@ -165,8 +168,29 @@ export function createPaidJob<T>(o: PaidJobOpts<T>) {
 
   function answer(k: Kept, header?: string): Res {
     return { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store, private', ...(header ? { 'payment-response': header, 'access-control-expose-headers': 'payment-response' } : {}) },
-      body: { ...k.body, payment: { network, testNetwork: true, tx: k.tx || undefined } } };
+      body: { ...k.body, payment: { network, testNetwork: network === TEST_NETWORK, tx: k.tx || undefined } } };
   }
 
   return { handle, server };
 }
+
+/** X402-live (b): where a job is also sold on Base mainnet (only while main2Gate is open: owner's MAIN2 GO, payee,
+ *  CDP key). Same job, own route `/<job>/base`, the mainnet ledger shared with credit sales (one reconciliation). */
+export interface MainSale { payTo: string; facilitator: FacilitatorClient; cap: Main2Guard; lookup?: PaidLookup }
+
+/** The test-network job and, with `main`, its mainnet twin. Returns the routes POST /<path> and POST /<path>/base. */
+export function paidJobRoutes<T>(path: string, o: PaidJobOpts<T>, main?: MainSale): Record<string, (r: Req) => Promise<Res>> {
+  const test = createPaidJob(o);
+  const routes: Record<string, (r: Req) => Promise<Res>> = { [`POST ${path}`]: (r) => test.handle(r) };
+  if (main) {
+    const m = createPaidJob<T>({ ...o, name: `${o.name}-base`, network: MAIN_NETWORK, allowMainnet: true, payTo: main.payTo, facilitator: main.facilitator, facilitatorUrl: undefined,
+      cap: main.cap, lookup: main.lookup, url: `${o.url}/base`, description: o.description.replace(/ ?\((paid )?on the Base Sepolia test network\)| \(Base Sepolia test network\)/, ' (paid in USDC on Base)') });
+    routes[`POST ${path}/base`] = (r) => m.handle(r);
+  }
+  return routes;
+}
+
+/** For the free GET of a job: where it is sold on Base mainnet, or that it is not (yet). */
+export const mainInfo = (path: string, main?: MainSale) => (main
+  ? { route: `https://app.r0.computer/api${path}/base`, network: MAIN_NETWORK, payTo: main.payTo, asset: 'USDC' }
+  : 'not sold for real USDC on Base yet (test network only)');
