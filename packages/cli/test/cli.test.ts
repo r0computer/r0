@@ -333,6 +333,35 @@ describe('r0 command line', () => {
     expect((await run('verify-notary')).code).toBe(2);
   });
 
+  it('X402-report: a report written through the SDK against the gateway passes verify-report; a changed fact fails', async () => {
+    const { sdkWriter, writeReport, RunCounter } = await import('../../gateway/src/reportSale.ts');
+    const { prepareToken } = await import('../../attest/src/credits.ts');
+    const { chat } = await import('../src/sdk.ts');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-rep-'));
+    const facts = { address: '0x' + 'ab'.repeat(20), chainId: 8453, block: 30_000_000, readAt: '2026-12-25T15:00:00.000Z', subject: 'contract' as const,
+      facts: [{ label: 'Code size', value: '5 bytes', source: 'test node' }], flags: [] };
+    const tokens = async (n: number) => {
+      const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(appDeps.issuer.publicKeyBytes)));
+      const resps = await appDeps.issuer.issue(pend.map((p: any) => p.request));
+      return Promise.all(pend.map((p: any, i: number) => p.finalize(resps[i])));
+    };
+    const w = sdkWriter({ api: API, tokens, models: [cfg.models[0].id], chat: ((p: any) => chat({ ...p, fetchImpl: f, strict: false /* the demo enclave is not 'verified' in full */ })) as any });
+    const out: any = await writeReport(facts, w, new RunCounter(path.join(dir, 'runs.json')));
+    if (!out.ok) throw new Error(out.error);
+    expect(out.body.receipt.content.messages[1].content).toMatch(/Code size: 5 bytes/);
+    fs.writeFileSync(path.join(dir, 'r.json'), JSON.stringify(out.body));
+    const ok = await run('verify-report', path.join(dir, 'r.json'));
+    expect(ok.text).toMatch(/\[ ok \] The facts, the rules and the text are exactly what the receipt covers/);
+    expect(ok.text).toMatch(/does not prove the report is right/);
+    expect(ok.code).toBe(0);
+    const t = structuredClone(out.body); t.report.facts.facts[0].value = '50 bytes';
+    fs.writeFileSync(path.join(dir, 't.json'), JSON.stringify(t));
+    const bad = await run('verify-report', path.join(dir, 't.json'));
+    expect(bad.code).toBe(1);
+    expect(bad.text).toMatch(/\[FAIL\] The facts.*\n.*differ from what the receipt says/);
+    expect((await run('verify-report')).code).toBe(2);
+  });
+
   it('X402-check: verify-check repeats a paid machine check offline; a changed outcome or another key fails', async () => {
     const { runMachineCheck } = await import('../../gateway/src/machineCheck.ts');
     const { sha256: h } = await import('@noble/hashes/sha2.js');

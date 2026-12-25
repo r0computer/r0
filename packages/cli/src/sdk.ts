@@ -30,6 +30,7 @@ import { syncKeys } from '../../attest/src/sync.ts';
 import { replayEvidence, validEvidence, recorder, type Evidence } from '../../attest/src/evidence.ts';
 import { verifyEar, type EarClaims } from '../../attest/src/ear.ts';
 import { verifyMachineCheck, type SignedMachineCheck } from '../../attest/src/machineCheck.ts';
+import { reportMatchesReceipt, type ChainReport } from '../../attest/src/chainReport.ts';
 import { checkNotary, isNotaryNote, isHash32, notaryNoteValid, type SignedNotaryNote } from '../../attest/src/notary.ts';
 import { directRpc, BASE_MAINNET as ANCHOR_MAINNET } from '../../attest/src/anchorCheck.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -342,6 +343,16 @@ export async function verifyEvidenceFile(e: Evidence, o: Options & { fresh?: boo
  *  check-key from the key log with `key`), that its parts agree, and every check repeated offline on its evidence. */
 export async function verifyCheckFile(s: SignedMachineCheck, o: { key?: string } = {}) {
   return verifyMachineCheck(s, { key: o.key });
+}
+
+/** X402-report: a paid report file ({report, receipt}): the receipt's own checks (signatures, hardware record,
+ *  anchoring) and that the facts, the rules and the text are exactly what the receipt covers. It cannot show that the
+ *  facts are right: read them again at report.facts.block to check that. */
+export async function verifyReportFile(x: { report: ChainReport; receipt: Receipt }, o: Options & { rpc?: string; rpcBase?: string } = {}) {
+  if (!x || typeof x !== 'object' || !x.report || !x.receipt) throw new Error('not an r0 report file (it needs report and receipt)');
+  const match = reportMatchesReceipt(x.report, x.receipt);
+  const receipt = await verifyReceiptFile(x.receipt, o);
+  return { ok: match.ok && receipt.ok, match, receipt };
 }
 
 /** X402-notary: is this hash (or the hash in a notary note) in a batch on Base? Read from r0's public batch list and

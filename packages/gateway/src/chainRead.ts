@@ -123,12 +123,9 @@ export const SOURCE_REGISTRY = process.env.R0_SOURCE_REGISTRY ?? 'https://sourci
 export const MAX_SOURCE_ADDRS = 8;
 export type SourceMatch = 'exact' | 'match' | 'none' | 'unknown';
 
-export function chainReadRoutes(d: ChainReadDeps = {}) {
-  const specs = d.specs ?? chainSpecs();
+/** The node calls behind /chain/read, shared with r0's own server-side reads (X402-report). */
+function rpcOf(d: ChainReadDeps) {
   const fetchImpl = d.fetchImpl ?? fetch;
-  const gate = new Gate(d.perMin ?? 300, d.concurrent ?? 12);
-  const busy = () => json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
-
   async function rpcBatch(spec: ChainSpec, calls: Call[]): Promise<{ result?: unknown; error?: string }[]> {
     const body = calls.map((c, i) => ({ jsonrpc: '2.0', id: i, method: c.method, params: c.params }));
     const r = await fetchImpl(spec.rpc, {
@@ -164,6 +161,61 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
     }
   }
 
+  return { rpcBatch, rpcRetry };
+}
+
+/** Several batches of at most BATCH calls; one refused batch does not throw away the others (its calls come back as
+ *  errors, shown as "not read"). Throws only when no batch was answered. */
+async function readAll(rpcRetry: ReturnType<typeof rpcOf>['rpcRetry'], spec: ChainSpec, calls: Call[]) {
+  const parts: Promise<{ result?: unknown; error?: string }[]>[] = [];
+  for (let i = 0; i < calls.length; i += BATCH) parts.push(rpcRetry(spec, calls.slice(i, i + BATCH)));
+  const done = await Promise.allSettled(parts);
+  if (done.every((x) => x.status === 'rejected')) throw new Error('no batch was answered');
+  return done.flatMap((x, k) => (x.status === 'fulfilled' ? x.value : calls.slice(k * BATCH, (k + 1) * BATCH).map(() => ({ error: 'the chain provider did not answer' }))));
+}
+
+async function sourceMatch(fetchImpl: typeof fetch, registry: string, chainId: number, a: string, timeoutMs = 10_000): Promise<{ address: string; match: SourceMatch }> {
+  try {
+    const x = await fetchImpl(`${registry}/v2/contract/${chainId}/${a}`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error', headers: { accept: 'application/json' } });
+    if (x.status === 404) return { address: a, match: 'none' };
+    if (!x.ok) return { address: a, match: 'unknown' };
+    const j: any = JSON.parse((await x.text()).slice(0, 20_000));
+    const m = j?.match ?? j?.runtimeMatch;
+    return { address: a, match: m === 'exact_match' || m === 'perfect' ? 'exact' : m === 'match' || m === 'partial' ? 'match' : m === null || m === undefined ? 'none' : 'unknown' };
+  } catch { return { address: a, match: 'unknown' }; }
+}
+
+/** X402-report: r0's server reads public chain data for itself (no user IP is involved: the caller paid r0 to look the
+ *  address up). Same allow list and shapes as /chain/read, so nothing here can sign, send or change state. */
+export function directReader(d: ChainReadDeps = {}) {
+  const specs = d.specs ?? chainSpecs();
+  const { rpcRetry } = rpcOf(d);
+  return async (chain: string, calls: Call[]): Promise<{ result?: unknown; error?: string }[]> => {
+    const spec = Object.hasOwn(specs, chain) ? specs[chain] : undefined;
+    if (!spec) throw new Error(`unknown chain ${chain}`);
+    for (const [i, c] of calls.entries()) { const e = checkCall(c); if (e) throw new Error(`call ${i}: ${e}`); }
+    const out: { result?: unknown; error?: string }[] = [];
+    for (let i = 0; i < calls.length; i += MAX_CALLS) out.push(...await readAll(rpcRetry, spec, calls.slice(i, i + MAX_CALLS)));
+    return out;
+  };
+}
+
+export function directSource(d: ChainReadDeps = {}) {
+  const specs = d.specs ?? chainSpecs(), fetchImpl = d.fetchImpl ?? fetch, registry = (d.sourceRegistry ?? SOURCE_REGISTRY).replace(/\/$/, '');
+  return async (chain: string, addresses: string[]) => {
+    const spec = specs[chain];
+    if (!spec) throw new Error(`unknown chain ${chain}`);
+    return Promise.all(addresses.slice(0, MAX_SOURCE_ADDRS).filter((a) => ADDR.test(a)).map((a) => sourceMatch(fetchImpl, registry, spec.id, a, d.timeoutMs)));
+  };
+}
+
+export function chainReadRoutes(d: ChainReadDeps = {}) {
+  const specs = d.specs ?? chainSpecs();
+  const fetchImpl = d.fetchImpl ?? fetch;
+  const { rpcRetry } = rpcOf(d);
+  const gate = new Gate(d.perMin ?? 300, d.concurrent ?? 12);
+  const busy = () => json(503, { error: 'busy, try again in a minute' }, { 'retry-after': '30' });
+
   const read = async (r: Req): Promise<Res> => {
     // The point of this route is that no RPC provider sees the user's IP next to their addresses; a direct request
     // would show r0 the IP together with the addresses, so it is refused.
@@ -178,12 +230,7 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
     return gate.run(async () => {
       const t = Date.now();
       try {
-        const parts: Promise<{ result?: unknown; error?: string }[]>[] = [];
-        for (let i = 0; i < calls.length; i += BATCH) parts.push(rpcRetry(spec, calls.slice(i, i + BATCH)));
-        // One refused batch does not throw away the others: its calls come back as errors, which the app shows as "not read".
-        const done = await Promise.allSettled(parts);
-        if (done.every((x) => x.status === 'rejected')) throw new Error('no batch was answered');
-        const results = done.flatMap((x, k) => (x.status === 'fulfilled' ? x.value : calls.slice(k * BATCH, (k + 1) * BATCH).map(() => ({ error: 'the chain provider did not answer' }))));
+        const results = await readAll(rpcRetry, spec, calls);
         log({ event: 'chain_read', chain: q.chain, count: calls.length, ms: Date.now() - t });
         return json(200, { chain: q.chain, chainId: spec.id, results }, { 'cache-control': 'no-store' });
       } catch {
@@ -206,16 +253,7 @@ export function chainReadRoutes(d: ChainReadDeps = {}) {
     if (!Array.isArray(q.addresses) || q.addresses.length < 1 || q.addresses.length > MAX_SOURCE_ADDRS || !q.addresses.every((a) => typeof a === 'string' && ADDR.test(a))) return json(400, { error: `1 to ${MAX_SOURCE_ADDRS} addresses` });
     const addrs = q.addresses as string[];
     return gate.run(async () => {
-      const results = await Promise.all(addrs.map(async (a): Promise<{ address: string; match: SourceMatch }> => {
-        try {
-          const x = await fetchImpl(`${registry}/v2/contract/${spec.id}/${a}`, { signal: AbortSignal.timeout(d.timeoutMs ?? 10_000), redirect: 'error', headers: { accept: 'application/json' } });
-          if (x.status === 404) return { address: a, match: 'none' };
-          if (!x.ok) return { address: a, match: 'unknown' };
-          const j: any = JSON.parse((await x.text()).slice(0, 20_000));
-          const m = j?.match ?? j?.runtimeMatch;
-          return { address: a, match: m === 'exact_match' || m === 'perfect' ? 'exact' : m === 'match' || m === 'partial' ? 'match' : m === null || m === undefined ? 'none' : 'unknown' };
-        } catch { return { address: a, match: 'unknown' }; }
-      }));
+      const results = await Promise.all(addrs.map((a) => sourceMatch(fetchImpl, registry, spec.id, a, d.timeoutMs)));
       log({ event: 'chain_source', chain: q.chain, count: addrs.length });
       return json(200, { chain: q.chain, results }, { 'cache-control': 'no-store' });
     }, busy);

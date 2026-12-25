@@ -57,6 +57,9 @@ import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
 import { checkSaleRoutes } from './checkSale.ts';
 import { notarySaleRoutes } from './notarySale.ts';
+import { reportSaleRoutes, sdkWriter, RunCounter, reportRunsFile } from './reportSale.ts';
+import { directReader, directSource } from './chainRead.ts';
+import { prepareToken } from '../../attest/src/credits.ts';
 import { JOB_LIMITS } from './x402Prices.ts';
 import { openApiDoc } from './openapi.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
@@ -242,6 +245,20 @@ async function main() {
     cap: new Main2Guard(path.join(DATA, 'notary-sales-ledger.jsonl'), path.join(DATA, 'notary-sales-off'), Date.now, JOB_LIMITS, 'Notary entries', 'notary entries'),
   });
 
+  // X402-report: one paid report on a Base contract or address (facts by code, text by a Verified model with its
+  // receipt). The model call goes through r0's public API like any agent's; its credits are minted here for the paid
+  // job. Own limits and ledger, stop file .data/report-sales-off, model runs capped per day (report-runs.json).
+  const reportRoutes = reportSaleRoutes({
+    read: directReader(), source: directSource(), runs: new RunCounter(reportRunsFile(DATA)),
+    write: sdkWriter({ api: process.env.R0_REPORT_API ?? 'https://app.r0.computer/api', models: process.env.R0_REPORT_MODELS?.split(','), tokens: async (n) => {
+      const pend = await Promise.all(Array.from({ length: n }, () => prepareToken(issuer.publicKeyBytes)));
+      const resps = await issuer.issue(pend.map((p) => p.request));
+      return Promise.all(pend.map((p, i) => p.finalize(resps[i])));
+    } }),
+    payTo, facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
+    cap: new Main2Guard(path.join(DATA, 'report-sales-ledger.jsonl'), path.join(DATA, 'report-sales-off'), Date.now, JOB_LIMITS, 'Paid reports', 'reports'),
+  });
+
   // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
   // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
   const gate = main2Gate({ env: process.env, taskFile: path.join(os.homedir(), 'work', 'TASK.md'), offFile: path.join(DATA, 'main2-off'), cdpFile: path.join(SECRETS, 'cdp.env'),
@@ -326,7 +343,7 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...reportRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, checkKey, notaryKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

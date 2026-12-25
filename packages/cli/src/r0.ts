@@ -20,6 +20,7 @@
 //   r0 verify-check <check.json> [--key HEX]       a paid machine check from r0's server (POST /api/check, x402):
 //                                                  r0's signature, and every check repeated here offline
 //   r0 verify-notary <hash | note.json> [--key HEX] is this hash timestamped in a batch on Base (paid notary, x402)
+//   r0 verify-report <report.json>                 a paid chain report (POST /api/report, x402): receipt + facts/text match
 //   r0 verify-enclave ... --save-evidence FILE     keep the raw evidence of this check (redo it later with verify-evidence)
 //                                                  with --ear-key; the key file is created on first use)
 //   r0 ear                                         r0's own signed results (EAR JWTs) from its status watcher, checked
@@ -42,7 +43,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { verifyShare } from './sdk.ts';
 import { statusLines } from './statusText.ts';
-import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, verifyNotary, statusEar, status, DEFAULT_API } from './sdk.ts';
+import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, verifyNotary, verifyReportFile, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
 const R0_VERSION = '0.1.0';
@@ -69,6 +70,7 @@ const USAGE = `usage:
   r0 verify-evidence <evidence.json> [--fresh]
   r0 verify-notary <0x hash | note.json> [--key HEX]   (a timestamped hash: in which batch on Base, and since when)
   r0 verify-check <check.json> [--key HEX]   (a paid machine check from r0's server: signature, then every check repeated offline)
+  r0 verify-report <report.json>   (a paid report on a Base address: its receipt, and that the facts and text are what it covers)
   r0 verify-enclave ... --save-evidence FILE
   r0 status
   r0 models
@@ -446,6 +448,20 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       else out(`${MARK[o2.state === 'pending' ? 'warn' : 'fail']} ${o2.state === 'pending' ? 'Not in a batch on the chain yet' : o2.state === 'unknown' ? 'Could not check' : 'Does not match'}: ${o2.why}`);
       out('It proves this hash existed by that time. It does not show who made the work, what it is, or that it is any good.');
       return o2.state === 'anchored' && v.noteValid !== false ? 0 : 1;
+    }
+    if (cmd === 'verify-report') {
+      const file = pos[0];
+      if (!file) { out('usage: r0 verify-report <report.json>'); return 2; }
+      const x = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const v = await verifyReportFile(x, { ...net });
+      if (json) { out(JSON.stringify(v, null, 1)); return v.ok ? 0 : 1; }
+      const f = x.report.facts;
+      out(`report on ${f.address} (${f.subject}) on Base, facts read at block ${f.block}; text by ${x.report.model} via ${x.report.provider}`);
+      out(`${MARK[v.match.ok ? 'pass' : 'fail']} The facts, the rules and the text are exactly what the receipt covers${v.match.why.map((w) => `\n         ${w}`).join('')}`);
+      printChecks(v.receipt.checks, out);
+      out('The receipt proves model, hardware and unchanged text. It does not prove the report is right: read the facts again at that block to check them.');
+      out(v.ok ? 'OK: report and receipt match, and the receipt is valid.' : 'NOT OK: do not rely on this report.');
+      return v.ok ? 0 : 1;
     }
     if (cmd === 'verify-check') {
       const file = pos[0];
