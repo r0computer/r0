@@ -1,7 +1,7 @@
 // U-long: what fits into one message. The gateway takes at most 1.5 MB of encrypted body, and a model reads at most its
 // context size. Pure functions, no network: the app says what does not fit instead of leaving a chat that only fails.
 import { docsOf, imagesOf } from './msgDocs.ts';
-import { NO_CONNECTION, NO_CONNECTION_TEXT } from './netError.ts';
+import { IN_BACKGROUND_TEXT, NO_CONNECTION, NO_CONNECTION_TEXT } from './netError.ts';
 import type { Chat, Msg } from './chats.ts';
 
 export const MAX_BODY = 1_500_000;
@@ -39,9 +39,14 @@ const PROVIDER_BUSY = /overload|rate[ _-]?limit|too many requests|capacity|tempo
 export const busyText = (name: string): string => `${name} is busy at its provider right now, so it did not answer. Your credits were not used. Try again in a few minutes, or pick another model.`;
 const CONTEXT_ERROR = /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input)[^.]{0,40}too long|longer than the maximum/i;
 /** A provider's "too long for this model" answer, or a browser's network error, in plain words; anything else unchanged. */
-export function plainLimitError(message: string, status: number | undefined, model: { name?: string; id: string }): string {
+export function plainLimitError(message: string, status: number | undefined, model: { name?: string; id: string }, how: { started?: boolean; background?: boolean } = {}): string {
   if (status === 413) return TOO_BIG;
   if (status === 402 && /already spent/.test(message)) return 'One of your credits had been used before, so nothing was sent. Try again.';
+  const lost = NO_CONNECTION.test(message.trim()) || /^(answer stream was cut off\b|ohttp: (truncated chunked response|response too short)$)/i.test(message.trim());
+  // NIGHT-1k: the page was hidden while the request ran (the phone closed it), or the answer had already started (r0
+  // was reached, so "could not be reached" would be wrong)
+  if (lost && status === undefined && how.background) return how.started ? IN_BACKGROUND_TEXT : `${IN_BACKGROUND_TEXT} Try again.`;
+  if (lost && how.started) return CUT_OFF_TEXT;
   if (NO_CONNECTION.test(message.trim())) return NO_CONNECTION_TEXT;
   // NIGHT-1j: a provider's "overloaded, retry with exponential backoff" (a refusal before any answer: credits back)
   if ((status === 429 && !/^slow down$/i.test(message.trim())) || (status === 503 && PROVIDER_BUSY.test(message))) return busyText(model.name ?? model.id);

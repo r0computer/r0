@@ -21,6 +21,7 @@ import { creditsFor } from '../../../attest/src/client.ts';
 import { shieldedChat } from '../../../attest/src/shieldedChat.ts';
 import { stallGuard } from './stallGuard.ts';
 import { MAX_BODY, TOO_BIG, plainLimitError } from './limits.ts';
+import { backgroundMark, wasInBackground } from './netError.ts';
 import { takeTicket, giveBackTicket, invite } from './shieldTickets.ts';
 import { inTrial, takeTrial, giveBackTrial, NOT_IN_TRIAL } from './shieldTrial.ts';
 
@@ -93,6 +94,7 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   const back = unshieldStream(map), backR = unshieldStream(map); // U-shieldthink: the reasoning gets the values back too
   const quiet = !!chat.incognito;
   let text = '', reasoning = '', finReason = '', taken: string[] = [], fin = false, ticket: string | undefined, trial: string | undefined;
+  const mark = backgroundMark(); // NIGHT-1k
   // S1-trial: without an invite, a trial model is paid with one free trial token (no ticket, no credits)
   const useTrial = !!c.shielded?.trial && !(await invite().catch(() => undefined));
   if (useTrial) {
@@ -136,7 +138,7 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     if (signal?.aborted) return { ...base, content: text, stopped: true };
     const msg = e?.code === 'no-credits' ? 'Not enough Shielded credits. Shielded models take only bought Shielded credits (there is no free tier): buy some in Credits. Nothing was sent.'
       : e?.status === 404 ? NOT_YET
-      : plainLimitError(String(e?.message ?? e), e?.status, model);
+      : plainLimitError(String(e?.message ?? e), e?.status, model, { started: !!(text || reasoning), background: wasInBackground(mark) });
     return { ...base, content: text, error: msg };
   }
 }

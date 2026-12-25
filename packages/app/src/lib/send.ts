@@ -43,6 +43,7 @@ import { matchStocks, keptStockList, stockRule, speaksOfTokenizedStock } from '.
 import type { Chat, Msg, VerifySnap } from './chats.ts';
 import { block as memoryBlock, usable } from './memory.ts';
 import { runShielded, shieldedModels } from './shieldTurn.ts';
+import { backgroundMark, wasInBackground } from './netError.ts';
 
 const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'string' ? [{ type: 'text', text: c }] : c);
 /** The request messages. `salt` (item 147, review 149): a per-chat tag at the very start of the first system message
@@ -242,7 +243,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   let text = '', reasoning = '';
   const kept: { parts: Uint8Array[]; n: number; key?: AnswerKey } = { parts: [], n: 0 };
   let fin: any, cut = false;
-  const t0 = performance.now(); let tFirst: number | undefined, tEnd = 0; // U1: speed as seen on this device
+  const t0 = backgroundMark(); let tFirst: number | undefined, tEnd = 0; // U1: speed as seen on this device
   // U-searchrefund: the message and the web search are two payments. An answer that started has spent the first; the
   // second is spent only if a search ran, which the gateway learns when the provider's answer ends (up to 5 minutes,
   // also after Stop), so it is asked until then.
@@ -293,9 +294,11 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     if (e.code === 'chutes-instance-gone' && instanceRetry && !text) { await verifyModel(c, model.id, true); return attempt(c, chat, model, hooks, signal, failover, false, search, from); }
     // NIGHT-1c: today's free claim got no answer yet (no connection): say that, not "out of credits".
     const freeWaiting = e.code === 'no-credits' && !search && await credits.freeOpen().catch(() => false);
-    const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : freeWaiting ? FREE_WAIT_ERROR : credits.freeRefusedToday() ? freeTakenError() : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
+    const background = wasInBackground(t0);
+    const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : freeWaiting ? FREE_WAIT_ERROR : credits.freeRefusedToday() ? freeTakenError() : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model, { started: !!(text || reasoning), background });
     // Provider trouble (5xx, network) before any text: another provider with the same model may answer.
-    const providerDown = !text && e.code !== 'no-credits' && e.code !== 'failover-pricier' && (e.status === undefined || e.status >= 500);
+    // NIGHT-1k: not when the page was in the background: the phone closed the connection, the provider was fine.
+    const providerDown = !text && !(background && e.status === undefined) && e.code !== 'no-credits' && e.code !== 'failover-pricier' && (e.status === undefined || e.status >= 500);
     return { msg: { ...base, ...(text ? mem : {}), content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
   }
   // The model chose not to search, or the search failed: r0 made those credits good again, and they are taken back.
