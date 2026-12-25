@@ -31,6 +31,18 @@ try {
   await tap(p.getByRole('button', { name: passkey ? /Use a passkey/ : /Device key only/ }), 'lock');
   const box = p.locator('textarea').first();
   await box.waitFor({ timeout: 60000 }); await flat('empty chat');
+  // NIGHT-1i: 'balance 0' wrapped with the 0 alone on the next line at phone widths; each phrase now stays on one line.
+  const lineCheck = () => p.evaluate(() => { const el = [...document.querySelectorAll('.empty p.small.muted')].find((e) => e.textContent.includes('balance')); if (!el) return 'no balance line';
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const parts = []; let n; while ((n = w.nextNode())) for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); parts.push({ c: n.data[i], top: b.width ? Math.round(b.top) : null }); }
+    const text = parts.map((x) => x.c).join(''); const bad = [];
+    for (const m of text.matchAll(/(\d+ credits? per message|balance \S+)/g)) { const tops = new Set(parts.slice(m.index, m.index + m[0].length).map((x) => x.top).filter((t) => t !== null)); if (tops.size > 1) bad.push(m[0]); }
+    return bad.join(', '); });
+  // Swept over line widths (the line sits in a fixed-width column, so the viewport alone does not move the breaks):
+  // where it breaks depends on the model name and the balance.
+  const broken = [];
+  for (let w = 160; w <= 420; w += 4) { await p.evaluate((w) => { [...document.querySelectorAll('.empty p.small.muted')].find((e) => e.textContent.includes('balance')).style.maxWidth = w + 'px'; }, w); const bad = await lineCheck(); if (bad) broken.push(`${w}px: ${bad}`); }
+  await p.evaluate(() => { [...document.querySelectorAll('.empty p.small.muted')].find((e) => e.textContent.includes('balance')).style.maxWidth = ''; });
+  assert.deepEqual(broken, [], 'phrase broken across lines');
   // Free credits arrive by themselves; the user types and sends.
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 120000 });
   await tap(box, 'box'); await box.fill('What is a TEE, in one sentence?');

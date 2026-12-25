@@ -1,6 +1,6 @@
 # Models
 
-Generated 2026-12-23 11:49 UTC by `tools/models-report.ts` from NEAR AI Cloud's full catalog
+Generated 2026-12-25 11:36 UTC by `tools/models-report.ts` from NEAR AI Cloud's full catalog
 (65 models, every page of `/v1/model/list`). Each candidate's attestation was fetched with a fresh
 random nonce and run through r0's full check, the same code the browser runs: Intel TDX quote and its chain to
 Intel's root, debug off, nonce, key binding, boot log replay, containers, NVIDIA GPU evidence through NVIDIA's

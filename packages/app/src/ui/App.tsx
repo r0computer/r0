@@ -1373,7 +1373,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
             <div class="empty">
               <h2>What's on your mind?</h2>
               <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted on your device to that enclave, so r0 can't read them. Only your chat history stays here."}</p>
-              <p class="small muted">Model: {model?.name} · {model?.credits} credit{model?.credits === 1 ? '' : 's'} per message · balance {booted ? bal : '…'}</p>
+              <p class="small muted">Model: {model?.name} · <span class="nowrap">{model?.credits} credit{model?.credits === 1 ? '' : 's'} per message</span> · <span class="nowrap">balance {booted ? bal : '…'}</span></p>
               <div class="persona-pick small">
                 <label for="persona-sel">Persona</label>
                 <Select id="persona-sel" label="Persona" value={chat.persona?.id ?? ''} onChange={(id) => { const p = plist.find((x) => x.id === id); setChat({ ...chat, persona: personas.forChat(p) }); }}
