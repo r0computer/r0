@@ -37,7 +37,25 @@ async function run(kind) {
   await ctx.close();
   return { kind, arrivedS: s, claims };
 }
-const res = [await run('weak'), await run('offline')];
-// Try now: asks at once.
+// NIGHT-1d: a message sent while the connection is weak fails, and r0 cannot know whether the gateway got it; its credit
+// was asked about only on the next minute's round (up to about 75 s). Now every 10 s from 15 s after the failure.
+async function doubt() {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: browserName === 'chromium', extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
+  const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
+  let blocked = false;
+  await p.route(/\/(relay|ohttp|v1)\b|\/api\/(?!credits\/free)/, (r) => blocked ? r.abort('internetdisconnected') : r.continue());
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText(/Account · 20 credits/).first().waitFor({ timeout: 60000 });
+  await p.locator('.badge').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });
+  blocked = true;
+  const box = p.getByLabel('Message', { exact: true }); await box.fill('hello'); await p.locator('.send').click();
+  await p.getByRole('button', { name: 'Try again' }).first().waitFor({ timeout: 60000 });
+  const t0 = Date.now(); blocked = false;
+  await p.getByText(/1 credit returned/).waitFor({ timeout: 32000 });
+  await p.getByText(/Account · 20 credits/).first().waitFor({ timeout: 5000 });
+  assert.deepEqual(errors, []); await ctx.close();
+  return { kind: 'doubt', backS: (Date.now() - t0) / 1000 };
+}
+const res = [await run('weak'), await run('offline'), await doubt()];
 console.log(JSON.stringify({ ok: true, browser: browserName, res }));
 await b.close();

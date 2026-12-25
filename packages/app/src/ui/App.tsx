@@ -535,6 +535,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const [freeRefused, setFreeRefused] = useState(false); // SA-sharedip
   // NIGHT-1c: today's free claim was sent (or about to be) but no answer came (no connection): not "out of credits".
   const [freeWait, setFreeWait] = useState(false);
+  const [doubtWait, setDoubtWait] = useState(false); // NIGHT-1d: credits of a failed request wait to be asked about
   const settleRef = useRef<() => Promise<void>>(async () => {});
   const freeWaitRef = useRef(false); freeWaitRef.current = freeWait;
   const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished
@@ -580,6 +581,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       if (trialOpen(cfg)) await claimTrial(cfg).catch(() => 0); // S1-trial: today's free Shielded messages, asked for at start, not next to a message
       const free = await credits.freeOpen() ? await claimToday().catch(() => 0) : 0; // U-freeclaim: the answer to a claim was lost
       setFreeWait(await credits.freeOpen().catch(() => false));
+      setDoubtWait(await credits.doubtOpen().catch(() => false));
       if (!bought && !n && !free) return;
       await refresh();
       setNote(free && !bought ? `Your ${free} free credits for today are here.` : bought ? `Your interrupted purchase is complete: ${bought.credits} credits added.` : `${n} credit${n > 1 ? 's' : ''} returned: they had not been used.`);
@@ -603,8 +605,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     return () => { clearInterval(t); clearTimeout(rw); removeEventListener('online', online); document.removeEventListener('visibilitychange', back); removeEventListener('pageshow', back); };
   }, []);
   // NIGHT-1c: a lost free claim is asked for again every 10 s (not only each minute or on the 'online' event, which a
-  // weak connection that never went offline does not fire).
-  useEffect(() => { if (!freeWait) return; const t = setInterval(() => { void settleRef.current().catch(() => {}); }, 10_000); return () => clearInterval(t); }, [freeWait]);
+  // weak connection that never went offline does not fire). NIGHT-1d: so are the credits of a request that failed
+  // without knowing whether r0 got it (asked about from 15 s after the failure).
+  useEffect(() => { if (!freeWait && !doubtWait) return; const t = setInterval(() => { void settleRef.current().catch(() => {}); }, 10_000); return () => clearInterval(t); }, [freeWait, doubtWait]);
   // Encrypted sync (if turned on): after local changes (debounced), every 2 minutes and when the tab comes back.
   const syncTimer = useRef<any>(undefined);
   const streamingRef = useRef(false);
@@ -950,6 +953,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       altModel ? run(altModel, false, (t) => { b = { ...b!, content: t }; later.changed(); }) : Promise.resolve(undefined),
     ]);
     later.stop();
+    if (ans.error || alt?.error || ans.stopped) void credits.doubtOpen().then(setDoubtWait).catch(() => {}); // NIGHT-1d
     if (back && keepEarlier(back.messages, ans, alt)) {
       put(back.messages); live.current = undefined; setStreaming(false);
       const e = back.edit, here = chatRef.current.id === c.id && !box.current?.value;

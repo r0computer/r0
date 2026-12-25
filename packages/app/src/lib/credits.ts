@@ -88,6 +88,8 @@ function pocket(P: Pocket) {
     return 'later';
   }
 
+  /** NIGHT-1d: some credits of a failed request wait to be asked about. */
+  async function doubtOpen(): Promise<boolean> { return !!((await vault.get<Doubt[]>(DOUBT_KEY)) ?? []).length; }
   /** Asks about doubtful tokens and takes the unspent ones back. Returns how many came back. */
   async function checkDoubt(c: Config, wait = DOUBT_WAIT_MS): Promise<number> {
     const list = (await vault.get<Doubt[]>(DOUBT_KEY)) ?? [];
@@ -298,12 +300,12 @@ function pocket(P: Pocket) {
     await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));
     return oneAtATime(P.vault + '-buy', () => finishBuy(c, p, true));
   }
-  return { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode };
+  return { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, doubtOpen, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode };
 }
 
 /** The Verified pocket (free, test-bought and code credits). */
 export const verified = pocket(VERIFIED);
-export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = verified;
+export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, doubtOpen, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = verified;
 /** S1f: bought Shielded credits. Shielded models accept only these; the free tier never gives them. */
 export const shielded = pocket(SHIELDED);
 /** MAIN2 (off): buying needs a mainnet wallet signer (MAIN2-c); balance and spending work like the others. */
