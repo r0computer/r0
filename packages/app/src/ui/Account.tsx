@@ -93,7 +93,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
   const move = async () => {
     setBusy(true); setPkMsg('');
     try { await vault.moveToPasskey(setPkMsg); setMeta(await vault.getMeta()); setPkMsg('Done: your history is now locked with the passkey.'); }
-    catch (e: any) { setPkMsg(e?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Your history is unchanged.' : `${e?.message ?? String(e)}${/Nothing was changed/.test(e?.message) ? '' : ' Your history is unchanged.'}`); }
+    catch (e: any) { if (e?.name === vault.NO_PRF) setPkOk(false); setPkMsg(e?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Your history is unchanged.' : `${e?.message ?? String(e)}${/Nothing was( set up or)? changed/.test(e?.message) ? '' : ' Your history is unchanged.'}`); }
     finally { setBusy(false); }
   };
 

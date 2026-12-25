@@ -191,12 +191,25 @@ async function checkKey(k: CryptoKey, m: VaultMeta) {
 
 // ---- passkey (WebAuthn PRF) ----
 export async function passkeySupported(): Promise<boolean> {
-  return !!(window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false)));
+  if (!window.PublicKeyCredential) return false;
+  // NIGHT-1f: browsers that list their capabilities (Chrome 133+, Safari 18.4+) say whether PRF works; a passkey made
+  // without it cannot lock the vault, so it is not offered. Browsers that do not list it are asked by trying.
+  const caps = await (PublicKeyCredential as any).getClientCapabilities?.().catch(() => undefined);
+  if (caps && caps['extension:prf'] === false) return false;
+  return !!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false));
 }
-async function prfGet(credId?: Uint8Array): Promise<{ out: Uint8Array; id: Uint8Array }> {
+/** NIGHT-1f: the passkey app has no PRF extension. Named so the setup screen can drop the passkey choice. */
+export const NO_PRF = 'NoPrfError';
+function noPrf(made: boolean): Error {
+  const e = new Error(made
+    ? 'This passkey app cannot lock r0 history (it lacks a needed feature). Nothing was set up or changed; you can delete the unused passkey named "r0 vault" from your passkey list.'
+    : 'This passkey app cannot unlock r0 history (it lacks a needed feature). Nothing was changed.');
+  e.name = NO_PRF; return e;
+}
+async function prfGet(credId?: Uint8Array, made = false): Promise<{ out: Uint8Array; id: Uint8Array }> {
   const cred: any = await navigator.credentials.get({ publicKey: { challenge: randomBytes(32) as BufferSource, rpId: location.hostname, userVerification: 'required', allowCredentials: credId ? [{ type: 'public-key', id: credId as BufferSource }] : [], extensions: { prf: { eval: { first: PRF_SALT } } } as any } });
   const r = cred?.getClientExtensionResults?.().prf?.results?.first;
-  if (!r) throw new Error('Your passkey provider does not support the PRF extension. Use a wallet or device key instead.');
+  if (!r) throw noPrf(made);
   return { out: new Uint8Array(r), id: new Uint8Array(cred.rawId) };
 }
 /** A new passkey and the vault key derived from its PRF output (with a fresh salt). */
@@ -209,9 +222,12 @@ async function newPasskeyKey(s?: Uint8Array): Promise<{ k: CryptoKey; credId: st
     extensions: { prf: { eval: { first: PRF_SALT } } } as any,
   } });
   if (!cred) throw new Error('Passkey creation cancelled');
-  let out: Uint8Array | undefined = cred.getClientExtensionResults?.().prf?.results?.first ? new Uint8Array(cred.getClientExtensionResults().prf.results.first) : undefined;
+  const prf = cred.getClientExtensionResults?.().prf;
+  let out: Uint8Array | undefined = prf?.results?.first ? new Uint8Array(prf.results.first) : undefined;
   const id = new Uint8Array(cred.rawId);
-  if (!out) out = (await prfGet(id)).out; // some providers only return PRF on get()
+  // NIGHT-1f: enabled === false means the passkey app has no PRF; a second fingerprint prompt cannot help.
+  if (!out && prf?.enabled === false) throw noPrf(true);
+  if (!out) out = (await prfGet(id, true)).out; // some providers only return PRF on get()
   const salt = randomBytes(16);
   return { k: await aesFrom(join(out, s), salt), credId: b64url(id), salt: b64url(salt) };
 }

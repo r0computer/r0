@@ -319,6 +319,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
     try { await (m === 'passkey' ? vault.setupPasskey() : m === 'wallet' ? vault.setupWallet() : vault.setupDevice()); onDone(); }
     catch (x: any) {
       // FIX-wallet4100: a wallet failure says what happened in one sentence and that the device key works at once
+      if (x?.name === vault.NO_PRF) { setPk(false); setE(`${x.message} Tap "Device key only" to start at once.`); return; } // NIGHT-1f
       setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out. Try again, or start with a device key and add a passkey later in Account.'
         : m === 'wallet' ? `${x?.message ?? String(x)}${isDeclined(x) ? '' : ' "Device key only" works right away, no wallet needed.'}` : x.message ?? String(x));
     } finally { setBusy(''); }
