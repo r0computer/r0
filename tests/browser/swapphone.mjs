@@ -5,7 +5,8 @@
 // feeds and real USDC on the fork; nothing is mocked in r0's quote, simulation, price checks or second check.
 // Covers: sign in with a wallet signature (declined once, then signed), connect, "buy 2 USDC of ETH", the card (Base
 // mainnet, real funds), a refused network switch, too little ETH for the fee, a price that moved, approve + swap, the
-// result read back from the fork (card vs arrived, allowance back to 0), and the app closed between approve and swap.
+// result read back from the fork (card vs arrived, allowance back to 0), the app closed between approve and swap, and
+// (NIGHT-2f) the app closed with the swap confirmed in the wallet afterwards: the reopened card holds Buy until checked.
 //   anvil --fork-url https://base-rpc.publicnode.com --host 127.0.0.1 --port 18545 --chain-id 8453 --silent &
 //   R0_TRADE_MAINNET=1 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 //   R0_BROWSER=webkit R0_DEVICE=iphone node tests/browser/swapphone.mjs <appUrl> <outDir>
@@ -318,6 +319,42 @@ try {
   assert.equal(await allowanceOf(ME), 0n);
   await shot(p, 'reopened');
   step('reopened: one swap, no second approval, allowance back to 0');
+
+  // 9. NIGHT-2f: the app is closed with the swap prompt open, and the user then CONFIRMS in the wallet: the trade goes
+  // out although r0's page is gone. Reopened, the card must not let the same order go out a second time unseen.
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  sheet = await openSheet(p, 'buy 2 USDC of ETH');
+  await enabledBuy(sheet);
+  const u3 = await usdcOf(ME);
+  W.holdAll = true; W.pending = [];
+  await buyBtn(sheet).click();
+  await until(() => W.pending.length === 1, 'approve prompt (9)');
+  W.pending[0].open('confirm');
+  await until(() => W.pending.length === 2, 'swap prompt (9)');
+  await p.close();
+  W.pending[1].open('confirm'); W.holdAll = false; // sent by the wallet after the page closed
+  for (let i = 0; i < 100 && u3 - (await usdcOf(ME)) !== 2_000_000n; i++) await new Promise((ok) => setTimeout(ok, 200));
+  assert.equal(u3 - (await usdcOf(ME)), 2_000_000n, 'the wallet should have swapped after the page closed');
+  step('app closed, then the swap confirmed in the wallet: the trade went out unseen by r0');
+  p = await openApp(false);
+  const n3 = sends().length;
+  sheet = await openSheet(p, 'buy 2 USDC of ETH');
+  const note = sheet.locator('.swap-asked');
+  await note.waitFor({ timeout: 30000 });
+  assert.match(await note.innerText(), /r0 asked your wallet for "2 USDC to ETH on Base", and r0 was closed before the wallet answered\. This account has sent a transaction since then, so that trade may have gone through\. Check your wallet's activity list/);
+  await p.waitForTimeout(1500);
+  assert.equal(await buyBtn(sheet).isDisabled(), true, 'Buy must wait until the user checked');
+  await shot(p, 'asked-since');
+  await note.getByRole('button', { name: 'I checked my wallet' }).click();
+  await note.waitFor({ state: 'detached' });
+  await enabledBuy(sheet);
+  assert.equal(sends().length, n3, 'nothing was sent by reopening');
+  // a third reopen after the user said they checked: no note again
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  sheet = await openSheet(p, 'buy 2 USDC of ETH');
+  await enabledBuy(sheet);
+  assert.equal(await sheet.locator('.swap-asked').count(), 0);
+  step('reopened: the card says the earlier trade may have gone through and holds Buy until the user checked');
 
   assert.deepEqual(errors, []);
   report.ok = true;

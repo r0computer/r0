@@ -21,6 +21,7 @@ import { mayBeOrder } from '../lib/orderCheck.ts';
 import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName } from '../lib/walletAsk.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { approvalLanded, REPLACED_NOTE, slowNote, unseenText, watchTx, type TxRead } from '../lib/txWatch.ts';
+import { ASKED_OK, askedSince, askedText, bumpAsked, clearAsked, noteAsked, type Asked } from '../lib/openTrade.ts';
 
 /** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
  *  and by Send, which opens the filled card at once instead of sending an order to the model. */
@@ -123,6 +124,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const [atomic, setAtomic] = useState<boolean>();
   const [chainId, setChainId] = useState<number>();
   const [steps, setSteps] = useState<Step[]>();
+  // NIGHT-2f: a trade asked of this wallet by a page that was closed before the wallet answered, and sent since
+  const [asked, setAsked] = useState<Asked>();
   const [flags, setFlags] = useState<import('../lib/txExplain.ts').Flag[]>([]);
   const [signing, setSigning] = useState(false);
   const [created, setCreated] = useState<string>();
@@ -177,6 +180,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       const w = await wl.getWallet().catch(() => undefined);
       setWalletKind(w?.kind === 'browser' && w.via === 'base' ? 'base' : w?.kind); setOwner(w?.address);
       if (w?.kind === 'browser' && eth) { try { setChainId(parseInt(await eth.request({ method: 'eth_chainId' }), 16)); } catch { /* unknown */ } }
+      if (w?.kind === 'browser' && w.address) { const rd = await reader(); askedSince((c) => rd(NET, c), w.address, NET === 'base' ? 8453 : 84532).then(setAsked).catch(() => {}); }
       if (w?.kind === 'browser' && w.via === 'base') setAtomic(true);
       else if (w?.kind === 'browser' && eth) atomicOk(eth, w.address, NET === 'base' ? 8453 : 84532).then(setAtomic).catch(() => setAtomic(false));
       await quote(w?.address);
@@ -195,7 +199,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   async function sign() {
     if (running.current) return;
     running.current = true; setSigning(true);
-    try { await signSteps(); } finally { running.current = false; setSigning(false); }
+    try { await signSteps(); } finally { running.current = false; setSigning(false); if (owner && open.current) void clearAsked(owner, N.chainId); }
   }
 
   async function signSteps() {
@@ -245,6 +249,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         for (const x of st) { x.state = 'sign'; x.note = 'Confirm both in one wallet prompt.'; }
         setSteps([...st]);
         await stillSame(eth, owner, N.chainId, 'Nothing was sent.');
+        { const rd = await reader(); await noteAsked((c) => rd(NET, c), { account: owner, chainId: N.chainId, what: askedWhat(fresh) }); }
         const quiet = stillWaiting(() => { for (const x of st) x.note = TX_WAIT_NOTE; setSteps([...st]); });
         const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] }).finally(quiet);
         for (const x of st) { x.state = 'mining'; x.note = 'Waiting for the network.'; }
@@ -264,6 +269,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         st[i] = { ...st[i], state: 'sign', note: plan.txs.length > 1 ? `Step ${i + 1} of ${plan.txs.length}: confirm it in your wallet.` : 'Confirm it in your wallet.' }; setSteps([...st]);
         // read before the wallet is asked: on Base a trade can land before the next read
         const rd = await reader(), read: TxRead = (c) => rd(NET, c);
+        if (i === 0) await noteAsked(read, { account: owner, chainId: N.chainId, what: askedWhat(fresh) });
         const rcv = st[i].trade ? N.tokens[fresh.intent.receive] as import('../lib/swap.ts').Tok | undefined : undefined;
         const before = rcv ? await tokenBalance(rcv, owner).catch(() => undefined) : undefined;
         const quiet = stillWaiting(() => { if (st[i].state === 'sign') { st[i] = { ...st[i], note: TX_WAIT_NOTE }; setSteps([...st]); } });
@@ -272,7 +278,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         // NIGHT-2e: a sped-up or cancelled transaction gets a new hash; the step is judged by what it does
         const w = await watchTx(read, hash, owner, { waitMs: 15 * 60_000, slowMs: 180_000, open: () => open.current,
           onSlow: () => { st[i] = { ...st[i], note: slowNote(3) }; setSteps([...st]); } });
-        if (w.state === 'done') { st[i] = { ...st[i], state: 'done', note: undefined }; setSteps([...st]); continue; }
+        if (w.state === 'done') { st[i] = { ...st[i], state: 'done', note: undefined }; setSteps([...st]); await bumpAsked(read, owner, N.chainId); continue; }
         if (w.state === 'reverted') { st[i] = { ...st[i], state: 'failed', note: 'Reverted onchain: nothing was swapped by this step.' }; setSteps([...st]); return; }
         if (w.state === 'unseen') {
           if (!open.current) return;
@@ -283,7 +289,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         const ok = st[i].trade
           ? (rcv && before !== undefined ? await arrived(rcv, before, 5) : undefined)
           : await approvalLanded(read, t.to, owner, t.data);
-        if (ok) { st[i] = { ...st[i], state: 'done', note: REPLACED_NOTE + (st[i].trade ? ' The tokens arrived.' : ' The approval is in place.'), hash: undefined }; setSteps([...st]); continue; }
+        if (ok) { st[i] = { ...st[i], state: 'done', note: REPLACED_NOTE + (st[i].trade ? ' The tokens arrived.' : ' The approval is in place.'), hash: undefined }; setSteps([...st]); await bumpAsked(read, owner, N.chainId); continue; }
         st[i] = { ...st[i], state: 'failed', note: REPLACED_NOTE, hash: undefined }; setSteps([...st]);
         throw new WalletError(ok === undefined
           ? `${REPLACED_NOTE} r0 cannot tell whether it did the same. Check your wallet's activity list${i + 1 < n ? `; step ${i + 2} of ${n} was not sent` : ''}.`
@@ -325,6 +331,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         const rt = N.tokens[fresh.intent.receive] as import('../lib/swap.ts').Tok, pt = N.tokens[fresh.intent.pay] as import('../lib/swap.ts').Tok;
         const token = rt.native ? pt : rt;
         watch = { token, up: !rt.native, before: await tokenBalance(token, owner) };
+        { const rd = await reader(); await noteAsked((c) => rd(NET, c), { account: owner, chainId: N.chainId, what: askedWhat(fresh) }); }
         return { calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })), allowTo: [S.NETS[NET].router, ...Object.values(S.NETS[NET].tokens).map((t) => t.address)] };
       });
       st[0] = { ...st[0], state: 'mining', note: 'Sent from Coinbase Wallet. Waiting for the network.' }; setSteps([...st]);
@@ -335,6 +342,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       setSteps((x) => x?.map((y) => (y.state === 'sign' ? { ...y, state: 'failed', note: 'Not sent.' } : y)));
     }
   }
+  /** NIGHT-2f: the order in a few words, for the note kept while the wallet is asked */
+  function askedWhat(x: Quote): string { return `${S!.sig(x.intent.amountIn, (N.tokens[x.intent.pay] as import('../lib/swap.ts').Tok).decimals)} ${x.intent.pay} to ${x.intent.receive} on ${N.test ? 'Base Sepolia' : 'Base'}`; }
   /** A fresh quote shown in a signing path gets its own price check (the card's checks are keyed by quote). */
   function recheckPrice(x: Quote) { setPc(undefined); checkPrice(x).then((c) => setPc({ ...c, key: x.at })).catch(() => setPc({ ok: false, key: x.at })); }
   function keepChecks(x: Quote, fsim?: { ok: boolean; why?: string }, fpc?: { ok: boolean; text?: string; usd?: Record<string, number> }) {
@@ -421,7 +430,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   // NIGHT-2: once the trade step itself is done the card is finished, also when a later step (setting the approval
   // back to 0) was declined: Buy must not offer a second trade.
   const finished = !!steps?.length && (steps.every((x) => x.state === 'done') || steps.some((x) => x.trade && x.state === 'done'));
-  const canSign = !!q && !!plan && (walletKind === 'browser' || (walletKind === 'base' && N.test && !!baseLib)) && stop.length === 0 && (!over || allowOnce) && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
+  const canSign = !asked && !!q && !!plan && (walletKind === 'browser' || (walletKind === 'base' && N.test && !!baseLib)) && stop.length === 0 && (!over || allowOnce) && !busy && !signing && !finished && !steps?.some((s) => s.state === 'sign' || s.state === 'mining');
   const sum = q && plan ? S.cardSummary(q, plan, usd) : undefined;
   const two = !!plan && plan.txs.length > 1 && atomic === false && walletKind === 'browser';
   const buy = q?.intent.pay === 'USDC' ? 'Buy' : 'Swap';
@@ -459,6 +468,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       {shortStop.length > 0 && q && <ul class="small warn-text plain-list">{shortStop.map((x) => <li>{x}</li>)}</ul>}
       {!finished && feeNote && <p class="small muted" role="note">{feeNote}</p>}
       {short && payTok && <p class="small warn-text">{`Your wallet has ${S.sig(q!.balance!, payTok.decimals, 'down')} ${payTok.symbol}, not enough for this order.`}</p>}
+      {asked && !finished && <div class="swap-asked small warn-text" role="alert"><p>{askedText(asked)}</p><button class="btn ghost" onClick={() => { void clearAsked(asked.account, asked.chainId); setAsked(undefined); }}>{ASKED_OK}</button></div>}
       {err && <p class="error" role="alert">{err}</p>}
       {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER[NET] + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
       {finished && <p class="small" role="status">Done. To swap again, write a new request in the message box.</p>}
