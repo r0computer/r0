@@ -355,6 +355,8 @@ export function fromWebPage(h: Record<string, string | string[] | undefined>): b
 }
 
 type Json = Record<string, unknown>;
+const NOT_LISTED = 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models.';
+const notListed = (e: unknown) => /^model not offered: /.test(String((e as Error)?.message ?? ''));
 const err = (status: number, message: string, type = 'invalid_request_error') => new Response(JSON.stringify({ error: { message, type } }), { status, headers: { 'content-type': 'application/json' } });
 
 function cleanMessages(x: unknown): ChatMessage[] | string {
@@ -420,7 +422,7 @@ export function agentHandler(o: ServeOptions) {
         let id: string | undefined;
         try { id = decodeURIComponent(one[1]); } catch { /* bad %-escape */ }
         const hit = id === undefined ? undefined : [...verifiedList(), ...(sh ? shieldedList() : [])].find((m: any) => m.id === id);
-        return hit ? Response.json(hit) : new Response(JSON.stringify({ error: { message: 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models.', type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+        return hit ? Response.json(hit) : new Response(JSON.stringify({ error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
       }
       if (url.searchParams.get('shielded') === '1') return Response.json({ object: 'list', data: shieldedList() });
       return Response.json({ object: 'list', data: verifiedList() });
@@ -467,7 +469,13 @@ export function agentHandler(o: ServeOptions) {
         return Response.json({ id, object: 'chat.completion', created, model: res.model,
           choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: ended(res) }],
           usage: res.usage, r0: r0Of(res) }, { headers: res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {} });
-      } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); log(`error ${m}`); return err(e?.status === 429 ? 429 : 502, m, 'r0_error'); }
+      } catch (e: any) {
+        const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); log(`error ${m}`);
+        // NIGHT-4g: a model r0 does not list is the caller's mistake (404 model_not_found, as OpenAI's API answers), not
+        // r0 being down: a 502 made OpenAI's own clients retry it twice with backoff before showing the error
+        if (notListed(e)) return new Response(JSON.stringify({ error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+        return err(e?.status === 429 ? 429 : 502, m, 'r0_error');
+      }
     }
 
     // Streaming: OpenAI chunk format; the last chunk carries the r0 receipt, then [DONE].
@@ -487,7 +495,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send({ error: { message: m, type: 'r0_error' } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error' } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },

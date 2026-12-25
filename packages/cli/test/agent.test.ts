@@ -63,6 +63,17 @@ describe('W6 agent API', () => {
     expect(typeof j.data[0].id).toBe('string');
   });
 
+  it('NIGHT-4g: a chat with a model r0 does not list is 404 model_not_found (OpenAI clients do not retry it), plain and streamed', async () => {
+    const h = agentHandler({ api: API, fetchImpl: f });
+    const r = await post(h, { model: 'openai/gpt-4o-my-secret', messages: [{ role: 'user', content: 'hi' }] });
+    const t = await r.text();
+    expect(r.status).toBe(404);
+    expect(JSON.parse(t).error).toMatchObject({ type: 'invalid_request_error', code: 'model_not_found' });
+    expect(t).toMatch(/See GET \/v1\/models/); expect(t).not.toContain('my-secret');
+    const s = await (await post(h, { model: 'openai/gpt-4o-my-secret', messages: [{ role: 'user', content: 'hi' }], stream: true })).text();
+    expect(s).toContain('"code":"model_not_found"'); expect(s).not.toContain('my-secret'); expect(s.trim().endsWith('data: [DONE]')).toBe(true);
+  });
+
   it('SA-apiedges: GET /v1/models/{model} returns the listed model (raw slash or %2F), refuses others without repeating them', async () => {
     const h = agentHandler({ api: API, fetchImpl: f });
     const list: any = await (await h(new Request('http://127.0.0.1/v1/models'))).json();
