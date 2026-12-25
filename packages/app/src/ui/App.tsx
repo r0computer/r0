@@ -124,6 +124,7 @@ import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 import { saveFile, sizeLabel } from '../lib/download.ts';
 import { untilUtcMidnight } from '../lib/utcReset.ts';
 import { isDeclined } from '../lib/walletAsk.ts';
+import { previewNote } from '../lib/tradePreview.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -510,6 +511,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const modelName = (id?: string) => (models.find((m) => m.id === id) ?? shModels.find((m) => m.id === id))?.name ?? id ?? '';
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState('');
+  // FIX-previewlink: after an owner preview link was taken (here or in another tab), one line says what swaps use now
+  const [pvNote, setPvNote] = useState(() => previewNote(cfg));
   const [howKnow, setHowKnow] = useState(false);
   useEffect(() => onClipResult((r) => { if (r === 'failed') setNote('Could not clear the clipboard: this browser does not let a page write to it without a click. Clear it yourself if the copied text was sensitive.'); }), []);
   const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setUntyped(true); /* SEC-swapsrc S4: dictated text is not typed */ setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
@@ -1310,6 +1313,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
         </header>
         {cfg.mode === 'demo' && <div class="banner">DEMO MODE: simulated enclave with canned answers. Not private. No real provider is connected yet.</div>}
         {offline ? <div class="banner offline" role="status">{OFFLINE}</div> : offlineMsg && offlineMsg !== OFFLINE && <div class="banner">{offlineMsg}</div>}
+        {pvNote && <div class="banner preview-note" role="status">{pvNote} <button class="link" onClick={() => setPvNote(undefined)}>OK</button></div>}
         {chat.incognito && <div class="banner incog" role="status"><Icon name="incognito" size={14} />Incognito: this chat is not saved on this device. It is gone when you leave it.</div>}
         <section class="msgs" ref={follow.ref} onScroll={follow.onScroll}>
           {chat.messages.length > 0 && <PrintHead title={chat.title} createdAt={chat.createdAt} incognito={!!chat.incognito} />}
