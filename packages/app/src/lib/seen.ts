@@ -14,8 +14,21 @@ const KEY = 'seen-software';
 const KEEP_CHANGE_MS = 7 * 24 * 3600_000;
 export type Change = { what: ChangeField; from: string; to: string };
 export interface LogChange { at: string; diff: LogDiff }
-interface Seen { at: string; facts: Facts; lastChange?: { at: string; since: string; changes: Change[] }; logs?: Record<string, LogMark>; lastLogChange?: LogChange }
-const MAX_INSTANCES = 8;
+/** SA-flap: per field, values this device met for the model and when (kept KEEP_CHANGE_MS, at most MAX_KNOWN). A model
+ *  served by several enclaves (Chutes runs instances with different measurements and firmware) answers from either;
+ *  a value this device already met in the last week is not a change. A value never met here still is. */
+type Known = Partial<Record<ChangeField, Record<string, string>>>;
+interface Seen { at: string; facts: Facts; known?: Known; lastChange?: { at: string; since: string; changes: Change[] }; logs?: Record<string, LogMark>; lastLogChange?: LogChange }
+const MAX_INSTANCES = 8, MAX_KNOWN = 8;
+
+/** Values met in the week before `atMs`; the facts of the last send count as met at that send. */
+function knownAt(rec: Seen | undefined, atMs: number): Known {
+  const out: Known = {};
+  for (const [k, vals] of Object.entries(rec?.known ?? {}) as [ChangeField, Record<string, string>][]) out[k] = Object.fromEntries(Object.entries(vals).filter(([, t]) => atMs - Date.parse(t) < KEEP_CHANGE_MS));
+  if (rec) for (const [k, v] of Object.entries(rec.facts) as [ChangeField, string][]) if (v !== undefined && atMs - Date.parse(rec.at) < KEEP_CHANGE_MS) (out[k] ??= {})[v] ??= rec.at;
+  return out;
+}
+const isKnown = (known: Known, c: Change) => known[c.what]?.[c.to] !== undefined;
 type Book = Record<string, Seen>;
 
 /** Pure (tested): the record after sending to `model` with verification facts `now` at time `at`. */
@@ -32,13 +45,15 @@ export function noteSend(prev: Seen | undefined, now: Facts, at: string, log?: D
     logs = Object.fromEntries([...(m ? [[log.instance, m] as const] : []), ...rest].sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, MAX_INSTANCES));
   }
   const keepLog = logChange ?? (prev?.lastLogChange && Date.parse(at) - Date.parse(prev.lastLogChange.at) < KEEP_CHANGE_MS ? prev.lastLogChange : undefined);
-  const changes = prev ? factChanges(prev.facts, now) : [];
+  const known = knownAt(prev, Date.parse(at));
+  const changes = prev ? factChanges(prev.facts, now).filter((c) => !isKnown(known, c)) : [];
+  for (const [k, v] of Object.entries(now) as [ChangeField, string][]) { const vals = known[k] ??= {}; delete vals[v]; vals[v] = at; known[k] = Object.fromEntries(Object.entries(vals).slice(-MAX_KNOWN)); }
   const keep = prev?.lastChange && Date.parse(at) - Date.parse(prev.lastChange.at) < KEEP_CHANGE_MS ? prev.lastChange : undefined;
   // Facts not measured this time (for example no GPU check) are carried over, so a later check still compares.
-  return { at, facts: { ...(prev?.facts ?? {}), ...now }, ...(logs ? { logs } : {}), ...(keepLog ? { lastLogChange: keepLog } : {}), ...(changes.length ? { lastChange: { at, since: prev!.at, changes } } : keep ? { lastChange: keep } : {}) };
+  return { at, facts: { ...(prev?.facts ?? {}), ...now }, known, ...(logs ? { logs } : {}), ...(keepLog ? { lastLogChange: keepLog } : {}), ...(changes.length ? { lastChange: { at, since: prev!.at, changes } } : keep ? { lastChange: keep } : {}) };
 }
 
-export interface SinceLast { lastAt: string; changes: Change[]; compared: ChangeField[]; lastChange?: Seen['lastChange']; log?: LogDiff; lastLogChange?: LogChange }
+export interface SinceLast { lastAt: string; changes: Change[]; compared: ChangeField[]; /** SA-flap: differ from the last chat but match software this device met for this model in the last week */ earlier: ChangeField[]; lastChange?: Seen['lastChange']; log?: LogDiff; lastLogChange?: LogChange }
 
 /** This instance's log against the device's mark for it; when only other instances of the model were seen, says so. */
 function logDiffFor(marks: Record<string, LogMark> | undefined, log: DeployLog): LogDiff | undefined {
@@ -51,11 +66,13 @@ export function compareSeen(rec: Seen | undefined, v: VerificationResult, nowMs 
   if (!rec) return undefined;
   const lastChange = rec.lastChange && nowMs - Date.parse(rec.lastChange.at) < KEEP_CHANGE_MS ? rec.lastChange : undefined;
   const now = softwareFacts(v);
-  const compared = (Object.keys(now) as ChangeField[]).filter((k) => rec.facts[k] !== undefined);
+  const known = knownAt(rec, nowMs), all = factChanges(rec.facts, now);
+  const changes = all.filter((c) => !isKnown(known, c)), earlier = all.filter((c) => isKnown(known, c)).map((c) => c.what);
+  const compared = (Object.keys(now) as ChangeField[]).filter((k) => rec.facts[k] !== undefined && !earlier.includes(k));
   const dl = v.identity?.deployLog;
   const log = dl ? logDiffFor(rec.logs, dl) : undefined;
   const lastLogChange = rec.lastLogChange && nowMs - Date.parse(rec.lastLogChange.at) < KEEP_CHANGE_MS ? rec.lastLogChange : undefined;
-  return { lastAt: rec.at, changes: factChanges(rec.facts, now), compared, lastChange, ...(log ? { log } : {}), ...(lastLogChange ? { lastLogChange } : {}) };
+  return { lastAt: rec.at, changes, compared, earlier, lastChange, ...(log ? { log } : {}), ...(lastLogChange ? { lastLogChange } : {}) };
 }
 
 export async function recordSend(model: string, v: VerificationResult, incognito: boolean): Promise<void> {

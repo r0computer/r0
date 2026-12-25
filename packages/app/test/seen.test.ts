@@ -33,6 +33,26 @@ describe('changed since your last chat', () => {
   });
 });
 
+describe('changed since your last chat: a model on several enclaves (SA-flap)', () => {
+  it('does not report a change for software this device met for the model in the last week; does for new software', () => {
+    let r = noteSend(undefined, { measurement: 'aa', gpu: 'driver 1' }, '2026-12-18T10:00:00Z')!;
+    r = noteSend(r, { measurement: 'bb', gpu: 'driver 2' }, '2026-12-18T11:00:00Z')!; // a second enclave: new, reported
+    expect(r.lastChange?.changes.map((c) => c.what)).toEqual(['measurement', 'gpu']);
+    const first = r.lastChange;
+    for (const [m, g, t] of [['aa', 'driver 1', '12'], ['bb', 'driver 2', '13'], ['aa', 'driver 1', '14']]) r = noteSend(r, { measurement: m, gpu: g }, `2026-12-18T${t}:00:00Z`)!;
+    expect(r.lastChange).toEqual(first); // switching between the two is not a new change
+    // the sheet: differs from the last chat (aa) but was met before, so not a change, and not called "same"
+    const s = compareSeen(r, ver({ measurement: 'bb' }), Date.parse('2026-12-18T15:00:00Z'))!;
+    expect(s).toMatchObject({ changes: [], earlier: ['measurement'], compared: [] });
+    // software never met here is still a change
+    expect(compareSeen(r, ver({ measurement: 'cc' }), Date.parse('2026-12-18T15:00:00Z'))!.changes).toEqual([{ what: 'measurement', from: 'aa', to: 'cc' }]);
+    // a value last met more than a week ago is a change again
+    r = noteSend(r, { measurement: 'cc' }, '2026-12-19T10:00:00Z')!;
+    for (let d = 20; d <= 27; d++) r = noteSend(r, { measurement: 'cc' }, `2026-12-${d}T10:00:00Z`)!;
+    expect(noteSend(r, { measurement: 'bb' }, '2026-12-28T10:00:00Z')!.lastChange?.changes).toEqual([{ what: 'measurement', from: 'cc', to: 'bb' }]);
+  });
+});
+
 describe('changed since your last chat: nothing compared', () => {
   it('does not claim "same" when no fact was measured both times', () => {
     const r = noteSend(undefined, { gpu: 'driver 1' }, '2026-12-18T10:00:00Z')!;

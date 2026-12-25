@@ -134,7 +134,8 @@ function SinceLastChat({ v }: { v: Verified }) {
         ? <><p>The enclave's measured software changed since you last used this model here ({day(s.lastAt)}). It still passed the checks above; the change is shown so you can decide.</p>{lines(s.changes)}</>
         : s.compared.length
           ? <p class="small">Same measured software as your last chat with this model ({day(s.lastAt)}): {s.compared.map((k) => CHANGE_LABEL[k].toLowerCase()).join(', ')}.</p>
-          : <p class="small">Nothing to compare with your last chat with this model ({day(s.lastAt)}): no measured part was checked both times.</p>}
+          : s.earlier.length ? null : <p class="small">Nothing to compare with your last chat with this model ({day(s.lastAt)}): no measured part was checked both times.</p>}
+      {!s.changes.length && s.earlier.length > 0 && <p class="small">This model runs on more than one enclave. This answer came from one whose {s.earlier.map((k) => CHANGE_LABEL[k].toLowerCase()).join(', ')} you already used here in the last week, so it is not shown as a change.</p>}
       {!s.changes.length && s.lastChange && <><p class="small">Earlier change, seen on {day(s.lastChange.at)} (compared with your chat on {day(s.lastChange.since)}):</p>{lines(s.lastChange.changes)}</>}
       {s.log && <DeployLogNote d={s.log} />}
       {s.lastLogChange && (!s.log || s.log.kind === 'same') && <DeployLogNote d={s.lastLogChange.diff} earlier={s.lastLogChange.at} />}

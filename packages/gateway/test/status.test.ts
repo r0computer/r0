@@ -86,6 +86,40 @@ describe('StatusWatch', () => {
     expect(w2.targets[id].seen?.release).toBe('v0.0.191');
   }, 30_000);
 
+  it('a model served by several enclaves does not flap: moving between values seen in the last day is not a change (SA-flap)', async () => {
+    let now = Date.parse('2026-12-19T12:00:00Z');
+    let measurement = 'aa'.repeat(48);
+    const up = new MultiUpstream([
+      { id: 'near-ai', name: 'NEAR AI', up: await MockUpstream.create(0) },
+      { id: 'tinfoil', name: 'Tinfoil', up: idleUpstream('tinfoil'), publicReport: async () => ({ status: 200, contentType: 'application/json', body: enc({ provider: 'tinfoil', host: meta.host, document: doc }) }) },
+    ]);
+    const verifyTinfoil = async (_d: any, nonce: string) => ({ state: 'verified' as const, provider: 'tinfoil', model: 'router', nonce, verifiedAt: new Date(now).toISOString(), checks: [],
+      summary: 'Verified: router v0.0.191', identity: { provider: 'tinfoil', model: 'router', teeType: 'sev-snp', rtmr: [], measurement } });
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0-status-')), 'status.json');
+    const w = new StatusWatch(up, file, { now: () => now, verifyTinfoil });
+    const id = 'provider:tinfoil';
+    const A = 'aa'.repeat(48), B = 'bb'.repeat(48), C = 'cc'.repeat(48);
+    const round = async (m: string, gap = 30 * 60_000) => { measurement = m; now += gap; await w.runOnce(); };
+    const changes = () => (w.targets[id].changes ?? []).map((c) => `${c.from.slice(0, 2)}>${c.to.slice(0, 2)}`);
+    await round(A); await round(B); // a second instance shows up: reported once
+    expect(changes()).toEqual(['aa>bb']);
+    for (const m of [A, B, A, A, B, A, B]) await round(m); // the provider answers from either instance
+    expect(changes()).toEqual(['aa>bb']);
+    await round(C); // a value never seen before is a change
+    expect(changes()).toEqual(['aa>bb', 'bb>cc']);
+    // the set of values survives a restart, and is not part of the public answer
+    const w2 = new StatusWatch(up, file, { now: () => now, verifyTinfoil });
+    measurement = A; now += 30 * 60_000; await w2.runOnce();
+    expect((w2.targets[id].changes ?? []).length).toBe(2);
+    const body = JSON.parse(JSON.stringify((await w2.routes()['GET /status']({} as any)).body));
+    expect(body.targets.find((t: any) => t.id === id).recent).toBeUndefined();
+    // a value last seen more than a day ago (a rollback after an upgrade) is a change again
+    measurement = C; now += 30 * 60_000; await w2.runOnce();
+    for (let i = 0; i < 50; i++) { now += 30 * 60_000; await w2.runOnce(); }
+    measurement = A; now += 30 * 60_000; await w2.runOnce();
+    expect((w2.targets[id].changes ?? []).map((c) => `${c.from.slice(0, 2)}>${c.to.slice(0, 2)}`)).toEqual(['aa>bb', 'bb>cc', 'cc>aa']);
+  }, 30_000);
+
   it("Intel's verdict counts as changed only when two rounds in a row agree (hosts at different TCB levels do not flap)", async () => {
     let now = Date.parse('2026-12-19T12:00:00Z');
     let intel = { status: 'UpToDate', advisories: [] as string[], evaluation: 20 };

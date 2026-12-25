@@ -24,10 +24,13 @@ const CONFIRM_TWICE: ChangeField[] = ['intel'];
 /** Item 150: a deploy-log event of one enclave instance, seen between two of r0's checks. */
 export interface LogEvent { t: string; instance: string; kind: 'grew' | 'restarted'; count: number; addedCount?: number; added?: string[]; before?: number; since: string; /** 'restarted' seen again within a day */ repeats?: number; last?: string }
 export interface StatusTarget { id: string; name: string; provider: string; kind: 'model' | 'provider'; points: StatusPoint[]; changes?: StatusChange[]; seen?: Partial<Record<ChangeField, string>>; /** a new value seen once, waiting for a second round */ pending?: Partial<Record<ChangeField, string>>;
+  /** SA-flap: per field, each accepted value and when r0 last saw it (kept RECENT_MS). A model served by several
+   *  enclaves answers from a different one each round; moving between values seen in the last day is not a change. */
+  recent?: Partial<Record<ChangeField, Record<string, string>>>;
   /** Item 150: per enclave instance, the length and hash-chain head of its attested deploy log as r0 last saw it (`at` = last seen). */
   logMarks?: Record<string, LogMark>; logEvents?: LogEvent[]; /** instances whose last log was too long to compare */ logUncompared?: Record<string, { at: string }> }
 
-const MAX_CHANGES = 100;
+const MAX_CHANGES = 100, RECENT_MS = 24 * 3600_000, MAX_RECENT = 16;
 const MAX_LOG_EVENTS = 50, MAX_INSTANCES = 64, MAX_ADDED = 10, MARK_KEEP_MS = 30 * 24 * 3600_000, KEY_MAX = 100, LINE_MAX = 300, REPEAT_MS = 24 * 3600_000;
 
 /** Provider-written text as one plain line: no control, format or direction characters (which could reorder or hide
@@ -97,15 +100,23 @@ export class StatusWatch {
     cur.points = cur.points.filter((x) => Date.parse(x.t) >= cutoff);
     // A change is a proven fact that differs from the last proven value (the first observation is the baseline).
     cur.seen ??= {};
+    cur.recent ??= {};
     for (const [k, v] of Object.entries(facts) as [ChangeField, string][]) {
       const before = cur.seen[k];
-      if (before === undefined || before === v) { cur.seen[k] = v; if (cur.pending) delete cur.pending[k]; continue; }
+      // Values accepted in the last day, newest last (the value r0 held until now counts as seen now).
+      const rec = Object.fromEntries(Object.entries(cur.recent[k] ?? {}).filter(([, at]) => Date.parse(at) >= Date.parse(p.t) - RECENT_MS));
+      if (before !== undefined) rec[before] ??= p.t;
+      const accept = () => { cur.seen![k] = v; if (cur.pending) delete cur.pending[k]; delete rec[v]; rec[v] = p.t; cur.recent![k] = Object.fromEntries(Object.entries(rec).slice(-MAX_RECENT)); };
+      if (before === undefined || before === v) { accept(); continue; }
+      // SA-flap: Chutes serves a model from several enclave instances, each with its own measurement and firmware; the
+      // public feed listed every switch between them as a change (about 20 entries a round). A value seen in the last
+      // day is one r0 already reported; a new value, or one back after more than a day, is still a change.
+      if (rec[v] !== undefined) { accept(); continue; }
       // Intel's verdict depends on which physical host answered; a model served from hosts at different TCB levels
       // would flip every round. Such a fact counts as changed only when two rounds in a row agree on the new value.
       if (CONFIRM_TWICE.includes(k) && cur.pending?.[k] !== v) { (cur.pending ??= {})[k] = v; continue; }
       (cur.changes ??= []).push({ t: p.t, what: k, from: before, to: v });
-      cur.seen[k] = v;
-      if (cur.pending) delete cur.pending[k];
+      accept();
     }
     if (cur.changes) cur.changes = cur.changes.filter((c) => Date.parse(c.t) >= cutoff).slice(-MAX_CHANGES);
     if (dl) { const ev = trackLog(cur, dl, p.t, this.now() - MARK_KEEP_MS); if (ev) log({ event: 'status_deploy_log', kind: ev.kind }); }
@@ -159,7 +170,7 @@ export class StatusWatch {
       'GET /status': async () => json(200, {
         mode: this.upstream.mode, lastRun: this.lastRun, everyMinutes: 30,
         offered: this.upstream.models().map((m) => m.id),
-        targets: ((ears) => Object.values(this.targets).map(({ logMarks, logUncompared, pending, ...x }) => {
+        targets: ((ears) => Object.values(this.targets).map(({ logMarks, logUncompared, pending, recent: _recent, ...x }) => {
           // Review 151: count only instances r0 actually compared in the last 7 days.
           const recent = (r?: Record<string, { at: string }>) => Object.values(r ?? {}).filter((m) => Date.parse(m.at) >= this.now() - KEEP_MS).length;
           const n = recent(logMarks), u = recent(logUncompared);
