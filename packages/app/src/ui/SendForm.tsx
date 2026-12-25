@@ -1,0 +1,107 @@
+// W-suite B2: the Send tab of the Wallet sheet (only with cfg.walletActions, off until TRADE GO). The user types or
+// picks the recipient and types the amount; nothing from the chat fills it. Review shows the full address and every
+// note; Send asks the user's own browser wallet. lib/sendFunds.ts holds the rules. While a send runs, the form is
+// locked: an edit must never drop the screen of a transaction the wallet may still send.
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Config } from '../lib/api.ts';
+import { relayReader, type Reader } from '../lib/walletInsight.ts';
+import type { Recipient, Asset } from '../lib/sendFunds.ts';
+import { Icon } from './icons.tsx';
+import { Select } from './Select.tsx';
+
+export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
+  const [book, setBook] = useState<{ address: string; label: string }[]>([]);
+  const [pick, setPick] = useState('');
+  const [to, setTo] = useState('');
+  const [asset, setAsset] = useState<Asset>('USDC');
+  const [amount, setAmount] = useState('');
+  const [rev, setRev] = useState<{ to: Recipient; amount: bigint; text: string }>();
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState<{ text: string; hash: string; ok: boolean }>();
+  const run = useRef(0);
+  // the Review button goes away with the card: focus moves to the card, so it does not fall out of the sheet
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (rev) cardRef.current?.focus(); }, [rev]);
+  const eth = (globalThis as any).ethereum as import('../lib/walletAsk.ts').Eth | undefined;
+  useEffect(() => { import('../lib/addressBook.ts').then((b) => b.known()).then(setBook).catch(() => {}); return () => { run.current = -1; }; }, []);
+  const changed = () => { run.current++; setRev(undefined); setChecked(false); setErr(''); setNote(''); setDone(undefined); setBusy(false); };
+  const read = () => reader ?? relayReader(cfg);
+
+  async function review(e?: Event) {
+    e?.preventDefault();
+    const id = ++run.current;
+    setErr(''); setRev(undefined); setDone(undefined); setChecked(false);
+    try {
+      const S = await import('../lib/sendFunds.ts');
+      const amt = S.parseAmount(amount, S.ASSETS[asset].decimals);
+      setBusy(true);
+      const picked = book.find((b) => b.address === pick);
+      const r = await S.resolveRecipient(read(), to, book, picked);
+      if (id !== run.current) return;
+      setRev({ to: r, amount: amt, text: `${S.formatAmount(amt, S.ASSETS[asset].decimals)} ${asset}` });
+    } catch (x: any) { if (id === run.current) setErr(x?.message ?? String(x)); }
+    finally { if (id === run.current) setBusy(false); }
+  }
+
+  async function send() {
+    if (!rev || !eth || busy) return;
+    const id = run.current;
+    setBusy(true); setErr(''); setNote('Checking the wallet, the network, the limit and your balance\u2026');
+    try {
+      const S = await import('../lib/sendFunds.ts');
+      const r = await S.sendFunds(eth, read(), { asset, amount: rev.amount, to: rev.to }, { onStep: (_s, n) => { if (n && id === run.current) setNote(n); }, open: () => id === run.current });
+      if (id !== run.current) return;
+      setDone({ text: S.sendResultText(r, rev.text), hash: r.hash, ok: r.state === 'done' }); setNote('');
+    } catch (x: any) { if (id === run.current) { setErr(x?.message ?? String(x)); setNote(''); } }
+    finally { if (id === run.current) setBusy(false); }
+  }
+
+  const S = rev?.to;
+  return (
+    <form class="tx-form send-form" onSubmit={review}>
+      <p class="small">Send ETH or USDC on Base from your own wallet. You type or pick the recipient and the amount; r0 checks them, your wallet asks you, and r0 never signs.</p>
+      {book.length > 0 && <Select id="send-book" label="From your address book" disabled={busy} value={pick} onChange={(v) => { setPick(v); if (v) setTo(''); changed(); }}
+        options={[{ value: '', label: 'None: type below' }, ...book.map((b) => ({ value: b.address, label: `${b.label} (${b.address.slice(0, 6)}\u2026${b.address.slice(-4)})` }))]} />}
+      {!pick && <>
+        <label for="send-to">To: full address, Basename or ENS name</label>
+        <input id="send-to" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x\u2026 or name.base.eth" value={to} maxLength={70} disabled={busy}
+          onInput={(e) => { setTo((e.target as HTMLInputElement).value); changed(); }} />
+      </>}
+      <Select id="send-asset" label="Asset" disabled={busy} value={asset} onChange={(v) => { setAsset(v as Asset); changed(); }} options={[{ value: 'USDC', label: 'USDC' }, { value: 'ETH', label: 'ETH' }]} />
+      <label for="send-amount">Amount</label>
+      <input id="send-amount" inputMode="decimal" autocomplete="off" spellcheck={false} placeholder={asset === 'ETH' ? '0.01' : '10'} value={amount} maxLength={32} disabled={busy}
+        onInput={(e) => { setAmount((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err && !rev} aria-describedby={err ? 'send-err' : undefined} />
+      {!rev && <div class="row"><button class="btn" type="submit" disabled={busy || !amount.trim() || (!pick && !to.trim())}><Icon name="shield" size={14} />{busy ? 'Checking\u2026' : 'Review'}</button></div>}
+      {rev && S && (
+        <div class="tx-result send-card" role="group" aria-label="Review the send" tabIndex={-1} ref={cardRef}>
+          <p><b>Send {rev.text} on Base</b></p>
+          <p class="small">To {S.label ? <><b>{S.label}</b> <span class="muted">(your label)</span></> : S.name ? <b>{S.name}</b> : 'this address'}{S.knownName && <> · <b>{S.knownName}</b> <span class="muted">(checked both ways)</span></>}{S.name && S.bothWays && <span class="muted"> (checked both ways)</span>}:</p>
+          <p class="mono send-addr" aria-label={`Full address ${S.address}`}>{'0x ' + S.address.slice(2).match(/.{1,4}/g)!.join(' ')}</p>
+          {S.block ? <p class="error" role="alert">{S.block}</p> : <>
+            {S.notes.length > 0 && <ul class="tx-flags">{S.notes.map((n) => <li class="flag-warn"><span class="tx-pill">Check</span> {n}</li>)}</ul>}
+            <ul class="small muted plain-list">
+              <li>Limit: at most 100 USD per send, priced by Chainlink's feed on Base. The network fee is paid in ETH by your wallet.</li>
+              <li>A send cannot be undone. r0 cannot get it back.</li>
+            </ul>
+            {!done && <>
+              <label class="check"><input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked((e.target as HTMLInputElement).checked)} /> I compared the full address with the one the recipient gave me</label>
+              {eth ? <div class="row"><button class="btn" type="button" disabled={!checked || busy} onClick={send}><Icon name="send" size={14} />{busy ? 'Sending\u2026' : 'Send from my wallet'}</button>
+                <button class="btn ghost" type="button" disabled={busy} onClick={changed}>Change</button></div>
+                : <p class="small">To send, open r0 in your wallet app's browser. Nothing was sent.</p>}
+            </>}
+          </>}
+          {note && <p class="small" role="status">{note}</p>}
+          {done && <p class={done.ok ? 'small' : 'error small'} role={done.ok ? 'status' : 'alert'}>{done.text} <a href={`https://basescan.org/tx/${done.hash}`} target="_blank" rel="noopener noreferrer">See it on Basescan</a></p>}
+        </div>
+      )}
+      {err && <p id="send-err" class="error" role="alert">{err}</p>}
+      <ul class="small muted plain-list">
+        <li>A name is read on chain through r0's relay (Basenames on Base, ENS on Ethereum); names served from a website are not followed. An address that looks like one in your address book but is another is not sent to.</li>
+        <li>The relay sees your IP but not the address; the node sees r0's server, not you. The transaction itself goes from your wallet to the network your wallet uses.</li>
+      </ul>
+    </form>
+  );
+}

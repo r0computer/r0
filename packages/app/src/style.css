@@ -674,6 +674,8 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 .tx-addrs, .tx-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 /* an approval no longer active: shown quieter without lowering contrast below 4.5:1 (opacity did) */
 .ap-list .ap-off > b { color: var(--mut); font-weight: 500; }
+/* W-suite B2: the full recipient address in groups of four, wrapped anywhere on a phone */
+.send-card .send-addr { overflow-wrap: anywhere; line-height: 1.6; }
 .wallet-name { margin: 4px 0 0; }
 .wallet-sheet .quick-picks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .wallet-sheet .book, .wallet-sheet .book-form { display: flex; flex-direction: column; gap: 8px; }

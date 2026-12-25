@@ -93,6 +93,7 @@ try {
     // W-suite B1 is off unless the gateway says walletActions: no Revoke button, the "soon" line stays
     assert.equal(await p.getByRole('button', { name: /^Revoke/ }).count(), 0, 'Revoke shown while switched off');
     await p.getByText('Revoke: soon.').waitFor();
+    assert.equal(await sheet.getByRole('tab', { name: 'Send' }).count(), 0, 'Send tab shown while switched off');
     assert.equal(await p.getByText('Something outside r0 changed').count(), 0, 'page watch warning');
     await p.screenshot({ path: `${out}/a4-approvals-${name}.png`, caret: 'initial' });
     await auditOrThrow(p, `approvals result ${name}`, { dialog: '[role=dialog]' });

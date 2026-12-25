@@ -147,6 +147,18 @@ export function useFocusTrap(el: { current: HTMLElement | null }, active = true)
       const f = [...el.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
       if (!f.length) return;
       const [a, z] = [f[0], f[f.length - 1]];
+      const cur = document.activeElement as HTMLElement | null;
+      // Focus on something Tab does not stop at (a card focused after its button went away, or the page itself): the
+      // browser would move on from there, out of the dialog when nothing tabbable follows. Go to the next (or previous)
+      // control inside instead, wrapping around.
+      const inside = !!cur && el.current.contains(cur);
+      // (focus in a menu or list drawn outside the dialog is left to that menu's own Tab handling)
+      if ((inside && !f.includes(cur!)) || !cur || cur === document.body) {
+        e.preventDefault();
+        const next = inside ? (e.shiftKey ? [...f].reverse().find((x) => cur!.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_PRECEDING) : f.find((x) => cur!.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING)) : undefined;
+        (next ?? (e.shiftKey ? z : a)).focus();
+        return;
+      }
       if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); }
       else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); }
     };

@@ -8,22 +8,24 @@ import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, 
 import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
+import { SendForm } from './SendForm.tsx';
 
 export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' | 'approvals' | 'stock' }
 
 export function WalletSheet({ cfg, onAttach, reader, source, shielded }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker; /** K1: the chat's model is a Shielded one */ shielded?: boolean }) {
-  const [mode, setMode] = useState<'address' | 'approvals' | 'tx' | 'token' | 'stock' | 'book'>('address');
+  const [mode, setMode] = useState<'address' | 'approvals' | 'tx' | 'token' | 'stock' | 'book' | 'send'>('address');
   const [pre, setPre] = useState<string>();
   const tab = (m: typeof mode, label: string) => <button role="tab" class={`seg ${mode === m ? 'on' : ''}`} aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>;
   return (
     <div class="wallet-sheet">
       <div class="seg-row" role="tablist" aria-label="What to check">
-        {tab('address', 'An address')}{tab('approvals', 'Approvals')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('stock', 'A tokenized stock')}{tab('book', 'Address book')}
+        {tab('address', 'An address')}{tab('approvals', 'Approvals')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('stock', 'A tokenized stock')}{tab('book', 'Address book')}{cfg.walletActions && tab('send', 'Send')}
       </div>
       {mode === 'address' ? <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
         : mode === 'tx' ? <TxForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : mode === 'approvals' ? <ApprovalsForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : mode === 'stock' ? <StockForm cfg={cfg} onAttach={onAttach} shielded={shielded} />
+        : mode === 'send' && cfg.walletActions ? <SendForm cfg={cfg} reader={reader} />
         : mode === 'token' ? <TokenForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : <BookTab onCheck={(a) => { setPre(a); setMode('address'); }} />}
     </div>

@@ -1,0 +1,202 @@
+// W-suite B2: send ETH or USDC on Base to an address-book entry, a Basename/ENS name or a full address, signed in the
+// user's own wallet. Off until the owner writes TRADE GO (the gateway publishes `walletActions` only then).
+// Rules (W-rules, W-suite): the recipient and the amount come only from what the user typed or picked in this form,
+// never from chat text, a model answer, a token or a web page; nothing here starts on its own. The full address is
+// always shown; a name is resolved on chain through r0's relay (forward record, plus whether the address names itself
+// back); an address that looks like a saved one but is another (address poisoning) is blocked, not just flagged.
+// Before the wallet is asked: the wallet is put on Base, the balance must cover the amount, the value must be within the
+// launch limit (priced by Chainlink's feed on Base), and the send is run once on a copy of the latest state. r0 never
+// signs and never holds funds.
+import { encodeFunctionData, decodeFunctionResult, namehash, parseAbi } from 'viem';
+import type { Reader } from './walletInsight.ts';
+import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
+import { imitates } from './addressBook.ts';
+import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError } from './walletAsk.ts';
+
+export const CHAIN_ID = 8453;
+export const ASSETS = {
+  ETH: { symbol: 'ETH', decimals: 18, native: true, address: undefined },
+  USDC: { symbol: 'USDC', decimals: 6, native: false, address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as `0x${string}` },
+} as const;
+export type Asset = keyof typeof ASSETS;
+/** Launch limit per send, in USD (as for swaps at TRADE GO). */
+export const MAX_USD = 100;
+/** ETH kept back for the network fee when the whole balance is asked for. */
+const FEE_RESERVE = 50_000_000_000_000n; // 0.00005 ETH, far above a Base transfer's fee today
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const ERC20 = parseAbi(['function transfer(address to, uint256 amount) returns (bool)', 'function balanceOf(address) view returns (uint256)']);
+const REG = parseAbi(['function resolver(bytes32 node) view returns (address)']);
+const RES = parseAbi(['function addr(bytes32 node) view returns (address)']);
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const pad32 = (h: string) => '0x' + h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+const lc = (a: string) => a.toLowerCase();
+
+/** Strict decimal amount typed by the user: digits, one dot, at most `decimals` places, above zero. */
+export function parseAmount(text: string, decimals: number): bigint {
+  const s = text.trim();
+  if (!/^\d{1,12}(\.\d+)?$/.test(s)) throw new Error('Type the amount as a number, for example 12.5 (no commas, no letters).');
+  const [w, f = ''] = s.split('.');
+  if (f.length > decimals) throw new Error(`At most ${decimals} digits after the dot.`);
+  const v = BigInt(w) * 10n ** BigInt(decimals) + BigInt((f + '0'.repeat(decimals)).slice(0, decimals) || '0');
+  if (v <= 0n) throw new Error('The amount must be above zero.');
+  return v;
+}
+export function formatAmount(v: bigint, decimals: number): string {
+  const w = v / 10n ** BigInt(decimals), f = (v % 10n ** BigInt(decimals)).toString().padStart(decimals, '0').replace(/0+$/, '');
+  return f ? `${w}.${f}` : `${w}`;
+}
+/** The address in groups of four, so the user can compare it with what the recipient gave them. */
+export const grouped = (a: string) => '0x ' + a.slice(2).match(/.{1,4}/g)!.join(' ');
+
+export interface Recipient {
+  address: string; how: 'book' | 'name' | 'address';
+  /** the user's own label for it, when saved */ label?: string;
+  /** the name typed (resolved forward on its chain) */ name?: string;
+  /** the address's own primary name points back to the same name */ bothWays?: boolean;
+  /** a verified name the address has (for a pasted address) */ knownName?: string;
+  /** stops the send */ block?: string;
+  /** shown on the card */ notes: string[];
+}
+
+/** Forward record of a name: Basenames (*.base.eth) on Base, other .eth names on Ethereum (ENS). Offchain resolvers
+ *  are not followed. undefined: no record (or it could not be read). */
+export async function forwardName(read: Reader, name: string): Promise<string | undefined> {
+  const chain = name.endsWith('.base.eth') ? 'base' : 'ethereum';
+  const node = namehash(name), { registry } = REGISTRY[chain];
+  const dec = (abi: any, fn: string, r?: { result?: unknown }) => { try { return typeof r?.result === 'string' && r.result.length > 2 ? decodeFunctionResult({ abi, functionName: fn, data: r.result as `0x${string}` }) as string : undefined; } catch { return undefined; } };
+  const [r1] = await read(chain, [{ method: 'eth_call', params: [{ to: registry, data: encodeFunctionData({ abi: REG, functionName: 'resolver', args: [node] }) }, 'latest'] }]);
+  const res = dec(REG, 'resolver', r1);
+  if (!res || /^0x0{40}$/i.test(res)) return undefined;
+  const [r2] = await read(chain, [{ method: 'eth_call', params: [{ to: res, data: encodeFunctionData({ abi: RES, functionName: 'addr', args: [node] }) }, 'latest'] }]);
+  const a = dec(RES, 'addr', r2);
+  return a && ADDR.test(a) && !/^0x0{40}$/i.test(a) ? a : undefined;
+}
+
+/** Turns what the user typed (or the entry they picked) into one recipient, with every note the card must show. */
+export async function resolveRecipient(read: Reader, input: string, book: { address: string; label: string }[], pickedId?: { address: string; label: string }): Promise<Recipient> {
+  const notes: string[] = [];
+  let r: Recipient;
+  const typed = input.trim();
+  if (pickedId) r = { address: pickedId.address, how: 'book', label: pickedId.label, notes };
+  else if (ADDR.test(typed)) {
+    const own = book.find((e) => lc(e.address) === lc(typed));
+    r = { address: typed, how: own ? 'book' : 'address', label: own?.label, notes };
+    if (!own) notes.push('This address is not in your address book. Compare every character with what the recipient gave you, not only the start and the end.');
+  } else if (NAME_RE.test(typed.toLowerCase())) {
+    const name = typed.toLowerCase();
+    const a = await forwardName(read, name);
+    if (!a) throw new Error(`${name} has no address on ${name.endsWith('.base.eth') ? 'Base' : 'Ethereum'} that r0 can read (names served from a website are not followed). Nothing was sent.`);
+    const own = book.find((e) => lc(e.address) === lc(a));
+    r = { address: a, how: 'name', name, label: own?.label, notes };
+    if (!own) notes.push(`The name ${name} points to this address today. Names can be changed by their owner; check the full address too.`);
+  } else throw new Error('Type a full address (0x and 40 characters), a Basename (name.base.eth) or an ENS name (name.eth), or pick one from your address book.');
+  if (lc(r.address) === '0x' + '0'.repeat(40)) throw new Error('That is the zero address: anything sent there is lost. Nothing was sent.');
+  if (r.how !== 'book') {
+    const hit = imitates(r.address, book);
+    if (hit) r.block = `${r.address} looks like your saved address "${hit.label}" but is a different one (yours is ${hit.address}). Scammers make look-alike addresses so a copied address goes to them. Not sent. Pick "${hit.label}" from your address book if you meant it.`;
+  }
+  const names = await lookupNames(read, [r.address]).catch(() => ({} as Record<string, import('./names.ts').Name>));
+  const n = names[lc(r.address)];
+  if (r.name) { r.bothWays = n?.name === r.name; if (!r.bothWays) notes.push(`This address does not name itself ${r.name} back, which is common, but means only the name's own record vouches for it.`); }
+  else if (n) r.knownName = n.name;
+  return r;
+}
+
+export interface SendTx { to: string; data: `0x${string}`; value: bigint }
+/** The one transaction: plain ETH to the recipient, or USDC.transfer(recipient, amount). */
+export function sendTx(asset: Asset, to: string, amount: bigint): SendTx {
+  if (!ADDR.test(to)) throw new Error('No valid recipient. Nothing was sent.');
+  if (amount <= 0n) throw new Error('The amount must be above zero.');
+  const A = ASSETS[asset];
+  return A.native ? { to, data: '0x', value: amount } : { to: A.address!, data: encodeFunctionData({ abi: ERC20, functionName: 'transfer', args: [to as `0x${string}`, amount] }), value: 0n };
+}
+
+type ChainRead = (calls: { method: string; params: unknown[] }[]) => Promise<{ result?: unknown; error?: string }[]>;
+const onBase = (read: Reader): ChainRead => (calls) => read('base', calls);
+
+/** Balance of the asset on Base, or undefined when unreadable. */
+export async function balanceOf(read: Reader, asset: Asset, owner: string): Promise<bigint | undefined> {
+  const A = ASSETS[asset];
+  const [r] = await onBase(read)([A.native ? { method: 'eth_getBalance', params: [owner, 'latest'] } : { method: 'eth_call', params: [{ to: A.address, data: '0x70a08231' + pad32(owner).slice(2) }, 'latest'] }]);
+  return typeof r?.result === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(r.result) ? BigInt(r.result) : undefined;
+}
+
+/** USD value from Chainlink's feed on Base; undefined when the feed cannot be read or is stale. */
+export async function usdValue(read: Reader, asset: Asset, amount: bigint): Promise<number | undefined> {
+  const { feedPrices } = await import('./priceCheck.ts');
+  const p = (await feedPrices(read as any, [asset]).catch(() => ({} as Record<string, number>)))[asset];
+  return p === undefined ? undefined : Number(formatAmount(amount, ASSETS[asset].decimals)) * p;
+}
+
+/** The send once on a copy of the latest state from the sender. USDC must emit Transfer(from, to, amount) from the USDC
+ *  contract; ETH must succeed. */
+export async function simulateSend(read: Reader, asset: Asset, from: string, to: string, amount: bigint): Promise<{ ok: true } | { ok: false; why: string }> {
+  const t = sendTx(asset, to, amount);
+  const [r] = await onBase(read)([{ method: 'eth_simulateV1', params: [{ blockStateCalls: [{ calls: [{ from, to: t.to, data: t.data, ...(t.value ? { value: '0x' + t.value.toString(16) } : {}) }] }], traceTransfers: true, validation: false }, 'latest'] }]);
+  if (r?.error) return { ok: false, why: `the node could not run it (${String(r.error).slice(0, 80)})` };
+  const call = (Array.isArray(r?.result) ? (r!.result as any[])[0] : undefined) as any; // calls of the one block (gateway trimSimulation)
+  if (!call) return { ok: false, why: 'the node gave no result' };
+  const reason = (e: unknown) => String(e && typeof e === 'object' ? (e as { message?: unknown }).message ?? JSON.stringify(e) : e).slice(0, 80);
+  if (call.status !== '0x1') return { ok: false, why: `it would fail${call.error ? ` (${reason(call.error)})` : ''}` };
+  if (ASSETS[asset].native) return { ok: true };
+  const moved = (call.logs ?? []).some((l: any) => lc(String(l?.address)) === lc(ASSETS.USDC.address) && Array.isArray(l.topics) && lc(String(l.topics[0])) === TRANSFER_TOPIC
+    && lc(String(l.topics[1])) === pad32(from) && lc(String(l.topics[2])) === pad32(to) && BigInt(l.data && l.data !== '0x' ? l.data : '0x0') === amount);
+  return moved ? { ok: true } : { ok: false, why: `it would not move ${formatAmount(amount, 6)} USDC to that address` };
+}
+
+export type SendStep = 'checking' | 'sign' | 'mining';
+export type SendResult = { state: 'done' | 'reverted' | 'unseen'; hash: string };
+export interface SendOpts { pollMs?: number; waitMs?: number; onStep?: (s: SendStep, note?: string) => void; open?: () => boolean; maxUsd?: number }
+
+/** Runs the send the user reviewed. Every stop before the wallet is asked says "Nothing was sent". */
+export async function sendFunds(eth: Eth, read: Reader, p: { asset: Asset; amount: bigint; to: Recipient }, o: SendOpts = {}): Promise<SendResult> {
+  const step = o.onStep ?? (() => {});
+  const A = ASSETS[p.asset], amt = `${formatAmount(p.amount, A.decimals)} ${A.symbol}`;
+  if (p.to.block) throw new Error(p.to.block);
+  const tx = sendTx(p.asset, p.to.address, p.amount);
+  step('checking');
+  let sent = false;
+  try {
+    const from = await walletAccount(eth);
+    if (lc(from) === lc(p.to.address)) throw new WalletError('The recipient is the wallet itself. Nothing was sent.');
+    await ensureChain(eth, CHAIN_ID);
+    const usd = await usdValue(read, p.asset, p.amount);
+    if (usd === undefined) throw new Error(`The ${A.symbol} price could not be read from Chainlink's feed on Base, so r0 cannot check the ${o.maxUsd ?? MAX_USD} USD limit. Nothing was sent. Try again in a minute.`);
+    if (usd > (o.maxUsd ?? MAX_USD)) throw new Error(`${amt} is about ${Math.round(usd)} USD, above r0's limit of ${o.maxUsd ?? MAX_USD} USD per send. Nothing was sent. Send less, or use your wallet app directly.`);
+    const bal = await balanceOf(read, p.asset, from);
+    if (bal === undefined) throw new Error(`Your ${A.symbol} balance on Base could not be read. Nothing was sent. Try again in a minute.`);
+    const need = A.native ? p.amount + FEE_RESERVE : p.amount;
+    if (bal < need) throw new Error(`Your wallet holds ${formatAmount(bal, A.decimals)} ${A.symbol} on Base${A.native ? ', and the network fee is paid in ETH too' : ''}: not enough for ${amt}. Nothing was sent.`);
+    const sim = await simulateSend(read, p.asset, from, p.to.address, p.amount).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));
+    if (!sim.ok) throw new Error(`The send was tried on a copy of Base first and ${sim.why}. Nothing was sent.`);
+    if (o.open && !o.open()) throw new Error('Closed. Nothing was sent.');
+    await stillSame(eth, from, CHAIN_ID, 'Nothing was sent.');
+    step('sign', `Confirm it in your wallet: ${amt} to ${p.to.address.slice(0, 6)}…${p.to.address.slice(-4)}. Check that the wallet shows the same full address.`);
+    const quiet = stillWaiting(() => step('sign', TX_WAIT_NOTE));
+    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: tx.to, data: tx.data, value: '0x' + tx.value.toString(16), chainId: '0x' + CHAIN_ID.toString(16) }] }).finally(quiet);
+    if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new WalletError('The wallet gave no transaction hash. Check its activity list before trying again.');
+    sent = true;
+    step('mining', 'Sent. Waiting for the network.');
+    const end = Date.now() + (o.waitMs ?? 180_000);
+    while (Date.now() < end) {
+      const [r] = await onBase(read)([{ method: 'eth_getTransactionReceipt', params: [hash] }]).catch(() => [{} as { result?: unknown }]);
+      const st = (r?.result as any)?.status;
+      if (st === '0x1') return { state: 'done', hash };
+      if (st === '0x0') return { state: 'reverted', hash };
+      await new Promise((ok) => setTimeout(ok, o.pollMs ?? 2000));
+    }
+    return { state: 'unseen', hash };
+  } catch (e: any) {
+    if (sent) throw e;
+    if (e instanceof WalletError && e.code !== 4100) throw e;
+    if (isDeclined(e) || (walletCode(e) === undefined && !(e instanceof WalletError) && /reject|denied|cancel/i.test(String(e?.message)))) throw new WalletError('You declined in the wallet. Nothing was sent.');
+    if (walletCode(e) !== undefined) throw await afterTxError(eth, e, 'The wallet did not send it');
+    throw e;
+  }
+}
+
+export function sendResultText(r: SendResult, amt: string): string {
+  return r.state === 'done' ? `Sent: ${amt} arrived on Base (confirmed).`
+    : r.state === 'reverted' ? `The transaction failed on Base (reverted): nothing was moved. Only the network fee was paid.`
+    : 'Sent, but not confirmed after 3 minutes. Check it in your wallet before sending again.';
+}
