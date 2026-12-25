@@ -19,6 +19,7 @@
 //   r0 verify-enclave ... --ear [--ear-key FILE]   print the result as an IETF RATS EAR claims-set (signed as a JWT
 //   r0 verify-check <check.json> [--key HEX]       a paid machine check from r0's server (POST /api/check, x402):
 //                                                  r0's signature, and every check repeated here offline
+//   r0 verify-notary <hash | note.json> [--key HEX] is this hash timestamped in a batch on Base (paid notary, x402)
 //   r0 verify-enclave ... --save-evidence FILE     keep the raw evidence of this check (redo it later with verify-evidence)
 //                                                  with --ear-key; the key file is created on first use)
 //   r0 ear                                         r0's own signed results (EAR JWTs) from its status watcher, checked
@@ -32,6 +33,7 @@
 // on any warning: verify-enclave exits 1, chat sends nothing).
 // Also importable: import { verifyEnclave, verifyReceiptFile, verifyAppBuild, status } from './r0.mjs'
 import { strictReason } from '../../attest/src/strict.ts';
+import { chainText } from '../../attest/src/anchorCheck.ts';
 import { advisoryTable, advisoryLines } from '../../attest/src/advisories.ts';
 import { ENGINE_ADVISORIES, REVIEWED as ENGINE_REVIEWED, advisoryUrl, engineAdvisoryLines } from '../../attest/src/engineAdvisories.ts';
 import { errorDoc } from '../../attest/src/checkDocs.ts';
@@ -40,7 +42,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { verifyShare } from './sdk.ts';
 import { statusLines } from './statusText.ts';
-import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, statusEar, status, DEFAULT_API } from './sdk.ts';
+import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, verifyNotary, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
 const R0_VERSION = '0.1.0';
@@ -65,6 +67,7 @@ const USAGE = `usage:
   r0 keys
   r0 witness --key FILE --state FILE --name NAME
   r0 verify-evidence <evidence.json> [--fresh]
+  r0 verify-notary <0x hash | note.json> [--key HEX]   (a timestamped hash: in which batch on Base, and since when)
   r0 verify-check <check.json> [--key HEX]   (a paid machine check from r0's server: signature, then every check repeated offline)
   r0 verify-enclave ... --save-evidence FILE
   r0 status
@@ -430,6 +433,19 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         printChecks(v.checks, out);
       }
       return v.state === 'failed' ? 1 : 0;
+    }
+    if (cmd === 'verify-notary') {
+      const a = pos[0];
+      if (!a) { out('usage: r0 verify-notary <0x hash | note.json> [--key HEX]'); return 2; }
+      const arg = /^0x[0-9a-fA-F]{64}$/.test(a) ? a : JSON.parse(fs.readFileSync(a, 'utf8'));
+      const v = await verifyNotary(arg, { ...net, key: typeof flags.key === 'string' ? flags.key : undefined });
+      if (json) { out(JSON.stringify(v, null, 1)); return v.outcome.state === 'anchored' && v.noteValid !== false ? 0 : 1; }
+      if (v.note) out(`${MARK[v.noteValid ? 'pass' : 'fail']} Note signed by the key ${v.key}: r0 received ${v.hash} at ${v.note.receivedAt} (r0's clock)`);
+      const o2 = v.outcome;
+      if (o2.state === 'anchored') out(`${MARK.pass} In a batch on ${chainText(o2.chainId)} since ${new Date(o2.time * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC (the chain's time)\n         root ${o2.root}, transaction ${o2.tx}`);
+      else out(`${MARK[o2.state === 'pending' ? 'warn' : 'fail']} ${o2.state === 'pending' ? 'Not in a batch on the chain yet' : o2.state === 'unknown' ? 'Could not check' : 'Does not match'}: ${o2.why}`);
+      out('It proves this hash existed by that time. It does not show who made the work, what it is, or that it is any good.');
+      return o2.state === 'anchored' && v.noteValid !== false ? 0 : 1;
     }
     if (cmd === 'verify-check') {
       const file = pos[0];

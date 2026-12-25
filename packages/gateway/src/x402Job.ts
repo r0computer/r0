@@ -34,6 +34,9 @@ export interface PaidJobOpts<T> {
   /** reads the request body; a string is the reason it is refused (400, nothing verified or charged) */
   parse: (body: Uint8Array) => T | string;
   run: (input: T) => Promise<JobOutcome>;
+  /** called when the payment for a result is settled, and again when the same payment asks again: must be idempotent
+   *  (X402-notary: only a paid hash enters the batch) */
+  onPaid?: (body: object) => void;
   /** limits and ledger per paying wallet and in total (Main2Guard with test-network limits) */
   cap: Main2Guard;
   lookup?: PaidLookup;
@@ -107,7 +110,7 @@ export function createPaidJob<T>(o: PaidJobOpts<T>) {
     const from = String(auth.from).toLowerCase();
     const kept = read(authKey);
     if (kept && kept.input !== inputHash) return nothing(402, 'this payment was sent with another request');
-    if (kept?.state === 'done') return answer(kept);
+    if (kept?.state === 'done') { try { o.onPaid?.(kept.body); } catch { /* logged on the first call */ } return answer(kept); }
     if (kept?.state === 'unsettled') return settle(authKey, kept, payload, req, auth);
     const v: any = await server.verifyPayment(payload, req).catch(() => ({ isValid: false, invalidReason: 'facilitator unreachable' }));
     if (!v.isValid) return nothing(402, 'payment invalid: ' + String(v.invalidReason ?? 'unknown').slice(0, 80));
@@ -136,6 +139,7 @@ export function createPaidJob<T>(o: PaidJobOpts<T>) {
       if (g) o.cap.commit(g, tx, 0); else o.cap.paidLate(q.from, o.usd, tx, 0);
       const d: Kept = { ...k, state: 'done', tx };
       keep(authKey, d);
+      try { o.onPaid?.(k.body); } catch (e: any) { log({ event: 'x402_job_onpaid_fail', reason: `${o.name}: ${String(e?.message ?? e).slice(0, 60)}` }); }
       log({ event: 'x402_job_paid', reason: o.name });
       return answer(d, header);
     };

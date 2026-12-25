@@ -3,6 +3,8 @@
 export const PRICES = {
   /** X402-check: one machine check of an enclave (no model is run; r0 pays only the vendor lookups) */
   check: { price: '$0.01', usd: 0.01 },
+  /** X402-notary: one 32-byte hash in the next hourly batch (shares the batch's transaction; gas under the daily cap) */
+  notary: { price: '$0.01', usd: 0.01 },
 } as const;
 
 /** Daily limits for paid jobs on the test network, per paying wallet and in total (USD of test USDC). */

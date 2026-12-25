@@ -30,6 +30,8 @@ import { syncKeys } from '../../attest/src/sync.ts';
 import { replayEvidence, validEvidence, recorder, type Evidence } from '../../attest/src/evidence.ts';
 import { verifyEar, type EarClaims } from '../../attest/src/ear.ts';
 import { verifyMachineCheck, type SignedMachineCheck } from '../../attest/src/machineCheck.ts';
+import { checkNotary, isNotaryNote, isHash32, notaryNoteValid, type SignedNotaryNote } from '../../attest/src/notary.ts';
+import { directRpc, BASE_MAINNET as ANCHOR_MAINNET } from '../../attest/src/anchorCheck.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
 
@@ -340,6 +342,22 @@ export async function verifyEvidenceFile(e: Evidence, o: Options & { fresh?: boo
  *  check-key from the key log with `key`), that its parts agree, and every check repeated offline on its evidence. */
 export async function verifyCheckFile(s: SignedMachineCheck, o: { key?: string } = {}) {
   return verifyMachineCheck(s, { key: o.key });
+}
+
+/** X402-notary: is this hash (or the hash in a notary note) in a batch on Base? Read from r0's public batch list and
+ *  r0's contract on the chain (the chain's time is the proof). A note's signature is checked too (pin `key`). */
+export async function verifyNotary(x: string | SignedNotaryNote, o: Options & { key?: string; rpc?: string; rpcBase?: string } = {}) {
+  const f = o.fetchImpl ?? fetch, API = (o.api ?? DEFAULT_API).replace(/\/+$/, '');
+  const note = typeof x === 'string' ? undefined : x;
+  if (note && !isNotaryNote(note)) throw new Error('not an r0 notary note');
+  const hash = note ? note.note.hash : String(x).toLowerCase();
+  if (!isHash32(hash)) throw new Error('give a 32-byte hash (0x and 64 hex characters) or a notary note file');
+  const sepolia = directRpc(o.rpc ?? 'https://sepolia.base.org', f), mainnet = directRpc(o.rpcBase ?? 'https://mainnet.base.org', f);
+  const outcome = await checkNotary(hash, {
+    rpc: (m, p, id) => (id === ANCHOR_MAINNET ? mainnet : sepolia)(m, p),
+    list: async (id) => { const res = await f(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
+  });
+  return { hash, outcome, ...(note ? { noteValid: notaryNoteValid(note, o.key), note: note.note, key: note.signature.key } : {}) };
 }
 
 /** r0's signed attestation results (EAR JWTs) from its status watcher, each checked against the EAR key in /config.

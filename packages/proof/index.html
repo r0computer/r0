@@ -41,7 +41,7 @@
       <div id="picked" class="picked" aria-live="polite"></div>
       <details class="note"><summary>What you are looking at</summary>
         <p>The line is the chain; time runs from left to right, with more room for the last hour. Each point is a batch of receipts that r0 stored in one transaction. The roots below it are the batch's Merkle tree: one tip for each receipt, joined in pairs until one hash is left, the root. Only the root is on the chain. Changing any receipt would change it. The number of receipts and the shape of the tree are real; the small bends come from the root hash.</p>
-        <p>Small squares on the line are heads of r0's public key log, stored with the same contract: the list of r0's keys, app builds, TLS certificates and blocked enclaves. They are not receipts and are not counted. When the last 24 hours has no receipt batch, the line widens to 3 or 7 days so the latest batches stay in view, with an even scale (each day the same width); the heading says which.</p>
+        <p>Small squares on the line are heads of r0's public key log, stored with the same contract: the list of r0's keys, app builds, TLS certificates and blocked enclaves. They are not receipts and are not counted. Notary entries (32-byte hashes of other people's work that someone paid r0 to timestamp) go into the same batches; they are counted apart under Notary entries and never as receipts. When the last 24 hours has no receipt batch, the line widens to 3 or 7 days so the latest batches stay in view, with an even scale (each day the same width); the heading says which.</p>
       </details>
     </section>
 
@@ -49,6 +49,7 @@
       <dl>
         <div><dt>Receipt batches</dt><dd id="s-batches">…</dd></div>
         <div><dt>Receipts covered</dt><dd id="s-receipts">…</dd></div>
+        <div><dt>Notary entries</dt><dd id="s-notary">…</dd></div>
         <div><dt>Last batch</dt><dd id="s-last">…</dd></div>
         <div><dt>Enclaves recorded</dt><dd id="s-enclaves">…</dd></div>
       </dl>

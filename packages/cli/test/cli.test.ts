@@ -317,6 +317,22 @@ describe('r0 command line', () => {
     expect((await run('verify-evidence')).code).toBe(2);
   });
 
+  it('X402-notary: verify-notary looks a hash up in r0\'s batch list; a note with a wrong signature fails', async () => {
+    const { makeNotaryNote, signNotaryNote } = await import('../../attest/src/notary.ts');
+    const h = '0x' + 'ab'.repeat(32);
+    const p = await run('verify-notary', h);
+    expect(p.code).toBe(1);
+    expect(p.text).toMatch(/\[warn\] Not in a batch on the chain yet|\[FAIL\] Could not check/);
+    expect(p.text).toMatch(/does not show who made the work/);
+    const s = signNotaryNote(makeNotaryNote(h, { receivedAt: new Date(), batchDue: new Date(), proofBase: 'x', chainId: 8453 }), '66'.repeat(32));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-not-'));
+    fs.writeFileSync(path.join(dir, 'n.json'), JSON.stringify({ ...s, note: { ...s.note, receivedAt: '2020-01-01T00:00:00.000Z' } }));
+    const bad = await run('verify-notary', path.join(dir, 'n.json'));
+    expect(bad.code).toBe(1);
+    expect(bad.text).toMatch(/\[FAIL\] Note signed by the key/);
+    expect((await run('verify-notary')).code).toBe(2);
+  });
+
   it('X402-check: verify-check repeats a paid machine check offline; a changed outcome or another key fails', async () => {
     const { runMachineCheck } = await import('../../gateway/src/machineCheck.ts');
     const { sha256: h } = await import('@noble/hashes/sha2.js');

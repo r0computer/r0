@@ -48,8 +48,9 @@ async function open(b, c, o = {}) {
     return r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(q.map((x) => ({ jsonrpc: '2.0', id: x.id, result: c.answer(x.method, x.params) }))) });
   });
   // U-count: r0's batch list (same origin) says how many receipts per batch are own tests; no list: no split
-  await page.route((u) => u.origin === UO && /\/batches(-8453)?\.json$/.test(u.pathname), (r) => c.own
-    ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ v: 1, upTo: 0, nextAt: 0, batches: Object.entries(c.own).map(([i, k]) => ({ leaves: [], tx: w(900 + Number(i)), own: k })) }) })
+  // X402-notary: and how many leaves are notary entries (never receipts)
+  await page.route((u) => u.origin === UO && /\/batches(-8453)?\.json$/.test(u.pathname), (r) => c.own || c.notary
+    ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ v: 1, upTo: 0, nextAt: 0, batches: [...new Set([...Object.keys(c.own ?? {}), ...Object.keys(c.notary ?? {})])].map((i) => ({ leaves: [], tx: w(900 + Number(i)), ...(c.own?.[i] !== undefined ? { own: c.own[i] } : {}), ...(c.notary?.[i] ? { notary: c.notary[i] } : {}) })) }) })
     : r.fulfill({ status: 404, body: '' }));
   await page.clock.install(); // the page's minute can be skipped
   await page.goto(U);
@@ -142,6 +143,22 @@ try {
     await page.locator('.tree[data-id="2"]').press('Enter');
     assert.match(await text(page, '#picked'), /Own testsnot counted apart/);
     if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-owntests.png`, fullPage: true });
+    assert.deepEqual(errors, []); await ctx.close();
+  }
+  { // X402-notary: batch 3 holds only notary entries (0 on the chain: not a key log head), batch 5 one beside 2 receipts
+    const c0 = chain();
+    const { ctx: k0, page: p0 } = await open(b, c0); await status(p0, /^Complete/);
+    const squares = await p0.locator('rect.keylog').count(); await k0.close();
+    const c = chain(); c.notary = { 3: 2, 5: 1 };
+    const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
+    await page.waitForFunction(() => document.querySelector('#s-notary').textContent === '3', null, { timeout: 15000 });
+    assert.equal(await text(page, '#s-receipts'), '51', 'notary entries never add to receipts');
+    assert.equal(await text(page, '#s-batches'), '5', 'a notary-only batch is not a receipt batch');
+    assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 1 notary entry/);
+    assert.match(await text(page, '#picked'), /Notary entries1 \(hashes of other people's work/);
+    assert.match(await text(page, '#status'), /\(0 of them key log heads, 1 with notary entries only\)/);
+    assert.equal(await page.locator('rect.keylog').count(), squares - 1, 'the notary-only batch is not drawn as a key log head');
+    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-notary.png`, fullPage: true, caret: 'initial' });
     assert.deepEqual(errors, []); await ctx.close();
   }
   console.log('proof: ok', browserName, NET);

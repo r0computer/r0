@@ -56,6 +56,7 @@ import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear
 import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
 import { checkSaleRoutes } from './checkSale.ts';
+import { notarySaleRoutes } from './notarySale.ts';
 import { JOB_LIMITS } from './x402Prices.ts';
 import { openApiDoc } from './openapi.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
@@ -231,6 +232,15 @@ async function main() {
     publicKey: checkKey, payTo, demo: upstream.mode === 'demo', facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
     cap: new Main2Guard(path.join(DATA, 'check-sales-ledger.jsonl'), path.join(DATA, 'check-sales-off'), Date.now, JOB_LIMITS, 'Paid checks', 'checks'),
   });
+  // X402-notary: one paid 32-byte hash into the hourly receipt batch (own note key, own limits, stop file .data/notary-sales-off)
+  const notarySecret = secretFile('notary-key', () => bytesToHex(randomBytes(32)));
+  const notaryKey = bytesToHex(ed25519.getPublicKey(hexToBytes(notarySecret)));
+  keylog.add('notary-key', notaryKey, 'signs notary notes (x402)');
+  const notaryRoutes = notarySaleRoutes({
+    book: receipts, chain: () => ({ chainId: chain.info.chainId, anchor: chain.info.anchor, network: chain.info.network }), secret: () => notarySecret, publicKey: notaryKey,
+    payTo, facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
+    cap: new Main2Guard(path.join(DATA, 'notary-sales-ledger.jsonl'), path.join(DATA, 'notary-sales-off'), Date.now, JOB_LIMITS, 'Notary entries', 'notary entries'),
+  });
 
   // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
   // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
@@ -316,9 +326,9 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
-      chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, checkKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
+      chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, checkKey, notaryKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,
       // MAIN2-b: present only while mainnet purchases are open (main2Gate)
       ...(mainIssuer && gate.on ? { main2: { key: mainIssuer.publicKeyB64, network: BASE_MAINNET, payTo: gate.payTo, packs: PACKS, buy: '/credits/base/buy', limits: LIMITS } } : {}),

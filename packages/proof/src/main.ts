@@ -23,6 +23,8 @@ $('net-about').textContent = NET.test ? 'Base Sepolia is a test network: its coi
 const batches = new Map<number, Batch>();
 // U-count: own test requests per batch, as r0 says in its batch list (not on the chain; absent before 2026-12-24).
 const ownByTx = new Map<string, number>();
+/** X402-notary: notary entries per batch transaction, as r0's list says (hashes of others' work, never receipts) */
+const notaryByTx = new Map<string, number>();
 let ownAt = -Infinity;
 async function readOwn() {
   if (performance.now() - ownAt < 10 * 60_000) return;
@@ -31,12 +33,19 @@ async function readOwn() {
     const f = await fetch(NET.batchesFile, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
     if (!f.ok) return;
     const j = await f.json();
-    for (const b of Array.isArray(j?.batches) ? j.batches : []) if (typeof b?.tx === 'string' && Number.isInteger(b.own) && b.own >= 0) ownByTx.set(b.tx.toLowerCase(), b.own);
+    for (const b of Array.isArray(j?.batches) ? j.batches : []) {
+      if (typeof b?.tx === 'string' && Number.isInteger(b.own) && b.own >= 0) ownByTx.set(b.tx.toLowerCase(), b.own);
+      if (typeof b?.tx === 'string' && Number.isInteger(b.notary) && b.notary > 0) notaryByTx.set(b.tx.toLowerCase(), b.notary);
+    }
     paint();
   } catch { ownAt = -Infinity; /* tried again on the next refresh */ }
 }
 /** Own tests in a batch, or undefined when the batch was not split (older, or a count that does not fit). */
 const ownOf = (b: Batch) => { const k = ownByTx.get(b.tx.toLowerCase()); return k !== undefined && k <= b.receipts ? k : undefined; };
+/** X402-notary: notary entries in a batch (0 when none or not listed). The chain's count holds receipts only. */
+const notaryOf = (b: { tx: string }) => notaryByTx.get(b.tx.toLowerCase()) ?? 0;
+/** A batch with no receipts is a key log head, unless r0's list says it holds notary entries. */
+const keyLogOf = (b: Batch) => b.keyLog && !notaryOf(b);
 const tests = (x: number) => `${n(x)} own ${x === 1 ? 'test' : 'tests'}`;
 const records = new Map<number, string>();
 let enclaves: Enclave[] = [];
@@ -59,12 +68,13 @@ $('replay').addEventListener('click', () => ($('replay').dataset.on ? (timeline.
 function details() {
   const b = batches.get(picked), box = $('picked');
   if (!b) { box.replaceChildren(h('p', { class: 'sub' }, head ? 'No batch to show yet.' : 'Reading the chain…')); return; }
-  const key = `${b.batch}:${ownOf(b) ?? ''}`;
+  const key = `${b.batch}:${ownOf(b) ?? ''}:${notaryOf(b)}`;
   if (box.dataset.key === key) { const t = box.querySelector('[data-ago]'); if (t) t.textContent = ago(now() - b.time); return; } // no repeat for screen readers
   box.dataset.key = key;
   box.replaceChildren(h('h3', {}, `Batch ${b.batch}`), h('dl', { class: 'kv' },
     h('dt', {}, 'Receipts'), h('dd', {}, n(b.receipts)),
     h('dt', {}, 'Own tests'), h('dd', {}, ownOf(b) !== undefined ? `${n(ownOf(b)!)}, other requests ${n(b.receipts - ownOf(b)!)}` : 'not counted apart (batches before 24 December 2026)'),
+    ...(notaryOf(b) ? [h('dt', {}, 'Notary entries'), h('dd', {}, `${n(notaryOf(b))} (hashes of other people's work, timestamped; not receipts and not counted as receipts)`)] : []),
     h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, b.root),
     h('dt', {}, 'Block'), h('dd', {}, n(b.block)),
     h('dt', {}, 'Time'), h('dd', {}, utc(b.time), ' (', h('span', { 'data-ago': '', 'aria-hidden': 'true' }, ago(now() - b.time)), ')'),
@@ -88,13 +98,14 @@ function paint() {
     const note = $('span-note');
     note.hidden = span === DAY || !(newest || complete());
     note.textContent = span === DAY ? '' : newest && t - newest.time <= span ? `No receipt batch in the last 24 hours, so the line shows the last ${spanName(span)}. A batch is stored only in an hour when r0 issued receipts.` : `No receipt batch in the last ${spanName(span)}. A batch is stored only in an hour when r0 issued receipts.`;
-    const items = known().filter((b) => t - b.time <= span).map((b) => ({ id: b.batch, age: t - b.time, receipts: b.receipts, root: b.root, keyLog: b.keyLog }));
+    const items = known().filter((b) => t - b.time <= span).map((b) => ({ id: b.batch, age: t - b.time, receipts: b.receipts, root: b.root, keyLog: keyLogOf(b) }));
     if (items.length || complete()) { timeline.update(items, newest?.batch ?? -1, picked, !drawn, span); drawn = true; }
     ($('replay') as HTMLButtonElement).disabled = !items.some((i) => !i.keyLog);
     $('s-enclaves').textContent = n(head.enclaves);
     const all = complete();
     $('s-batches').textContent = all ? n(list.length) : '…';
     $('s-receipts').textContent = all ? n(list.reduce((a, b) => a + b.receipts, 0)) : '…';
+    $('s-notary').textContent = all ? n(known().reduce((a, b) => a + notaryOf(b), 0)) : '…';
     $('s-last').textContent = newest ? ago(t - newest.time) : all ? 'none yet' : '…';
     const split = list.filter((b) => ownOf(b) !== undefined), own = split.reduce((a, b) => a + ownOf(b)!, 0), counted = split.reduce((a, b) => a + b.receipts, 0);
     $('s-split').textContent = !all || !split.length ? (NET.test ? 'These totals include r0\'s own test requests; these older batches were not split.' : 'These totals include r0\'s own test requests. From 24 December 2026 each new batch counts them apart; older batches keep one total.')
@@ -102,7 +113,7 @@ function paint() {
   }
   details();
   setRows('batches', list.slice(0, 20).map((b) => h('div', { class: 'row' },
-    h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : ''))),
+    h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : '') + (notaryOf(b) ? `, ${n(notaryOf(b))} notary ${notaryOf(b) === 1 ? 'entry' : 'entries'}` : ''))),
     h('div', {}, h('div', { class: 'mono' }, short(b.root)), h('div', { class: 'sub' }, `Block ${n(b.block)}, ${utc(b.time)}`)),
     h('div', { class: 'links' }, out(`${EXPLORER}/tx/${b.tx}`, 'Basescan')))), head && complete() ? 'No batch yet.' : 'Reading the chain…');
   setRows('enclaves', [...enclaves].reverse().map((e) => h('div', { class: 'row' },
@@ -113,7 +124,7 @@ function paint() {
   st.classList.toggle('bad', !!failed);
   st.textContent = failed ? (head ? `The last refresh failed (${failed}). The numbers above are from ${ago(t - head.time)}. Trying again every minute.` : `No public node answered (${failed}). Trying again every minute.`)
     : !head ? `Reading ${NET.name}…`
-    : complete() ? `Complete: all ${n(head.batches)} entries of the contract read up to block ${n(head.block)} (${n(known().length - list.length)} of them key log heads). Refreshed every minute.`
+    : complete() ? `Complete: all ${n(head.batches)} entries of the contract read up to block ${n(head.block)} (${n(known().filter(keyLogOf).length)} of them key log heads${known().some((b) => b.keyLog && notaryOf(b)) ? `, ${n(known().filter((b) => b.keyLog && notaryOf(b)).length)} with notary entries only` : ''}). Refreshed every minute.`
     : from <= DEPLOY_BLOCK ? `Found ${n(known().length)} of the ${n(head.batches)} entries the contract counts. The totals stay empty until all are read.`
     : `Reading older blocks: ${n(known().length)} of ${n(head.batches)} entries so far.`;
   $('live').className = 'live ' + (failed ? 'off' : head ? 'on' : '');

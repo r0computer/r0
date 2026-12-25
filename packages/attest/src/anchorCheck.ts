@@ -29,7 +29,7 @@ export interface AnchorList {
   v: 1; chainId: number; contract: string;
   /** every receipt r0 signed up to this time (unix ms) is in a batch below */ upTo: number;
   /** next round (unix ms) */ nextAt: number;
-  batches: { leaves: string[]; tx: string; /** where to look; both are checked on the chain */ block?: number; batch?: number; /** U-count: how many of the leaves are r0's own test requests, as r0 says (not on the chain); absent on batches before 2026-12-24 */ own?: number }[];
+  batches: { leaves: string[]; tx: string; /** where to look; both are checked on the chain */ block?: number; batch?: number; /** U-count: how many of the leaves are r0's own test requests, as r0 says (not on the chain); absent on batches before 2026-12-24 */ own?: number; /** X402-notary: how many leaves are notary entries, not receipts (not counted on the chain) */ notary?: number }[];
 }
 export type AnchorOutcome =
   | { state: 'anchored'; proof: ReceiptProof; time: number; batch?: number; block?: number; /** the file holds reasoning the receipt does not cover */ uncovered?: true; chainId: number }

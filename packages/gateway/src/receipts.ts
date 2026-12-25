@@ -12,7 +12,7 @@ import { log } from './log.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import type { OwnTests } from './ownTests.ts';
 
-export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
 
 export { buildTree };
 
@@ -23,6 +23,7 @@ const networkOf = (chainId: number) => Object.keys(PUBLIC_NETWORKS).find((n) => 
 export class ReceiptBook {
   private pending: string[] = [];
   private pendingOwn = new Set<string>(); // U-count: pending leaves of r0's own tests
+  private pendingNotary = new Set<string>(); // X402-notary: pending leaves that are notary entries, not receipts
   private known = new Set<string>(); // every leaf, pending or in a batch
   private batches: Batch[] = [];
   /** Per public network: every receipt signed up to then is anchored (on that network or an earlier one). */
@@ -42,7 +43,7 @@ export class ReceiptBook {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const p = `${dir}/receipts.json`;
     if (fs.existsSync(p)) {
-      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []);
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []); this.pendingNotary = new Set(j.pendingNotary ?? []);
       // Files from before MAIN1 hold one number: the Base Sepolia one.
       this.upTo = j.upToBy ?? (typeof j.upTo === 'number' ? { 'base-sepolia': j.upTo } : {});
     }
@@ -53,7 +54,7 @@ export class ReceiptBook {
   signText(message: string): Promise<string> { return this.account.signMessage({ message }); }
   get pqKeyId() { return pqKeyId(this.pq.publicKey); }
   /** Replaced in one step: a stop in the middle of writing must not leave half a file. */
-  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
+  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], pendingNotary: [...this.pendingNotary], batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
 
   async sign(core: ReceiptCore, own = false) {
     const rh = receiptHash(core) as Hex;
@@ -63,14 +64,25 @@ export class ReceiptBook {
     return { receiptHash: rh, r0: { signer: this.account.address, signature }, r0pq: pqSign(rh, this.pq), leaf };
   }
 
+  /** X402-notary: adds a notary leaf (attest/src/notary.ts notaryLeaf) to the next batch. 'known' when that leaf is
+   *  already pending or in a batch (the earlier one stands). */
+  addNotary(leaf: string): 'added' | 'known' {
+    leaf = leaf.toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(leaf)) throw new Error('bad leaf');
+    if (this.known.has(leaf)) return 'known';
+    this.known.add(leaf); this.pending.push(leaf); this.pendingNotary.add(leaf); this.save();
+    return 'added';
+  }
+
   /** Closes the pending batch and anchors every unanchored batch if the chain is writable. */
   async anchor(): Promise<void> {
     const closed = Date.now();
     if (this.pending.length) {
       const { root } = buildTree(this.pending);
-      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), own: this.pending.filter((l) => this.pendingOwn.has(l)).length });
+      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length });
       this.pending = [];
       this.pendingOwn.clear();
+      this.pendingNotary.clear();
       this.save();
     }
     const c = this.chain();
@@ -81,7 +93,8 @@ export class ReceiptBook {
         // A restart between sending and the answer must not send the same root twice: the contract refuses that, and
         // the refused batch would hold back every later one.
         const done = b.sent && await c.anchoredTx(b.root as Hex, b.sent as Hex);
-        const tx = done || await c.anchorRoot(b.root as Hex, b.leaves.length, (h) => { b.sent = h; this.save(); });
+        // X402-notary: the count on the chain is receipts only, so notary entries never add to receipt totals
+        const tx = done || await c.anchorRoot(b.root as Hex, b.leaves.length - (b.notary ?? 0), (h) => { b.sent = h; this.save(); });
         delete b.sent;
         b.anchored = { network: c.info.network, txHash: tx, chainId: c.info.chainId, contract: c.info.anchor! };
         this.save();
@@ -112,7 +125,7 @@ export class ReceiptBook {
     const network = networkOf(chainId) ?? 'base-sepolia';
     const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
     return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.nextAt(),
-      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}) })) };
+      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}) })) };
   }
 
   proof(leaf: string) {
