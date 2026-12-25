@@ -47,6 +47,12 @@ export function canPick(v: Verified | undefined, last?: LastCheck, serverAt?: st
   return pickable(v) || ((!v || !!v.unreached) && (!!last || !!serverAt));
 }
 
+/** NIGHT-1j: why a model carries the busy tag (the gateway's mark; times rounded to the hour). */
+export function busyWhy(m: Pick<Model, 'busy'>): string {
+  const b = m.busy; if (!b) return '';
+  return `The last ${b.fails} messages to this model failed at its provider (since ${b.since.slice(11, 16)} UTC on ${b.since.slice(0, 10)}). Credits came back each time. Its hardware check is not affected; try again later or pick another model.`;
+}
+
 export function ModelPicker({ models, shielded = [], trial = [], invited = true, vmap, last = {}, speeds = {}, current, disabled, onPick, onOpen, details }: { models: Model[]; /** S1c: models at providers that read the text; listed in their own section, never as verified */ shielded?: Model[]; /** S1-trial: Shielded model ids in the free trial (only when it is open) */ trial?: string[]; /** S1-ux: this device holds an invite; without one only free-trial models can be picked */ invited?: boolean; vmap: Record<string, Verified | undefined>; last?: Record<string, LastCheck>; speeds?: SpeedLog; current: string; disabled?: boolean; onPick: (id: string) => void; /** P3e: start checking the other models */ onOpen?: () => void; /** U-badge: the verification sheet of one listed model, opened from its status chip */ details: (d: { m: Model; close: () => void; use?: () => void }) => ComponentChildren }) {
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -70,6 +76,8 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
   const search = useRef<HTMLInputElement>(null);
   const tf = useTextField();
   const all = rows.map((r) => r.row);
+  // NIGHT-1j: "busy" only when no other provider of the same model answers (a message fails over to it on its own)
+  const allBusy = new Set(rows.filter((r) => r.members.every((x) => x.busy)).map((r) => sameModelKey(r.row)));
   const long = all.length + shielded.length >= SEARCH_FROM; // S1-more: a long Shielded list alone also gets search and filters
   // S1-look: the Shielded chip shows only the Shielded section (with the other chips applied to it)
   const shOn = on.includes('shielded'), hwOn = on.filter((x) => x !== 'shielded');
@@ -226,7 +234,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
               const rel = releaseTag(m, all);
               return (
                 <li key={sameModelKey(m)} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${can ? '' : 'off'}`}
-                  aria-label={`${m.name}, ${badgeSpoken(b)}${rel ? ', ' + rel.text.toLowerCase() : ''}${m.experimental ? ', experimental' : ''}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
+                  aria-label={`${m.name}, ${badgeSpoken(b)}${m.busy && allBusy.has(sameModelKey(m)) ? ', busy at its provider: ' + busyWhy(m) : ''}${rel ? ', ' + rel.text.toLowerCase() : ''}${m.experimental ? ', experimental' : ''}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
                   onMouseMove={() => { /* not on enter: a list opening under a resting pointer must keep the current model highlighted */ keyMove.current = false; if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell" aria-disabled={!can /* not on the row: that would mark the status chip as disabled too */}>{m.name}</span>
@@ -239,6 +247,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
                   </div>
                   <div class="opt-tags" role="gridcell">
                     {wait === sameModelKey(m) && <span class="tag waiting" role="status">Picked when its check passes</span>}
+                    {m.busy && allBusy.has(sameModelKey(m)) && <span class="tag busy" title={busyWhy(m)}>Busy at provider</span>}
                     {rel && <span class="tag" title={rel.why}>{rel.text}</span>}
                     <span class="tag">{contextLabel(m.context)} context</span>
                     <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>

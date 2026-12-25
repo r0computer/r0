@@ -10,6 +10,7 @@ export interface Model { id: string; name: string; provider: string; credits: nu
   /** U-effort: the least thinking this model takes. */ quick?: 'none' | 'low';
   /** U-speed2: short thinking measured faster on this model, so the app asks for it by default (Settings, Short thinking). */ quickAuto?: boolean;
   /** Takes images as input. */ images?: boolean; /** U-inkling2: the provider marks it experimental. */ experimental?: boolean; /** Family for grouping (publisher). */ family?: string;
+  /** NIGHT-1j: the last messages to this model all failed at its provider (since: hour of the first failure). */ busy?: { since: string; fails: number };
   /** S1-more (Shielded): takes a reasoning setting, is made for coding, is one of the 8 shown first. */ reasoning?: boolean; code?: boolean; recommended?: boolean; /** S1-all: an older generation or dated version, under "Older models" */ older?: boolean;
   /** When the gateway's own full attestation check last passed (the browser still checks before sending). */ checkedAt?: string; /** P3c: it passed only partly */ checkedPartly?: boolean }
 export interface ProviderInfo { id: string; name: string; status: 'live' | 'demo' | 'attest-only'; models: number }

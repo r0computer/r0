@@ -6,7 +6,7 @@ import type { LastCheck } from './lastChecks.ts';
 import { onlyNotes } from './plainChecks.ts';
 import { summary, type SpeedLog } from './speed.ts';
 
-type M = { id: string; weights?: string; images?: boolean; checkedAt?: string; checkedPartly?: boolean };
+type M = { id: string; weights?: string; images?: boolean; checkedAt?: string; checkedPartly?: boolean; busy?: unknown };
 
 /** Models with equal open weights are the same model (ids differ per provider). */
 export const sameModelKey = (m: { id: string; weights?: string }) => (m.weights || m.id).toLowerCase();
@@ -27,7 +27,7 @@ export function checkRank(v?: Verified, last?: LastCheck, serverAt?: string, par
  *  then catalog order. With needImages, members that cannot read images come last. */
 export function bestOf<T extends M>(ms: T[], vmap: Record<string, Verified | undefined>, last: Record<string, LastCheck> = {}, speeds: SpeedLog = {}, prefer?: string, needImages = false): T {
   const speed = (m: T) => summary(speeds[m.id])?.firstS ?? Infinity;
-  const key = (m: T, i: number): number[] => [needImages && !m.images ? 1 : 0, checkRank(vmap[m.id], last[m.id], m.checkedAt, m.checkedPartly), speed(m), m.id === prefer ? 0 : 1, i];
+  const key = (m: T, i: number): number[] => [needImages && !m.images ? 1 : 0, checkRank(vmap[m.id], last[m.id], m.checkedAt, m.checkedPartly), m.busy ? 1 : 0 /* NIGHT-1j: a provider that keeps failing goes after one that answers equally well checked */, speed(m), m.id === prefer ? 0 : 1, i];
   const keyed = ms.map((m, i) => ({ m, k: key(m, i) }));
   keyed.sort((a, b) => { for (let j = 0; j < a.k.length; j++) if (a.k[j] !== b.k[j]) return a.k[j] - b.k[j]; return 0; });
   return keyed[0].m;

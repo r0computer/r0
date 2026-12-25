@@ -1,4 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
+import { BusyBoard, busyText } from './providerBusy.ts';
 import * as fs from 'node:fs';
 import { pickDefault } from './defaultModel.ts';
 import type { ShieldedService } from './shielded.ts';
@@ -65,6 +66,7 @@ export interface AppDeps {
   seenSignatures?: SeenSignatures;
   /** U-count: notes requests paid with operator-grant tokens, so their receipts count as r0's own tests. */
   ownTests?: OwnTests;
+  /** NIGHT-1j: per-model provider failures (busy marks in /config); in memory when not given. */ busy?: BusyBoard;
 }
 
 export const E2EE_HEADERS = ['x-signing-algo', 'x-client-pub-key', 'x-model-pub-key', 'x-encryption-version', 'x-no-aliasing'];
@@ -153,6 +155,7 @@ export function createApp(d: AppDeps) {
   const free = new RateLimiter(d.freeCreditsPerDay, 24 * 3600 * 1000);
   const freeAll = new FreeTotal(d.freeTotalPerDay ?? FREE_TOTAL_PER_DAY, undefined, d.freeTotalFile);
   const answered = new AnsweredClaims();
+  const provBusy = d.busy ?? new BusyBoard();
   const relayLimit = new RateLimiter(d.relayLimitPerMin, 60 * 1000);
   const gatewayLimit = new RateLimiter(d.gatewayLimitPerMin ?? 1200, 60 * 1000);
   // Direct (not relayed) writes that grow files on disk: receipts and witness cosignatures.
@@ -185,8 +188,8 @@ export function createApp(d: AppDeps) {
     'GET /config': async () => json(200, {
       mode: d.upstream.mode,
       provider: d.upstream.name,
-      models: d.upstream.models(),
-      ...(pickDefault(d.upstream.models()) ? { defaultModel: pickDefault(d.upstream.models()) } : {}), // U-speed
+      models: provBusy.mark(d.upstream.models()), // NIGHT-1j: models whose provider keeps failing carry a busy mark
+      ...(pickDefault(d.upstream.models().filter((x) => !provBusy.busy(x.id))) ? { defaultModel: pickDefault(d.upstream.models().filter((x) => !provBusy.busy(x.id))) } : {}), // U-speed; never a busy model
       audioModels: d.upstream.audioModels?.() ?? [],
       imageModels: d.upstream.imageModels?.() ?? [],
       providers: d.upstream.providers?.() ?? [{ id: d.upstream.name, name: d.upstream.name, status: d.upstream.mode, models: d.upstream.models().length }],
@@ -402,6 +405,10 @@ export function createApp(d: AppDeps) {
         const up = await d.upstream.chat(model, e2eeHeaders, r.body);
         if (up.status >= 400) spend.release(red.ids!, red.key);
         log({ event: 'chat', model, status: up.status, credits: tokens.length });
+        provBusy.note(model, up.status);
+        // NIGHT-1j: the provider refused it as overloaded. Its own words ("retry with exponential backoff") are for
+        // programs; the app gets a plain sentence, and 503 so it tries the same model at another provider if listed.
+        if (up.status === 429) { void Promise.resolve(up.stream[Symbol.asyncIterator]().return?.()).catch(() => {}); return json(503, { error: busyText(m.name ?? model), code: 'provider_busy' }); }
         const ids = red.ids!;
         let bytes = 0, events = 0;
         const cap = Math.ceil(m.maxOutput * 1.25) + 64; // encrypted events ~ tokens; stop runaway outputs
@@ -419,6 +426,7 @@ export function createApp(d: AppDeps) {
         return { status: up.status, headers: { 'content-type': up.contentType, ...(nonce && /^[0-9a-f]{64}$/.test(nonce) ? { 'ehbp-response-nonce': nonce } : {}) }, stream: counted };
       } catch (e: any) {
         spend.release(red.ids!, red.key);
+        provBusy.note(model, 502);
         log({ event: 'chat_error', model, reason: String(e?.name ?? 'error').slice(0, 40) });
         return json(502, { error: 'provider unavailable, your credits were not used' });
       }

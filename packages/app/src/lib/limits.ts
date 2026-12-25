@@ -34,12 +34,17 @@ export function roughTokens(c: Pick<Chat, 'messages' | 'persona'> & Partial<Pick
 export const CUT_OFF_TEXT = 'The connection ended before the answer was complete. Check your connection and try again.';
 export const TOO_BIG = 'This message is too large to send: the text, documents and pictures of this chat together are over the limit. Nothing was sent. Start a new chat, or attach a smaller file.';
 
+const PROVIDER_BUSY = /overload|rate[ _-]?limit|too many requests|capacity|temporarily unavailable|exponential backoff/i;
+/** The same sentence the gateway sends for a provider that refused a message as overloaded (providerBusy.ts). */
+export const busyText = (name: string): string => `${name} is busy at its provider right now, so it did not answer. Your credits were not used. Try again in a few minutes, or pick another model.`;
 const CONTEXT_ERROR = /context[ _-]?(length|window|size)|maximum context|too many tokens|(prompt|input)[^.]{0,40}too long|longer than the maximum/i;
 /** A provider's "too long for this model" answer, or a browser's network error, in plain words; anything else unchanged. */
 export function plainLimitError(message: string, status: number | undefined, model: { name?: string; id: string }): string {
   if (status === 413) return TOO_BIG;
   if (status === 402 && /already spent/.test(message)) return 'One of your credits had been used before, so nothing was sent. Try again.';
   if (NO_CONNECTION.test(message.trim())) return NO_CONNECTION_TEXT;
+  // NIGHT-1j: a provider's "overloaded, retry with exponential backoff" (a refusal before any answer: credits back)
+  if ((status === 429 && !/^slow down$/i.test(message.trim())) || (status === 503 && PROVIDER_BUSY.test(message))) return busyText(model.name ?? model.id);
   // SA-netdrop: a connection that broke mid-answer was shown in the code's own words
   if (/^(answer stream was cut off\b|ohttp: (truncated chunked response|response too short)$)/i.test(message.trim())) return CUT_OFF_TEXT;
   if (!CONTEXT_ERROR.test(message)) return message;

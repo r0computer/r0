@@ -41,6 +41,7 @@ import { TinfoilUpstream, fetchRouterReport } from './upstream/tinfoil.ts';
 import { fetchChutesEvidence, CHUTES_PROBE, ChutesUpstream } from './upstream/chutes.ts';
 import { fullCheck } from './fullCheck.ts';
 import { SeenSignatures } from './sigSeen.ts';
+import { BusyBoard } from './providerBusy.ts';
 import { OwnTests, OPERATOR_TOKENS_FILE } from './ownTests.ts';
 import { MockEhbpUpstream, MOCK_B_PROVIDER } from './upstream/mockEhbp.ts';
 import { MultiUpstream } from './upstream/multi.ts';
@@ -294,7 +295,7 @@ async function main() {
   const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS }));
   const openapiRoute = { 'GET /openapi.json': async () => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }, body: openapi }) };
   const app = createApp({
-    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
+    upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, busy: new BusyBoard(path.join(DATA, 'provider-busy.json')), spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     ...(Number(process.env.R0_FREE_DAILY_TOTAL) > 0 ? { freeTotalPerDay: Number(process.env.R0_FREE_DAILY_TOTAL) } : {}), // SEC-self
     freeTotalFile: path.join(DATA, 'free-total.json'), // SA-restart

@@ -258,6 +258,8 @@ export class MockUpstream implements Upstream {
     catch { return { status: 400, contentType: 'application/json', stream: (async function* () { yield enc.encode('{"error":{"message":"could not decrypt request"}}'); })() }; }
     // Demo only: a message containing "#outage" makes this simulated provider fail, so failover can be tried.
     if (JSON.stringify(srv.payload?.messages ?? []).includes('#outage')) return { status: 503, contentType: 'application/json', stream: (async function* () { yield enc.encode('{"error":{"message":"simulated outage"}}'); })() };
+    // NIGHT-1j (demo): "#overload" in the last message: the provider refuses it as overloaded, in NEAR's words.
+    if (JSON.stringify(srv.payload?.messages?.at(-1) ?? '').includes('#overload')) return { status: 429, contentType: 'application/json', stream: (async function* () { yield enc.encode('{"error":{"message":"The service is temporarily overloaded. Please retry with exponential backoff."}}'); })() };
     const no = templateError(srv.payload);
     if (no) return { status: 400, contentType: 'application/json', stream: (async function* () { yield enc.encode(`{"error":{"message":"${no}"}}`); })() };
     this.opened?.(srv.payload);

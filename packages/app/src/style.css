@@ -230,6 +230,7 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 .hw { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); border: var(--bw) solid var(--line-strong); border-radius: 999px; padding: 1px 8px; white-space: nowrap; color: var(--mut); }
 .hw.ok { color: var(--accent); border-color: var(--accent); } .hw.warn, .hw.demo { color: var(--warn); border-color: var(--warn); } .hw.bad { color: var(--bad); border-color: var(--bad); }
 .picker-opt .tag.waiting { color: var(--fg); border-color: var(--line-strong); }
+.picker-opt .tag.busy { color: var(--warn); border-color: var(--warn); }
 .picker-opt .opt-name { min-width: 0; }
 /* U-badge: the status chip is its own button. The tap area (::after) is 44 px high without making rows taller; it grows
    downwards, over the tags of the same row, not into the row above. */
