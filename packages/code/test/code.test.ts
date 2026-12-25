@@ -223,6 +223,18 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     expect(t.length).toBeLessThan(200_100); expect(t).toMatch(/cut at 200000 characters of 800000/);
     expect(await ws.read('big.log', 2, 3)).toBe('2: a\n3: a');
   });
+  it('a line range deep in a big file is read (NIGHT-3c), and a range past the end says so', async () => {
+    const d = tmp(), ws = new Workspace(d, yes); const big = path.join(d, 'gen.ts');
+    fs.writeFileSync(big, Array.from({ length: 120_000 }, (_, i) => `const v${i + 1} = ${i + 1};`).join('\n')); // ~2.5 MB, no newline at the end
+    expect(await ws.read('gen.ts', 100_000, 100_002)).toBe('100000: const v100000 = 100000;\n100001: const v100001 = 100001;\n100002: const v100002 = 100002;');
+    expect(await ws.read('gen.ts', 119_999)).toBe('119999: const v119999 = 119999;\n120000: const v120000 = 120000;');
+    expect(await ws.read('gen.ts', 130_000, 130_010)).toBe('(the file has 120000 lines; nothing in lines 130000-130010)');
+    const all = await ws.read('gen.ts', 1, 120_000);
+    expect(all.length).toBeLessThan(200_200); expect(all).toMatch(/\(cut at 200000 characters: ask for a shorter range from line \d+\)$/);
+    fs.writeFileSync(path.join(d, 'crlf.txt'), 'x\r\ny\r\n');
+    expect(await ws.read('crlf.txt', 2, 2)).toBe('2: y');
+    expect(await ws.read('crlf.txt')).toBe('x\r\ny\r\n'); // the whole-file read is unchanged
+  });
   it('tool arguments sent as an object (some providers) are used', async () => {
     const d = tmp(); const ag = new Agent(new Workspace(d, yes), script([]), 'm');
     expect(await ag.runTool('read_file', { path: 'a.txt' } as any)).toBe('one\ntwo\nthree\n');

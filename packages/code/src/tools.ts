@@ -24,7 +24,7 @@ export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|ke
 
 export const TOOLS: ToolDef[] = [
   { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules and build output.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },
-  { name: 'read_file', readOnly: true, description: 'Read a text file of the project. Optional 1-based line range.', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } },
+  { name: 'read_file', readOnly: true, description: 'Read a text file of the project. Optional 1-based line range; for a big file use one (without it only the first 200,000 characters come back).', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } },
   { name: 'search', readOnly: true, description: 'Search the project files for a plain text (not a regular expression). Returns path:line: text, at most 100 hits.', parameters: { type: 'object', properties: { text: { type: 'string' }, path: { type: 'string' } }, required: ['text'] } },
   { name: 'write_file', readOnly: false, description: 'Create or replace a whole file. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
   { name: 'edit_file', readOnly: false, description: 'Replace one exact piece of text in a file with another. old_text must appear exactly once. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } }, required: ['path', 'old_text', 'new_text'] } },
@@ -107,9 +107,8 @@ export class Workspace {
     let got = 0; try { got = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
     const text = buf.subarray(0, got).toString('utf8').slice(0, MAX_READ);
     if (text.includes('\0')) return '(binary file, not shown)';
-    if (!s && !e) return text + (st.size > MAX_READ ? `\n(cut at ${MAX_READ} characters of ${st.size})` : '');
-    const lines = text.split('\n'), a = Math.max(1, Number(s) || 1), b = Math.min(lines.length, Number(e) || lines.length);
-    return lines.slice(a - 1, b).map((l, i) => `${a + i}: ${l}`).join('\n');
+    if (!s && !e) return text + (st.size > MAX_READ ? `\n(cut at ${MAX_READ} characters of ${st.size}: ask for a line range to read further)` : '');
+    return readLines(f, Math.max(1, Math.floor(Number(s)) || 1), Math.floor(Number(e)) || Infinity);
   }
 
   search(text: string, p: string): string {
@@ -206,4 +205,33 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     c.on('close', (code, sig) => done(`exit code ${code ?? sig}\n${out.slice(0, MAX_OUT)}${out.length >= MAX_OUT ? '\n(output cut)' : ''}`));
     c.on('error', (e) => done(`could not start: ${e.message}`));
   });
+}
+
+/** NIGHT-3c: a line range of a file of any size. The file is read in 1 MB pieces only up to the last line asked for
+ *  (a range deep in a big log used to come back empty, as only the first 200,000 characters were read); at most
+ *  MAX_READ characters are returned, and a range past the end says how many lines the file has. */
+export function readLines(f: string, a: number, b: number): string {
+  const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(1 << 20), out: string[] = [];
+  let n = 0, size = 0, rest = Buffer.alloc(0), pos = 0, cut = false;
+  const take = (line: Buffer) => {
+    n++;
+    if (n < a || n > b || cut) return;
+    const l = `${n}: ${line.toString('utf8').replace(/\r$/, '')}`;
+    if (size + l.length > MAX_READ) { cut = true; return; }
+    out.push(l); size += l.length + 1;
+  };
+  try {
+    for (;;) {
+      const got = fs.readSync(fd, buf, 0, buf.length, pos); if (!got) break; pos += got;
+      let chunk = Buffer.concat([rest, buf.subarray(0, got)]), i: number;
+      if (chunk.includes(0)) return '(binary file, not shown)';
+      while ((i = chunk.indexOf(10)) >= 0 && n < b && !cut) { take(chunk.subarray(0, i)); chunk = chunk.subarray(i + 1); }
+      rest = Buffer.from(chunk);
+      if (n >= b || cut) break;
+    }
+    if (n < b && !cut && rest.length) take(rest); // last line without a newline
+  } finally { fs.closeSync(fd); }
+  if (cut) out.push(`(cut at ${MAX_READ} characters: ask for a shorter range from line ${a + out.length})`);
+  if (!out.length) return `(the file has ${n} line${n === 1 ? '' : 's'}; nothing in lines ${a}-${b === Infinity ? 'end' : b})`;
+  return out.join('\n');
 }
