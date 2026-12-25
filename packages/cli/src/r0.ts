@@ -20,6 +20,7 @@
 //   r0 verify-check <check.json> [--key HEX]       a paid machine check from r0's server (POST /api/check, x402):
 //                                                  r0's signature, and every check repeated here offline
 //   r0 verify-notary <hash | note.json> [--key HEX] is this hash timestamped in a batch on Base (paid notary, x402)
+//   r0 buy check|notary|report <arg> --key-file F  X402-live: one paid job (test USDC), checked before signing and after
 //   r0 verify-report <report.json>                 a paid chain report (POST /api/report, x402): receipt + facts/text match
 //   r0 verify-enclave ... --save-evidence FILE     keep the raw evidence of this check (redo it later with verify-evidence)
 //                                                  with --ear-key; the key file is created on first use)
@@ -68,6 +69,7 @@ const USAGE = `usage:
   r0 keys
   r0 witness --key FILE --state FILE --name NAME
   r0 verify-evidence <evidence.json> [--fresh]
+  r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address> --key-file FILE [--out FILE]   (one paid job, x402 on Base Sepolia test USDC; checked before signing and after)
   r0 verify-notary <0x hash | note.json> [--key HEX]   (a timestamped hash: in which batch on Base, and since when)
   r0 verify-check <check.json> [--key HEX]   (a paid machine check from r0's server: signature, then every check repeated offline)
   r0 verify-report <report.json>   (a paid report on a Base address: its receipt, and that the facts and text are what it covers)
@@ -435,6 +437,38 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         printChecks(v.checks, out);
       }
       return v.state === 'failed' ? 1 : 0;
+    }
+    if (cmd === 'buy') {
+      // X402-live: one paid job from r0's x402 shelf (Base Sepolia test USDC), checked here before and after paying
+      const [job, arg] = pos;
+      const usage = 'usage: r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address>  --key-file FILE [--out FILE] [--key HEX]   (Base Sepolia test USDC)';
+      if (!['check', 'notary', 'report'].includes(job ?? '')) { out(usage); return 2; }
+      const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
+      if (!keyFile) { out('Give --key-file FILE: a Base Sepolia test wallet key that holds test USDC (it signs one payment for this job, nothing else).'); return 2; }
+      if (fs.statSync(keyFile).mode & 0o077) out(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
+      const k = fs.readFileSync(keyFile, 'utf8').trim();
+      if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { out(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+      const privateKey = (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`;
+      let input = arg;
+      if (job === 'notary' && typeof flags.file === 'string') {
+        const { createHash } = await import('node:crypto');
+        input = '0x' + createHash('sha256').update(fs.readFileSync(flags.file)).digest('hex');
+        out(`SHA-256 of ${flags.file} (made here; only this hash is sent): ${input}`);
+      }
+      if (!input) { out(usage); return 2; }
+      const pin = typeof flags.key === 'string' ? flags.key : undefined;
+      const { paidCheck, paidNotary, paidReport } = await import('./paidJobs.ts');
+      const r: any = job === 'check' ? await paidCheck({ ...net, privateKey, model: input, key: pin }) : job === 'notary' ? await paidNotary({ ...net, privateKey, hash: input, key: pin }) : await paidReport({ ...net, privateKey, address: input });
+      const file = typeof flags.out === 'string' ? flags.out : `r0-${job}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+      fs.writeFileSync(file, JSON.stringify(r.result, null, 1) + '\n', { mode: 0o600 });
+      const ok = job === 'check' ? r.verdict.ok : job === 'notary' ? r.status.noteValid !== false : r.verdict.ok;
+      if (json) { out(JSON.stringify({ file, ok, payment: r.payment }, null, 1)); return ok ? 0 : 1; }
+      out(`paid on Base Sepolia (test USDC)${r.payment.tx ? `: transaction ${r.payment.tx}` : ''}`);
+      if (job === 'check') out(`${MARK[r.verdict.ok ? 'pass' : 'fail']} ${r.result.check.input.model}: ${r.result.check.result.state}; r0's signature and every check repeated here ${r.verdict.ok ? 'agree' : 'DO NOT agree'}`);
+      if (job === 'notary') out(`${MARK[r.status.noteValid ? 'pass' : 'fail']} Note signed by ${r.status.key}; batch due about ${r.result.note.batchDue}. Later: r0 verify-notary ${file}`);
+      if (job === 'report') out(`${MARK[r.verdict.ok ? 'pass' : 'fail']} Report on ${r.result.report.facts.address} at block ${r.result.report.facts.block}: receipt ${r.verdict.ok ? 'valid and covers exactly these facts and this text' : 'NOT OK'}\n\n${r.result.report.text}`);
+      out(`saved to ${file}`);
+      return ok ? 0 : 1;
     }
     if (cmd === 'verify-notary') {
       const a = pos[0];

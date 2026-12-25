@@ -14,6 +14,7 @@ import { authorizationError } from './x402.ts';
 import type { PaidLookup } from './x402Paid.ts';
 import type { Main2Guard, Reservation } from './main2.ts';
 import { RateLimiter } from './ratelimit.ts';
+import { bazaarJob, type JobListing } from './bazaar.ts';
 import { log } from './log.ts';
 
 export const TEST_NETWORK = 'eip155:84532';
@@ -31,6 +32,8 @@ export interface PaidJobOpts<T> {
   /** public URL of the route (the 402 names it) */
   url: string;
   description: string;
+  /** X402-live: x402 discovery data for the 402 (bazaar extension) */
+  listing?: JobListing;
   /** reads the request body; a string is the reason it is refused (400, nothing verified or charged) */
   parse: (body: Uint8Array) => T | string;
   run: (input: T) => Promise<JobOutcome>;
@@ -84,7 +87,8 @@ export function createPaidJob<T>(o: PaidJobOpts<T>) {
     const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
     if (!sigHeader) {
       // Without a payment the 402 comes first whatever the body (directories probe with an empty POST).
-      const pr = await server.createPaymentRequiredResponse(reqs, { url: o.url, description: o.description, mimeType: 'application/json' }, 'Payment required');
+      const b = o.listing ? bazaarJob(o.listing) : undefined;
+      const pr = await server.createPaymentRequiredResponse(reqs, { url: o.url, description: o.description, mimeType: 'application/json', ...(b?.resource ?? {}) }, 'Payment required', b?.extension);
       return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required', 'cache-control': 'no-store, private' }, body: pr };
     }
     if (ipLimit.hit(r.ip ?? 'relay') < 0) return nothing(429, 'too many paid requests from this address; wait a minute');

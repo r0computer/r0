@@ -1,0 +1,160 @@
+// X402-live: the SDK side of the x402 shelf against the real gateway code in this process (simulated enclave, a
+// pretend facilitator that moves no money, the real x402 client signing with a throwaway key).
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { decodePaymentSignatureHeader } from '@x402/core/http';
+import { createApp } from '../../gateway/src/app.ts';
+import { MockUpstream } from '../../gateway/src/upstream/mock.ts';
+import { CreditIssuer } from '../../gateway/src/credits.ts';
+import { loadOrCreateGatewayKey, gatewayKeys } from '../../gateway/src/ohttpLayer.ts';
+import { KeyLog } from '../../gateway/src/keyLog.ts';
+import { setLogSink } from '../../gateway/src/log.ts';
+import { ReceiptBook } from '../../gateway/src/receipts.ts';
+import { Main2Guard } from '../../gateway/src/main2.ts';
+import { notarySaleRoutes } from '../../gateway/src/notarySale.ts';
+import { checkSaleRoutes } from '../../gateway/src/checkSale.ts';
+import { createPaidJob } from '../../gateway/src/x402Job.ts';
+import { inProcessFetch } from '../../gateway/test/helpers.ts';
+import { randomBytes, bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { paidNotary, paidCheck, paidJob } from '../src/paidJobs.ts';
+import { checkJobPaymentRequest, R0_PAY_TO } from '../../attest/src/payCheck.ts';
+import { R0 } from '../src/client.ts';
+
+const API = 'http://gw/api';
+const key = ('0x' + bytesToHex(randomBytes(32))) as `0x${string}`;
+const H = '0x' + 'ab'.repeat(32);
+const PAY_TO = '0x' + '11'.repeat(20);
+
+async function gateway(o: { notaryPrice?: string; flaky?: number } = {}) {
+  setLogSink(() => {});
+  let n = 0;
+  const fac = {
+    calls: [] as string[],
+    async getSupported() { return { kinds: [{ x402Version: 2, scheme: 'exact', network: 'eip155:84532' }], extensions: [], signers: {} } as any; },
+    async verify(p: any) { this.calls.push('verify'); return { isValid: true, payer: p?.payload?.authorization?.from } as any; },
+    async settle() { this.calls.push('settle'); n++; return { success: true, transaction: '0x' + n.toString(16).padStart(64, '0'), network: 'eip155:84532' } as any; },
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0paid-'));
+  const chain: any = { writable: false, info: { network: 'base', chainId: 8453, anchor: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55' } };
+  const book = new ReceiptBook(dir, ('0x' + bytesToHex(randomBytes(32))) as any, () => chain, bytesToHex(randomBytes(32)));
+  const issuer = await CreditIssuer.create();
+  const gk = await loadOrCreateGatewayKey();
+  const keylog = new KeyLog(path.join(dir, 'keylog.json'), { address: book.signer, sign: (m) => book.signText(m) });
+  for (const k of gatewayKeys(gk)) keylog.add('ohttp-key', bytesToHex(k.config));
+  keylog.add('credit-issuer-key', issuer.publicKeyB64);
+  keylog.add('receipt-signer', book.signer);
+  const secret = '44'.repeat(32), notaryKey = bytesToHex(ed25519.getPublicKey(hexToBytes(secret)));
+  const cap = (n: string) => new Main2Guard(path.join(dir, n + '.jsonl'), path.join(dir, n + '-off'), Date.now, { walletUsdPerDay: 0.5, totalUsdPerDay: 5 }, n, n);
+  const notary = notarySaleRoutes({ book, chain: () => chain.info, secret: () => secret, publicKey: notaryKey, payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('notary') });
+  const check = checkSaleRoutes({ deps: { upstream: { models: () => [] } } as any, publicKey: 'k', payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('check') });
+  const dearer = o.notaryPrice ? createPaidJob<{ hash: string }>({ name: 'notary2', price: o.notaryPrice, usd: 0.02, payTo: PAY_TO, facilitator: fac as any, url: 'x', description: 'x', parse: () => ({ hash: H }), run: async () => ({ ok: true, body: {} }), cap: cap('n2'), dir: path.join(dir, 'jobs') }) : undefined;
+  const headers: string[] = [];
+  let flaky = o.flaky ?? 0;
+  const app = createApp({ upstream: await MockUpstream.create(0), issuer, gatewayKey: gk, freeCreditsPerDay: 50, relayLimitPerMin: 1000, maxBody: 1_500_000,
+    extraRoutes: { ...book.routes(), ...keylog.routes(), ...notary, ...check,
+      'POST /notary': async (r: any) => {
+        if (r.via !== 'ohttp') throw new Error('a paid job must come through the relay');
+        const h = r.headers['payment-signature'];
+        if (h) { headers.push(h); if (flaky > 0) { flaky--; return { status: 503, headers: { 'content-type': 'application/json' }, body: { error: 'the payment\'s outcome is not known yet; send the same request again in a minute (nothing is charged twice)' } }; } }
+        return dearer ? dearer.handle(r) : notary['POST /notary'](r);
+      } }, publicConfig: () => ({ receiptSigner: book.signer, receiptPqKeyId: book.pqKeyId }) } as any);
+  return { f: inProcessFetch(app.handle, 'agent-machine'), fac, headers, notaryKey };
+}
+
+describe('X402-live: SDK paid jobs', () => {
+  it('a timestamp: one signed payment of exactly the pinned price, through the relay, and the note checked here', async () => {
+    const g = await gateway();
+    const r = await paidNotary({ api: API, fetchImpl: g.f, privateKey: key, hash: H.toUpperCase().replace('0X', '0x'), key: g.notaryKey });
+    expect(r.result.note.hash).toBe(H);
+    expect(r.status.noteValid).toBe(true);
+    expect(r.status.outcome.state).toBe('pending');
+    expect(r.payment).toMatchObject({ network: 'eip155:84532', testNetwork: true, tx: expect.stringMatching(/^0x0+1$/) });
+    expect(r.result.payment).toBeUndefined();
+    expect(g.fac.calls).toEqual(['verify', 'settle']);
+    const p: any = decodePaymentSignatureHeader(g.headers[0]);
+    expect(p.accepted.amount).toBe('10000');
+    expect(p.payload.authorization.value).toBe('10000');
+    expect(g.headers).toHaveLength(1);
+  });
+  it('an unclear outcome: the same signed payment is sent again, never a second one', async () => {
+    const g = await gateway({ flaky: 2 });
+    const r = await paidNotary({ api: API, fetchImpl: g.f, privateKey: key, hash: H, wait: async () => {} });
+    expect(r.result.note.hash).toBe(H);
+    expect(g.headers).toHaveLength(3);
+    expect(new Set(g.headers).size).toBe(1);
+    expect(g.fac.calls.filter((c) => c === 'settle')).toHaveLength(1);
+  });
+  it('gives up after its tries and says the same payment still gets the result', async () => {
+    const g = await gateway({ flaky: 9 });
+    await expect(paidNotary({ api: API, fetchImpl: g.f, privateKey: key, hash: H, wait: async () => {}, tries: 2 })).rejects.toThrow(/same payment for 7 days/);
+    expect(g.fac.calls).toEqual([]);
+  });
+  it('a higher price than this code pins is refused before anything is signed', async () => {
+    const g = await gateway({ notaryPrice: '$0.02' });
+    await expect(paidNotary({ api: API, fetchImpl: g.f, privateKey: key, hash: H })).rejects.toThrow(/another amount.*nothing was signed/);
+    expect(g.headers).toEqual([]);
+    expect(g.fac.calls).toEqual([]);
+  });
+  it('a job r0 refuses costs nothing: no settle, the reason comes back', async () => {
+    const g = await gateway();
+    await expect(paidCheck({ api: API, fetchImpl: g.f, privateKey: key, model: 'not/listed' })).rejects.toThrow(/Nothing was charged/);
+    expect(g.fac.calls).not.toContain('settle');
+  });
+  it('bad input is refused here, before any request', async () => {
+    await expect(paidNotary({ api: API, privateKey: key, hash: '0x12' })).rejects.toThrow(/64 hex/);
+    await expect(paidJob({ api: API }, 'notary', { hash: H })).rejects.toThrow(/privateKey or wallet.*nothing was paid/);
+  });
+  it('R0: r0.paid needs a paying wallet and the test network', async () => {
+    await expect(new R0({ free: true, api: API }).paid.notary(H)).rejects.toThrow(/give privateKey or wallet.*Nothing was paid/);
+    await expect(new R0({ privateKey: key, network: 'base', api: API, creditsFile: false }).paid.report('0x' + '22'.repeat(20))).rejects.toThrow(/test network only/);
+    const g = await gateway();
+    const r = await new R0({ privateKey: key, api: API, fetchImpl: g.f, creditsFile: false }).paid.notary(H);
+    expect(r.result.note.hash).toBe(H);
+  });
+});
+
+describe('X402-live: what a device signs for a job', () => {
+  const pr = (a: Record<string, unknown> = {}) => ({ accepts: [{ scheme: 'exact', network: 'eip155:84532', asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e', amount: '50000', maxTimeoutSeconds: 300, payTo: R0_PAY_TO, ...a }] });
+  it('exactly the pinned price, token, network and, from r0, r0\'s address', () => {
+    expect(() => checkJobPaymentRequest(pr(), 'report', 'app.r0.computer')).not.toThrow();
+    expect(() => checkJobPaymentRequest(pr({ amount: '50001' }), 'report', 'app.r0.computer')).toThrow(/another amount/);
+    expect(() => checkJobPaymentRequest(pr(), 'check', 'app.r0.computer')).toThrow(/another amount/);
+    expect(() => checkJobPaymentRequest(pr({ payTo: PAY_TO }), 'report', 'APP.r0.computer.')).toThrow(/not r0's address/);
+    expect(() => checkJobPaymentRequest(pr({ payTo: PAY_TO }), 'report', 'my-gateway.example')).not.toThrow();
+    expect(() => checkJobPaymentRequest(pr({ network: 'eip155:8453' }), 'report', 'app.r0.computer')).toThrow(/Base Sepolia/);
+    expect(() => checkJobPaymentRequest(pr({ maxTimeoutSeconds: 86400 }), 'report', 'app.r0.computer')).toThrow(/too long/);
+    expect(() => checkJobPaymentRequest({ accepts: [...pr().accepts, ...pr().accepts] }, 'report', 'app.r0.computer')).toThrow(/exactly one/);
+    expect(() => checkJobPaymentRequest(pr(), 'credits', 'app.r0.computer')).toThrow(/unknown job/);
+  });
+  it('the pins equal the gateway\'s prices', async () => {
+    const { PRICES } = await import('../../gateway/src/x402Prices.ts');
+    const { JOB_PRICES } = await import('../../attest/src/payCheck.ts');
+    for (const k of ['check', 'notary', 'report'] as const) expect(JOB_PRICES[k]).toBe(String(Math.round(PRICES[k].usd * 1e6)));
+  });
+});
+
+describe('X402-live: r0 buy (CLI)', () => {
+  it('notary --file: hashes here, pays once, saves the note (0600) and names the transaction', async () => {
+    const { main } = await import('../src/r0.ts');
+    const g = await gateway();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0buy-'));
+    fs.writeFileSync(path.join(dir, 'k'), key.slice(2), { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, 'work.txt'), 'my work');
+    const lines: string[] = [];
+    const code = await main(['buy', 'notary', '--file', path.join(dir, 'work.txt'), '--key-file', path.join(dir, 'k'), '--out', path.join(dir, 'n.json'), '--api', API], (s) => lines.push(s), g.f);
+    const text = lines.join('\n');
+    expect(code).toBe(0);
+    const { createHash } = await import('node:crypto');
+    const h = '0x' + createHash('sha256').update('my work').digest('hex');
+    expect(text).toContain(h);
+    expect(text).not.toContain('my work\n');
+    expect(text).toMatch(/transaction 0x0+1/);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'n.json'), 'utf8')).note.hash).toBe(h);
+    expect(fs.statSync(path.join(dir, 'n.json')).mode & 0o777).toBe(0o600);
+    expect(await main(['buy', 'credits', 'x'], () => {}, g.f)).toBe(2);
+    expect(await main(['buy', 'notary', h], () => {}, g.f)).toBe(2); // no key file
+  });
+});

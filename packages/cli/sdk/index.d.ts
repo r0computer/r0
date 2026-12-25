@@ -59,7 +59,19 @@ export declare class R0 {
      *  holds the text only when the verdict allows it; `fromEnclave` is true when the enclave's signed reply opened to it. */
     verifyShare(input: string): Promise<SharedAnswerCheck>;
   };
+  /** r0's x402 shelf on the Base Sepolia test network (test USDC only), paid from privateKey or wallet: one payment per
+   *  call, checked against the prices and r0's address pinned in the SDK before signing, settled only for a finished
+   *  result. Each result is checked here; `payment.tx` is the settlement on Base Sepolia. */
+  readonly paid: {
+    /** One machine check of a model's enclave on a nonce made here ($0.01); `key` pins r0's check-key from the key log. */
+    check(model: string, options?: { key?: string }): Promise<{ result: any; verdict: { ok: boolean; signature: boolean; consistent: boolean; mismatches: string[]; key: string; keyPinned?: boolean }; payment: PaidPayment }>;
+    /** A timestamp for one 32-byte hash made on your side ($0.01); its Merkle proof and transaction follow after the next hourly batch. */
+    notary(hash: string, options?: { key?: string }): Promise<{ result: { note: Record<string, any>; signature: Record<string, string> }; status: { hash: string; outcome: { state: 'anchored' | 'pending' | 'unknown' | 'mismatch'; why?: string; tx?: string; time?: number }; noteValid?: boolean; key?: string }; payment: PaidPayment }>;
+    /** A short report on one Base address ($0.05): facts by code at one block, text by a Verified model, its receipt checked here. */
+    report(address: string): Promise<{ result: { report: { facts: Record<string, any>; text: string; model: string; provider: string; limits: string }; receipt: Receipt }; verdict: { ok: boolean; match: { ok: boolean; why: string[] }; receipt: { ok: boolean; checks: Check[] } }; payment: PaidPayment }>;
+  };
 }
+export interface PaidPayment { network: 'eip155:84532'; testNetwork: true; tx?: string }
 
 export interface SharedAnswerCheck {
   verdict: 'verified' | 'partly' | 'demo' | 'failed' | 'unchecked'; why: string; ok: boolean; checks: Check[]; fromEnclave: boolean;

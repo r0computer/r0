@@ -6,6 +6,7 @@ import { json, type Handler } from './types.ts';
 import { createPaidJob, TEST_NETWORK } from './x402Job.ts';
 import { makeNotaryNote, signNotaryNote, notaryHash, notaryLeaf, isHash32, NOTARY_LIMITS } from '../../attest/src/notary.ts';
 import { PRICES } from './x402Prices.ts';
+import { JOB_LISTINGS } from './bazaar.ts';
 import type { FacilitatorClient } from '@x402/core/server';
 import type { Main2Guard } from './main2.ts';
 import type { PaidLookup } from './x402Paid.ts';
@@ -28,6 +29,7 @@ export function parseNotaryInput(body: Uint8Array): { hash: string } | string {
 export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId: number; anchor?: string; network: string }; secret: () => string; publicKey: string; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup; now?: () => number }): Record<string, Handler> {
   const now = o.now ?? Date.now;
   const job = createPaidJob<{ hash: string }>({
+    listing: JOB_LISTINGS.notary,
     name: 'notary', price: PRICES.notary.price, usd: PRICES.notary.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
     url: NOTARY_URL, description: 'A timestamp on Base for one 32-byte hash: a signed note at once, the Merkle proof and transaction after the next hourly batch (paid on the Base Sepolia test network)',
     parse: parseNotaryInput, cap: o.cap, dir: o.dir,

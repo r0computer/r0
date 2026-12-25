@@ -55,3 +55,50 @@ export function bazaarExtension(credits: number) {
     },
   };
 }
+
+/** X402-live: the same extension for one paid job (check, notary, report): its input body and an output example, so a
+ *  catalog can list the route after a settled payment. Facts about the route only. */
+export interface JobListing { serviceName: string; tags: string[]; body: Record<string, unknown>; properties: Record<string, object>; required: string[]; output: object }
+
+export function bazaarJob(l: JobListing) {
+  const resource = { serviceName: l.serviceName, tags: [...l.tags], iconUrl: BAZAAR_RESOURCE.iconUrl };
+  const extension = {
+    bazaar: {
+      info: { input: { type: 'http', method: 'POST', bodyType: 'json', body: l.body }, output: { type: 'json', example: l.output } },
+      schema: {
+        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        type: 'object',
+        properties: {
+          input: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', const: 'http' },
+              method: { type: 'string', enum: ['POST'] },
+              bodyType: { type: 'string', enum: ['json'] },
+              body: { type: 'object', properties: l.properties, required: l.required, additionalProperties: false },
+            },
+            required: ['type', 'method', 'bodyType', 'body'],
+            additionalProperties: false,
+          },
+          output: { type: 'object', properties: { type: { type: 'string' }, example: { type: 'object' } }, required: ['type'] },
+        },
+        required: ['input'],
+      },
+    },
+  };
+  return { resource, extension };
+}
+
+const HASH = { type: 'string', pattern: '^0x[0-9a-fA-F]{64}$' };
+/** The listings of the three jobs (names <= 32 ASCII, <= 5 tags each). */
+export const JOB_LISTINGS: Record<'check' | 'notary' | 'report', JobListing> = {
+  check: { serviceName: 'r0 enclave check', tags: ['ai', 'tee', 'attestation', 'verification'], body: { model: 'Qwen/Qwen3.6-35B-A3B-FP8' },
+    properties: { model: { type: 'string', description: 'a model id r0 lists (GET /api/config)' }, nonce: { type: 'string', pattern: '^[0-9a-fA-F]{64}$', description: 'optional 64 hex nonce for the attestation report' }, report: { type: 'object', description: 'optional attestation report fetched with that nonce (then nonce is required)' } },
+    required: ['model'], output: { check: { result: 'passed' }, signature: { alg: 'Ed25519' } } },
+  notary: { serviceName: 'r0 notary', tags: ['timestamp', 'notary', 'base', 'merkle'], body: { hash: '0x' + '0'.repeat(64) },
+    properties: { hash: { ...HASH, description: 'one 32-byte hash of the work, the only field' } }, required: ['hash'],
+    output: { note: { hash: '0x', leaf: '0x', batchDue: '' }, signature: { alg: 'Ed25519' } } },
+  report: { serviceName: 'r0 chain report', tags: ['base', 'onchain', 'report', 'tee', 'ai'], body: { address: '0x' + '0'.repeat(40) },
+    properties: { address: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$', description: 'a token, contract or account on Base' } }, required: ['address'],
+    output: { report: { facts: {}, text: '' }, receipt: {} } },
+};

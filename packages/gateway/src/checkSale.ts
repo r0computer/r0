@@ -4,6 +4,7 @@ import { createPaidJob, TEST_NETWORK } from './x402Job.ts';
 import { parseCheckInput, runMachineCheck, CheckNotRun, type CheckDeps, type CheckInput } from './machineCheck.ts';
 import { MACHINE_CHECK_NOTE } from '../../attest/src/machineCheck.ts';
 import { PRICES } from './x402Prices.ts';
+import { JOB_LISTINGS } from './bazaar.ts';
 import type { FacilitatorClient } from '@x402/core/server';
 import type { Main2Guard } from './main2.ts';
 import type { PaidLookup } from './x402Paid.ts';
@@ -14,6 +15,7 @@ export const CHECK_DOCS = 'https://docs.r0.computer/agent-api.html#paid-machine-
 export function checkSaleRoutes(o: { deps: CheckDeps; publicKey: string; payTo: string; cap: Main2Guard; dir: string; demo?: boolean; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup }): Record<string, Handler> {
   const known = (id: string) => o.deps.upstream.models().some((m) => m.id === id);
   const job = createPaidJob<CheckInput>({
+    listing: JOB_LISTINGS.check,
     name: 'check', price: PRICES.check.price, usd: PRICES.check.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
     url: CHECK_URL, description: 'One r0 machine check of an AI enclave (TEE): every check, the raw evidence and r0\'s signature (Base Sepolia test network)',
     parse: (b) => parseCheckInput(b, known, o.demo), cap: o.cap, dir: o.dir,

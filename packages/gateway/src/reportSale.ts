@@ -9,6 +9,7 @@ import path from 'node:path';
 import { json, type Handler } from './types.ts';
 import { createPaidJob, TEST_NETWORK } from './x402Job.ts';
 import { PRICES } from './x402Prices.ts';
+import { JOB_LISTINGS } from './bazaar.ts';
 import { gatherReportFacts, ReportNotRun, type Read, type Source } from './chainReport.ts';
 import { reportMessages, reportTextProblem, REPORT_KIND, REPORT_VERSION, REPORT_LIMITS, REPORT_CHAIN, type ChainReport, type ReportFacts } from '../../attest/src/chainReport.ts';
 import { log } from './log.ts';
@@ -68,6 +69,7 @@ export async function writeReport(facts: ReportFacts, write: Writer, runs: RunCo
 
 export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer; runs: RunCounter; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup }): Record<string, Handler> {
   const job = createPaidJob<{ address: string }>({
+    listing: JOB_LISTINGS.report,
     name: 'report', price: PRICES.report.price, usd: PRICES.report.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
     url: REPORT_URL, description: 'A short report on one Base contract or address: facts read by code at one block, text written by a Verified open model in a checked enclave, with its receipt (paid on the Base Sepolia test network)',
     parse: parseReportInput, cap: o.cap, dir: o.dir, atOnce: 2,

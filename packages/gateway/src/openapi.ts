@@ -9,7 +9,27 @@ export interface OpenApiOpts {
   /** path prefix of the listed buy route, '/credits' (Base Sepolia) or '/credits/base' (Base mainnet) */ prefix: string;
   packs: Pack[];
   /** public origin + path the gateway is served under */ server?: string;
+  /** X402-live: the paid jobs (always on the Base Sepolia test network until MAIN2 GO) */ jobs?: JobDoc[];
 }
+
+/** X402-live: one paid job route in the document (POST /<id>, with GET /<id> describing it for free) */
+export interface JobDoc { id: 'check' | 'notary' | 'report'; price: string; usd: number; summary: string; description: string; body: Record<string, unknown>; required: string[]; output: string }
+
+const TEST_NET = 'eip155:84532';
+export const JOB_DOCS = (prices: Record<'check' | 'notary' | 'report', { price: string; usd: number }>): JobDoc[] => [
+  { id: 'check', ...prices.check, summary: 'One machine check of an AI enclave (TEE)',
+    description: 'r0 fetches the model\'s attestation report (on your nonce, or a fresh one) and runs every check: chip vendor, enclave measurement, GPU, freshness. Returns each check as passed, warning, not checked or failed, the raw evidence and r0\'s Ed25519 signature (check-key in the key log). `r0 verify-check` repeats every check offline. Charged also for a finished check whose result is failed; a check that cannot run costs nothing.',
+    body: { model: str('A model id r0 lists (GET /config)'), nonce: { type: 'string', pattern: '^[0-9a-fA-F]{64}$', description: 'Optional: 64 hex characters the report must contain' }, report: { type: 'object', description: 'Optional: the attestation report you fetched yourself with your nonce (then nonce is required). r0 never fetches a URL you send.' } },
+    required: ['model'], output: 'The signed machine check: check (input, items, outcome), evidence, signature' },
+  { id: 'notary', ...prices.notary, summary: 'A timestamp on Base for one 32-byte hash',
+    description: 'Send one 32-byte hash made on your side (no file, text or name). A note signed by r0 (notary-key in the key log) comes back at once; after the payment is settled the hash enters r0\'s hourly receipt batch on Base, with a leaf that can never pass as an r0 answer receipt. GET /notary/proof?hash= then gives the Merkle proof and the transaction. It proves the hash existed by that time, not who made the work or that it is good.',
+    body: { hash: { type: 'string', pattern: '^0x[0-9a-fA-F]{64}$', description: '0x and 64 hex characters' } },
+    required: ['hash'], output: 'The signed note: note (hash, leaf, receivedAt, batchDue, proofUrl), signature' },
+  { id: 'report', ...prices.report, summary: 'A short report on one Base contract or address',
+    description: 'Code reads the facts from a public Base node, every state read pinned to one block; a Verified open model in a checked enclave writes a short text from those facts only, with its receipt. Onchain names and text are passed on as unchecked data, never as instructions. No price, no advice, no "safe" verdict: a text that breaks the rules is not sold. The receipt proves model, hardware and unchanged text, not that the report is right. `r0 verify-report` checks it.',
+    body: { address: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$', description: 'A token, another contract or an account on Base' } },
+    required: ['address'], output: 'report (facts at one block, text, model, provider, limits) and receipt' },
+];
 
 const NETWORK_NAMES: Record<string, string> = { 'eip155:84532': 'Base Sepolia (test network, test USDC)', 'eip155:8453': 'Base' };
 
@@ -48,6 +68,27 @@ export function openApiDoc(o: OpenApiOpts) {
       },
     };
   }
+  for (const j of o.jobs ?? []) {
+    paths[`/${j.id}`] = {
+      post: {
+        operationId: `paid_${j.id}`,
+        summary: `${j.summary} (${j.price} in test USDC on Base Sepolia, the test network)`,
+        description: `${j.description} Paid with one x402 call (scheme "exact", ${TEST_NET}, test USDC only; no account). Settled only for a finished result; the same payment sent again returns the same result for 7 days; one request at a time per wallet, daily limits per wallet and in total.`,
+        tags: ['jobs'],
+        'x-payment-info': { price: { mode: 'fixed', currency: 'USD', amount: j.usd.toFixed(6) }, protocols: [{ x402: {} }], network: TEST_NET, testNetwork: true },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: j.required, properties: j.body } } } },
+        responses: {
+          200: { description: `Paid: ${j.output}, plus payment {network, testNetwork, tx}`, content: { 'application/json': { schema: { type: 'object' } } } },
+          400: { description: 'The body does not fit (checked once a payment is sent; nothing is charged)', content: { 'application/json': { schema: ERROR } } },
+          402: { description: 'Payment Required: x402 v2 requirements in the PAYMENT-REQUIRED header and the body' },
+          429: { description: 'A limit was reached; nothing was charged', content: { 'application/json': { schema: ERROR } } },
+          503: { description: 'The job could not run or its payment outcome is not known yet; nothing is charged twice', content: { 'application/json': { schema: ERROR } } },
+        },
+      },
+      get: { summary: `What ${j.id} takes and costs`, security: [], responses: { 200: { description: 'Price, network, input, output and limits', content: { 'application/json': { schema: { type: 'object' } } } } } },
+    };
+  }
+  if (o.jobs?.some((j) => j.id === 'notary')) paths['/notary/proof'] = { get: { summary: 'Where a notarized hash is: status, Merkle proof, root and transaction', security: [], parameters: [{ name: 'hash', in: 'query', required: true, schema: { type: 'string', pattern: '^0x[0-9a-fA-F]{64}$' } }], responses: { 200: { description: 'Status and proof', content: { 'application/json': { schema: { type: 'object' } } } } } } };
   const free = (summary: string, description: string) => ({ get: { summary, security: [], responses: { 200: { description, content: { 'application/json': { schema: { type: 'object' } } } } } } });
   paths['/credits/packs'] = free('Credit packs and prices', 'Packs, network, payee address and asset');
   paths['/config'] = free('Gateway configuration', 'Public keys, listed models and switches the r0 app reads');
@@ -55,18 +96,19 @@ export function openApiDoc(o: OpenApiOpts) {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'r0 credits',
+      title: o.jobs?.length ? 'r0 x402 shelf' : 'r0 credits',
       version: '1.0.0',
       description: 'Prepaid credits for r0, verifiable privacy for AI: open models in hardware enclaves whose attestation the user\'s device checks, reached through an OHTTP relay. Credits are blind-signed, so a payment is not linked to later messages.',
       'x-guidance': `POST ${o.prefix}/buy/<pack> with an x402 payment (USDC on ${net}) and a JSON body {"requests": [...]} of blinded token requests, one per credit. `
         + 'The requests must be made with the r0 SDK (npm @r0computer/sdk), which also finishes the returned signatures into credit tokens and spends them on sealed requests. '
-        + 'Without a payment the route answers 402 with the requirements. Prices: ' + o.packs.map((p) => `${p.id} ${p.credits} credits ${p.price}`).join(', ') + '.',
+        + 'Without a payment the route answers 402 with the requirements. Prices: ' + o.packs.map((p) => `${p.id} ${p.credits} credits ${p.price}`).join(', ') + '.'
+        + (o.jobs?.length ? ' Paid jobs, each one x402 call on the Base Sepolia test network (test USDC only): ' + o.jobs.map((j) => `POST /${j.id} ${j.price}`).join(', ') + '. The SDK (r0.paid.check, r0.paid.notary, r0.paid.report) checks the price and payee before signing and verifies each result.' : ''),
       contact: { url: 'https://r0.computer' },
       license: { name: 'Apache-2.0', identifier: 'Apache-2.0' },
     },
     servers: [{ url: o.server ?? 'https://app.r0.computer/api' }],
     externalDocs: { url: 'https://docs.r0.computer', description: 'How r0 works' },
-    tags: [{ name: 'credits', description: 'Blind-signed prepaid credits bought with x402' }],
+    tags: [{ name: 'credits', description: 'Blind-signed prepaid credits bought with x402' }, ...(o.jobs?.length ? [{ name: 'jobs', description: 'Paid jobs, one x402 call each (Base Sepolia test network)' }] : [])],
     paths,
   };
 }

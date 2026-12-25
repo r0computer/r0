@@ -66,3 +66,26 @@ describe('X-openapi', () => {
     expect(m.info['x-guidance']).not.toMatch(/Sepolia/);
   });
 });
+
+describe('X402-live: the paid jobs in openapi.json', () => {
+  it('lists check, notary and report on the test network at the prices in x402Prices.ts, each with its free GET', async () => {
+    const { JOB_DOCS } = await import('../src/openapi.ts');
+    const { PRICES } = await import('../src/x402Prices.ts');
+    const doc: any = openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS, jobs: JOB_DOCS(PRICES) });
+    for (const id of ['check', 'notary', 'report'] as const) {
+      const op = doc.paths[`/${id}`].post;
+      expect(op['x-payment-info']).toEqual({ price: { mode: 'fixed', currency: 'USD', amount: PRICES[id].usd.toFixed(6) }, protocols: [{ x402: {} }], network: 'eip155:84532', testNetwork: true });
+      expect(op.summary).toMatch(/test network/);
+      expect(op.responses['402']).toBeTruthy();
+      expect(op.requestBody.content['application/json'].schema.additionalProperties).toBe(false);
+      expect(doc.paths[`/${id}`].get.security).toEqual([]);
+    }
+    expect(doc.paths['/notary/proof'].get.security).toEqual([]);
+    expect(doc.info.title).toBe('r0 x402 shelf');
+    expect(doc.info['x-guidance']).toMatch(/POST \/report \$0\.05/);
+    // the mainnet variant (MAIN2 on) still sells the jobs on the test network only, and says so
+    const m: any = openApiDoc({ network: 'eip155:8453', prefix: '/credits/base', packs: PACKS, jobs: JOB_DOCS(PRICES) });
+    expect(m.paths['/notary'].post['x-payment-info'].network).toBe('eip155:84532');
+    expect(JSON.stringify(doc)).not.toMatch(/shielded/i);
+  });
+});

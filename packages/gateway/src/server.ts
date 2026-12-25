@@ -60,8 +60,8 @@ import { notarySaleRoutes } from './notarySale.ts';
 import { reportSaleRoutes, sdkWriter, RunCounter, reportRunsFile } from './reportSale.ts';
 import { directReader, directSource } from './chainRead.ts';
 import { prepareToken } from '../../attest/src/credits.ts';
-import { JOB_LIMITS } from './x402Prices.ts';
-import { openApiDoc } from './openapi.ts';
+import { JOB_LIMITS, PRICES } from './x402Prices.ts';
+import { openApiDoc, JOB_DOCS } from './openapi.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
 import { main2Gate, Main2Guard, testSalesLimits, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
 import { HTTPFacilitatorClient } from '@x402/core/server';
@@ -332,7 +332,8 @@ async function main() {
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
   });
   // X-openapi: describes the network the gateway sells on (mainnet route only while MAIN2 is on)
-  const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS }));
+  const jobs = JOB_DOCS(PRICES);
+  const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS, jobs }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS, jobs }));
   const openapiRoute = { 'GET /openapi.json': async () => ({ status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300' }, body: openapi }) };
   const app = createApp({
     upstream, issuer, keyRing, maxBody: MAX_BODY, amdKds, shielded, seenSignatures, ownTests, busy: new BusyBoard(path.join(DATA, 'provider-busy.json')), spendKeys: () => (mainIssuer ? [mainIssuer] : []), codes: new CodeBook(path.join(DATA, 'credit-codes.json')),

@@ -9,7 +9,7 @@ export const DEFAULT_CORS = ['https://localhost', 'capacitor://localhost'];
 
 /** X3e: what any website may call, for the r0 client in a web page. Nothing here uses cookies or acts for a visitor:
  *  public data, sealed relay messages (paid with credits the page holds) and purchases signed by a wallet. */
-export const PUBLIC_ROUTES = new Set(['GET /config', 'GET /credits/packs', 'GET /keylog/head', 'GET /keylog/consistency', 'GET /receipts/batches', 'GET /v1/models', 'POST /relay', 'POST /credits/buy', 'POST /credits/buy/p100', 'POST /credits/buy/p500', 'POST /credits/buy/p1000', 'GET /openapi.json', 'GET /v1/demo/agent', 'POST /v1/demo/agent/run']);
+export const PUBLIC_ROUTES = new Set(['GET /config', 'GET /credits/packs', 'GET /keylog/head', 'GET /keylog/consistency', 'GET /receipts/batches', 'GET /v1/models', 'POST /relay', 'POST /credits/buy', 'POST /credits/buy/p100', 'POST /credits/buy/p500', 'POST /credits/buy/p1000', 'GET /openapi.json', 'POST /check', 'GET /check', 'POST /notary', 'GET /notary', 'GET /notary/proof', 'POST /report', 'GET /report', 'GET /v1/demo/agent', 'POST /v1/demo/agent/run']);
 
 /** The free tier counts per address, so another website could use up a visitor's free credits. Withholding CORS headers
  *  does not stop that (a plain form-like POST is sent anyway), so the request itself is refused. */

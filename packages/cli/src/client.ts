@@ -144,6 +144,21 @@ export class R0 {
     /** A shared answer (link or file text), checked as the share page does; `opened` holds the text only if it passed. */
     verifyShare: (input: string) => wrap(verifyShare(input, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase })),
   };
+  /** X402-live: r0's x402 shelf, paid from privateKey or wallet with Base Sepolia test USDC (one payment per call, checked
+   *  against the prices and r0's address pinned in this code before signing; settled only for a finished result). */
+  readonly paid = {
+    /** One machine check of a model's enclave on a nonce made here, verified here; `key` pins r0's check-key. */
+    check: (model: string, p: { key?: string } = {}) => wrap((async () => (await import('./paidJobs.ts')).paidCheck({ ...this.payer('a paid check'), model, key: p.key }))()),
+    /** A timestamp for one 32-byte hash made on your side (nothing else is sent); the proof follows the next hourly batch. */
+    notary: (hash: string, p: { key?: string } = {}) => wrap((async () => (await import('./paidJobs.ts')).paidNotary({ ...this.payer('a timestamp'), hash, key: p.key }))()),
+    /** A short report on one Base address: facts by code at one block, text by a Verified model, receipt checked here. */
+    report: (address: string) => wrap((async () => (await import('./paidJobs.ts')).paidReport({ ...this.payer('a report'), address }))()),
+  };
+  private payer(what: string) {
+    if (!this.o.privateKey && !this.o.wallet) throw new R0Error(`${what} is paid with x402: give privateKey or wallet (Base Sepolia test USDC). Nothing was paid`, 'invalid_request_error');
+    if (this.o.network === 'base') throw new R0Error(`${what} is sold on the Base Sepolia test network only. Nothing was paid`, 'invalid_request_error');
+    return { ...this.base(), privateKey: this.o.privateKey, wallet: this.o.wallet, rpc: this.o.rpc, rpcBase: this.o.rpcBase };
+  }
   private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe }; }
 }
 

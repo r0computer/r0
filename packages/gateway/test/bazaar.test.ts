@@ -109,3 +109,30 @@ describe('X-bazaar', () => {
     expect(ok.body.responses).toHaveLength(100);
   });
 });
+
+describe('X402-live: discovery data of the paid jobs', () => {
+  it('each job 402 carries its listing; the info validates against its schema; within a header budget; no instructions', async () => {
+    const { JOB_LISTINGS, bazaarJob } = await import('../src/bazaar.ts');
+    const { createPaidJob } = await import('../src/x402Job.ts');
+    const { Main2Guard } = await import('../src/main2.ts');
+    const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0bz-'));
+    for (const [name, l] of Object.entries(JOB_LISTINGS)) {
+      const { resource, extension } = bazaarJob(l);
+      expect(printable(resource.serviceName) && resource.serviceName.length <= 32).toBe(true);
+      expect(resource.tags.length).toBeLessThanOrEqual(5);
+      expect(check(extension.bazaar.schema, extension.bazaar.info)).toEqual([]);
+      const bad = structuredClone(extension.bazaar.info) as any; bad.input.body.extra = 1;
+      expect(check(extension.bazaar.schema, bad).length).toBeGreaterThan(0);
+      expect(JSON.stringify(l)).not.toMatch(/\b(you|your|must|should|ignore|always|never|agent|assistant|instruction)\b/i);
+      const job = createPaidJob({ name, price: '$0.01', usd: 0.01, payTo: '0x' + '11'.repeat(20), facilitator: fac as any, url: `https://app.r0.computer/api/${name}`, description: name, listing: l,
+        parse: () => ({}), run: async () => ({ ok: true, body: {} }), cap: new Main2Guard(path.join(dir, name + '.jsonl'), path.join(dir, name + '-off'), Date.now, { walletUsdPerDay: 1, totalUsdPerDay: 1 }, name, name), dir: path.join(dir, 'jobs') });
+      const r: any = await job.handle(probe('/' + name));
+      expect(r.status).toBe(402);
+      expect(r.headers['payment-required'].length).toBeLessThan(3500);
+      const pr: any = decodePaymentRequiredHeader(r.headers['payment-required']);
+      expect(pr.extensions.bazaar.info.input.body).toEqual(l.body);
+      expect(pr.resource).toMatchObject({ url: `https://app.r0.computer/api/${name}`, serviceName: l.serviceName });
+    }
+  });
+});

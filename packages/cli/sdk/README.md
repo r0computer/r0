@@ -59,6 +59,21 @@ credit names the key that signed it, and a server is sent only its own. A credit
 A credit the server says was used before (a copy of the file, or a list given twice) is set aside, nothing reaches the
 model, and the request goes again with the next credits, at most twice; the others sent with it come back if unused.
 
+## Paid jobs (x402, test network)
+
+With `privateKey` or `wallet`, `r0.paid` buys one item from r0's x402 shelf with test USDC on Base Sepolia (test
+network only; nothing is sold for real money yet):
+
+```js
+const check = await r0.paid.check('Qwen/Qwen3.6-35B-A3B-FP8'); // 0.01: a machine check of the enclave, verified here
+const stamp = await r0.paid.notary('0x' + sha256hex);         // 0.01: a timestamp for one hash made on your side
+const report = await r0.paid.report('0x...');                 // 0.05: a report on a Base address, receipt checked here
+```
+
+Before signing, the SDK checks the price, token, network and r0's address against values in its code. r0 settles the
+payment only for a finished result; if the answer is lost, the same signed payment is sent again and returns the same
+result. `payment.tx` is the settlement transaction.
+
 ## API
 
 - `r0.chat.completions.create({ model?, messages, max_tokens?, stream? }, { signal? })`, and `temperature`, `top_p`,
