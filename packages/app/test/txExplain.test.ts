@@ -1,7 +1,7 @@
 // W2: transaction explainer, decoded on the device.
 import { describe, it, expect } from 'vitest';
 import { encodeFunctionData, parseAbi, serializeTransaction, maxUint256, toHex, toEventSelector } from 'viem';
-import { parseInput, lookUp, explainText, explainSummary, sortedFlags, quote, type Reader, type SourceChecker } from '../src/lib/txExplain.ts';
+import { parseInput, lookUp, explainText, explainSummary, sortedFlags, quote, knownName, type Reader, type SourceChecker } from '../src/lib/txExplain.ts';
 import { findInstructions } from '../src/lib/docInstructions.ts';
 
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -28,6 +28,16 @@ describe('W2 transaction explainer', () => {
     expect(flags[0].text).toContain('plain address');
     expect(flags.some((f) => f.text.startsWith('Unlimited approval'))).toBe(true);
     expect(explainSummary(e)).toBe('transaction · approve · 1 danger · 1 caution');
+  });
+
+  it('NIGHT-2b: an unlimited approval to a well-known contract names it in the warning; unknown spenders stay a short address', async () => {
+    const P2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+    const { flags } = await run(data('approve', [P2, maxUint256]));
+    expect(flags.find((f) => f.text.startsWith('Unlimited approval'))?.text).toBe('Unlimited approval: Permit2 (Uniswap token approval contract) at 0x0000…8BA3 could take all of this token, now and later. Prefer an exact amount.');
+    expect(knownName(P2)).toBe('Permit2 (Uniswap token approval contract)');
+    expect(knownName(PHISH)).toBeUndefined();
+    const other = await run(data('approve', [PHISH, maxUint256]));
+    expect(other.flags.find((f) => f.text.startsWith('Unlimited approval'))?.text).toMatch(/^Unlimited approval: 0xbbbb…bbbb could take/i);
   });
 
   it('exact approve to a router with published source: no danger; a revoke is a note', async () => {

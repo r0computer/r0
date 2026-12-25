@@ -82,6 +82,25 @@ try {
     await p.getByRole('button', { name: 'Check on this device' }).click();
     await p.getByText(/could also be a private key/).waitFor();
     assert.equal(hits, h0, 'a 32-byte value reached the node');
+    // NIGHT-2b: the refusal offers the tick box's choice right under it; one tap looks the hash up (and ticks the box)
+    const asHash = p.getByRole('button', { name: 'It is a transaction hash: look it up' });
+    await asHash.click();
+    for (let i = 0; i < 100 && hits === h0; i++) await p.waitForTimeout(100);
+    assert.ok(hits > h0, 'the hash was not looked up after the one-tap choice');
+    await p.locator('.tx-result, #tx-err').first().waitFor({ timeout: 30000 });
+    assert.doesNotMatch(await p.locator('#tx-err').innerText().catch(() => ''), /could also be a private key/);
+    assert.equal(await p.getByLabel(/This is a transaction hash/).isChecked(), true, 'the tick box does not show the choice');
+    assert.equal(await asHash.count(), 0, 'the one-tap choice stays after it was made');
+    await p.getByLabel(/This is a transaction hash/).uncheck();
+    // NIGHT-2b: a well-known spender is named in the warning and in the address list, with the note that a name is not a verdict
+    await box.fill('0x095ea7b3' + pad('0x000000000022D473030F116dDEE9F6B43aC78BA3') + 'f'.repeat(64));
+    await p.getByRole('button', { name: 'Check on this device' }).click();
+    await p.locator('.tx-result').waitFor({ timeout: 30000 });
+    const known = await p.locator('.tx-result').innerText();
+    assert.match(known, /Unlimited approval: Permit2 \(Uniswap token approval contract\) at 0x0000…8BA3 could take all of this token/);
+    assert.match(known, /0x000000000022d473030f116ddee9f6b43ac78ba3 · Permit2 \(Uniswap token approval contract\)/);
+    assert.match(known, /A well-known contract can still be used against you/);
+    await p.locator('.tx-result').screenshot({ path: `${out}/permit2-named.png`, caret: 'initial' });
 
     // A result belongs to its text: change the text while the first check still runs, and no result may show under it.
     slow = 250;
@@ -124,7 +143,7 @@ try {
     r[name] = 'ok';
     await ctx.close();
   }
-  assert.deepEqual([...methods].sort(), ['eth_call', 'eth_getCode', 'eth_simulateV1']);
+  assert.deepEqual([...methods].sort(), ['eth_call', 'eth_getCode', 'eth_getTransactionByHash', 'eth_simulateV1']); // read methods only (the hash: NIGHT-2b one-tap lookup)
   assert.ok(sourceAsked.length >= 2 && sourceAsked.every((u) => u.startsWith('/src/v2/contract/8453/')), JSON.stringify(sourceAsked));
   assert.deepEqual(direct, [], 'the browser called a node, the registry or the chain routes directly');
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);

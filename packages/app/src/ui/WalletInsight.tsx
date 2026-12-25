@@ -39,7 +39,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
   const [chain, setChain] = useState<import('../lib/txExplain.ts').Chain>('base');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [res, setRes] = useState<{ report: WalletReport; flags: import('../lib/txExplain.ts').Flag[]; chainName?: string; note?: string; moves?: { title: string; lines: string[] }; addrs: { a: string; role: string; what: string; name?: string; label?: string }[] }>();
+  const [res, setRes] = useState<{ report: WalletReport; flags: import('../lib/txExplain.ts').Flag[]; chainName?: string; note?: string; moves?: { title: string; lines: string[] }; addrs: { a: string; role: string; what: string; name?: string; label?: string; known?: string }[] }>();
 
   // A result belongs to the text it was made from: when the text or the network changes meanwhile, it is dropped.
   const run = useRef(0);
@@ -47,13 +47,13 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
   const [isHash, setIsHash] = useState(false);
   const changed = () => { run.current++; setBusy(false); setErr(''); setRes(undefined); };
 
-  async function check(e?: Event) {
+  async function check(e?: Event, asHash = isHash) {
     e?.preventDefault();
     const id = ++run.current;
     setErr(''); setRes(undefined);
     const tx = await import('../lib/txExplain.ts');
     let x: import('../lib/txExplain.ts').Explained;
-    try { x = tx.parseInput(text, chain, { txHash: isHash }); } catch (y: any) { setErr(y.message); return; }
+    try { x = tx.parseInput(text, chain, { txHash: asHash }); } catch (y: any) { setErr(y.message); return; }
     setBusy(true);
     try {
       // W-suite A1: a transaction hash becomes that transaction; then what would move (or what moved)
@@ -72,7 +72,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
         flags, moves: x.moves && { title: x.mined ? 'What it did (from its receipt)' : 'Simulation (latest state, nothing sent)', lines: x.moves }, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: [f.readError && `Address checks missing: ${f.readError}.`, x.chainNote && `${x.chainNote[0].toUpperCase()}${x.chainNote.slice(1)}.`].filter(Boolean).join(' ') || undefined,
         addrs: [...new Map(x.addresses.map(([a, role]) => [a.toLowerCase(), role])).entries()].slice(0, 8).map(([a, role]) => ({ a, role,
           what: f.code[a] === 'contract' ? (f.source[a] === 'none' ? 'contract, source not published' : f.source[a] === 'exact' || f.source[a] === 'match' ? 'contract, source published' : 'contract, source not checked') : f.code[a] === 'plain' ? 'plain address' : f.code[a] === 'delegated' ? 'delegated account' : 'not checked',
-          name: f.names?.[a]?.name, label: f.labels?.[a] })) });
+          name: f.names?.[a]?.name, label: f.labels?.[a], known: tx.knownName(a) })) });
     } catch (y: any) { if (id === run.current) setErr(y.message || 'Checking failed.'); }
     finally { if (id === run.current) setBusy(false); }
   }
@@ -88,6 +88,8 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
       <Select id="tx-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); changed(); }}
         options={[{ value: 'base', label: 'Base' }, { value: 'ethereum', label: 'Ethereum' }, { value: 'base-sepolia', label: 'Base Sepolia (test network)' }]} />
       {err && <p id="tx-err" class="error" role="alert">{err}</p>}
+      {/* NIGHT-2b: the same choice as the tick box above, next to the refusal, so a phone user need not scroll back up */}
+      {err && !isHash && /^This is a single 32-byte value/.test(err) && <div class="row"><button class="btn ghost" type="button" disabled={busy} onClick={() => { setIsHash(true); void check(undefined, true); }}>It is a transaction hash: look it up</button></div>}
       {!res && <div class="row"><button class="btn" type="submit" disabled={busy || !text.trim()}><Icon name="shield" size={14} />{busy ? 'Checking…' : 'Check on this device'}</button></div>}
       {res && (
         <div class="tx-result" role="status">
@@ -95,8 +97,9 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
           {res.flags.length ? <ul class="tx-flags">{res.flags.map((f) => <li class={`flag-${f.level}`}><span class="tx-pill">{f.level === 'danger' ? 'Danger' : f.level === 'warn' ? 'Caution' : 'Note'}</span> {f.text}</li>)}</ul>
             : <p class="small muted">Nothing flagged by the device checks. They cover known patterns only; read the explanation too.</p>}
           {res.moves && <><p class="small"><b>{res.moves.title}</b></p><ul class="tx-moves small">{res.moves.lines.map((l) => <li>{l}</li>)}</ul></>}
-          {res.addrs.length > 0 && <ul class="tx-addrs small">{res.addrs.map((x) => <li><span class="muted">{x.role}</span> <span class="mono">{x.a}</span>{x.label && <> · <b>{x.label}</b> <span class="muted">(your label)</span></>}{x.name && <> · <b>{x.name}</b></>} <span class="muted">· {x.what}</span></li>)}</ul>}
+          {res.addrs.length > 0 && <ul class="tx-addrs small">{res.addrs.map((x) => <li><span class="muted">{x.role}</span> <span class="mono">{x.a}</span>{x.label && <> · <b>{x.label}</b> <span class="muted">(your label)</span></>}{x.known && <> · <b>{x.known}</b></>}{x.name && <> · <b>{x.name}</b></>} <span class="muted">· {x.what}</span></li>)}</ul>}
           {res.addrs.some((x) => x.name) && <p class="small muted">Names are shown only when they point back to the same address. A name says who set it up, not that it is safe.</p>}
+          {res.addrs.some((x) => x.known) && <p class="small muted">Contract names such as Permit2 come from r0's short fixed list of well-known contracts, matched by exact address. A well-known contract can still be used against you: what matters is what you allow it to do.</p>}
           {res.note && <p class="small muted">{res.note}</p>}
           <div class="row"><button class="btn" type="button" onClick={() => onAttach(res.report)}><Icon name="doc" size={14} />Attach and ask the model</button></div>
         </div>

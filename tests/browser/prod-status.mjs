@@ -13,7 +13,9 @@ await p.locator('.scard').first().waitFor({ timeout: 30000 });
 const cards = p.locator('.scard');
 const n = await cards.count();
 assert.ok(n >= 4, 'models + provider');
-for (let i = 0; i < n; i++) assert.match(await cards.nth(i).locator('.spill').innerText(), /^(Verified|Partly verified)/); // P1d: AMD models are verified with warnings
+// P1d: AMD models are verified with warnings. A card the page marks 'No longer offered' (a model r0 dropped from the list,
+// e.g. its provider answered 503 for an hour) may show any state: users are not offered it.
+for (let i = 0; i < n; i++) if (!/No longer offered/.test(await cards.nth(i).innerText())) assert.match(await cards.nth(i).locator('.spill').innerText(), /^(Verified|Partly verified)/);
 const first = cards.first();
 await first.getByRole('button', { name: 'Check now on this device' }).click();
 await first.locator('.hw').waitFor({ timeout: 120000 });

@@ -101,6 +101,10 @@ export function quote(s: unknown, n = 120): string {
   return '"' + (t.length > n ? t.slice(0, n) + '…' : t).replace(/"/g, "'") + '"';
 }
 const lc = (a: unknown) => String(a ?? '').toLowerCase();
+/** A spender as the user should read it: a well-known contract by its name, else the short address. */
+const named = (a: unknown) => (KNOWN[lc(a)] ? `${KNOWN[lc(a)]} at ${short(String(a))}` : short(String(a)));
+/** The well-known name of an address, if it is in r0's fixed list. */
+export const knownName = (a: string): string | undefined => KNOWN[lc(a)];
 const isAddr = (a: unknown): a is string => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a);
 const toBig = (x: unknown): bigint | undefined => { try { return x === undefined || x === null || x === '' ? undefined : BigInt(x as any); } catch { return undefined; } };
 
@@ -299,7 +303,7 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
       if (a.length === 4) { // Permit2
         step('Permit2 approve', [['token', tokenLabel(ch, a[0])], ['spender', a[1]], ['amount', amountText(ch, a[0], a[2])], ['expires', when(a[3])]]);
         e.addresses.push([a[1], 'spender']);
-        if (a[2] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance for ${short(a[1])}: it can move all of this token until it expires.` });
+        if (a[2] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance for ${named(a[1])}: it can move all of this token until it expires.` });
         break;
       }
       const arg: [string, string] = ['amount', amountText(ch, tok, a[1])];
@@ -311,12 +315,12 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
         if (listed) e.flags.push({ level: 'info', text: 'Amount 0: this removes an approval (a revoke). That is safe.' });
         else if (!tok) e.flags.push({ level: 'warn', text: 'Amount 0 removes an approval if this is sent to a token. If it is sent to an NFT collection, 0 is an item number and that item could be taken.' });
       }
-      else if (a[1] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited approval: ${short(a[0])} could take all of this token, now and later. Prefer an exact amount.` });
+      else if (a[1] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited approval: ${named(a[0])} could take all of this token, now and later. Prefer an exact amount.` });
       break;
     case 'increaseAllowance':
       step('increaseAllowance (let another address spend more of your tokens)', [['token', tok ? tokenLabel(ch, tok) : 'the contract this is sent to'], ['spender', a[0]], ['added', amountText(ch, tok, a[1])]]);
       e.addresses.push([a[0], 'spender']);
-      if (a[1] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited allowance increase for ${short(a[0])}.` });
+      if (a[1] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited allowance increase for ${named(a[0])}.` });
       break;
     case 'transfer':
       step('transfer (send tokens)', [['token', tok ? tokenLabel(ch, tok) : 'the contract this is sent to'], ['to', a[0]], ['amount', amountText(ch, tok, a[1])]]);
@@ -330,7 +334,7 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
     case 'setApprovalForAll':
       step(`setApprovalForAll (${a[1] ? 'give' : 'remove'} control of a whole collection)`, [['collection', tok ?? 'the contract this is sent to'], ['operator', a[0]], ['approved', a[1] ? 'yes' : 'no (revoke)']]);
       e.addresses.push([a[0], 'operator']);
-      if (a[1]) e.flags.push({ level: 'warn', text: `${short(a[0])} would be able to move every item of this collection you own, now and in the future. Marketplaces ask for this; phishing sites ask for it too.` });
+      if (a[1]) e.flags.push({ level: 'warn', text: `${named(a[0])} would be able to move every item of this collection you own, now and in the future. Marketplaces ask for this; phishing sites ask for it too.` });
       break;
     case 'safeTransferFrom': case 'safeBatchTransferFrom':
       step(`${d.functionName} (send NFTs or multi-tokens)`, [['collection', tok ?? 'the contract this is sent to'], ['from', a[0]], ['to', a[1]], [a.length === 5 && Array.isArray(a[2]) ? 'ids' : 'id', Array.isArray(a[2]) ? `${a[2].length} items` : String(a[2])]]);
@@ -339,7 +343,7 @@ function decodeCall(e: Explained, data: Hex, target: string | undefined, depth: 
     case 'permit':
       step('permit (approval by signature, sent onchain)', [['token', tok ? tokenLabel(ch, tok) : 'the contract this is sent to'], ['owner', a[0]], ['spender', a[1]], ['amount', amountText(ch, tok, a[2])], ['deadline', when(a[3])]]);
       e.addresses.push([a[1], 'spender']);
-      if (a[2] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited approval to ${short(a[1])}.` });
+      if (a[2] >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited approval to ${named(a[1])}.` });
       break;
     case 'lockdown':
       step('Permit2 lockdown (revoke approvals)', [['approvals revoked', String(a[0].length)]]);
@@ -431,7 +435,7 @@ function fromTyped(td: any, fb: Chain): Explained {
       if (amt >= UNLIMITED) e.flags.push({ level: 'warn', text: `Unlimited Permit2 allowance on ${isAddr(x?.token) ? tokenLabel(chain, x.token) : 'a token'}.` });
       longLived(x?.expiration, 'allowance expiry');
     }
-    e.flags.push({ level: 'warn', text: `A Permit2 signature: ${short(String(m.spender))} can then move these tokens without asking again.${det.length > 1 ? ` It covers ${det.length} tokens at once, a pattern drainers use to empty a wallet in one signature.` : ''}` });
+    e.flags.push({ level: 'warn', text: `A Permit2 signature: ${named(String(m.spender))} can then move these tokens without asking again.${det.length > 1 ? ` It covers ${det.length} tokens at once, a pattern drainers use to empty a wallet in one signature.` : ''}` });
     longLived(m.sigDeadline, 'signature deadline');
   } else if (pt === 'PermitTransferFrom' || pt === 'PermitBatchTransferFrom' || pt === 'PermitWitnessTransferFrom' || pt === 'PermitBatchWitnessTransferFrom') {
     const per: any[] = Array.isArray(m.permitted) ? m.permitted : [m.permitted];
