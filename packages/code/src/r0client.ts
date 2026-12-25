@@ -3,6 +3,7 @@
 // live tool-call test (OC1, 2026-12-22).
 import fs from 'node:fs';
 import type { ModelClient, Reply } from './agent.ts';
+import { parseChecked, receiptWithoutText, type FullCheck, type RequestCheck } from './proof.ts';
 
 /** Credits saved in the credits file (r0 SDK format: { tokens: [...] }); 0 when there is no file. */
 export function savedCount(file: string): number {
@@ -32,13 +33,26 @@ and puts them back in the answers and in file changes. Not swapped: names withou
 Files that usually hold secrets (.env, keys, credentials) are still read only after your yes.
 Verified models (the default) need none of this.`;
 
+/** The start check: state and provider; `full` holds every check with its values (CODE-proof). */
+export interface VerifyResult { state: string; provider: string; reason?: string; verifiedAt?: string; full?: FullCheck }
+
+/** CODE-proof: the check the SDK ran before this request, from the reply (its receipt has each check's outcome and
+ *  the time of the check). Undefined when the reply says nothing about a check. */
+export function requestCheck(r0x: any): RequestCheck | undefined {
+  const v = r0x?.verification;
+  if (!v || typeof v.state !== 'string') return undefined;
+  const core = r0x.receipt?.core, ch = core?.checked;
+  return { state: v.state, provider: String(v.provider ?? ''), measurement: v.measurement ?? core?.measurement, ...(core ? { verifiedAt: core.verifiedAt, answeredAt: core.answeredAt, quoteHash: core.quoteHash || undefined, receiptHash: r0x.receipt.receiptHash } : { answeredAt: new Date().toISOString() }),
+    ...(parseChecked(ch?.checks) ? { checks: parseChecked(ch.checks) } : {}), ...(ch?.keyLog ? { keyLog: ch.keyLog } : {}), ...(ch?.engine ? { engine: ch.engine } : {}), ...(r0x.receipt ? { receipt: receiptWithoutText(r0x.receipt) } : {}) };
+}
+
 /** The SDK client (an R0 instance from @r0computer/sdk). */
 export interface R0Like {
   chat: { completions: { create(p: any, o?: { signal?: AbortSignal }): Promise<any> } };
-  models: { list(p?: { shielded?: boolean }): Promise<{ data: { id: string; r0: { credits?: number; context: number; tools?: boolean } }[] }>; verify?(model: string): Promise<{ state: string; provider?: string; checks?: { status: string; label?: string; id?: string }[] }> };
+  models: { list(p?: { shielded?: boolean }): Promise<{ data: { id: string; r0: { credits?: number; context: number; tools?: boolean } }[] }>; verify?(model: string): Promise<{ state: string; provider?: string; model?: string; verifiedAt?: string; checks?: { status: string; label?: string; id?: string; detail?: string; by?: string }[]; identity?: { measurement?: string; teeType?: string } }> };
 }
 
-export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelClient & { prices(): Promise<Record<string, number>>; shielded(): Promise<string[]>; verify(model: string): Promise<{ state: string; provider: string; reason?: string }> } {
+export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelClient & { prices(): Promise<Record<string, number>>; shielded(): Promise<string[]>; verify(model: string): Promise<VerifyResult> } {
   let prices: Promise<Record<string, number>> | undefined;
   const price = () => (prices ??= r0.models.list().then((l) => Object.fromEntries(l.data.map((m) => [m.id, m.r0.credits ?? 0]))).catch(() => ({} as Record<string, number>)));
   return {
@@ -46,7 +60,13 @@ export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelCl
     /** C-launch: the enclave check alone, at the start (sends no text, costs nothing). Each request checks again. */
     async verify(model) {
       if (!r0.models.verify) return { state: 'unknown', provider: '' };
-      try { const v: any = await r0.models.verify(model); const bad = (v.checks ?? []).find((c: any) => c.status === 'fail'); return { state: v.state, provider: v.provider ?? '', ...(bad ? { reason: String(bad.label ?? bad.id) } : {}) }; }
+      try {
+        const v: any = await r0.models.verify(model); const bad = (v.checks ?? []).find((c: any) => c.status === 'fail');
+        // CODE-proof: every check with its values, the time, and the raw evidence (for /proof and /proof save)
+        const full: FullCheck = { state: v.state, provider: v.provider ?? '', model: v.model ?? model, verifiedAt: v.verifiedAt ?? new Date().toISOString(), measurement: v.identity?.measurement, teeType: v.identity?.teeType,
+          checks: (v.checks ?? []).map((c: any) => ({ id: String(c.id ?? ''), status: String(c.status ?? ''), ...(c.label ? { label: String(c.label) } : {}), ...(c.detail ? { detail: String(c.detail) } : {}), ...(c.by ? { by: String(c.by) } : {}) })), raw: v };
+        return { state: v.state, provider: v.provider ?? '', verifiedAt: full.verifiedAt, full, ...(bad ? { reason: String(bad.label ?? bad.id) } : {}) };
+      }
       // NIGHT-3: r0 not reachable (no network) is not a failed check: said as 'not checked'
       catch (e) { const m = (e as Error).message; return { state: /could not be reached|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m) ? 'unreachable' : 'failed', provider: '', reason: m }; }
     },
@@ -55,7 +75,7 @@ export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelCl
     async complete(p, signal): Promise<Reply> {
       const c = await r0.chat.completions.create({ model: p.model, messages: p.messages, tools: p.tools, tool_choice: 'auto', max_tokens: opts.maxTokens ?? 4096 }, { signal });
       const m = c?.choices?.[0]?.message ?? {};
-      return { content: m.content ?? null, tool_calls: m.tool_calls, verification: c?.r0?.verification && { state: c.r0.verification.state, provider: c.r0.verification.provider }, credits: isShielded(p.model) ? 0 : (await price())[p.model] };
+      return { content: m.content ?? null, tool_calls: m.tool_calls, verification: c?.r0?.verification && { state: c.r0.verification.state, provider: c.r0.verification.provider }, ...(isShielded(p.model) ? {} : { proof: requestCheck(c?.r0) }), credits: isShielded(p.model) ? 0 : (await price())[p.model] };
     },
   };
 }

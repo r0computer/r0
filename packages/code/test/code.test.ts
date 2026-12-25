@@ -559,3 +559,156 @@ describe('r0 code in a small project (NIGHT-3d)', () => {
   });
 });
 
+
+// CODE-proof: /proof shows every check of the latest enclave check, with the time; skipped is never passed.
+import { proofLines, proofFile, parseChecked, receiptWithoutText, localTime, type FullCheck } from '../src/proof.ts';
+import { requestCheck } from '../src/r0client.ts';
+describe('CODE-proof', () => {
+  const noAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
+  const M = 'Qwen/Qwen3.6-35B-A3B-FP8', MEAS = 'a3'.repeat(32);
+  const checks = [
+    { id: 'intel', label: 'Hardware quote is signed by Intel (TDX, chain to Intel root CA)', status: 'pass', detail: 'TCB status UpToDate; ' + 'x'.repeat(400), by: 'your device' },
+    { id: 'engine-advisory', label: 'Inference engine version against published advisories', status: 'skip', detail: 'versions not named' },
+    { id: 'gpu', label: 'GPUs are genuine NVIDIA confidential-computing GPUs', status: 'warn', detail: 'driver older than the fix', by: 'NVIDIA NRAS (signature checked on your device)' },
+    { id: 'weights', label: 'Model weights named in measured configuration', status: 'fail', detail: 'not named' },
+  ];
+  const full: FullCheck = { state: 'degraded', provider: 'near-ai', model: M, verifiedAt: '2026-12-25T12:00:00.000Z', measurement: MEAS, teeType: 'Intel TDX', checks, raw: { evidence: { report: 'RAW-REPORT' } } };
+  const receipt = { receiptHash: 'ab'.repeat(32), salt: 'SALT', content: { messages: [{ role: 'user', content: 'MY SECRET QUESTION' }], answer: 'A' }, r0: { signer: 's', signature: 'sig' },
+    core: { verifiedAt: '2026-12-25T12:05:00.000Z', answeredAt: '2026-12-25T12:05:02.000Z', measurement: MEAS, quoteHash: 'cd'.repeat(32), checked: { state: 'degraded', checks: 'intel:pass,engine-advisory:skip,gpu:warn,weights:fail,key-log:pass' } } };
+  const req = { ...requestCheck({ verification: { state: 'degraded', provider: 'near-ai', measurement: MEAS }, receipt })!, n: 4, model: M };
+
+  it('reads the request check from the reply and its receipt, without the conversation', () => {
+    expect(parseChecked('a:pass,b-c:skip')).toEqual([{ id: 'a', status: 'pass' }, { id: 'b-c', status: 'skip' }]);
+    expect(parseChecked('')).toBeUndefined();
+    expect(req.verifiedAt).toBe('2026-12-25T12:05:00.000Z');
+    expect(req.checks).toHaveLength(5);
+    expect(JSON.stringify(req.receipt)).not.toContain('MY SECRET QUESTION');
+    expect(JSON.stringify(receiptWithoutText(receipt))).not.toContain('SALT');
+    expect(requestCheck({ verification: { state: 'verified', provider: 'tinfoil' } })!.checks).toBeUndefined();
+    expect(requestCheck(undefined)).toBeUndefined();
+  });
+  it('every check on its own line with a plain word, the latest request, its time; skipped is not passed', () => {
+    const t = proofLines({ model: M, full, req, width: 80 }).join('\n');
+    expect(t).toContain('What was checked for the latest request');
+    expect(t).toContain(`Request 4, checked at ${localTime(req.verifiedAt)}`);
+    expect(t).toContain('not only the one at the start');
+    expect(t).toMatch(/^passed\s+Hardware quote is signed by Intel/m);
+    expect(t).toMatch(/^not checked\s+Inference engine version/m);
+    expect(t).toMatch(/^warning\s+GPUs are genuine NVIDIA/m);
+    expect(t).toMatch(/^failed\s+Model weights/m);
+    expect(t).toMatch(/^passed\s+key log$/m); // no label known: the id, in words
+    expect(t).toContain('by NVIDIA NRAS');
+    expect(t).toContain('2 passed, 1 warning, 1 not checked, 1 failed.');
+    expect(t).toContain('not counted as passed');
+    expect(t).toContain('Model     ' + M);
+    expect(t).toContain('Provider  near-ai');
+    expect(t).toContain('Receipt   ' + 'ab'.repeat(32));
+    expect(t).not.toMatch(/^passed\s+Inference engine/m);
+    // an unknown status is not shown as passed either
+    expect(proofLines({ model: M, full: { ...full, checks: [{ id: 'x', label: 'X', status: 'maybe' }] }, width: 80 }).join('\n')).toMatch(/^unknown \(maybe\)\s+X/m);
+  });
+  it('fits 80 and 40 column terminals, also with colours; long values are cut in the terminal and whole in the file', () => {
+    for (const width of [80, 40]) {
+      const lines = proofLines({ model: M, full, req, width, paint: { green: (s) => `\x1b[32m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, red: (s) => `\x1b[31m${s}\x1b[0m`, dim: (s) => `\x1b[2m${s}\x1b[0m` } });
+      for (const l of lines) expect(noAnsi(l).length, `${width}: ${noAnsi(l)}`).toBeLessThanOrEqual(width);
+      expect(lines.join('\n')).not.toContain('x'.repeat(400));
+      expect(lines.some((l) => noAnsi(l).startsWith('not checked'))).toBe(true);
+    }
+    const f = proofFile({ model: M, full, req }, 'proof.txt');
+    expect(f).toContain('x'.repeat(400));
+    expect(f).toContain('RAW-REPORT');
+    expect(f).not.toContain('MY SECRET QUESTION');
+    const j = JSON.parse(proofFile({ model: M, full, req }, 'p.json'));
+    expect(j.kind).toBe('r0-code-proof');
+    expect(j.fullCheck.evidence.report).toBe('RAW-REPORT');
+    expect(j.latestRequest.checks).toHaveLength(5);
+  });
+  it('before any request, without receipt, with another enclave, and in Shielded mode', () => {
+    const start = proofLines({ model: M, full, width: 80 }).join('\n');
+    expect(start).toContain('What was checked at the start (no request sent yet)');
+    expect(start).toContain('after the first one, /proof shows the newest check');
+    expect(proofLines({ model: M, width: 80 }).join('\n')).toContain('No enclave check yet');
+    const noReceipt = { state: 'verified', provider: 'near-ai', measurement: MEAS, answeredAt: '2026-12-25T12:06:00.000Z', n: 2, model: M };
+    const nr = proofLines({ model: M, full, req: noReceipt, width: 80 }).join('\n'), nrFlat = nr.replace(/\n/g, ' ');
+    expect(nrFlat).toContain("This request's single checks did not come back with it (no receipt); its result was verified");
+    expect(nr).toMatch(/^passed\s+Hardware quote/m);
+    expect(nrFlat).toContain('Request 2, answered at');
+    expect(proofLines({ model: M, full: { ...full, checks: [{ id: 'y', label: 'Y', status: 'toString' }] }, width: 80 }).join('\n')).toMatch(/^unknown \(toString\)\s+Y/m);
+    const other = proofLines({ model: M, full: { ...full, measurement: 'ff'.repeat(32) }, req, width: 80 }).join('\n');
+    expect(other.replace(/\n/g, ' ')).toContain('saw a different enclave');
+    expect(other).not.toContain('TCB status UpToDate');
+    const sh = proofLines({ model: 'shielded/x', shielded: true, width: 40 }).join(' ');
+    expect(sh).toContain('there is no enclave check');
+    expect(sh).not.toMatch(/passed/);
+  });
+  it('control characters from r0 or the provider are shown as codes', () => {
+    const t = proofLines({ model: M, full: { ...full, checks: [{ id: 'a', label: 'evil\x1b[2Jlabel', status: 'pass', detail: 'x\u202ey' }] }, width: 80 }).join('\n');
+    expect(t).not.toContain('\x1b'); expect(t).toContain('\\x1b[2J'); expect(t).toContain('\\u202e');
+  });
+  it('r0Client: the start check keeps every check, the time and the evidence; each reply carries its own check', async () => {
+    const c = r0Client({ chat: { completions: { create: async () => ({ choices: [{ message: { content: 'hi' } }], r0: { verification: { state: 'degraded', provider: 'near-ai', measurement: MEAS }, receipt } }) } },
+      models: { list: async () => ({ data: [{ id: M, r0: { credits: 1, context: 1 } }] }), verify: async () => ({ state: 'degraded', provider: 'near-ai', model: M, verifiedAt: '2026-12-25T12:00:00.000Z', checks, identity: { measurement: MEAS, teeType: 'Intel TDX' } }) } });
+    const v = await c.verify(M);
+    expect(v.verifiedAt).toBe('2026-12-25T12:00:00.000Z');
+    expect(v.full!.checks).toHaveLength(4);
+    expect(v.full!.measurement).toBe(MEAS);
+    const r = await c.complete({ model: M, messages: [], tools: [] });
+    expect(r.proof!.checks![1]).toEqual({ id: 'engine-advisory', status: 'skip' });
+    const sh = r0Client({ chat: { completions: { create: async () => ({ choices: [{ message: { content: 'hi' } }], r0: { verification: { state: 'shielded', provider: 'shielded' } } }) } }, models: { list: async () => ({ data: [] }) } });
+    expect((await sh.complete({ model: 'shielded/x', messages: [], tools: [] })).proof).toBeUndefined();
+  });
+  it('cli: the start line has the time and /proof; /help and /status mention it; /proof shows the latest request; /proof save asks first', async () => {
+    const d = tmp();
+    const m = script([{ content: 'It sums.', verification: { state: 'degraded', provider: 'near-ai' }, proof: { ...req, n: undefined, model: undefined }, credits: 1 }]);
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    let verifies = 0;
+    const run = runCli({ root: d, client: m, input, output, verify: async () => { verifies++; return { state: 'degraded', provider: 'near-ai', verifiedAt: full.verifiedAt, full }; } });
+    await new Promise((ok) => setTimeout(ok, 30));
+    expect(text).toContain(`Enclave partly verified (near-ai) at ${localTime(full.verifiedAt, true)}`);
+    expect(text).toContain('/proof shows every check');
+    input.write('/help\n/status\n/proof\n');
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(text).toMatch(/\/proof {9}every check/);
+    expect(text).toContain('/proof shows every check of the latest enclave check');
+    expect(text).toContain('What was checked at the start (no request sent yet)');
+    input.write('explain\n');
+    await new Promise((ok) => setTimeout(ok, 100));
+    text = '';
+    input.write('/proof\n');
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(text).toContain('Request 1, checked at');
+    expect(text).toMatch(/not checked\s+Inference engine version/);
+    expect(verifies).toBe(1); // same enclave: no second fetch
+    input.write('/proof save\nproof.txt\nn\n');
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(text).toContain('Save the proof report to which file?');
+    expect(text).toContain('Not saved.');
+    expect(fs.existsSync(path.join(d, 'proof.txt'))).toBe(false);
+    input.write('/proof save proof.json\ny\n');
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(text).toMatch(/Write the report with the raw evidence \(no conversation text\) to .*proof\.json\? \[y\/N\]/);
+    expect(JSON.parse(fs.readFileSync(path.join(d, 'proof.json'), 'utf8')).latestRequest.n).toBe(1);
+    input.write('/proof save proof.json\ny\n/quit\n');
+    await run;
+    expect(text).toContain(', replacing that file?');
+  });
+  it('cli: a request on another enclave fetches the full check again; Shielded /proof says there is no check', async () => {
+    const m = script([{ content: 'ok', verification: { state: 'degraded', provider: 'near-ai' }, proof: { ...req, measurement: 'ee'.repeat(32), n: undefined, model: undefined } }]);
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    let verifies = 0;
+    const run = runCli({ root: tmp(), client: m, input, output, verify: async () => { verifies++; return { state: 'degraded', provider: 'near-ai', verifiedAt: full.verifiedAt, full: verifies > 1 ? { ...full, measurement: 'ee'.repeat(32) } : full }; } });
+    input.write('hi\n'); await new Promise((ok) => setTimeout(ok, 80));
+    input.write('/proof\n'); await new Promise((ok) => setTimeout(ok, 50));
+    expect(verifies).toBe(2);
+    expect(text).toContain('from r0 code\'s full check of the same enclave');
+    input.write('/quit\n'); await run;
+    const i2 = new PassThrough(), o2 = new PassThrough(); let t2 = '';
+    o2.on('data', (b) => (t2 += b));
+    const r2 = runCli({ root: tmp(), client: script([]), input: i2, output: o2, model: 'shielded/x', shielded: ['shielded/x'] });
+    i2.write('/proof\n/status\n/quit\n'); await r2;
+    expect(t2).toContain('Shielded mode: there is no enclave check');
+    expect(t2).not.toContain('/proof shows every check of the latest');
+  });
+});

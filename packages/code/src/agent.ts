@@ -2,10 +2,11 @@
 // sends the results back. In plan mode only reading tools are offered, and a change is refused even if asked for.
 import { TOOLS, type Workspace } from './tools.ts';
 import type { McpHub } from './mcp.ts';
+import type { RequestCheck } from './proof.ts';
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export type Msg = { role: 'system' | 'user'; content: string } | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] } | { role: 'tool'; tool_call_id: string; content: string };
-export interface Reply { content: string | null; tool_calls?: ToolCall[]; verification?: { state: string; provider: string }; credits?: number }
+export interface Reply { content: string | null; tool_calls?: ToolCall[]; verification?: { state: string; provider: string }; /** CODE-proof: the enclave check of this request */ proof?: RequestCheck; credits?: number }
 export interface ModelClient { complete(p: { model: string; messages: Msg[]; tools: { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }[] }, signal?: AbortSignal): Promise<Reply> }
 export type Event =
   | { type: 'text'; text: string }
@@ -35,6 +36,8 @@ export class Agent {
    *  'partial' = it broke off after some steps had already run. */
   lastEnd: 'done' | 'dropped' | 'partial' = 'done';
   verification?: { state: string; provider: string };
+  /** CODE-proof: the enclave check of the latest request (which request, which model) */
+  lastCheck?: RequestCheck;
   constructor(readonly ws: Workspace, readonly client: ModelClient, public model: string, readonly mcp?: McpHub) {}
 
   tools() {
@@ -58,6 +61,7 @@ export class Agent {
       catch (e) { if (step === 0) drop(); else this.lastEnd = 'partial'; throw e; }
       this.calls++; this.spent += r.credits ?? 0;
       if (r.verification) this.verification = r.verification;
+      if (r.proof) this.lastCheck = { ...r.proof, n: this.calls, model: this.model };
       on({ type: 'status', verification: this.verification, credits: this.spent, calls: this.calls });
       const calls = (r.tool_calls ?? []).filter((c) => c?.function?.name);
       this.messages.push({ role: 'assistant', content: r.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });

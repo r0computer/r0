@@ -8,9 +8,10 @@ import { Workspace, runShell, homeShort, type Ask } from './tools.ts';
 export { homeShort };
 import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice } from './mcp.ts';
-import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING } from './r0client.ts';
+import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING, type VerifyResult } from './r0client.ts';
+import { proofLines, proofFile, localTime, type FullCheck } from './proof.ts';
 
-export const VERSION = '0.2.11';
+export const VERSION = '0.2.12';
 const tty = process.stdout.isTTY;
 const col = (c: number, s: string) => (tty ? `\x1b[${c}m${s}\x1b[0m` : s);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
@@ -36,6 +37,8 @@ export const HELP = `Type what you want done in this folder. r0 code asks before
   /model [id]    show or pick the model (Verified models that passed a live tool test; Shielded ones with an invite)
   /mcp add NAME COMMAND [ARGS...]   start an MCP server (says what it can see first)
   /mcp list | /mcp remove NAME
+  /proof         every check of the latest enclave check: passed, warning, not checked or failed, with the
+                 time (each request is checked again); /proof save writes it with the raw evidence to a file
   /status        enclave check, model, credits used (and free credits left)
   /clear         start a new conversation (files are not touched)
   /quit          leave`;
@@ -56,7 +59,7 @@ export interface CliOptions { root: string; client: ModelClient; model?: string;
   /** S1-dev: Shielded models this invite may use (with tools); empty without R0_SHIELDED_INVITE */ shielded?: string[];
   /** C-launch: where credits come from. 'free': the public free tier (perDay a day per address), left() once known. */
   credits?: { kind: 'free' | 'code' | 'saved'; perDay?: number; left?: () => number | undefined };
-  /** C-launch: check the enclave once before the first prompt (sends no text) */ verify?: (model: string) => Promise<{ state: string; provider: string; reason?: string }> }
+  /** C-launch: check the enclave once before the first prompt (sends no text) */ verify?: (model: string) => Promise<VerifyResult> }
 
 /** C-launch: hours and minutes until the free credits come back (00:00 UTC). */
 export function untilReset(now = new Date()): string {
@@ -112,19 +115,51 @@ export async function runCli(o: CliOptions): Promise<void> {
   let warnedLow = false;
   const status = () => isShielded(agent.model) ? `${yellow("Shielded: the model's provider reads this")} · ${agent.model} · ${agent.calls} request${agent.calls === 1 ? '' : 's'} · ${agent.mode} mode` : `${agent.verification ? (agent.verification.state === 'verified' ? green(`enclave verified (${agent.verification.provider})`) : yellow(`enclave ${agent.verification.state === 'degraded' ? 'partly verified' : agent.verification.state} (${agent.verification.provider})`)) : dim('enclave not checked yet')} · ${agent.model} · ${agent.spent} credit${agent.spent === 1 ? '' : 's'} · ${agent.calls} request${agent.calls === 1 ? '' : 's'}${creditLine()} · ${agent.mode} mode`;
 
+  // CODE-proof: r0 code's own full check (start, or fetched for /proof), with every value and the raw evidence
+  let fullCheck: FullCheck | undefined;
+  const width = () => Math.max(20, Math.min(120, (out as any).columns || 80));
+  /** The full check that goes with the latest request: fetched again (free, sends no text) when the last one was of
+   *  another model or another enclave. */
+  const proofData = async () => {
+    const req = agent.lastCheck && agent.lastCheck.model === agent.model ? agent.lastCheck : undefined;
+    const stale = !fullCheck || fullCheck.model !== agent.model || (req?.measurement && fullCheck.measurement && req.measurement !== fullCheck.measurement);
+    if (stale && o.verify) {
+      out.write(dim('Fetching the full check of this enclave...'));
+      try { const v = await o.verify(agent.model); if (v.full) fullCheck = v.full; } catch { /* shown without values */ }
+      out.write(tty ? '\r\x1b[2K' : '\n');
+    }
+    return { model: agent.model, req, full: fullCheck && fullCheck.model === agent.model ? fullCheck : undefined };
+  };
+  const proof = async (rest: string[]) => {
+    if (isShielded(agent.model)) { say(proofLines({ model: agent.model, shielded: true, width: width() }).join('\n')); return; }
+    const d = await proofData();
+    if (rest[0] !== 'save') { say(proofLines({ ...d, width: width(), paint: { green, yellow, red, dim } }).join('\n')); return; }
+    if (!d.req && !d.full) { say('Nothing to save yet: no enclave check has run.'); return; }
+    const name = (rest.slice(1).join(' ') || ((await next('Save the proof report to which file? (Enter cancels) ')) ?? '')).trim();
+    if (!name) { say('Not saved.'); return; }
+    const file = path.resolve(ws.root, name);
+    const there = fs.existsSync(file);
+    if (there && fs.statSync(file).isDirectory()) { say(`${shown(file)} is a folder. Not saved.`); return; }
+    const ok = /^(y|yes)$/i.test(((await next(bold(`Write the report with the raw evidence (no conversation text) to ${shown(file)}${there ? ', replacing that file' : ''}? [y/N] `))) ?? '').trim());
+    if (!ok) { say('Not saved.'); return; }
+    try { fs.writeFileSync(file, proofFile(d, file)); say(`Saved: ${shown(file)}`); } catch (e) { say(red(`Not saved: ${shown((e as Error).message)}`)); }
+  };
+
   say(o.banner ?? `${bold('r0 code')} ${VERSION} (early) in ${homeShort(ws.root)}`);
   say(isShielded(agent.model) ? `Model ${agent.model}, ${yellow('Shielded')}: its provider reads what is sent (you are asked once first).` : `Model ${agent.model}, ${green('Verified')}: checked in hardware, encrypted on this computer.`);
   if (o.credits?.kind === 'free') say(`Free: ${o.credits.perDay ?? 20} credits a day, enough for about 3 small tasks. No sign-up.`);
   say('It asks before every file change and every command. /help lists commands, /quit leaves.');
   if (o.verify && !isShielded(agent.model)) {
     out.write(dim('Checking the enclave...'));
-    const v = await Promise.race([o.verify(agent.model), new Promise<{ state: string; provider: string; reason?: string }>((ok) => setTimeout(() => ok({ state: 'slow', provider: '' }), 30_000).unref())]);
+    const v = await Promise.race([o.verify(agent.model), new Promise<VerifyResult>((ok) => setTimeout(() => ok({ state: 'slow', provider: '' }), 30_000).unref())]);
     out.write(tty ? '\r\x1b[2K' : '\n');
-    if (v.state === 'verified') { agent.verification = { state: v.state, provider: v.provider }; say(green(`Enclave verified (${v.provider}): the hardware report, its signatures and the model's key all checked out.`)); }
-    else if (v.state === 'degraded') { agent.verification = { state: v.state, provider: v.provider }; say(yellow(`Enclave partly verified (${v.provider}): the check passed with a warning. /status shows the model; --strict refuses these.`)); }
+    if (v.full) fullCheck = v.full;
+    const at = v.verifiedAt ? ` at ${localTime(v.verifiedAt, true)}` : '';
+    if (v.state === 'verified') { agent.verification = { state: v.state, provider: v.provider }; say(green(`Enclave verified (${v.provider})${at}: the hardware report, its signatures and the model's key all checked out. /proof shows every check.`)); }
+    else if (v.state === 'degraded') { agent.verification = { state: v.state, provider: v.provider }; say(yellow(`Enclave partly verified (${v.provider})${at}: the check passed with a warning. /proof shows every check; --strict refuses these.`)); }
     else if (v.state === 'slow' || v.state === 'unknown') say(dim('Enclave not checked yet: it is checked before the first request.'));
     else if (v.state === 'unreachable') say(yellow(`Enclave not checked: ${shown(v.reason ?? 'r0 could not be reached').replace(/\.?$/, '.').slice(0, 240)} Nothing is sent until a check passes.`));
-    else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200)}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.`));
+    else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200)}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.${v.full ? ' /proof shows every check.' : ''}`));
   }
   say(dim('Try: explain this project'));
   // NIGHT-3: Ctrl+C during a turn stops it (the request is cancelled, an open Allow? prompt counts as no, nothing more is
@@ -151,7 +186,8 @@ export async function runCli(o: CliOptions): Promise<void> {
         else if (cmd === '/plan') { agent.mode = 'plan'; say('Plan mode: the model may only read and will propose a plan.'); }
         else if (cmd === '/act') { agent.mode = 'act'; say('Act mode: changes and commands, each after your yes.'); }
         else if (cmd === '/undo') say(ws.undo(rest[0] === 'force'));
-        else if (cmd === '/status') say(status());
+        else if (cmd === '/status') { say(status()); if (!isShielded(agent.model)) say(dim('/proof shows every check of the latest enclave check and when it ran.')); }
+        else if (cmd === '/proof') await proof(rest);
         else if (cmd === '/clear') { agent.messages = []; say('New conversation.'); }
         else if (cmd === '/model') {
           if (!rest[0]) { say(`Model: ${agent.model}\nVerified (checked in hardware, encrypted on this computer):\n` + CODING_MODELS.map((m) => '  ' + m).join('\n') + (shieldedOk.length ? `\nShielded (the model's provider reads what is sent; your invite):\n` + shieldedOk.map((m) => '  ' + m).join('\n') : '')); continue; }
