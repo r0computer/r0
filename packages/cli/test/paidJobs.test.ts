@@ -29,7 +29,7 @@ const H = '0x' + 'ab'.repeat(32);
 const PAY_TO = '0x' + '11'.repeat(20);
 const MAIN_PAY_TO = '0x' + '33'.repeat(20);
 
-async function gateway(o: { notaryPrice?: string; flaky?: number; main?: boolean } = {}) {
+async function gateway(o: { notaryPrice?: string; flaky?: number; main?: boolean; onBase?: () => boolean } = {}) {
   setLogSink(() => {});
   let n = 0;
   const fac = {
@@ -51,7 +51,12 @@ async function gateway(o: { notaryPrice?: string; flaky?: number; main?: boolean
   const cap = (n: string) => new Main2Guard(path.join(dir, n + '.jsonl'), path.join(dir, n + '-off'), Date.now, { walletUsdPerDay: 0.5, totalUsdPerDay: 5 }, n, n);
   const mainCap = cap('main2');
   const notary = notarySaleRoutes({ book, chain: () => chain.info, secret: () => secret, publicKey: notaryKey, payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('notary'),
-    ...(o.main ? { main: { payTo: MAIN_PAY_TO, facilitator: fac as any, cap: mainCap } } : {}) });
+    ...(o.main ? { main: { payTo: MAIN_PAY_TO, facilitator: fac as any, cap: mainCap, confirmTries: 2, confirmWaitMs: 1, lookup: {
+      // X402-mainnet: what Base shows; onBase() false = the facilitator said settled, the chain does not show it (yet)
+      async height() { return 1n; },
+      async paid() { return o.onBase?.() === false ? undefined : '0x' + n.toString(16).padStart(64, '0'); },
+      async confirm() { return o.onBase?.() ?? true; },
+    } } } : {}) });
   const check = checkSaleRoutes({ deps: { upstream: { models: () => [] } } as any, publicKey: 'k', payTo: PAY_TO, facilitator: fac as any, dir: path.join(dir, 'jobs'), cap: cap('check') });
   const dearer = o.notaryPrice ? createPaidJob<{ hash: string }>({ name: 'notary2', price: o.notaryPrice, usd: 0.02, payTo: PAY_TO, facilitator: fac as any, url: 'x', description: 'x', parse: () => ({ hash: H }), run: async () => ({ ok: true, body: {} }), cap: cap('n2'), dir: path.join(dir, 'jobs') }) : undefined;
   const headers: string[] = [];
@@ -180,6 +185,22 @@ describe('X402-live (b): the jobs on Base mainnet, behind MAIN2', () => {
     expect(g.mainCap.ledger()).toHaveLength(1);
     const info: any = await g.notary['GET /notary']({} as any);
     expect(info.body.mainnet).toMatchObject({ route: 'https://app.r0.computer/api/notary/base', network: 'eip155:8453', payTo: MAIN_PAY_TO });
+  });
+  it('X402-mainnet: a settlement Base does not show is not booked and gives no result; the SDK sends the same payment again and it is booked once', async () => {
+    let shows = false, between: any;
+    const g = await gateway({ main: true, onBase: () => shows });
+    const r = await paidNotary({ api: API, fetchImpl: g.f, privateKey: key, hash: H, network: 'base', tries: 2, wait: async () => {
+      // after the first answer (503): nothing booked, but the nonce was recorded before the payment went out
+      between = { ledger: g.mainCap.ledger().length, intents: g.mainCap.intents() };
+      shows = true;
+    } });
+    expect(between.ledger).toBe(0);
+    expect(between.intents).toHaveLength(1);
+    expect(between.intents[0]).toMatchObject({ from: expect.stringMatching(/^0x[0-9a-f]{40}$/), nonce: expect.stringMatching(/^0x[0-9a-f]{64}$/), usd: 0.01 });
+    expect(r.payment).toMatchObject({ network: 'eip155:8453', testNetwork: false });
+    expect(g.headers.slice(-2)[0]).toBe(g.headers.slice(-2)[1]);      // the same signed payment, never a second one
+    expect(g.mainCap.ledger()).toHaveLength(1);
+    expect(g.mainCap.intents()).toHaveLength(1);
   });
   it('from r0\'s own hosts every mainnet job payment is refused while r0\'s mainnet payee is not pinned in the SDK', () => {
     const a = { scheme: 'exact', network: 'eip155:8453', asset: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', amount: '10000', maxTimeoutSeconds: 300, payTo: MAIN_PAY_TO };

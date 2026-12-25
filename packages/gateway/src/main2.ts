@@ -19,7 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createPrivateKey, randomBytes, sign as edSign, type KeyObject } from 'node:crypto';
-import { getAddress, isAddress, parseAbiItem, type Address } from 'viem';
+import { getAddress, isAddress, parseAbiItem, parseEventLogs, type Address } from 'viem';
 
 export const BASE_MAINNET = 'eip155:8453';
 export const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -102,6 +102,8 @@ export function cdpAuthHeaders(k: CdpKey, base = CDP_FACILITATOR) {
 export interface Booked { at: string; from: string; usd: number; tx: string; credits: number }
 interface Day { day: string; wallets: Record<string, number>; total: number }
 export interface Reservation { id: string; from: string; usd: number }
+/** X402-mainnet: a payment handed to the facilitator (payer and EIP-3009 nonce), written before it could settle. */
+export interface Intent { at: string; from: string; nonce: string; usd: number }
 
 /** Per-day limits with reservations, and an append-only ledger of paid purchases (one JSON line each). */
 export class Main2Guard {
@@ -111,8 +113,13 @@ export class Main2Guard {
    *  asking again after a restart, the hold sweep, a crash between the ledger and settled.txt): a second line for the
    *  same transaction would read as a mismatch and stop sales. */
   private bookedTx = new Set<string>();
+  /** X402-mainnet: payer:nonce of every payment r0 tried to settle (see intend) */
+  private intended = new Set<string>();
+  readonly intentFile: string;
   constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: Limits = LIMITS, private what = 'Mainnet purchases', private item = 'credits') {
     this.d = { day: this.today(), wallets: {}, total: 0 };
+    this.intentFile = ledgerFile.replace(/(\.jsonl)?$/, '-intents.jsonl');
+    for (const i of this.intents()) this.intended.add(`${i.from}:${i.nonce}`);
     for (const b of this.ledger()) { if (b.tx) this.bookedTx.add(b.tx.toLowerCase()); if (b.at.slice(0, 10) === this.d.day) this.add(b.from, b.usd); }
   }
   private today() { return new Date(this.now()).toISOString().slice(0, 10); }
@@ -139,6 +146,25 @@ export class Main2Guard {
     return r;
   }
   release(r: Reservation) { this.held.delete(r.id); }
+  /** X402-mainnet: written BEFORE a payment is handed to the facilitator. The hourly reconciliation matches an unbooked
+   *  transfer to the payee by its authorization's nonce: one r0 tried to settle is a lost sale whatever its price (refund
+   *  list, sales stop); any other is a gift or dust. False when it cannot be written: then nothing may be settled. */
+  intend(from: string, nonce: string, usd: number): boolean {
+    const f = from.toLowerCase(), n = nonce.toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(f) || !/^0x[0-9a-f]{64}$/.test(n)) return false;
+    if (this.intended.has(`${f}:${n}`)) return true;
+    try { fs.mkdirSync(path.dirname(this.intentFile), { recursive: true }); fs.appendFileSync(this.intentFile, JSON.stringify({ at: new Date(this.now()).toISOString(), from: f, nonce: n, usd }) + '\n', { mode: 0o600 }); }
+    catch { return false; }
+    this.intended.add(`${f}:${n}`);
+    return true;
+  }
+  intents(): Intent[] {
+    let t = '';
+    try { t = fs.readFileSync(this.intentFile, 'utf8'); } catch { return []; }
+    const out: Intent[] = [];
+    for (const l of t.split('\n')) { if (!l) continue; try { const i = JSON.parse(l); if (typeof i.from === 'string' && typeof i.nonce === 'string') out.push(i); } catch { /* a torn last line */ } }
+    return out;
+  }
   /** Books a settled purchase. A ledger that cannot be written stops sales (the payment itself already went through). */
   commit(r: Reservation, tx: string, credits: number) {
     if (!this.held.delete(r.id)) return;
@@ -174,7 +200,7 @@ const round = (x: number) => Math.round(x * 1e6) / 1e6;
 // Reconciliation
 
 /** A USDC transfer to the payee, read from the chain. */
-export interface Received { tx: string; from: string; usd: number }
+export interface Received { tx: string; from: string; usd: number; /** X402-mainnet: the EIP-3009 nonce the transfer used (read for unbooked transfers only) */ nonce?: string }
 export interface Recon { ok: boolean; booked: number; received: number; missing: string[]; unbooked: string[]; mismatched: string[]; /** SEC-self: unbooked transfers smaller than the cheapest pack */ small: string[]; /** SEC-self (review B3): booked transactions that brought MORE than booked (refund list, no stop) */ overpaid: string[] }
 /** SEC-self: the cheapest pack. An unbooked transfer below it cannot be a lost purchase (a purchase pays exactly a pack
  *  price), so it is listed but does not stop sales: otherwise anyone could stop them with a zero or dust transfer. */
@@ -184,14 +210,18 @@ export const MIN_PACK_USD = 0.1;
  *  payment: stop). `unbooked`: received but not booked (paid, not delivered: goes to the refund list, and stops sales
  *  while unexplained; any transfer to the payee counts, as r0 cannot tell a lost purchase from a gift). `mismatched`:
  *  amounts differ. */
-export function reconcile(booked: Booked[], received: Received[], minUsd = MIN_PACK_USD): Recon {
+export function reconcile(booked: Booked[], received: Received[], minUsd = MIN_PACK_USD, intents: Intent[] = []): Recon {
   const on = new Map<string, number>();
   for (const r of received) on.set(r.tx.toLowerCase(), round((on.get(r.tx.toLowerCase()) ?? 0) + r.usd));
   const bk = new Map<string, number>();
   for (const b of booked) bk.set(b.tx.toLowerCase(), round((bk.get(b.tx.toLowerCase()) ?? 0) + b.usd));
   const missing = [...bk.keys()].filter((t) => !on.has(t));
   const notBooked = [...on.keys()].filter((t) => !bk.has(t));
-  const small = notBooked.filter((t) => on.get(t)! < minUsd - 1e-9), unbooked = notBooked.filter((t) => !small.includes(t));
+  // X402-mainnet: a transfer whose authorization r0 itself tried to settle is a lost sale at any price (the paid jobs
+  // cost 0.01 and 0.05); only a small transfer r0 never asked for is dust that cannot stop sales.
+  const mine = new Set(intents.map((i) => `${i.from.toLowerCase()}:${i.nonce.toLowerCase()}`));
+  const ours = new Set(received.filter((r) => r.nonce && mine.has(`${r.from.toLowerCase()}:${r.nonce.toLowerCase()}`)).map((r) => r.tx.toLowerCase()));
+  const small = notBooked.filter((t) => !ours.has(t) && on.get(t)! < minUsd - 1e-9), unbooked = notBooked.filter((t) => !small.includes(t));
   // SEC-self (review B3): only less than booked is a loss for r0 and stops sales; more (a buyer adding a transfer to the
   // payee in their own settlement transaction) goes to the refund list
   const mismatched = [...bk.keys()].filter((t) => on.has(t) && on.get(t)! < bk.get(t)! - 1e-6);
@@ -203,7 +233,7 @@ export function reconcile(booked: Booked[], received: Received[], minUsd = MIN_P
 /** One reconciliation run: stops sales on any mismatch and writes the refund list (paid, not delivered). */
 export function runReconcile(g: Main2Guard, received: Received[], refundFile: string, since?: string, alert?: (line: string) => void): Recon {
   const booked = g.ledger().filter((b) => !since || b.at >= since);
-  const r = reconcile(booked, received);
+  const r = reconcile(booked, received, MIN_PACK_USD, g.intents());
   if (r.unbooked.length || r.overpaid.length) {
     const over = new Map(booked.map((b) => [b.tx.toLowerCase(), b.usd]));
     const lines = [...received.filter((x) => r.unbooked.includes(x.tx.toLowerCase())).map((x) => `${x.tx} ${x.from} ${x.usd}`),
@@ -237,6 +267,21 @@ export async function receivedBetween(client: any, payTo: string, fromBlock: big
   return out;
 }
 
+const USED_EV = parseAbiItem('event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)');
+/** X402-mainnet: the nonce of each transfer not in the ledger, from its transaction's AuthorizationUsed event (by the
+ *  same payer). A receipt that cannot be read throws: the run is tried again next hour rather than guessing. */
+export async function addNonces(client: any, received: Received[], booked: Booked[]): Promise<Received[]> {
+  const bk = new Set(booked.map((b) => b.tx.toLowerCase()));
+  const out: Received[] = [];
+  for (const r of received) {
+    if (bk.has(r.tx.toLowerCase())) { out.push(r); continue; }
+    const rc = await client.getTransactionReceipt({ hash: r.tx as `0x${string}` });
+    const used = parseEventLogs({ abi: [USED_EV], logs: rc.logs }).find((u: any) => u.address.toLowerCase() === USDC_BASE.toLowerCase() && String(u.args.authorizer).toLowerCase() === r.from.toLowerCase());
+    out.push(used ? { ...r, nonce: String((used as any).args.nonce).toLowerCase() } : r);
+  }
+  return out;
+}
+
 /** Hourly: everything since the first booking day's start must match. The start block is kept in a small state file. */
 export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; stateFile: string; refundFile: string; everyMs?: number; log?: (m: string) => void; /** MAIN-all: one line to the owner when a mismatch stops sales */ alert?: (line: string) => void }) {
   const run = async () => {
@@ -245,7 +290,8 @@ export function startReconcile(g: Main2Guard, o: { client: any; payTo: string; s
       try { st = JSON.parse(fs.readFileSync(o.stateFile, 'utf8')); } catch { /* first run */ }
       const head: bigint = await o.client.getBlockNumber();
       if (!st) { st = { from: String(head), at: new Date().toISOString() }; fs.writeFileSync(o.stateFile, JSON.stringify(st), { mode: 0o600 }); }
-      const r = runReconcile(g, await receivedBetween(o.client, o.payTo, BigInt(st.from), head), o.refundFile, st.at, o.alert);
+      const got = await receivedBetween(o.client, o.payTo, BigInt(st.from), head);
+      const r = runReconcile(g, await addNonces(o.client, got, g.ledger().filter((b) => b.at >= st!.at)), o.refundFile, st.at, o.alert);
       o.log?.(`main2 reconcile: ${r.ok ? 'ok' : 'MISMATCH, sales stopped'} (booked ${r.booked} USD, received ${r.received} USD)`);
     } catch (e: any) { o.log?.(`main2 reconcile: chain not readable (${String(e?.message ?? e).slice(0, 80)}); tried again next hour`); }
   };

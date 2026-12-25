@@ -204,6 +204,8 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         held = g;
         if (authKey) holds.set(authKey, { r: g, until: Number(auth.validBefore) * 1000, credits: pack.credits, q: { from: String(auth.from), nonce: String(auth.nonce), asset: req.asset, payTo: req.payTo, amount: String(req.amount) } });
       }
+      // X402-mainnet: the nonce is recorded before money moves (see Main2Guard.intend); not written: nothing is settled
+      if (lim && !lim.intend(String(auth.from ?? ''), String(auth.nonce ?? ''), pack.usd)) return json(503, { error: 'r0 could not record this payment; nothing was charged. Try again in a minute' });
       let s: any, clear = true;
       // SEC-self (F8): only a facilitator's clear refusal (an answer with success false, or a 4xx SettleError) means "not
       // settled". A timeout, a dropped connection or a 5xx may still land onchain while the authorization is valid; the

@@ -253,3 +253,60 @@ describe('MAIN2-b: spending credits of several keys', () => {
     expect((await spend.redeem([s1])).ok).toBe(false); // Shielded credits never pay Verified answers
   });
 });
+
+describe('X402-mainnet: lost sales below 0.10 USD are matched by their nonce', () => {
+  const A = '0x' + 'aa'.repeat(20), B = '0x' + 'bb'.repeat(20), N1 = '0x' + '01'.repeat(32), N2 = '0x' + '02'.repeat(32);
+  const b = (tx: string, usd: number) => ({ at: '2026-12-25T10:00:00.000Z', from: A, usd, tx, credits: 0 });
+  it('intend: written once before settlement, kept across a restart, refused for bad input or an unwritable file', () => {
+    const d = tmp(), g = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'));
+    expect(g.intentFile).toBe(path.join(d, 'ledger-intents.jsonl'));
+    expect(g.intend(A.toUpperCase().replace('0X', '0x'), N1, 0.01)).toBe(true);
+    expect(g.intend(A, N1, 0.01)).toBe(true);                      // the same payment asked again: no second line
+    expect(g.intents()).toEqual([{ at: expect.any(String), from: A, nonce: N1, usd: 0.01 }]);
+    expect(fs.statSync(g.intentFile).mode & 0o777).toBe(0o600);
+    const again = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off'));
+    expect(again.intend(A, N1, 0.01)).toBe(true); expect(again.intents()).toHaveLength(1);
+    for (const [f, n] of [['nope', N1], [A, '0x12'], [A, 'x'.repeat(66)]]) expect(g.intend(f, n, 0.01)).toBe(false);
+    const ro = tmp(); fs.writeFileSync(path.join(ro, 'ledger-intents.jsonl'), ''); fs.chmodSync(ro, 0o500);
+    const g2 = new Main2Guard(path.join(ro, 'sub', 'ledger.jsonl'), path.join(ro, 'off'));
+    expect(g2.intend(A, N2, 0.01)).toBe(false);                    // cannot be recorded: the caller settles nothing
+    fs.chmodSync(ro, 0o700);
+  });
+  it('an unbooked 0.01 or 0.05 transfer r0 tried to settle stops sales and goes to the refund list; dust r0 never asked for does not', () => {
+    const i = [{ at: '', from: A, nonce: N1, usd: 0.01 }, { at: '', from: B, nonce: N2, usd: 0.05 }];
+    const lost = reconcile([b('0x1', 0.01)], [{ tx: '0x1', from: A, usd: 0.01 }, { tx: '0x2', from: A, usd: 0.01, nonce: N1 }, { tx: '0x3', from: B, usd: 0.05, nonce: N2.toUpperCase().replace('0X', '0x') }], 0.1, i);
+    expect(lost).toMatchObject({ ok: false, unbooked: ['0x2', '0x3'], small: [] });
+    // the same small transfers without r0's nonce (a gift, dust, another wallet's nonce) are listed only
+    const dust = reconcile([], [{ tx: '0x4', from: A, usd: 0.01 }, { tx: '0x5', from: B, usd: 0.05, nonce: N1 }, { tx: '0x6', from: A, usd: 0.01, nonce: N2 }], 0.1, i);
+    expect(dust).toMatchObject({ ok: true, unbooked: [], small: ['0x4', '0x5', '0x6'] });
+    // a booked 0.01 sale matches transaction by transaction; less onchain than booked still stops
+    expect(reconcile([b('0x7', 0.01)], [{ tx: '0x7', from: A, usd: 0.01 }]).ok).toBe(true);
+    expect(reconcile([b('0x7', 0.05)], [{ tx: '0x7', from: A, usd: 0.01 }])).toMatchObject({ ok: false, mismatched: ['0x7'] });
+    expect(reconcile([b('0x8', 0.01)], [])).toMatchObject({ ok: false, missing: ['0x8'] });
+  });
+  it('runReconcile uses the guard\'s intents: a lost 0.01 job sale stops sales and is put on the refund list', () => {
+    const d = tmp(), g = new Main2Guard(path.join(d, 'ledger.jsonl'), path.join(d, 'off')), refunds = path.join(d, 'refunds.txt');
+    g.intend(A, N1, 0.01);
+    const r = runReconcile(g, [{ tx: '0x' + 'cd'.repeat(32), from: A, usd: 0.01, nonce: N1 }], refunds);
+    expect(r.ok).toBe(false);
+    expect(g.stopped()).toMatch(/1 received not booked/);
+    expect(fs.readFileSync(refunds, 'utf8')).toContain('0x' + 'cd'.repeat(32));
+  });
+  it('addNonces reads the nonce of unbooked transfers from their receipts, only USDC and only the payer\'s own', async () => {
+    const { addNonces } = await import('../src/main2.ts');
+    const { encodeEventTopics } = await import('viem');
+    const USED = { type: 'event', name: 'AuthorizationUsed', inputs: [{ name: 'authorizer', type: 'address', indexed: true }, { name: 'nonce', type: 'bytes32', indexed: true }] } as const;
+    const log = (address: string, who: string, nonce: string) => ({ address, data: '0x', topics: encodeEventTopics({ abi: [USED], eventName: 'AuthorizationUsed', args: { authorizer: who as any, nonce: nonce as any } }), blockNumber: 1n, transactionHash: '0x', logIndex: 0, transactionIndex: 0, blockHash: '0x', removed: false });
+    const receipts: Record<string, any> = {
+      ['0x' + '01'.repeat(32)]: { logs: [log(USDC_BASE, A, N1)] },
+      ['0x' + '02'.repeat(32)]: { logs: [log('0x' + '99'.repeat(20), B, N2)] },        // not USDC
+      ['0x' + '03'.repeat(32)]: { logs: [log(USDC_BASE, A, N2)] },                      // another payer's authorization
+    };
+    const asked: string[] = [];
+    const client = { async getTransactionReceipt({ hash }: any) { asked.push(hash); if (!receipts[hash]) throw new Error('not found'); return receipts[hash]; } };
+    const got = await addNonces(client, [{ tx: '0x' + '01'.repeat(32), from: A, usd: 0.01 }, { tx: '0x' + '02'.repeat(32), from: B, usd: 0.01 }, { tx: '0x' + '03'.repeat(32), from: B, usd: 0.01 }, { tx: '0x' + '04'.repeat(32), from: A, usd: 1 }], [b('0x' + '04'.repeat(32), 1)]);
+    expect(got.map((r) => r.nonce)).toEqual([N1, undefined, undefined, undefined]);
+    expect(asked).not.toContain('0x' + '04'.repeat(32));          // booked: not looked up
+    await expect(addNonces(client, [{ tx: '0x' + '05'.repeat(32), from: A, usd: 0.01 }], [])).rejects.toThrow(); // unreadable: tried next hour
+  });
+});

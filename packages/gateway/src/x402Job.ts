@@ -50,6 +50,9 @@ export interface PaidJobOpts<T> {
   dir: string;
   atOnce?: number;
   perIpPerMin?: number;
+  /** X402-mainnet: how often and how long to look for a settlement on Base before answering 503 (tests shorten it) */
+  confirmTries?: number;
+  confirmWaitMs?: number;
   now?: () => number;
 }
 
@@ -58,6 +61,10 @@ interface Kept { input: string; state: 'done' | 'unsettled'; tx?: string; block?
 export function createPaidJob<T>(o: PaidJobOpts<T>) {
   const network = o.network ?? TEST_NETWORK;
   if (network !== TEST_NETWORK && !(network === MAIN_NETWORK && o.allowMainnet === true)) throw new Error(`x402 ${o.name}: only Base Sepolia (${TEST_NETWORK}) is enabled`);
+  // X402-mainnet: on Base mainnet a facilitator's "settled" is not taken on its word (as for credit packs, x402.ts):
+  // the transaction is read from the chain before the payment is booked or the result handed out.
+  const mainnet = network === MAIN_NETWORK;
+  if (mainnet && !o.lookup?.confirm) throw new Error(`x402 ${o.name}: mainnet needs a chain lookup that confirms each payment`);
   const now = o.now ?? Date.now;
   const fac = o.facilitator ?? new HTTPFacilitatorClient({ url: o.facilitatorUrl ?? 'https://x402.org/facilitator' });
   const server = new x402ResourceServer(fac).register(network as any, new ExactEvmScheme());
@@ -153,8 +160,21 @@ export function createPaidJob<T>(o: PaidJobOpts<T>) {
     const onchain = async () => (o.lookup ? o.lookup.paid(q) : undefined);
     // Asked again after an unclear outcome: settling once more is safe (the authorization's nonce pays only once); a
     // refusal because it was already used is then found paid onchain below.
+    // X402-mainnet: the nonce goes into the ledger's intent list before money moves, so the hourly reconciliation can
+    // tell a lost sale (whatever its price) from a gift or dust sent to the payee. Not written: nothing is settled.
+    if (!o.cap.intend(q.from, q.nonce, o.usd)) return json(503, { error: 'r0 could not record this payment; nothing was charged. Try again in a minute' }, { 'cache-control': 'no-store, private' });
     let s: any, clear = true;
     try { s = await server.settlePayment(payload, req); } catch (e: any) { clear = e?.name === 'SettleError' && Number(e?.statusCode) >= 400 && Number(e?.statusCode) < 500; s = { success: false, errorReason: String(e?.errorReason ?? e?.name ?? 'error') }; }
+    if (s.success && mainnet) {
+      // X402-mainnet: not seen on Base yet: stays unsettled with its reservation; the same request asked again settles
+      // once more (refused: the nonce is used) and finds the payment onchain below.
+      let seen = false;
+      for (let i = 0; i < (o.confirmTries ?? 5) && !seen; i++) {
+        if (i) await new Promise((ok) => setTimeout(ok, o.confirmWaitMs ?? 2000));
+        try { seen = await o.lookup!.confirm!(String(s.transaction ?? ''), q); } catch { /* not readable yet */ }
+      }
+      if (!seen) { log({ event: 'x402_job_settle_unconfirmed', reason: o.name }); return json(503, { error: 'the payment is not visible on Base yet, so its outcome is not known yet; send the same request again in a minute (nothing is charged twice)' }, { 'cache-control': 'no-store, private' }); }
+    }
     if (s.success) return booked(String(s.transaction ?? ''), encodePaymentResponseHeader(s));
     let tx: string | undefined;
     try { tx = await onchain(); } catch { tx = undefined; clear = false; }
@@ -176,7 +196,7 @@ export function createPaidJob<T>(o: PaidJobOpts<T>) {
 
 /** X402-live (b): where a job is also sold on Base mainnet (only while main2Gate is open: owner's MAIN2 GO, payee,
  *  CDP key). Same job, own route `/<job>/base`, the mainnet ledger shared with credit sales (one reconciliation). */
-export interface MainSale { payTo: string; facilitator: FacilitatorClient; cap: Main2Guard; lookup?: PaidLookup }
+export interface MainSale { payTo: string; facilitator: FacilitatorClient; cap: Main2Guard; lookup?: PaidLookup; confirmTries?: number; confirmWaitMs?: number }
 
 /** The test-network job and, with `main`, its mainnet twin. Returns the routes POST /<path> and POST /<path>/base. */
 export function paidJobRoutes<T>(path: string, o: PaidJobOpts<T>, main?: MainSale): Record<string, (r: Req) => Promise<Res>> {
@@ -184,7 +204,7 @@ export function paidJobRoutes<T>(path: string, o: PaidJobOpts<T>, main?: MainSal
   const routes: Record<string, (r: Req) => Promise<Res>> = { [`POST ${path}`]: (r) => test.handle(r) };
   if (main) {
     const m = createPaidJob<T>({ ...o, name: `${o.name}-base`, network: MAIN_NETWORK, allowMainnet: true, payTo: main.payTo, facilitator: main.facilitator, facilitatorUrl: undefined,
-      cap: main.cap, lookup: main.lookup, url: `${o.url}/base`, description: o.description.replace(/ ?\((paid )?on the Base Sepolia test network\)| \(Base Sepolia test network\)/, ' (paid in USDC on Base)') });
+      cap: main.cap, lookup: main.lookup, confirmTries: main.confirmTries, confirmWaitMs: main.confirmWaitMs, url: `${o.url}/base`, description: o.description.replace(/ ?\((paid )?on the Base Sepolia test network\)| \(Base Sepolia test network\)/, ' (paid in USDC on Base)') });
     routes[`POST ${path}/base`] = (r) => m.handle(r);
   }
   return routes;
