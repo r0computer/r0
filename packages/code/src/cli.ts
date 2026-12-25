@@ -72,7 +72,8 @@ export interface CliOptions { root: string; client: ModelClient; model?: string;
   /** S1-dev: Shielded models this invite may use (with tools); empty without R0_SHIELDED_INVITE */ shielded?: string[];
   /** C-launch: where credits come from. 'free': the public free tier (perDay a day per address), left() once known. */
   credits?: { kind: 'free' | 'code' | 'saved'; perDay?: number; left?: () => number | undefined };
-  /** C-launch: check the enclave once before the first prompt (sends no text) */ verify?: (model: string) => Promise<VerifyResult> }
+  /** C-launch: check the enclave once before the first prompt (sends no text) */ verify?: (model: string) => Promise<VerifyResult>;
+  /** NIGHT-3g: a person types at a terminal (pastes are one message, answers only after their question); default: stdin is a TTY */ live?: boolean }
 
 /** C-launch: hours and minutes until the free credits come back (00:00 UTC). */
 export function untilReset(now = new Date()): string {
@@ -87,16 +88,73 @@ export function endNote(end: 'dropped' | 'partial', changed: boolean): string {
   return end === 'dropped' ? 'Your message is not kept in the conversation, so it is not sent later with the next one. Type it again to try again.'
     : `The steps above were done${changed ? ' (/undo puts back the last file change)' : ''}. Say "go on" to continue, or ask something else.`;
 }
+/** NIGHT-3g: an answer to Allow?: y/yes allows, n/no/Enter refuses, other words refuse and go to the model as the
+ *  user's reason ("no, use tabs"). */
+export function allowAnswer(a: string): 'yes' | 'no' | 'note' {
+  const t = a.trim();
+  if (/^(y|yes)[.!]?$/i.test(t)) return 'yes';
+  if (!t || /^(n|no|nope)[.!]?$/i.test(t)) return 'no';
+  return 'note';
+}
 const isFreeUsedUp = (e: unknown) => (e as { status?: number })?.status === 429 || /free credits are used up/i.test(String((e as Error)?.message ?? ''));
 
 export async function runCli(o: CliOptions): Promise<void> {
   const out = o.output ?? process.stdout;
   const say = (s = '') => out.write(s + '\n');
   const rl = readline.createInterface({ input: o.input ?? process.stdin, output: out, terminal: !!(out as any).isTTY });
-  const lines: string[] = []; let waiting: ((l: string | null) => void) | undefined; let closed = false;
-  rl.on('line', (l) => { if (waiting) { const w = waiting; waiting = undefined; w(l); } else lines.push(l); });
-  rl.on('close', () => { closed = true; waiting?.(null); });
-  const next = (prompt: string): Promise<string | null> => { out.write(prompt); if (lines.length) return Promise.resolve(lines.shift()!); if (closed) return Promise.resolve(null); return new Promise((ok) => (waiting = ok)); };
+  // NIGHT-3g: in a terminal, a paste of several lines (an error with its stack trace) used to become one message per
+  // line, and the lines left over were taken as answers to the next Allow? question, so a pasted "y" could allow a
+  // change the user never saw. Now lines that come in one burst at the prompt are one message, and an answer counts only
+  // when typed after its question was shown, on its own. Piped input (scripts, tests) keeps one line per answer.
+  const live = o.live ?? !!((o.input ?? process.stdin) as any).isTTY;
+  const BURST = 40; // ms: a person cannot press Enter twice this fast; a paste arrives faster
+  const lines: { text: string; at: number }[] = []; let wake: (() => void) | undefined; let closed = false;
+  rl.on('line', (l) => { lines.push({ text: l, at: Date.now() }); const w = wake; wake = undefined; w?.(); });
+  rl.on('close', () => { closed = true; const w = wake; wake = undefined; w?.(); });
+  const arrive = (ms?: number) => new Promise<void>((ok) => { wake = ok; if (ms !== undefined) setTimeout(() => { if (wake === ok) wake = undefined; ok(); }, ms).unref?.(); });
+  const pause = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
+  /** Wakes a pending read (Ctrl+C) so it returns an empty answer. */
+  let cancelRead: (() => void) | undefined;
+  /** The next line; with `burst`, every line that came right after it too (one pasted block). */
+  const take = async (burst: boolean): Promise<string[] | null> => {
+    let cancelled = false; cancelRead = () => { cancelled = true; const w = wake; wake = undefined; w?.(); };
+    try {
+      while (!lines.length && !closed && !cancelled) await arrive();
+      if (cancelled) return [''];
+      if (!lines.length) return null;
+      const got = [lines.shift()!];
+      if (!live || !burst) return [got[0].text];
+      for (;;) {
+        while (lines.length && lines[0].at - got[got.length - 1].at < BURST) got.push(lines.shift()!);
+        if (lines.length || closed || Date.now() - got[got.length - 1].at >= BURST) break;
+        await arrive(BURST - (Date.now() - got[got.length - 1].at));
+      }
+      return got.map((g) => g.text);
+    } finally { cancelRead = undefined; }
+  };
+  /** A message at the prompt (a pasted block is one message). */
+  const next = async (prompt: string): Promise<string | null> => {
+    out.write(prompt);
+    const got = await take(true);
+    if (!got) return null;
+    if (got.length > 1) say(dim(`(${got.length} lines pasted: sent as one message)`));
+    return got.join('\n');
+  };
+  /** An answer to a question (Allow?, Send?, a file name): in a terminal only a line typed after the question appeared,
+   *  alone. Lines typed or pasted while the model was working are not taken as the answer. */
+  const answer = async (prompt: string): Promise<string | null> => {
+    if (live && lines.length) {
+      const n = lines.length; lines.length = 0;
+      say(yellow(`(${n} line${n === 1 ? '' : 's'} typed while r0 code was working ${n === 1 ? 'was' : 'were'} not used as the answer and ${n === 1 ? 'is' : 'are'} not sent. Answer the question below.)`));
+    }
+    for (;;) {
+      out.write(prompt);
+      const got = await take(live);
+      if (!got) return null;
+      if (got.length === 1) return got[0];
+      say(yellow(`That was ${got.length} lines at once (pasted text), not an answer. Nothing was done with it. Type the answer and press Enter.`));
+    }
+  };
 
   let ctrl: AbortController | undefined;
   const ask: Ask = async (q) => {
@@ -105,8 +163,12 @@ export async function runCli(o: CliOptions): Promise<void> {
     say(bold(yellow(shown(q.title))));
     if (q.kind === 'write') say(shown(q.detail).split('\n').map((l) => (l.startsWith('+') && !l.startsWith('+++') ? green(l) : l.startsWith('-') && !l.startsWith('---') ? red(l) : l.startsWith('@@') ? dim(l) : l)).join('\n'));
     else say(shown(q.detail, q.kind === 'command'));
-    const a = (await next(bold('Allow? [y/N] '))) ?? '';
-    return /^(y|yes)$/i.test(a.trim());
+    const a = ((await answer(bold('Allow? [y/N, or say what to do instead] '))) ?? '').trim();
+    const v = allowAnswer(a);
+    if (v === 'yes') return true;
+    // NIGHT-3g: anything else than y or n is a no with the user's reason, which goes to the model with the refusal
+    if (v === 'note' && !ctrl?.signal.aborted) { ws.note = a.slice(0, 2000); say(dim('Not allowed. Your words go to the model with the refusal.')); }
+    return false;
   };
   const ws = new Workspace(o.root, ask);
   const mcp = new McpHub();
@@ -118,7 +180,7 @@ export async function runCli(o: CliOptions): Promise<void> {
   const consent = async (): Promise<boolean> => {
     if (consented || !isShielded(agent.model)) return true;
     say(''); say(yellow(SHIELDED_WARNING));
-    const a = (await next(bold(`Send to ${agent.model}? [y/N] `))) ?? '';
+    const a = (await answer(bold(`Send to ${agent.model}? [y/N] `))) ?? '';
     consented = /^(y|yes)$/i.test(a.trim());
     if (!consented) say('Nothing was sent. /model picks a Verified model.');
     return consented;
@@ -148,12 +210,12 @@ export async function runCli(o: CliOptions): Promise<void> {
     const d = await proofData();
     if (rest[0] !== 'save') { say(proofLines({ ...d, width: width(), paint: { green, yellow, red, dim } }).join('\n')); return; }
     if (!d.req && !d.full) { say('Nothing to save yet: no enclave check has run.'); return; }
-    const name = (rest.slice(1).join(' ') || ((await next('Save the proof report to which file? (Enter cancels) ')) ?? '')).trim();
+    const name = (rest.slice(1).join(' ') || ((await answer('Save the proof report to which file? (Enter cancels) ')) ?? '')).trim();
     if (!name) { say('Not saved.'); return; }
     const file = path.resolve(ws.root, name);
     const there = fs.existsSync(file);
     if (there && fs.statSync(file).isDirectory()) { say(`${shown(file)} is a folder. Not saved.`); return; }
-    const ok = /^(y|yes)$/i.test(((await next(bold(`Write the report with the raw evidence (no conversation text) to ${shown(file)}${there ? ', replacing that file' : ''}? [y/N] `))) ?? '').trim());
+    const ok = /^(y|yes)$/i.test(((await answer(bold(`Write the report with the raw evidence (no conversation text) to ${shown(file)}${there ? ', replacing that file' : ''}? [y/N] `))) ?? '').trim());
     if (!ok) { say('Not saved.'); return; }
     try { fs.writeFileSync(file, proofFile(d, file)); say(`Saved: ${shown(file)}`); } catch (e) { say(red(`Not saved: ${shown((e as Error).message)}`)); }
   };
@@ -181,7 +243,7 @@ export async function runCli(o: CliOptions): Promise<void> {
   const onSig = () => {
     if (ctrl) {
       if (!ctrl.signal.aborted) { ctrl.abort(); say(dim('\n(stopping: nothing more is sent)')); }
-      if (waiting) { const w = waiting; waiting = undefined; w(''); }
+      cancelRead?.();
     } else { say(''); rl.close(); }
   };
   process.on('SIGINT', onSig);

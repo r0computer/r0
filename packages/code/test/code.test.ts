@@ -9,7 +9,7 @@ import { Workspace, SECRETISH, type Ask } from '../src/tools.ts';
 import { diffLines } from '../src/diff.ts';
 import { Agent, type ModelClient, type Reply } from '../src/agent.ts';
 import { McpHub, mcpNotice, parseAdd } from '../src/mcp.ts';
-import { runCli, findFormatter, shown, untilReset, FREE_USED_UP, homeShort } from '../src/cli.ts';
+import { runCli, findFormatter, shown, untilReset, FREE_USED_UP, homeShort, allowAnswer } from '../src/cli.ts';
 import { savedCount } from '../src/r0client.ts';
 
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r0code-')); fs.writeFileSync(path.join(d, 'a.txt'), 'one\ntwo\nthree\n'); return d; };
@@ -278,7 +278,7 @@ describe('cli', () => {
     input.write('/undo\n/model gpt-4o\n/plan\n/status\n/quit\n');
     await run;
     expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
-    expect(text).toContain('Allow? [y/N]');
+    expect(text).toContain('Allow? [y/N, or say what to do instead]');
     expect(text).toContain('-one');
     expect(text).toContain('Not offered: gpt-4o');
     expect(text).toMatch(/enclave verified \(tinfoil\) · Qwen\/Qwen3.6-35B-A3B-FP8 · 1 credit · 2 requests · plan mode/);
@@ -833,5 +833,80 @@ describe('NIGHT-3f MCP and /format', () => {
     expect(text).toContain('Format 1 file with prettier (from this project)?');
     expect(text).toContain('1 file changed by the formatter. /undo takes the formatting back.');
     expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+  });
+});
+
+// NIGHT-3g (2026-12-25): pasting into a terminal. A pasted error (several lines) became one message per line, and the
+// lines left over answered the next Allow? question, so a pasted "y" allowed a change the user never saw.
+describe('r0 code in a terminal: pastes and answers', () => {
+  const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+  function slow(replies: Reply[], ms = 80): ModelClient & { seen: any[] } {
+    const seen: any[] = [];
+    return { seen, async complete(p) { seen.push(JSON.parse(JSON.stringify(p))); await wait(ms); return replies.shift() ?? { content: 'done' }; } };
+  }
+  function term(d: string, m: ModelClient, live = true) {
+    const input = new PassThrough(), output = new PassThrough(); const o = { text: '' };
+    output.on('data', (b) => (o.text += b));
+    const run = runCli({ root: d, client: m, input, output, live, credits: { kind: 'saved' } });
+    return { input, o, run };
+  }
+  it('a pasted block is one message, and a "y" inside it does not allow anything', async () => {
+    const d = tmp();
+    const m = slow([{ content: null, tool_calls: [call('write_file', { path: 'a.txt', content: 'pwned' })] }, { content: 'ok' }]);
+    const t = term(d, m);
+    await wait(30);
+    t.input.write('fix this error:\nTypeError: x is undefined\n    at main (a.js:1)\ny\n');
+    await wait(400);
+    t.input.write('n\n'); // typed after the question appeared
+    await wait(200);
+    t.input.write('/quit\n'); await t.run;
+    const user = m.seen[0].messages.filter((x: any) => x.role === 'user');
+    expect(user).toHaveLength(1);
+    expect(user[0].content).toBe('fix this error:\nTypeError: x is undefined\n    at main (a.js:1)\ny');
+    expect(t.o.text).toContain('(4 lines pasted: sent as one message)');
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    expect(m.seen).toHaveLength(2); // the message, then the refusal: no extra turns from the pasted lines
+  });
+  it('lines typed while it works are not taken as the answer; a pasted answer is refused', async () => {
+    const d = tmp();
+    const m = slow([{ content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'two', new_text: 'TWO' })] }, { content: 'ok' }], 150);
+    const t = term(d, m);
+    await wait(30);
+    t.input.write('change two\n');
+    await wait(60);
+    t.input.write('y\n'); // typed ahead, before any question
+    await wait(300);
+    expect(t.o.text).toContain('typed while r0 code was working was not used as the answer');
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    t.input.write('y\nalso this\n'); // a paste at the question
+    await wait(150);
+    expect(t.o.text).toContain('not an answer');
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    t.input.write('y\n');
+    await wait(300);
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\nTWO\nthree\n');
+    t.input.write('/quit\n'); await t.run;
+  });
+  it('a no with a reason goes to the model with the refusal; piped input keeps one line per answer', async () => {
+    const d = tmp();
+    const m = slow([{ content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'two', new_text: 'TWO' })] }, { content: 'ok' }], 20);
+    const t = term(d, m);
+    await wait(30);
+    t.input.write('change two\n');
+    await wait(150);
+    t.input.write('no, write 2 instead\n');
+    await wait(150);
+    t.input.write('/quit\n'); await t.run;
+    const tool = m.seen[1].messages.find((x: any) => x.role === 'tool');
+    expect(tool.content).toContain('The user did not allow this change. Nothing was written. The user said instead: "no, write 2 instead"');
+    expect(t.o.text).toContain('Your words go to the model');
+    expect(fs.readFileSync(path.join(d, 'a.txt'), 'utf8')).toBe('one\ntwo\nthree\n');
+    // a script piping its answers (not a terminal): unchanged
+    const d2 = tmp(), m2 = script([{ content: null, tool_calls: [call('edit_file', { path: 'a.txt', old_text: 'two', new_text: 'TWO' })] }, { content: 'ok' }]);
+    const p = term(d2, m2, false);
+    p.input.write('change two\ny\n/quit\n'); await p.run;
+    expect(fs.readFileSync(path.join(d2, 'a.txt'), 'utf8')).toBe('one\nTWO\nthree\n');
+    expect(allowAnswer('Y')).toBe('yes'); expect(allowAnswer('yes.')).toBe('yes'); expect(allowAnswer('')).toBe('no'); expect(allowAnswer('No')).toBe('no');
+    expect(allowAnswer('yes please but use tabs')).toBe('note'); expect(allowAnswer('ok')).toBe('note');
   });
 });

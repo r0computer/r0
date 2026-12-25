@@ -2,7 +2,7 @@
 """Records one real r0 code session as an asciicast v2 file (100 x 28), with Python's standard library only.
 
 The session is real: r0 code runs in a pseudo-terminal and talks to r0 as usual. This script only types for the
-user: the prompts given below, and "y" at every "Allow? [y/N]". It never changes what r0 code prints.
+user: the prompts given below, and "y" at every "Allow? [y/N...]" question. It never changes what r0 code prints.
 
 Usage: python3 -I record.py OUT.cast PROJECT_DIR -- COMMAND [ARGS...]
   PROMPTS (environment, one per line) are typed at each "r0> " prompt in turn; after the last one it types /quit.
@@ -45,7 +45,7 @@ def main():
             events.append([round(time.time() - start, 6), 'o', text])
             seen += text
         tail = re.sub(r'\x1b\[[0-9;]*m', '', seen[typed_at:])  # colours off, for matching only
-        if tail.rstrip().endswith('Allow? [y/N]'):
+        if re.search(r'Allow\? \[y\/N[^\]]*\]$', tail.rstrip()):  # 'Allow? [y/N]' (0.2.12) or 'Allow? [y/N, or say what to do instead]'
             typed_at = len(seen); send('y')
         elif tail.rstrip().endswith('r0>') or tail.rstrip().endswith('plan>'):
             typed_at = len(seen); send(prompts.pop(0) if prompts else '/quit')

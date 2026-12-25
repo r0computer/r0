@@ -77,6 +77,14 @@ export class Agent {
   }
 
   async runTool(name: string, rawArgs: string): Promise<string> {
+    this.ws.note = undefined;
+    const r = await this.runToolInner(name, rawArgs);
+    const note = this.ws.note; this.ws.note = undefined;
+    // NIGHT-3g: a refusal with the user's own words: the model should follow them, not try the same again
+    return note ? `${r} The user said instead: "${note}". Do what the user said; if it is unclear, ask.` : r;
+  }
+
+  private async runToolInner(name: string, rawArgs: string): Promise<string> {
     let args: any;
     // Some providers send the arguments as an object instead of a JSON string.
     try { args = rawArgs && typeof rawArgs === 'object' ? rawArgs : rawArgs ? JSON.parse(rawArgs) : {}; } catch { return 'Error: the arguments were not valid JSON. Send them again as JSON.'; }

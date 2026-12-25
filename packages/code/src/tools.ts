@@ -194,6 +194,9 @@ export class Workspace {
   }
   /** NIGHT-3: the current turn's stop signal (Ctrl+C): a running command and everything it started is stopped */
   signal?: AbortSignal;
+  /** NIGHT-3g: what the user typed instead of y or n at the last Allow? question (a refusal with a reason); the agent
+   *  adds it to the tool result so the model can do it the user's way, then clears it. */
+  note?: string;
 
   /** NIGHT-3f: a change r0 code made by other means (/format) goes on the undo list too, so /undo first takes the
    *  formatting back and then the change before it still works (it was refused, the file having changed since). */
