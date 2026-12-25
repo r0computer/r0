@@ -39,3 +39,19 @@ export function narrow<T extends M>(models: T[], q: string, on: FilterId[], vmap
     return words.every((w) => hay.includes(w)) && on.every((f) => TEST[f](m, vmap[m.id]));
   });
 }
+
+/** NIGHT-1g: two releases of the same model are named alike with only a 4-digit release number at the end
+ *  ("DeepSeek V4.1 Flash 1017" and "... 1214"), which tells a new user nothing. When the list holds more than one such
+ *  release, the highest number is the latest. Returns the tag for `m` (or nothing when it has no listed sibling). */
+export function releaseTag(m: { name: string }, list: { name: string }[]): { text: string; why: string } | undefined {
+  const parse = (n: string) => /^(.+?)\s+(\d{4})$/.exec(n.trim());
+  const me = parse(m.name);
+  if (!me) return undefined;
+  const nums = [...new Set(list.map((o) => parse(o.name)).filter((x): x is RegExpExecArray => !!x && x[1] === me[1]).map((x) => Number(x[2])))];
+  if (nums.length < 2) return undefined;
+  const latest = Number(me[2]) === Math.max(...nums);
+  const others = nums.filter((n) => n !== Number(me[2])).sort((a, b) => a - b).map((n) => String(n).padStart(4, '0')).join(', ');
+  return latest
+    ? { text: 'Latest release', why: `${me[1]} is listed in ${nums.length} releases; ${me[2]} is the latest (also listed: ${others}).` }
+    : { text: 'Earlier release', why: `${me[1]} is listed in ${nums.length} releases; ${me[2]} is an earlier one (also listed: ${others}).` };
+}

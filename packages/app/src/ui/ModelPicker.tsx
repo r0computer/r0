@@ -5,7 +5,7 @@ import { onlyNotes, notes } from '../lib/plainChecks.ts';
 import type { Model } from '../lib/api.ts';
 import { bestOf, oneRowPerModel, sameModelKey } from '../lib/sameModel.ts';
 import { pickable, pickerModels, groupByFamily, contextLabel, notCheckedWhy, type Verified } from '../lib/verify.ts';
-import { FILTERS, SEARCH_FROM, narrow, postQuantum, type FilterId, HW_ONLY } from '../lib/modelFilter.ts';
+import { FILTERS, SEARCH_FROM, narrow, postQuantum, releaseTag, type FilterId, HW_ONLY } from '../lib/modelFilter.ts';
 import { Icon } from './icons.tsx';
 import { SHIELDED_LINE, SHIELDED_TEXT } from '../lib/shieldTurn.ts';
 import { policyFor } from '../lib/shieldPolicy.ts';
@@ -223,9 +223,10 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
               const b = hwBadge(vmap[m.id], last[m.id], m.checkedAt, m.checkedPartly);
               const can = usable(m);
               const sp = summary(speeds[m.id]);
+              const rel = releaseTag(m, all);
               return (
                 <li key={sameModelKey(m)} id={`mp-${i}`} role="row" aria-selected={isCur(m)} class={`picker-opt ${i === hi ? 'hi' : ''} ${isCur(m) ? 'sel' : ''} ${can ? '' : 'off'}`}
-                  aria-label={`${m.name}, ${badgeSpoken(b)}${m.experimental ? ', experimental' : ''}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
+                  aria-label={`${m.name}, ${badgeSpoken(b)}${rel ? ', ' + rel.text.toLowerCase() : ''}${m.experimental ? ', experimental' : ''}${m.images ? ', reads images' : ''}, ${contextLabel(m.context)} context, ${m.credits} credit${m.credits === 1 ? '' : 's'} per message${sp ? ', ' + speedLabel(sp) + ' on this device' : ''}${can ? '' : ', cannot be used yet'}`}
                   onMouseMove={() => { /* not on enter: a list opening under a resting pointer must keep the current model highlighted */ keyMove.current = false; if (hi !== i) setHi(i); }} onClick={() => choose(m)}>
                   <div class="opt-main" role="presentation">
                     <span class="opt-name" role="gridcell" aria-disabled={!can /* not on the row: that would mark the status chip as disabled too */}>{m.name}</span>
@@ -238,6 +239,7 @@ export function ModelPicker({ models, shielded = [], trial = [], invited = true,
                   </div>
                   <div class="opt-tags" role="gridcell">
                     {wait === sameModelKey(m) && <span class="tag waiting" role="status">Picked when its check passes</span>}
+                    {rel && <span class="tag" title={rel.why}>{rel.text}</span>}
                     <span class="tag">{contextLabel(m.context)} context</span>
                     <span class="tag">{m.credits} credit{m.credits === 1 ? '' : 's'} / message</span>
                     {m.experimental && <span class="tag" title="The provider marks this model experimental: it may change, and its answers may be less reliable.">Experimental</span>}
