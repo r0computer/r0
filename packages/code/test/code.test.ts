@@ -234,6 +234,8 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     fs.writeFileSync(path.join(d, 'crlf.txt'), 'x\r\ny\r\n');
     expect(await ws.read('crlf.txt', 2, 2)).toBe('2: y');
     expect(await ws.read('crlf.txt')).toBe('x\r\ny\r\n'); // the whole-file read is unchanged
+    fs.writeFileSync(path.join(d, 'small.ts'), 'const needle = 1;\n');
+    expect(ws.search('needle', '.')).toBe('small.ts:1: const needle = 1;\n(1 file over 2 MB not searched: read_file with a line range reads them)');
   });
   it('tool arguments sent as an object (some providers) are used', async () => {
     const d = tmp(); const ag = new Agent(new Workspace(d, yes), script([]), 'm');

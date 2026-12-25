@@ -116,7 +116,7 @@ export class Workspace {
     const hits: string[] = [];
     // NIGHT-3: a very large project (or a slow disk) must not hold the terminal for minutes: the search stops after
     // SEARCH_MS and says how far it got, so the model can search a smaller folder
-    const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0;
+    const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0, big = 0;
     const walk = (dir: string) => {
       let entries: fs.Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { unread++; return; }
@@ -132,7 +132,8 @@ export class Workspace {
         else if (!e.isFile()) continue;
         let t: string;
         try {
-          if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real)) || fs.statSync(real).size > 2_000_000) continue; // never searched: secrets and big files
+          if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real))) continue; // never searched: secrets
+          if (fs.statSync(real).size > 2_000_000) { big++; continue; } // nor big files, but the answer says so (NIGHT-3c)
           t = fs.readFileSync(real, 'utf8');
         } catch { unread++; continue; }
         if (t.includes('\0')) continue;
@@ -141,7 +142,7 @@ export class Workspace {
     };
     const start = this.resolve(p);
     fs.statSync(start).isDirectory() ? walk(start) : walk(path.dirname(start));
-    const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : ''].filter(Boolean).join('\n');
+    const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : '', big ? `(${big} file${big === 1 ? '' : 's'} over 2 MB not searched: read_file with a line range reads them)` : ''].filter(Boolean).join('\n');
     return [hits.join('\n') || (late ? 'no match so far' : 'no match'), notes].filter(Boolean).join('\n');
   }
 
