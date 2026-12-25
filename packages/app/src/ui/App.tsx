@@ -36,7 +36,7 @@ import { ModelPicker, ShBadge } from './ModelPicker.tsx';
 import { useTtlPicker } from './TtlPicker.tsx';
 import { betterSibling, sameModelKey, webTarget } from '../lib/sameModel.ts';
 import { Account } from './Account.tsx';
-import { getWallet, inCoinbaseWallet, type PayWallet } from '../lib/wallet.ts';
+import { getWallet, inCoinbaseWallet, mainnetPayRefusal, type PayWallet } from '../lib/wallet.ts';
 import { lastChecks } from '../lib/lastChecks.ts';
 import { loadSpeeds, type SpeedLog } from '../lib/speed.ts';
 import { History } from './History.tsx';
@@ -535,7 +535,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const shOn = shModels.some((m) => m.id === chat.model); // S1c: a Shielded model is picked (no enclave to check)
   const model = models.find((m) => m.id === chat.model) ?? shModels.find((m) => m.id === chat.model) ?? models[0];
 
-  const refresh = async () => { setList(await chats.index()); setBal(await credits.balance(cfg)); };
+  const refresh = async () => { setList(await chats.index()); setBal(await credits.spendable(cfg)); };
   useEffect(() => {
     const claimToday = async () => { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); localStorage.setItem('r0-free-' + new Date().toISOString().slice(0, 10), '1'); return n; };
     startup.current = (async () => {
@@ -548,7 +548,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + day) && !localStorage.getItem(FREE_REFUSED + day)) {
         // SA-sharedip: refused (429) means this network address had today's free credits, maybe through another
         // device on a shared address; remembered for the day so the notice can say so and reloads do not ask again.
-        try { await claimToday(); setBal(await credits.balance(cfg)); } catch (e: any) { if (e?.status === 429) { localStorage.setItem(FREE_REFUSED + day, '1'); setFreeRefused(true); } /* no answer: settle() asks again */ }
+        try { await claimToday(); setBal(await credits.spendable(cfg)); } catch (e: any) { if (e?.status === 429) { localStorage.setItem(FREE_REFUSED + day, '1'); setFreeRefused(true); } /* no answer: settle() asks again */ }
       } else if (localStorage.getItem(FREE_REFUSED + day)) setFreeRefused(true);
     })().catch(() => {}).finally(() => setBooted(true));
     // P3e: only the current model's row is checked at start; the others when the picker or Compare is opened (checkRest).
@@ -559,6 +559,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     const settle = async () => {
       const bought = await credits.resumeBuy(cfg).catch((e) => { if (e.dropped) setNote(`An earlier purchase of credits did not go through, and nothing was paid for it (${e.message}).`); return undefined; }), n = await credits.checkDoubt(cfg).catch(() => 0);
       if (cfg.shielded?.creditKey) { await credits.shielded.resumeBuy(cfg).catch(() => undefined); await credits.shielded.checkDoubt(cfg).catch(() => 0); } // S1f
+      if (cfg.main2?.key) { await credits.mainnet.resumeBuy(cfg).catch(() => undefined); await credits.mainnet.checkDoubt(cfg).catch(() => 0); } // MAIN2-c
       if (trialOpen(cfg)) await claimTrial(cfg).catch(() => 0); // S1-trial: today's free Shielded messages, asked for at start, not next to a message
       const free = await credits.freeOpen() ? await claimToday().catch(() => 0) : 0; // U-freeclaim: the answer to a claim was lost
       if (!bought && !n && !free) return;
@@ -957,7 +958,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     }
     await refresh();
     // the model did not search: the gateway released those credits; they are asked about once the wait is over
-    if (search && !ans.search?.queries.some((q) => q.ok)) setTimeout(() => { void credits.checkDoubt(cfg).then((n) => { if (n) { void credits.balance(cfg).then(setBal); setNote(`${nCredits(n)} returned: the model did not search the web.`); } }).catch(() => {}); }, DOUBT_WAIT_MS + 1000);
+    if (search && !ans.search?.queries.some((q) => q.ok)) setTimeout(() => { void Promise.all([credits.checkDoubt(cfg), cfg.main2?.key ? credits.mainnet.checkDoubt(cfg) : 0]).then(([a, b]) => a + b).then((n) => { if (n) { void credits.spendable(cfg).then(setBal); setNote(`${nCredits(n)} returned: the model did not search the web.`); } }).catch(() => {}); }, DOUBT_WAIT_MS + 1000);
     setTimeout(() => loadSpeeds().then(setSpeeds).catch(() => {}), 500); // the sample is written just after the answer
   }
 
@@ -1082,7 +1083,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
           {m.content && m.receipt?.core.partsHash && m.receipt.salt && <button class="act share-act" onClick={() => { setShareOf(m.receipt); setSheet('share'); }} aria-label={col ? `Share answer from ${modelName(m.model)}` : 'Share answer'} title="Share this answer with a link that anyone can check"><Icon name="share" size={13} />Share</button>}
-          {m.content && <ReadAloud cfg={cfg} text={m.content} incognito={!!chat.incognito} onSpent={() => { void credits.balance(cfg).then(setBal); }} onNote={setNote} />}
+          {m.content && <ReadAloud cfg={cfg} text={m.content} incognito={!!chat.incognito} onSpent={() => { void credits.spendable(cfg).then(setBal); }} onNote={setNote} />}
           {col === 'alt' && i === chat.messages.length - 1 && !m.error && <button class="act" onClick={() => useAnswer(i)} aria-label={`Continue with the answer from ${modelName(m.model)}`}><Icon name="next" size={13} />Continue with this</button>}
           {col !== 'alt' && i === chat.messages.length - 1 && !streaming && m.quickAuto && !m.error && forRegenerate(chat) && <button class="act think-longer" onClick={thinkLonger} aria-label="Ask again and let the model think longer" title="This answer used short thinking. Ask the same question again and let the model think as long as it wants: slower, often better on hard questions."><Icon name="bolt" size={13} />Think longer</button>}
           {col !== 'alt' && i === chat.messages.length - 1 && !streaming && forRegenerate(chat) && <button class="act" onClick={regenerate} aria-label={m.error ? 'Try again' : 'Regenerate answer'}><Icon name="redo" size={13} />{m.error ? 'Try again' : 'Regenerate'}</button>}
@@ -1434,7 +1435,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
             onSend={() => { acceptPolicy(); void send(true); }} onEdit={() => { setShPrev(false); box.current?.focus(); }}
             onVerified={() => { const to = replacementFor(models, chat.model); setShPrev(false); if (to) { setChat((x) => ({ ...x, model: to.id })); setNote(`Switched to ${to.name}, a Verified model. Press Send again.`); } box.current?.focus(); }} />}
           <ImageChips imgs={imgs} model={curModel} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
-          {imgTool && imageModel(cfg) && <ImagePanel key={chat.id} chat={chat.id} cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.balance(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
+          {imgTool && imageModel(cfg) && <ImagePanel key={chat.id} chat={chat.id} cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.spendable(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
           {audio && (() => { const am = audioModel(cfg); return (
             <div class="chip doc-chip audio-chip">
               <span><Icon name="mic" size={14} /><span><b>{audio.name}</b> <span class="muted">· {sizeText(audio.bytes.length)}</span><br />
@@ -1445,9 +1446,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
                 try {
                   const r = await transcribe(cfg, am, audio, { incognito: !!chat.incognito });
                   setDraft((d) => (d.trim() ? d.replace(/\s+$/, '') + '\n\n' : '') + r.text); setUntyped(true);
-                  setAudio(undefined); void credits.balance(cfg).then(setBal);
+                  setAudio(undefined); void credits.spendable(cfg).then(setBal);
                   setAnnounce('Transcript added to the message box.'); box.current?.focus();
-                } catch (x: any) { setAudio({ ...audio, busy: false }); setNote(x.message); void credits.balance(cfg).then(setBal); }
+                } catch (x: any) { setAudio({ ...audio, busy: false }); setNote(x.message); void credits.spendable(cfg).then(setBal); }
               }}>{audio.busy ? 'Transcribing…' : 'Transcribe'}</button>
               <button class="x" onClick={() => setAudio(undefined)} aria-label="Remove audio file" disabled={audio.busy}><Icon name="close" size={14} /></button>
             </div>); })()}
@@ -1554,6 +1555,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
         : <>No payment wallet yet. <button class="link" onClick={onAccount}>Create or connect one in Account</button></>}</p>}
       <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price}</button>)}</div>
       {msg && <p class="small">{msg}</p>}
+      {cfg.main2?.key && <MainCredits cfg={cfg} payW={payW} busy={busy} setBusy={setBusy} onChange={onChange} onAccount={onAccount} />}
       {shieldedModels(cfg).length > 0 && cfg.shielded?.creditKey && <ShieldCredits cfg={cfg} busy={busy} setBusy={setBusy} />}
       <h3>Why your payments can't be linked to your chats</h3>
       <p class="small">Credits are blind-signed tokens (Privacy Pass). Your device hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
@@ -1575,6 +1577,26 @@ function CodeCredits({ cfg, busy, setBusy, onChange }: { cfg: Config; busy: bool
       <p class="small muted">A code from r0 gives ordinary blind credits, the same as bought ones. Your device hides them before r0 signs them, so r0 cannot link them to the code.</p>
       <div class="code-row"><input id="credit-code" class="mono" autocomplete="off" spellcheck={false} placeholder="r0c-…" aria-label="Credit code" value={code} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
         <button class="btn ghost" disabled={busy || !code.trim()} onClick={go}>Use code</button></div>
+      {msg && <p class="small" role="status">{msg}</p>}
+    </section>
+  );
+}
+
+/** MAIN2-c (shown only while the gateway's config carries main2): credits bought with real USDC on Base, from a browser
+ *  wallet only. They spend on the same Verified models, after free and test credits (credits.pickPurse). */
+function MainCredits({ cfg, payW, busy, setBusy, onChange, onAccount }: { cfg: Config; payW: PayWallet | null | undefined; busy: boolean; setBusy: (b: boolean) => void; onChange: () => void; onAccount: () => void }) {
+  const [n, setN] = useState<number>(); const [msg, setMsg] = useState('');
+  useEffect(() => { credits.mainnet.balance(cfg).then(setN).catch(() => {}); }, [busy]);
+  const refusal = payW === undefined ? undefined : mainnetPayRefusal(payW ?? undefined);
+  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.mainnet.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits paid with USDC on Base.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  const lim = cfg.main2!.limits;
+  return (
+    <section class="main-credits" aria-label="Buy with USDC on Base">
+      <h3>Buy with USDC on Base</h3>
+      <p class="small">Real money: USDC on Base mainnet, paid from your own browser wallet (you approve each payment in the wallet). {n !== undefined && <>You have <b>{n}</b> credits bought this way.</>}</p>
+      <p class="small muted">Which balance a message spends: free, code and test credits first; these only when the others do not cover the message. Limits: {lim.purchaseUsdMax ? `${lim.purchaseUsdMax} USD per purchase, ` : ''}{lim.walletUsdPerDay} USD per wallet per day.</p>
+      {refusal && <p class="small" role="note">{refusal.replace(' Nothing was paid.', '')} <button class="link" onClick={onAccount}>Open Account</button></p>}
+      <div class="packs">{cfg.main2!.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy || !!refusal} onClick={() => buy(p.id)}>{p.credits} credits · {p.price.replace(/^\$/, '')} USDC</button>)}</div>
       {msg && <p class="small" role="status">{msg}</p>}
     </section>
   );
@@ -1820,7 +1842,7 @@ function Backup({ onChanged }: { onChanged: () => void }) {
   useEffect(() => drop, []);
   // S1g: bought Shielded credits go into the backup with the Verified ones (their own key; never synced, like Verified credits)
   const shieldedSnap = (c: Config) => c.shielded?.creditKey ? credits.shielded.snapshot(c) : Promise.resolve(undefined);
-  useEffect(() => { if (cfg) { credits.balance(cfg).then(setBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
+  useEffect(() => { if (cfg) { credits.spendable(cfg).then(setBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
   const progress = (what: string) => (p: number) => setBusy(`${what} ${Math.round(p * 100)}%`);
   const reset = () => { setPass(''); setShow(false); setFile(undefined); setErr(''); drop(); };
   async function save() {

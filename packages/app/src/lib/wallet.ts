@@ -8,7 +8,7 @@ import * as vault from './vault.ts';
 import { relayRpc, relayTransport } from './chainRelay.ts';
 import { loadConfig } from './api.ts';
 import { connectBaseAccount, signWithBaseAccount } from './baseAccount.ts'; // not loaded on demand: Safari opens a window only while the click is fresh
-import { walletAccount } from './walletAsk.ts';
+import { walletAccount, ensureChain } from './walletAsk.ts';
 
 export type PayWallet =
   | { kind: 'local'; key: `0x${string}`; address: `0x${string}`; createdAt: string; imported?: boolean; exportedAt?: string;
@@ -189,10 +189,32 @@ export async function usdcBalance(address: string, rpc: Rpc = sepoliaRpc()): Pro
   return formatUsdc(BigInt(res === '0x' ? 0 : res));
 }
 
-/** The signer x402 needs (address, EIP-712 typed-data signing, contract reads) for the chosen wallet. */
-export async function x402Signer(w: PayWallet): Promise<{ address: `0x${string}`; signTypedData: (m: any) => Promise<`0x${string}`>; readContract: (a: any) => Promise<unknown> }> {
+/** MAIN2-c: real USDC on Base is paid only from a wallet app the user controls (an injected browser wallet). A key kept in
+ *  this browser (local wallet, passkey account) holds test money only, and Coinbase Wallet's web account is not offered
+ *  for mainnet payments yet. Pure, for the buy path and the Credits screen. */
+export function mainnetPayRefusal(w: PayWallet | undefined): string | undefined {
+  if (!w) return undefined; // a browser wallet is connected on the spot
+  if (w.kind === 'browser' && w.via !== 'base') return undefined;
+  return 'Credits bought with real USDC on Base are paid only from a wallet app you control (a browser wallet such as MetaMask, Rabby or the Coinbase Wallet app). Wallets kept on this device and passkey accounts are for test money only. Connect a browser wallet in Account. Nothing was paid.';
+}
+
+/** The signer x402 needs (address, EIP-712 typed-data signing, contract reads) for the chosen wallet. `net` 'main'
+ *  (MAIN2-c, off): Base mainnet, browser wallets only (mainnetPayRefusal). */
+export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): Promise<{ address: `0x${string}`; signTypedData: (m: any) => Promise<`0x${string}`>; readContract: (a: any) => Promise<unknown> }> {
   const { createWalletClient, custom, publicActions } = await import('viem');
-  const { baseSepolia } = await import('viem/chains');
+  const { baseSepolia, base } = await import('viem/chains');
+  if (net === 'main') {
+    const no = mainnetPayRefusal(w);
+    if (no || w.kind !== 'browser') throw new Error(no);
+    const eth = (globalThis as any).ethereum;
+    if (!eth) throw new Error('The connected browser wallet is not available in this browser. Open r0 in your wallet app or connect it again in Account. Nothing was paid.');
+    const address = await walletAccount(eth) as `0x${string}`;
+    if (address.toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account. Nothing was paid.`);
+    await ensureChain(eth, 8453); // plain sentence on every refusal; the payment is never signed on another network
+    // the wallet's own node reads the token (no RPC origin is allowed by the page's policy)
+    const wc = createWalletClient({ account: address, chain: base, transport: custom(eth) }).extend(publicActions);
+    return { address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: address }), readContract: (a: any) => wc.readContract(a) };
+  }
   if (w.kind === 'smart') {
     // P4e: the passkey signs (one prompt per payment). Before the first payment the account is not deployed yet, so the
     // signature carries the factory call (ERC-6492) and r0's server deploys the account when it settles (no ETH needed).

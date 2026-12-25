@@ -1,7 +1,7 @@
 // Local usage history: what credits came in and went out, kept only in the encrypted vault on this device.
 // r0's server cannot keep such a list: credits are unlinkable blind tokens, so it never knows whose they are.
 export type UsageKind = 'spend' | 'refund' | 'free' | 'buy' | 'code';
-export interface UsageEntry { at: string; kind: UsageKind; credits: number; model?: string; /** only the web search of a message was refunded: the answer still counts */ search?: true }
+export interface UsageEntry { at: string; kind: UsageKind; credits: number; model?: string; /** only the web search of a message was refunded: the answer still counts */ search?: true; /** MAIN2-c: credits bought with real USDC on Base */ net?: 'base' }
 
 export const USAGE_KEY = 'usage';
 export const MAX_ENTRIES = 2000;

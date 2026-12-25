@@ -6,7 +6,7 @@ import { API, ohttp, type Config } from './api.ts';
 import { oneAtATime } from './keyQueue.ts';
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../../attest/src/creditSettle.ts';
 import { append, USAGE_KEY, type UsageEntry, type UsageKind } from './usage.ts';
-import { getWallet, connectWallet, x402Signer, SMART_PAY_OFF } from './wallet.ts';
+import { getWallet, connectWallet, x402Signer, mainnetPayRefusal, SMART_PAY_OFF } from './wallet.ts';
 import { withLocalReset } from './utcReset.ts';
 
 /** S1f: one wallet of blind credits. Verified credits (the default key, free and bought) and bought Shielded credits
@@ -35,7 +35,7 @@ function pocket(P: Pocket) {
   /** Usage history lives next to the wallet and is written under the same lock. */
   async function log(kind: UsageKind, n: number, model?: string, search = false) {
     if (!n) return;
-    const e: UsageEntry = { at: new Date().toISOString(), kind, credits: n, ...(model ? { model } : {}), ...(search ? { search } : {}) };
+    const e: UsageEntry = { at: new Date().toISOString(), kind, credits: n, ...(model ? { model } : {}), ...(search ? { search } : {}), ...(P.kind === 'base' ? { net: 'base' as const } : {}) };
     // The history is a convenience: when it cannot be written (full disk), the credits just taken or added must not be lost.
     try { await vault.put(USAGE_KEY, append((await vault.get<UsageEntry[]>(USAGE_KEY)) ?? [], e)); } catch { /* not logged */ }
   }
@@ -253,9 +253,17 @@ function pocket(P: Pocket) {
   }
 
   async function buy(c: Config, packId: string, onProgress?: (msg: string) => void): Promise<{ credits: number; tx?: string }> {
-    const pack = c.packs.find((p) => p.id === packId)!;
-    if (!P.key(c)) throw new Error('Shielded credits are not on sale right now: Shielded models are not switched on. Nothing was paid.');
+    const main = P.kind === 'base', unit = main ? 'USDC' : 'test USDC';
+    const pack = (main ? c.main2?.packs ?? [] : c.packs).find((p) => p.id === packId)!;
+    if (!P.key(c)) throw new Error(main ? 'Credits for real USDC on Base are not on sale right now. Nothing was paid.' : 'Shielded credits are not on sale right now: Shielded models are not switched on. Nothing was paid.');
+    if (!pack) throw new Error(`Unknown pack ${packId}. Nothing was paid.`);
     const have = await getWallet();
+    if (main) { const no = mainnetPayRefusal(have); if (no) throw new Error(no); } // MAIN2-c: before any request
+    // MAIN2-c: the wallet is on the right account and on Base before r0 is asked or credits are prepared
+    const early = main ? await (async () => {
+      const w = have ?? (await connectWallet().catch(() => { throw new Error('Connect a browser wallet (Base) in Account to pay with USDC. Nothing was paid.'); }));
+      return { w, signer: await x402Signer(w, 'main') };
+    })() : undefined;
     if ((have?.kind === 'smart' || (have?.kind === 'browser' && have.via === 'base')) && !c.smartPay) throw new Error(SMART_PAY_OFF); // refuse before any request
     const before = await resumeBuy(c).catch((e) => { if (e.dropped) return undefined; throw e; }); // an interrupted purchase first: never pay twice for one
     if (before) return before;
@@ -264,19 +272,20 @@ function pocket(P: Pocket) {
     const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
     const { buyCall } = await import('../../../attest/src/buyCall.ts');
     const r1 = await buyCall(ohttp(c), packId, body, undefined, P.kind);
+    if (main && r1.status === 404) throw new Error('This r0 server does not sell credits for real USDC right now. Nothing was paid.');
     if (r1.status !== 402) throw new Error(r1.json?.error ?? 'unexpected response');
     const { x402Client } = await import('@x402/core/client');
     const { decodePaymentRequiredHeader, encodePaymentSignatureHeader } = await import('@x402/core/http');
     const { ExactEvmScheme } = await import('@x402/evm/exact/client');
     // P4: the payment wallet chosen in Account (created here, imported, or a connected browser wallet). Without one, a
     // browser wallet is connected on the spot, as before.
-    const w = (await getWallet()) ?? (await connectWallet().catch(() => { throw new Error('Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC.'); }));
-    const signer = await x402Signer(w);
-    const client = new x402Client().register('eip155:84532', new ExactEvmScheme(signer as any));
+    const w = early?.w ?? (await getWallet()) ?? (await connectWallet().catch(() => { throw new Error('Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC.'); }));
+    const signer = early?.signer ?? await x402Signer(w);
+    const client = new x402Client().register(main ? 'eip155:8453' : 'eip155:84532', new ExactEvmScheme(signer as any));
     const pr = decodePaymentRequiredHeader(r1.paymentRequired!);
     checkPaymentRequest(pr, packId, new URL(API, location.href).hostname, P.kind === 'base' ? 'main' : 'test');
     if (pack.credits !== PACK_PRICES[packId].credits) throw new Error('the pack does not hold the number of credits this app knows; nothing was signed');
-    onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} test USDC with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} test USDC with your passkey…` : `Approve the payment of ${pack.price} test USDC in your wallet…`);
+    onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} ${unit} with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} ${unit} with your passkey…` : `Approve the payment of ${pack.price} ${unit} in your wallet…`);
     // FIX-wallet4100: a browser wallet's refusal in one plain sentence; on 4100 the permission is asked again and the
     // user taps again (a payment is never retried by itself)
     const payload = await client.createPaymentPayload(pr).catch(async (e) => {
@@ -284,7 +293,7 @@ function pocket(P: Pocket) {
       const { afterTxError } = await import('./walletAsk.ts');
       throw await afterTxError((globalThis as any).ethereum, e, 'The wallet did not sign the payment');
     });
-    onProgress?.('Settling payment on Base Sepolia…');
+    onProgress?.(main ? 'Settling payment on Base…' : 'Settling payment on Base Sepolia…');
     const p: PendingBuy = { pack: packId, credits: pack.credits, issuerKey: P.key(c), header: encodePaymentSignatureHeader(payload), body, saved: pend.map((x) => x.save()), at: new Date().toISOString() };
     await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));
     return oneAtATime(P.vault + '-buy', () => finishBuy(c, p, true));
@@ -292,9 +301,29 @@ function pocket(P: Pocket) {
   return { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode };
 }
 
-export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = pocket(VERIFIED);
+/** The Verified pocket (free, test-bought and code credits). */
+export const verified = pocket(VERIFIED);
+export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = verified;
 /** S1f: bought Shielded credits. Shielded models accept only these; the free tier never gives them. */
 export const shielded = pocket(SHIELDED);
 /** MAIN2 (off): buying needs a mainnet wallet signer (MAIN2-c); balance and spending work like the others. */
 export const mainnet = pocket(BASE);
+export type Purse = ReturnType<typeof pocket>;
+
+/** MAIN2-c: which balance a Verified message spends. One request spends credits of one key only, so a message is paid
+ *  from one pocket: free, code and test-bought credits first; credits bought with real USDC on Base only when those do
+ *  not cover the message (and only while mainnet purchases are open). Pure. */
+export function pickPurse(verifiedHave: number, mainHave: number, need: number, mainOpen: boolean): 'verified' | 'base' {
+  return mainOpen && verifiedHave < need && mainHave >= need ? 'base' : 'verified';
+}
+/** Credits a Verified message can spend: the Verified pocket, plus mainnet credits while mainnet purchases are open. */
+export async function spendable(c: Config): Promise<number> {
+  return (await verified.balance(c)) + (c.main2?.key ? await mainnet.balance(c) : 0);
+}
+/** The pocket for a message of `need` credits (pickPurse); without enough anywhere, the Verified pocket (it says so). */
+export async function purseFor(c: Config, need: number): Promise<Purse> {
+  if (!c.main2?.key) return verified;
+  const [v, m] = await Promise.all([verified.balance(c), mainnet.balance(c)]);
+  return pickPurse(v, m, need, true) === 'base' ? mainnet : verified;
+}
 export const POCKETS = { VERIFIED, SHIELDED, BASE };

@@ -232,7 +232,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const wire = toWire(chat, cacheSaltOn() ? saltFor(chat) : undefined, !!model.images, leftOut, new Date(), lead || undefined);
   // U-memory: the notes in this request, kept with the answer for its check panel
   const mem = usable(chat) && chat.memory?.length ? { memory: chat.memory.map((x) => x.text) } : {};
-  let taken: string[] = [];
+  let taken: string[] = [], purse: credits.Purse = credits.verified;
   let text = '', reasoning = '';
   const kept: { parts: Uint8Array[]; n: number; key?: AnswerKey } = { parts: [], n: 0 };
   let fin: any, cut = false;
@@ -242,17 +242,19 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   // also after Stop), so it is asked until then.
   const settle = async (e: any) => {
     const w = search ? model.webSearch! : 0, quiet = !!chat.incognito;
-    const r = await credits.afterFailure(c, w ? taken.slice(0, -w) : taken, e, model.id, quiet);
+    const r = await purse.afterFailure(c, w ? taken.slice(0, -w) : taken, e, model.id, quiet);
     if (!w || !taken.length) return;
-    if (r === 'back') await credits.afterFailure(c, taken.slice(-w), e, model.id, quiet, undefined, true);
-    else if (!base.search?.queries.some((q) => q.ok)) await credits.afterFailure(c, taken.slice(-w), r === 'later' ? e : {}, model.id, quiet, Date.now() + SEARCH_SETTLE_MS, true);
+    if (r === 'back') await purse.afterFailure(c, taken.slice(-w), e, model.id, quiet, undefined, true);
+    else if (!base.search?.queries.some((q) => q.ok)) await purse.afterFailure(c, taken.slice(-w), r === 'later' ? e : {}, model.id, quiet, Date.now() + SEARCH_SETTLE_MS, true);
   };
   const credit = async (n: number) => {
     if (signal?.aborted) throw Object.assign(new Error('stopped'), { notSent: true });
     if (n > MAX_BODY) throw Object.assign(new Error(TOO_BIG), { status: 413 }); // before any credit is taken
     const pricier = from ? failoverPricier(from, model, n) : undefined;
     if (pricier) throw Object.assign(new Error(pricier), { notSent: true, code: 'failover-pricier' });
-    return (taken = await credits.take(c, creditsFor(model.credits, n, model.creditsPer64k) + (search ? model.webSearch! : 0), model.id, !!chat.incognito));
+    const need = creditsFor(model.credits, n, model.creditsPer64k) + (search ? model.webSearch! : 0);
+    purse = await credits.purseFor(c, need); // MAIN2-c: one pocket per message (free and test credits first)
+    return (taken = await purse.take(c, need, model.id, !!chat.incognito));
   };
   try {
     const key = v.identity.e2eeKey;
