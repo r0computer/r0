@@ -317,6 +317,38 @@ describe('r0 command line', () => {
     expect((await run('verify-evidence')).code).toBe(2);
   });
 
+  it('X402-check: verify-check repeats a paid machine check offline; a changed outcome or another key fails', async () => {
+    const { runMachineCheck } = await import('../../gateway/src/machineCheck.ts');
+    const { sha256: h } = await import('@noble/hashes/sha2.js');
+    const fx = (n: string) => JSON.parse(fs.readFileSync(new URL(`../../attest/test/fixtures/${n}`, import.meta.url), 'utf8'));
+    const report = fx('near-qwen3.8-27b-ed25519.json'), col = fx('near-collateral.json'), nras = fx('nras-qwen.json');
+    const nonce = report.model_attestations[0].request_nonce;
+    const s = await runMachineCheck({ mode: 'evidence', model: 'Qwen/Qwen3.8-27B', nonce, report }, {
+      upstream: { models: () => [], report: async () => ({ status: 500, contentType: '', body: new Uint8Array() }) }, engineBlocks: () => [],
+      amdKds: async () => { throw new Error('none'); }, fetchCollateral: async (q) => col.collateral[bytesToHex(h(q))],
+      fetchImpl: (async (u: string) => new Response(JSON.stringify(/jwks/.test(u) ? nras.jwks : nras.nras))) as any,
+      nowS: () => col.recordedAt, build: 'test', secret: () => '33'.repeat(32),
+    });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-chk-'));
+    fs.writeFileSync(path.join(dir, 'c.json'), JSON.stringify(s));
+    const ok = await run('verify-check', path.join(dir, 'c.json'), '--key', s.signature.key);
+    expect(ok.code).toBe(0);
+    expect(ok.text).toMatch(/Qwen\/Qwen3.8-27B via near-ai, checked by r0's server at .*: (verified|degraded) \(\d+ passed, \d+ warnings, \d+ not checked, 0 failed\)/);
+    expect(ok.text).toMatch(/\[ ok \] Every check repeated here, offline.*same outcomes/);
+    expect(ok.text).toMatch(/^OK: /m);
+    const noPin = await run('verify-check', path.join(dir, 'c.json'));
+    expect(noPin.code).toBe(0);
+    expect(noPin.text).toMatch(/find it in r0's key log \(kind check-key\)/);
+    expect((await run('verify-check', path.join(dir, 'c.json'), '--key', 'ab'.repeat(32))).code).toBe(1);
+    const t = JSON.parse(JSON.stringify(s)); t.check.checks[0].outcome = t.check.checks[0].outcome === 'failed' ? 'passed' : 'failed';
+    fs.writeFileSync(path.join(dir, 't.json'), JSON.stringify(t));
+    const bad = await run('verify-check', path.join(dir, 't.json'));
+    expect(bad.code).toBe(1);
+    expect(bad.text).toMatch(/\[FAIL\] Signed by the key/);
+    expect(bad.text).toMatch(/NOT OK/);
+    expect((await run('verify-check')).code).toBe(2);
+  });
+
   it('ear: r0\'s signed results check out against the key in /config and the key log; verify-enclave --ear prints or signs one', async () => {
     const r = await run('ear');
     expect(r.code).toBe(0);

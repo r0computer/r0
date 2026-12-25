@@ -111,7 +111,7 @@ export class Main2Guard {
    *  asking again after a restart, the hold sweep, a crash between the ledger and settled.txt): a second line for the
    *  same transaction would read as a mismatch and stop sales. */
   private bookedTx = new Set<string>();
-  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: Limits = LIMITS, private what = 'Mainnet purchases') {
+  constructor(private ledgerFile: string, private offFile: string, private now = () => Date.now(), private limits: Limits = LIMITS, private what = 'Mainnet purchases', private item = 'credits') {
     this.d = { day: this.today(), wallets: {}, total: 0 };
     for (const b of this.ledger()) { if (b.tx) this.bookedTx.add(b.tx.toLowerCase()); if (b.at.slice(0, 10) === this.d.day) this.add(b.from, b.usd); }
   }
@@ -132,8 +132,8 @@ export class Main2Guard {
     const f = from.toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(f) || !(usd > 0)) return 'bad purchase';
     if (this.limits.purchaseUsdMax !== undefined && usd > this.limits.purchaseUsdMax + 1e-9) return `One purchase can be at most ${this.limits.purchaseUsdMax} USD for now. Nothing was charged.`;
-    if ((this.d.wallets[f] ?? 0) + this.heldBy(f) + usd > this.limits.walletUsdPerDay + 1e-9) return `This wallet can buy at most ${this.limits.walletUsdPerDay} USD of credits per UTC day for now. Nothing was charged.`;
-    if (this.d.total + this.heldBy() + usd > this.limits.totalUsdPerDay + 1e-9) return 'Today\'s limit for credit sales is reached. Try again after 00:00 UTC. Nothing was charged.';
+    if ((this.d.wallets[f] ?? 0) + this.heldBy(f) + usd > this.limits.walletUsdPerDay + 1e-9) return `This wallet can buy at most ${this.limits.walletUsdPerDay} USD of ${this.item} per UTC day for now. Nothing was charged.`;
+    if (this.d.total + this.heldBy() + usd > this.limits.totalUsdPerDay + 1e-9) return `Today's limit for ${this.item === 'credits' ? 'credit' : this.item} sales is reached. Try again after 00:00 UTC. Nothing was charged.`;
     const r = { id: randomBytes(12).toString('hex'), from: f, usd };
     this.held.set(r.id, r);
     return r;

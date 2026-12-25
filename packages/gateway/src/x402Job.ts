@@ -1,0 +1,164 @@
+// X402-check: one paid x402 call for a job that has a result (a machine check now; notary and report later).
+// Order: the payment is verified, the job runs, and only a finished result is settled. A job that cannot run or is
+// refused costs nothing. The same payment sent again with the same request returns the same result (kept 7 days);
+// sent with another request it is refused. One job at a time per paying wallet, daily limits per wallet and in total.
+// Base Sepolia (test network) only: x402.ts's mainnet switch is not used here.
+import { x402ResourceServer, HTTPFacilitatorClient, type FacilitatorClient } from '@x402/core/server';
+import { encodePaymentRequiredHeader, decodePaymentSignatureHeader, encodePaymentResponseHeader } from '@x402/core/http';
+import { ExactEvmScheme } from '@x402/evm/exact/server';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { json, type Req, type Res } from './types.ts';
+import { authorizationError } from './x402.ts';
+import type { PaidLookup } from './x402Paid.ts';
+import type { Main2Guard, Reservation } from './main2.ts';
+import { RateLimiter } from './ratelimit.ts';
+import { log } from './log.ts';
+
+export const TEST_NETWORK = 'eip155:84532';
+const KEEP_MS = 7 * 86_400_000;
+
+export type JobOutcome = { ok: true; body: object } | { ok: false; status: number; error: string };
+export interface PaidJobOpts<T> {
+  name: string;
+  price: string;
+  usd: number;
+  payTo: string;
+  network?: string;
+  facilitator?: FacilitatorClient;
+  facilitatorUrl?: string;
+  /** public URL of the route (the 402 names it) */
+  url: string;
+  description: string;
+  /** reads the request body; a string is the reason it is refused (400, nothing verified or charged) */
+  parse: (body: Uint8Array) => T | string;
+  run: (input: T) => Promise<JobOutcome>;
+  /** limits and ledger per paying wallet and in total (Main2Guard with test-network limits) */
+  cap: Main2Guard;
+  lookup?: PaidLookup;
+  /** where finished results are kept for a payment sent again (one file per payment, named by a hash) */
+  dir: string;
+  atOnce?: number;
+  perIpPerMin?: number;
+  now?: () => number;
+}
+
+interface Kept { input: string; state: 'done' | 'unsettled'; tx?: string; block?: string; until: number; body: object; at: number }
+
+export function createPaidJob<T>(o: PaidJobOpts<T>) {
+  const network = o.network ?? TEST_NETWORK;
+  if (network !== TEST_NETWORK) throw new Error(`x402 ${o.name}: only Base Sepolia (${TEST_NETWORK}) is enabled`);
+  const now = o.now ?? Date.now;
+  const fac = o.facilitator ?? new HTTPFacilitatorClient({ url: o.facilitatorUrl ?? 'https://x402.org/facilitator' });
+  const server = new x402ResourceServer(fac).register(network as any, new ExactEvmScheme());
+  let ready: Promise<void> | undefined;
+  const init = () => (ready ??= server.initialize().catch((e) => { ready = undefined; throw e; }));
+  fs.mkdirSync(o.dir, { recursive: true, mode: 0o700 });
+  const file = (authKey: string) => path.join(o.dir, createHash('sha256').update(o.name + '\n' + authKey).digest('hex') + '.json');
+  const read = (authKey: string): Kept | undefined => { try { return JSON.parse(fs.readFileSync(file(authKey), 'utf8')); } catch { return undefined; } };
+  const keep = (authKey: string, k: Kept) => { try { fs.writeFileSync(file(authKey), JSON.stringify(k), { mode: 0o600 }); } catch { log({ event: 'x402_job_keep_fail', reason: o.name }); } };
+  const drop = (authKey: string) => { try { fs.unlinkSync(file(authKey)); } catch { /* gone */ } };
+  const sweep = () => {
+    try { for (const n of fs.readdirSync(o.dir)) { const p = path.join(o.dir, n); try { if (now() - fs.statSync(p).mtimeMs > KEEP_MS) fs.unlinkSync(p); } catch { /* gone */ } } } catch { /* no dir */ }
+  };
+  sweep();
+  setInterval(sweep, 3600_000).unref();
+  const running = new Map<string, { input: string; job: Promise<Res> }>();
+  const busyPayers = new Set<string>();
+  const held = new Map<string, Reservation>();
+  let active = 0;
+  const ipLimit = new RateLimiter(o.perIpPerMin ?? 30, 60_000);
+  const nothing = (status: number, error: string) => json(status, { error: /charged/.test(error) ? error : `${error}. Nothing was charged.` }, { 'cache-control': 'no-store, private' });
+
+  async function requirements() {
+    return server.buildPaymentRequirements({ scheme: 'exact', payTo: o.payTo, price: o.price, network: network as any, maxTimeoutSeconds: 300 });
+  }
+
+  async function handle(r: Req): Promise<Res> {
+    try { await init(); } catch { return nothing(503, 'payment facilitator unreachable, try later'); }
+    const reqs = await requirements();
+    const sigHeader = r.headers['payment-signature'] ?? r.headers['x-payment'];
+    if (!sigHeader) {
+      // Without a payment the 402 comes first whatever the body (directories probe with an empty POST).
+      const pr = await server.createPaymentRequiredResponse(reqs, { url: o.url, description: o.description, mimeType: 'application/json' }, 'Payment required');
+      return { status: 402, headers: { 'content-type': 'application/json', 'payment-required': encodePaymentRequiredHeader(pr), 'access-control-expose-headers': 'payment-required', 'cache-control': 'no-store, private' }, body: pr };
+    }
+    if (ipLimit.hit(r.ip ?? 'relay') < 0) return nothing(429, 'too many paid requests from this address; wait a minute');
+    const input = o.parse(r.body);
+    if (typeof input === 'string') return nothing(400, input);
+    let payload: any;
+    try { payload = decodePaymentSignatureHeader(sigHeader); } catch { return nothing(400, 'bad payment header'); }
+    const req = server.findMatchingRequirements(reqs, payload);
+    if (!req) return nothing(402, 'payment does not match this price');
+    const auth = payload?.payload?.authorization ?? {};
+    const bad = authorizationError(auth, req, now());
+    if (bad) return nothing(402, 'payment invalid: ' + bad);
+    const authKey = `${req.asset}:${auth.from}:${auth.nonce}`.toLowerCase();
+    const inputHash = createHash('sha256').update(r.body).digest('hex');
+    const run = running.get(authKey);
+    if (run) return run.input === inputHash ? run.job : nothing(402, 'this payment was sent with another request');
+    const job = paid(authKey, inputHash, input, payload, req, auth).finally(() => running.delete(authKey));
+    running.set(authKey, { input: inputHash, job });
+    return job;
+  }
+
+  async function paid(authKey: string, inputHash: string, input: T, payload: any, req: any, auth: any): Promise<Res> {
+    const from = String(auth.from).toLowerCase();
+    const kept = read(authKey);
+    if (kept && kept.input !== inputHash) return nothing(402, 'this payment was sent with another request');
+    if (kept?.state === 'done') return answer(kept);
+    if (kept?.state === 'unsettled') return settle(authKey, kept, payload, req, auth);
+    const v: any = await server.verifyPayment(payload, req).catch(() => ({ isValid: false, invalidReason: 'facilitator unreachable' }));
+    if (!v.isValid) return nothing(402, 'payment invalid: ' + String(v.invalidReason ?? 'unknown').slice(0, 80));
+    if (busyPayers.has(from)) return nothing(429, 'this wallet already has a request running; one at a time');
+    if (active >= (o.atOnce ?? 4)) return nothing(503, 'r0 is running as many paid requests as it takes at once; try again in a few seconds');
+    const g = o.cap.reserve(from, o.usd);
+    if (typeof g === 'string') return nothing(429, g);
+    busyPayers.add(from); active++;
+    let out: JobOutcome;
+    try { out = await o.run(input); } catch (e: any) { out = { ok: false, status: 500, error: 'the request failed inside r0' }; log({ event: 'x402_job_error', reason: `${o.name}: ${String(e?.message ?? e).slice(0, 80)}` }); }
+    finally { busyPayers.delete(from); active--; }
+    if (!out.ok) { o.cap.release(g); log({ event: 'x402_job_refused', reason: o.name }); return nothing(out.status, out.error); }
+    // Kept before any money moves: a device that lost the answer gets this result for the same payment.
+    let block = 0n;
+    if (o.lookup) { try { block = await o.lookup.height(); } catch { o.cap.release(g); return nothing(503, 'Base Sepolia could not be reached just now, so nothing was paid yet'); } }
+    const k: Kept = { input: inputHash, state: 'unsettled', block: String(block), until: Number(auth.validBefore) * 1000, body: out.body, at: now() };
+    keep(authKey, k);
+    held.set(authKey, g);
+    return settle(authKey, k, payload, req, auth);
+  }
+
+  async function settle(authKey: string, k: Kept, payload: any, req: any, auth: any): Promise<Res> {
+    const q = { from: String(auth.from), nonce: String(auth.nonce), asset: req.asset, payTo: req.payTo, amount: String(req.amount), block: BigInt(k.block ?? 0) };
+    const booked = (tx: string, header?: string) => {
+      const g = held.get(authKey); held.delete(authKey);
+      if (g) o.cap.commit(g, tx, 0); else o.cap.paidLate(q.from, o.usd, tx, 0);
+      const d: Kept = { ...k, state: 'done', tx };
+      keep(authKey, d);
+      log({ event: 'x402_job_paid', reason: o.name });
+      return answer(d, header);
+    };
+    const onchain = async () => (o.lookup ? o.lookup.paid(q) : undefined);
+    // Asked again after an unclear outcome: settling once more is safe (the authorization's nonce pays only once); a
+    // refusal because it was already used is then found paid onchain below.
+    let s: any, clear = true;
+    try { s = await server.settlePayment(payload, req); } catch (e: any) { clear = e?.name === 'SettleError' && Number(e?.statusCode) >= 400 && Number(e?.statusCode) < 500; s = { success: false, errorReason: String(e?.errorReason ?? e?.name ?? 'error') }; }
+    if (s.success) return booked(String(s.transaction ?? ''), encodePaymentResponseHeader(s));
+    let tx: string | undefined;
+    try { tx = await onchain(); } catch { tx = undefined; clear = false; }
+    if (tx) return booked(tx);
+    if (!clear) { log({ event: 'x402_job_settle_unknown', reason: o.name }); return json(503, { error: 'the payment\'s outcome is not known yet; send the same request again in a minute (nothing is charged twice)' }, { 'cache-control': 'no-store, private' }); }
+    const g = held.get(authKey); if (g) { o.cap.release(g); held.delete(authKey); }
+    drop(authKey);
+    log({ event: 'x402_job_settle_fail', reason: `${o.name}: ${String(s.errorReason ?? '').slice(0, 60)}` });
+    return nothing(402, 'payment settlement failed');
+  }
+
+  function answer(k: Kept, header?: string): Res {
+    return { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store, private', ...(header ? { 'payment-response': header, 'access-control-expose-headers': 'payment-response' } : {}) },
+      body: { ...k.body, payment: { network, testNetwork: true, tx: k.tx || undefined } } };
+  }
+
+  return { handle, server };
+}

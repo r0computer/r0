@@ -29,6 +29,7 @@ import { tlsCertCheck, judgeIssuances, cannotJudge, type CertInfo, type Issuance
 import { syncKeys } from '../../attest/src/sync.ts';
 import { replayEvidence, validEvidence, recorder, type Evidence } from '../../attest/src/evidence.ts';
 import { verifyEar, type EarClaims } from '../../attest/src/ear.ts';
+import { verifyMachineCheck, type SignedMachineCheck } from '../../attest/src/machineCheck.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
 
@@ -333,6 +334,12 @@ export async function verifyEvidenceFile(e: Evidence, o: Options & { fresh?: boo
   }
   const v = await replayEvidence(e, o.fresh ? { at: 'now', fetchCollateral: pccsFetcher(o.pccsUrl), fetchAmd: directAmdFetcher(o.fetchImpl ?? fetch), engineBlocks } : {});
   return relabel(v);
+}
+
+/** X402-check: a paid machine check from r0's server, verified here without asking r0: its signature (pin r0's
+ *  check-key from the key log with `key`), that its parts agree, and every check repeated offline on its evidence. */
+export async function verifyCheckFile(s: SignedMachineCheck, o: { key?: string } = {}) {
+  return verifyMachineCheck(s, { key: o.key });
 }
 
 /** r0's signed attestation results (EAR JWTs) from its status watcher, each checked against the EAR key in /config.

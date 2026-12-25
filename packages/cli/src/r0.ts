@@ -17,6 +17,8 @@
 //   r0 verify-evidence <evidence.json> [--fresh]   redo an answer's attestation check from its saved evidence, offline
 //                                                  (--fresh: today, with new Intel collateral and r0's block list)
 //   r0 verify-enclave ... --ear [--ear-key FILE]   print the result as an IETF RATS EAR claims-set (signed as a JWT
+//   r0 verify-check <check.json> [--key HEX]       a paid machine check from r0's server (POST /api/check, x402):
+//                                                  r0's signature, and every check repeated here offline
 //   r0 verify-enclave ... --save-evidence FILE     keep the raw evidence of this check (redo it later with verify-evidence)
 //                                                  with --ear-key; the key file is created on first use)
 //   r0 ear                                         r0's own signed results (EAR JWTs) from its status watcher, checked
@@ -38,7 +40,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { verifyShare } from './sdk.ts';
 import { statusLines } from './statusText.ts';
-import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, statusEar, status, DEFAULT_API } from './sdk.ts';
+import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
 const R0_VERSION = '0.1.0';
@@ -63,6 +65,7 @@ const USAGE = `usage:
   r0 keys
   r0 witness --key FILE --state FILE --name NAME
   r0 verify-evidence <evidence.json> [--fresh]
+  r0 verify-check <check.json> [--key HEX]   (a paid machine check from r0's server: signature, then every check repeated offline)
   r0 verify-enclave ... --save-evidence FILE
   r0 status
   r0 models
@@ -427,6 +430,24 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         printChecks(v.checks, out);
       }
       return v.state === 'failed' ? 1 : 0;
+    }
+    if (cmd === 'verify-check') {
+      const file = pos[0];
+      if (!file) { out('usage: r0 verify-check <check.json> [--key HEX]'); return 2; }
+      const s = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const v = await verifyCheckFile(s, { key: typeof flags.key === 'string' ? flags.key : undefined });
+      if (json) { out(JSON.stringify({ ...v, replayed: v.replayed ? { state: v.replayed.state, checks: v.replayed.checks } : undefined }, null, 1)); return v.ok ? 0 : 1; }
+      const c = s.check;
+      out(`${c.input.model} via ${c.input.provider}, checked by r0's server at ${c.checkedAt}: ${c.result.state} (${c.result.passed} passed, ${c.result.warnings} warnings, ${c.result.notChecked} not checked, ${c.result.failed} failed)`);
+      out(`${MARK[v.signature ? 'pass' : 'fail']} Signed by the key ${v.key} (Ed25519)`);
+      if (v.keyPinned === undefined) out("         To be sure this key is r0's, find it in r0's key log (kind check-key): r0 keylog, or pass it with --key");
+      else out(`${MARK[v.keyPinned ? 'pass' : 'fail']} That is the key you gave with --key`);
+      out(`${MARK[v.consistent ? 'pass' : 'fail']} The evidence carries the nonce (${c.input.nonceFrom === 'caller' ? 'yours' : "chosen by r0's server"}), model and provider the check names, and the counts add up`);
+      if (v.replayError) out(`${MARK.fail} Repeating the checks here failed: ${v.replayError}`);
+      else if (v.replayed) out(`${MARK[v.mismatches.length ? 'fail' : 'pass']} Every check repeated here, offline, as at ${c.checkedAt}: ${v.mismatches.length ? 'different outcomes' : 'same outcomes'}${v.mismatches.map((m) => `\n         ${m}`).join('')}`);
+      if (v.replayed) { out('checks repeated here:'); printChecks(v.replayed.checks, out); }
+      out(v.ok ? 'OK: the signed result matches what this computer found in the evidence.' : 'NOT OK: do not rely on this check.');
+      return v.ok ? 0 : 1;
     }
     if (cmd === 'ear') {
       const res = await statusEar({ ...net });

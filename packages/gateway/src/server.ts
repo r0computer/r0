@@ -55,6 +55,8 @@ import { RegistryWatch } from './registryWatch.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { StatusWatch } from './statusWatch.ts';
 import { createPayments, PACKS } from './x402.ts';
+import { checkSaleRoutes } from './checkSale.ts';
+import { JOB_LIMITS } from './x402Prices.ts';
 import { openApiDoc } from './openapi.ts';
 import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
 import { main2Gate, Main2Guard, testSalesLimits, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
@@ -219,6 +221,17 @@ async function main() {
   const testCap = new Main2Guard(path.join(DATA, 'test-sales-ledger.jsonl'), path.join(DATA, 'test-sales-off'), Date.now, testSalesLimits(process.env), 'Test-network purchases');
   const payments = createPayments(issuer, { payTo, network: 'eip155:84532', allowMainnet: false, facilitatorUrl: process.env.R0_X402_FACILITATOR, settledFile: path.join(DATA, 'settled.txt'), lookup: paidLookup(), shielded: () => (shielded ? shieldCredits : undefined), cap: testCap, ...(pk ? { smart: pk } : {}) });
 
+  // X402-check: one paid machine check per x402 call (test network). Own signing key (in the key log), own limits and
+  // ledger apart from credit sales; tools/test-sales-off.sh-style stop file .data/check-sales-off.
+  const checkSecret = secretFile('check-key', () => bytesToHex(randomBytes(32)));
+  const checkKey = bytesToHex(ed25519.getPublicKey(hexToBytes(checkSecret)));
+  keylog.add('check-key', checkKey, 'signs paid machine checks (x402)');
+  const checkRoutes = checkSaleRoutes({
+    deps: { upstream, engineBlocks: () => blocks.get(), amdKds, nrasApiKey, build: `r0 gateway (app build ${appRoot})`, secret: () => checkSecret },
+    publicKey: checkKey, payTo, demo: upstream.mode === 'demo', facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
+    cap: new Main2Guard(path.join(DATA, 'check-sales-ledger.jsonl'), path.join(DATA, 'check-sales-off'), Date.now, JOB_LIMITS, 'Paid checks', 'checks'),
+  });
+
   // MAIN2 (prepared, switched off): Base mainnet purchases at /credits/base/*, only when main2Gate() opens, which needs
   // the owner's line "MAIN2 GO" in TASK.md. A fourth blind key: test credits are never mainnet credits.
   const gate = main2Gate({ env: process.env, taskFile: path.join(os.homedir(), 'work', 'TASK.md'), offFile: path.join(DATA, 'main2-off'), cdpFile: path.join(SECRETS, 'cdp.env'),
@@ -303,9 +316,9 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
-      chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
+      chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, checkKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,
       // MAIN2-b: present only while mainnet purchases are open (main2Gate)
       ...(mainIssuer && gate.on ? { main2: { key: mainIssuer.publicKeyB64, network: BASE_MAINNET, payTo: gate.payTo, packs: PACKS, buy: '/credits/base/buy', limits: LIMITS } } : {}),
