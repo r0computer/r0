@@ -157,6 +157,9 @@ their own browser). A receipt holds the conversation: keep it private.
 ## Limits
 
 - Up to 200 messages and 2 MB per request. Answers up to the model's max_output in the model list.
+- Some models think before they answer, and the thinking counts against max_tokens. With a small max_tokens (say 30)
+  the thinking can use all of it: then content is empty and finish_reason is 'length'. Leave max_tokens out, or give
+  it 500 or more.
 - Images only as JPEG or PNG data: URLs, to models that read images; those answers have no receipt yet.
 - No embeddings, no logprobs.
 - Free tier: a few requests a day per address, shared with r0's app.
