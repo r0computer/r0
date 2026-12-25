@@ -168,7 +168,7 @@ export function createPayments(issuer: CreditIssuer, o: X402Opts) {
         const resps = await issuer.issue(reqs.map(b64urlDecode));
         settled.set(id, tx);
         if (o.settledFile) fs.appendFileSync(o.settledFile, `${id} ${tx}\n`, { mode: 0o600 });
-        log({ event: 'credits_paid', credits: pack.credits, chain: o.network, ...(kind === 'shielded' ? { kind } : {}) });
+        log({ event: 'credits_paid', credits: pack.credits, chain: o.network, ...(kind === 'shielded' ? { reason: kind } : {}) });
         return { status: 200, headers: { 'content-type': 'application/json', ...(paymentResponse ? { 'payment-response': paymentResponse, 'access-control-expose-headers': 'payment-response' } : {}) }, body: { responses: resps.map(b64url), tx: tx || undefined } };
       };
       // U-lookup: a lookup that failed is not "not paid". The device drops a purchase it is told was not paid.

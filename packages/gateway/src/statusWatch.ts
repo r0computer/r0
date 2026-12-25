@@ -129,7 +129,7 @@ export class StatusWatch {
     }
     if (cur.variants) cur.variants = Object.fromEntries(Object.entries(cur.variants).filter(([, x]) => Date.parse(x.last) >= cutoff).sort((a, b) => a[1].last.localeCompare(b[1].last)).slice(-MAX_VARIANTS));
     if (cur.changes) cur.changes = cur.changes.filter((c) => Date.parse(c.t) >= cutoff).slice(-MAX_CHANGES);
-    if (dl) { const ev = trackLog(cur, dl, p.t, this.now() - MARK_KEEP_MS); if (ev) log({ event: 'status_deploy_log', kind: ev.kind }); }
+    if (dl) { const ev = trackLog(cur, dl, p.t, this.now() - MARK_KEEP_MS); if (ev) log({ event: 'status_deploy_log', reason: ev.kind }); }
     if (cur.logEvents) cur.logEvents = cur.logEvents.filter((c) => Date.parse(c.t) >= cutoff).slice(-MAX_LOG_EVENTS);
     this.targets[t.id] = cur;
   }
@@ -165,7 +165,7 @@ export class StatusWatch {
     for (const [id, x] of Object.entries(this.targets)) if (!x.points.length) delete this.targets[id];
     this.lastRun = t;
     this.save();
-    log({ event: 'status_run', targets: jobs.length });
+    log({ event: 'status_run', count: jobs.length });
   }
 
   /** Signed results that have not expired (a round skipped by a provider's fetch limit keeps the last one until then). */

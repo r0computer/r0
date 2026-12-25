@@ -110,14 +110,14 @@ export function codeRoute(book: CodeBook, issuer: CreditIssuer, wrong = new Rate
     const claim = createHash('sha256').update(JSON.stringify(reqs)).digest('hex');
     const got = normalCode(code).length === 26 ? book.take(code, reqs.length, claim) : { ok: false as const, why: 'unknown' as const };
     if (!got.ok) {
-      if (got.why === 'unknown') { wrong.hit('all'); log({ event: 'credit_code', ok: false }); return json(403, { error: WRONG, code: 'unknown' }); }
+      if (got.why === 'unknown') { wrong.hit('all'); log({ event: 'credit_code', reason: 'unknown' }); return json(403, { error: WRONG, code: 'unknown' }); }
       if (got.why === 'count') return json(400, { error: `This code gives ${got.credits} credits: send that many requests.`, code: 'count', credits: got.credits });
       return json(410, { error: got.why === 'used' ? 'This code was already used.' : 'This code has expired.', code: got.why });
     }
     try {
       const resps = await issuer.issue((reqs as string[]).map(b64urlDecode));
       book.answeredOk(code, claim);
-      log({ event: 'credit_code', ok: true, count: reqs.length });
+      log({ event: 'credit_code', reason: 'ok', count: reqs.length });
       return json(200, { responses: resps.map(b64url), left: got.left });
     } catch {
       if (!got.again) book.undo(code);

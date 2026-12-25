@@ -389,7 +389,7 @@ export function remoteMcp(o: RemoteMcpOptions) {
         busy.set(g.id, (busy.get(g.id) ?? 0) + 1);
       }
       try {
-        const reply = await mcpHandler({ ...o.mcp, tokens: pool(g), remote: true, log: (l) => log({ event: 'remote_mcp', call: l.split(' ').slice(0, 2).join(' ').slice(0, 40) }) })(msg);
+        const reply = await mcpHandler({ ...o.mcp, tokens: pool(g), remote: true, log: (l) => log({ event: 'remote_mcp', reason: l.split(' ').slice(0, 2).join(' ').slice(0, 40) }) })(msg);
         if (isChat) { g.calls++; g.used = now(); save(); }
         return reply ? json(200, reply, noStore) : { status: 202, headers: noStore, body: '' };
       } finally {

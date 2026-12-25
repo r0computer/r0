@@ -126,12 +126,12 @@ export async function handleTickets(r: Req, t: Tickets): Promise<Res> {
   if (normalCode(code).length < 20) return json(403, { error: 'This invite code is not known.', invite: 'unknown' });
   const claim = createHash('sha256').update(JSON.stringify(reqs)).digest('hex');
   const got = t.invites.take(code, reqs.length, claim, program);
-  if (!got) { log({ event: 'shielded_tickets', ok: false }); return json(403, { error: 'This invite code is not known or no longer valid.', invite: 'unknown' }); }
+  if (!got) { log({ event: 'shielded_tickets', reason: 'unknown' }); return json(403, { error: 'This invite code is not known or no longer valid.', invite: 'unknown' }); }
   if (got.left < 0) return json(429, { error: program ? 'This invite code has used its program tickets for today. More are given from midnight UTC.' : 'This invite code has used its tickets for today. More are given from midnight UTC.', invite: 'limit' });
   try {
     const resps = await signer.issue((reqs as string[]).map(b64urlDecode));
     t.invites.answeredOk(code, claim, program);
-    log({ event: 'shielded_tickets', ok: true, count: reqs.length, ...(program ? { program: true } : {}) });
+    log({ event: 'shielded_tickets', reason: program ? 'program' : 'ok', count: reqs.length });
     return json(200, { responses: resps.map(b64url), left: got.left });
   } catch {
     if (!got.again) t.invites.undo(code, reqs.length, program);

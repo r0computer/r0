@@ -115,7 +115,7 @@ export class TinfoilUpstream implements Upstream {
           return { ...c, checkedAt: at, ...(partly ? { checkedPartly: true } : {}), ...quickMarks(c.id, quick) };
         });
         okAudio = this.audioCandidates.filter((c) => ids.has(c.id.slice(TINFOIL_MODEL_PREFIX.length)));
-      } else { verdict = !!v; log({ event: 'tinfoil_attest', state: v?.state ?? 'unreachable' }); }
+      } else { verdict = !!v; log({ event: 'tinfoil_attest', reason: v?.state ?? 'unreachable' }); }
     } catch { /* could not check */ }
     this.misses = verdict ? 0 : this.misses + 1;
     if (verdict || this.misses > KEEP_UNCHECKED_ROUNDS) {

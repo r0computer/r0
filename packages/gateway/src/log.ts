@@ -5,7 +5,7 @@
 // how many fields were dropped ("dropped"). So the promise holds even if a caller passes something it should not.
 import { valueProblem } from './logRules.ts';
 
-const ALLOWED = new Set(['event', 'route', 'status', 'ms', 'model', 'provider', 'mode', 'credits', 'count', 'reason', 'bytes', 'batch', 'tx', 'chain', 'error', 'flushes', 'padded', 'rate', 'capped', 'slowed', 'dropped']);
+export const ALLOWED = new Set(['event', 'route', 'status', 'ms', 'model', 'provider', 'mode', 'credits', 'count', 'reason', 'bytes', 'batch', 'tx', 'chain', 'error', 'flushes', 'padded', 'rate', 'capped', 'slowed', 'dropped']);
 let sink: (line: string) => void = (l) => process.stdout.write(l + '\n');
 export function setLogSink(f: (line: string) => void) { sink = f; }
 

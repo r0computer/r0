@@ -342,7 +342,7 @@ export function createApp(d: AppDeps) {
         try { kids = new Set((JSON.parse(new TextDecoder().decode(body)).keys ?? []).map((k: any) => k?.kid)); } catch { kids = undefined; }
         if (body && kids) jwksCache = { at: now, body, kids };
         else if (!jwksCache) return json(502, { error: 'jwks unavailable' });
-        if (kid && !jwksCache.kids.has(kid)) log({ event: 'nras_kid_unknown', refreshed: !!(body && kids) });
+        if (kid && !jwksCache.kids.has(kid)) log({ event: 'nras_kid_unknown', reason: body && kids ? 'refreshed' : 'not refreshed' });
       }
       return { status: 200, headers: { 'content-type': 'application/json' }, body: jwksCache!.body };
     },

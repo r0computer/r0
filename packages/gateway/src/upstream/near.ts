@@ -167,7 +167,7 @@ export class NearUpstream implements Upstream {
     this.available = ok;
     this.availableImages = images;
     this.saveLists();
-    log({ event: 'near_models', count: ok.length, images: images.length });
+    log({ event: 'near_models', count: ok.length, reason: `${images.length} images` });
   }
   private saveLists() {
     const keep = (kind: string) => (info: { id: string; checkedAt?: string }) => ({ id: info.id, checkedAt: info.checkedAt, kind, info });

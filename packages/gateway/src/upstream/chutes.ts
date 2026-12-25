@@ -153,7 +153,7 @@ export class ChutesUpstream implements Upstream {
     const was = this.unknownImages.get(key);
     const models = [...new Set([...(was?.models ?? []), model.slice(0, 80)])].slice(-20);
     this.unknownImages.set(key, { ...img, firstSeen: was?.firstSeen ?? at, lastSeen: at, models });
-    log({ event: 'chutes_unknown_image', model: model.slice(0, 80), mrtd: img.mrtd, rtmr3: img.rtmr3, models: models.length });
+    log({ event: 'chutes_unknown_image', model: model.slice(0, 80), count: models.length }); // the measurements go to the file below, not the log
     if (!this.file) return;
     try {
       fs.writeFileSync(this.file + '.unknown-images.tmp', JSON.stringify([...this.unknownImages.values()], null, 1), { mode: 0o600 });
@@ -180,7 +180,7 @@ export class ChutesUpstream implements Upstream {
     // U-delist: a catalog that could not be read says nothing about the models. They stay, but not without end.
     if (!Array.isArray(data) || !data.length) { log({ event: 'chutes_catalog_failed' }); this.expire(); this.save(); return; }
     const cands = data.filter((m) => !chutesCandidate(m));
-    for (const m of data) { const why = chutesCandidate(m); if (why && m?.confidential_compute) log({ event: 'chutes_skip', model: String(m.id).slice(0, 80), why }); }
+    for (const m of data) { const why = chutesCandidate(m); if (why && m?.confidential_compute) log({ event: 'chutes_skip', model: String(m.id).slice(0, 80), reason: why }); }
     const keep: ModelInfo[] = [];
     // A fetch that failed (not a check that failed) gets a second try after the others: one network hiccup must not
     // take a healthy model off the list until the next round.

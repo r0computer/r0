@@ -334,7 +334,7 @@ export class ShieldedService {
       if (!r.ok) throw new Error(`zdr list ${r.status}`);
       this.list = fromZdrList(await r.json(), this.o.creditUsd, this.o.start);
       this.at = now;
-      log({ event: 'shielded_list', models: this.list.length });
+      log({ event: 'shielded_list', count: this.list.length });
     } catch (e: any) {
       if (now - this.at > 3 * 3600_000) this.list = [];
       log({ event: 'shielded_list_error', reason: String(e?.message ?? e).slice(0, 80) });
@@ -413,7 +413,7 @@ export class ShieldedService {
     const key = this.o.key();
     if (!key) return json(503, { error: 'Shielded models are not available right now, your tickets were not used' });
     const est = estimateUsd(m, r.body.length, req.maxTokens);
-    if (!this.programCap.reserve(est)) { log({ event: 'shielded_cap', program: true }); return json(503, { error: 'Shielded models have reached their limit for programs today, your tickets were not used. Verified models are not affected.' }); }
+    if (!this.programCap.reserve(est)) { log({ event: 'shielded_cap', reason: 'program' }); return json(503, { error: 'Shielded models have reached their limit for programs today, your tickets were not used. Verified models are not affected.' }); }
     if (!this.cap.reserve(est)) { this.programCap.settle(est, 0); log({ event: 'shielded_cap' }); return json(503, { error: 'Shielded models have reached their limit for today, your tickets were not used. Verified models are not affected.' }); }
     const red = await issuer.redeem(toks);
     if (!red.ok) { this.cap.settle(est, 0); this.programCap.settle(est, 0); return json(402, { error: `The program tickets were refused (${red.reason}).`, program: 'refused' }); }
@@ -499,7 +499,7 @@ export class ShieldedService {
         reader.cancel().catch(() => {});
         cap.settle(est, cost ?? est, { trial });
         cap2?.settle(est, cost ?? est);
-        log({ event: 'shielded_done', ms: Date.now() - t0, bytes, ...(trial ? { trial: true } : {}) });
+        log({ event: 'shielded_done', ms: Date.now() - t0, bytes, ...(trial ? { reason: 'trial' } : {}) });
       }
     })();
     return { status: 200, headers: { 'content-type': 'text/event-stream' }, stream };
@@ -538,7 +538,7 @@ export async function sendSealedTo(o: SealedSend, m: ShieldedModel, r: Req, maxT
     finally {
       const c = Number(res.trailers['x-r0-cost']);
       cap.settle(est, Number.isFinite(c) && c >= 0 ? c : est, { trial }); // no cost reported: the estimate is booked
-      log({ event: 'shielded_done', sealed: true, ms: Date.now() - t0, bytes, ...(trial ? { trial: true } : {}) });
+      log({ event: 'shielded_done', reason: trial ? 'sealed trial' : 'sealed', ms: Date.now() - t0, bytes });
     }
   })();
   return { status: 200, headers: { 'content-type': 'application/octet-stream', 'ehbp-response-nonce': String(up.headers['ehbp-response-nonce'] ?? '') }, stream };
