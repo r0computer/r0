@@ -2,7 +2,7 @@
 // exact approvals only; the user's cap, slippage and network checks block the sign button.
 import { describe, it, expect } from 'vitest';
 import { decodeFunctionData, encodeFunctionData, encodeFunctionResult, parseAbi, parseUnits, maxUint256 } from 'viem';
-import { parseIntent, getQuote, buildPlan, blockers, overLimit, DEFAULT_CAP_USDC, cardLines, usdcValue, UNI, TOKENS, ROUTER_ABI, type Reader } from '../src/lib/swap.ts';
+import { parseIntent, getQuote, buildPlan, blockers, overLimit, feeShort, feeTight, DEFAULT_CAP_USDC, cardLines, usdcValue, UNI, TOKENS, ROUTER_ABI, type Reader } from '../src/lib/swap.ts';
 import { parseInput, sortedFlags } from '../src/lib/txExplain.ts';
 
 const OWNER = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -66,7 +66,8 @@ describe('W7 quote and plan', () => {
     const quotes = seen.find((x: any) => x.calls.some((c: any) => c.method === 'eth_gasPrice'));
     const mine = seen.find((x: any) => x !== quotes);
     expect(has(quotes)).toBe(false); // the order's request never holds the address
-    expect(mine.calls.every((c: any) => c.params[0]?.to === TOKENS.USDC.address)).toBe(true); // and the address request holds no order
+    // and the address request holds no order (SWAP-phone: plus the owner's ETH for the fee, which names no order)
+    expect(mine.calls.every((c: any) => c.params[0]?.to === TOKENS.USDC.address || (c.method === 'eth_getBalance' && c.params[0] === OWNER))).toBe(true);
     expect(has(mine)).toBe(true);
     expect(q.fee).toBe(500);
     expect(q.amountOut).toBe(4n * 10n ** 16n); // 0.04 ETH
@@ -202,5 +203,35 @@ describe('W-trade: Base mainnet list (off until TRADE GO)', () => {
     const aeroToCb = { ...q, intent: (p('swap 5 AERO to cbBTC', 'base') as any).intent };
     expect(blockers(aeroToCb, { capUsdc: 10, slippageBps: 50, price: { ok: true } })).toContain('Neither side of this order is USDC, so r0 cannot compare it with your per-trade limit.');
     expect(blockers(aeroToCb, { capUsdc: 10, capOk: true, slippageBps: 50, price: { ok: true } }).join(' ')).not.toMatch(/per-trade limit/);
+  });
+});
+
+describe('SWAP-phone: ETH for the network fee', () => {
+  // gas price 1,000,000 wei x (90,000 swap + 50,000 approval) = 1.4e11 wei for USDC -> ETH with an approval
+  it('stops before the wallet is asked when the ETH cannot pay the fee; a note when it is tight; quiet when ample', async () => {
+    const q = await getQuote(fakeChain().read, (parseIntent('buy 100 USDC of ETH') as any).intent, OWNER);
+    expect(q.ethBalance).toBe(10n ** 18n);
+    expect(feeShort(q)).toBeUndefined(); expect(feeTight(q)).toBeUndefined();
+    const poor = { ...q, ethBalance: 10n ** 11n };
+    expect(feeShort(poor)).toMatch(/^Your wallet has 0\.0000001 test ETH on Base Sepolia \(test network\), too little for the network fee of about 0\.00000014 test ETH\. .*Nothing was sent\.$/);
+    expect(blockers(poor, { slippageBps: 50, feeCheck: true }).join(' ')).toMatch(/too little for the network fee/);
+    expect(blockers(q, { slippageBps: 50, feeCheck: true }).join(' ')).not.toMatch(/network fee/);
+    // a wallet that may pay the fee another way (smart account) is never stopped for it
+    expect(blockers(poor, { slippageBps: 50 }).join(' ')).not.toMatch(/network fee/);
+    const tight = { ...q, ethBalance: 2n * 14n * 10n ** 10n };
+    expect(feeShort(tight)).toBeUndefined();
+    expect(feeTight(tight)).toMatch(/Little test ETH is left for the network fee/);
+    // an allowance already in place: no approval in the fee
+    expect(feeShort({ ...q, allowance: 10n ** 9n, ethBalance: 10n ** 11n })).toBeUndefined();
+    // unknown ETH balance or gas price: never a stop
+    expect(feeShort({ ...q, ethBalance: undefined })).toBeUndefined();
+    expect(feeShort({ ...q, gasPrice: undefined, ethBalance: 0n })).toBeUndefined();
+  });
+  it('ETH paid: the order plus the fee must fit; the plain balance line covers an order above the balance', async () => {
+    const q = await getQuote(fakeChain({ balance: 10n ** 17n }).read, (parseIntent('swap 0.1 ETH to USDC') as any).intent, OWNER);
+    expect(q.ethBalance).toBe(10n ** 17n);
+    expect(feeShort(q)).toMatch(/after 0\.1 ETH for this order, too little is left for the network fee/);
+    expect(feeShort({ ...q, ethBalance: 10n ** 16n })).toBeUndefined(); // the "Your wallet has … less than" line says it
+    expect(feeShort({ ...q, ethBalance: 2n * 10n ** 17n })).toBeUndefined();
   });
 });

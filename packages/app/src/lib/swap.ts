@@ -108,6 +108,8 @@ export interface Quote {
   intent: Intent; fee: number; amountOut: bigint; gasUnits: bigint; gasPrice?: bigint;
   /** current allowance and balance of the paying token for `owner` (when known) */
   allowance?: bigint; balance?: bigint; at: string;
+  /** SWAP-phone: the owner's ETH for the network fee (when known; equal to `balance` when ETH is paid) */
+  ethBalance?: bigint;
   /** Mainnet: the same pool quoted for a small reference amount, for the price impact. `self`: the trade is no larger
    *  than the reference, so its own quote is the reference and the impact is too small to measure. */
   ref?: { amountIn: bigint; amountOut: bigint; self?: boolean };
@@ -152,6 +154,7 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
     else mine.push(
       { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'allowance', args: [owner as `0x${string}`, N.router] }) }, 'latest'] },
       { method: 'eth_call', params: [{ to: tin.address, data: encodeFunctionData({ abi: ERC20, functionName: 'balanceOf', args: [owner as `0x${string}`] }) }, 'latest'] },
+      { method: 'eth_getBalance', params: [owner, 'latest'] }, // SWAP-phone: ETH for the network fee
     );
     if (main) mine.push({ method: 'eth_getCode', params: [owner, 'latest'] });
   }
@@ -168,8 +171,8 @@ export async function getQuote(read: Reader, intent: Intent, owner?: string): Pr
   const qi: Intent = exOut ? { ...intent, amountIn: best.v, amount: fmt(best.v, tin.decimals) } : intent;
   const q: Quote = { intent: qi, fee: best.fee, amountOut: exOut ? intent.out! : best.v, gasUnits: best.gas, gasPrice: big(r[FEES.length]?.result), at: new Date().toISOString() };
   if (owner) {
-    if (tin.native) q.balance = big(o[0]?.result);
-    else { q.allowance = big(o[0]?.result); q.balance = big(o[1]?.result); }
+    if (tin.native) q.balance = q.ethBalance = big(o[0]?.result);
+    else { q.allowance = big(o[0]?.result); q.balance = big(o[1]?.result); q.ethBalance = big(o[2]?.result); }
   }
   if (main) {
     if (self) q.ref = { amountIn: qi.amountIn, amountOut: q.amountOut, self: true };
@@ -341,13 +344,17 @@ export function blockers(q: Quote, p: { capUsdc?: number; capOk?: boolean; slipp
   usd?: Record<string, number>;
   /** SEC-swapsrc (S1), signing on Base: the check through the user's own wallet connection (lib/secondSource.ts). When
    *  `needSecond` is set, a missing or failed check stops the trade. */
-  needSecond?: boolean; second?: { ok: boolean; text?: string } }): string[] {
+  needSecond?: boolean; second?: { ok: boolean; text?: string };
+  /** SWAP-phone: a plain wallet (no EIP-5792 batching, so no sponsor or fee in tokens): too little ETH for the fee stops */
+  feeCheck?: boolean }): string[] {
   const out: string[] = [], N = net(q.intent);
   const over = overLimit(q, p.capUsdc, p.slippageBps, p.usd);
   if (over && !p.capOk) out.push(over);
   if (p.slippageBps > MAX_SLIPPAGE_BPS) out.push(`Slippage above ${MAX_SLIPPAGE_BPS / 100}% is not allowed.`);
   const need = p.slippageBps >= 1 && p.slippageBps <= MAX_SLIPPAGE_BPS ? maxInFor(q, p.slippageBps) : q.intent.amountIn, pt = tok(q.intent, q.intent.pay);
   if (q.balance !== undefined && q.balance < need) out.push(`Your wallet has ${fmt(q.balance, pt.decimals)} ${q.intent.pay}, less than ${q.intent.out !== undefined ? `${fmt(need, pt.decimals)} (the most this trade can take)` : q.intent.amount}. Add ${q.intent.pay} to it or write a smaller amount.`);
+  const gasLow = p.feeCheck ? feeShort(q) : undefined;
+  if (gasLow) out.push(gasLow);
   if (p.walletChainId !== undefined && p.walletChainId !== net(q.intent).chainId) out.push(`Your wallet is not on ${net(q.intent).name}; switch it first.`);
   if (N.test && (p.ageMs ?? 0) > 60_000) out.push('The quote is more than a minute old; get a new one.');
   if (!N.test) {
@@ -396,6 +403,38 @@ export function cardSummary(q: Quote, plan: Plan, ethUsdPrice?: number): { big: 
   return { big, bound, fee, net: N.test ? 'Base Sepolia test' : 'Base' };
 }
 
+/** SWAP-phone: the owner's ETH cannot pay the network fee (found on a Base fork with a MetaMask-like wallet: the wallet
+ *  greys out Confirm, the user can only reject, and the card then said "You declined"). Stops only when the ETH is
+ *  below r0's own fee estimate (after what an ETH-paid order takes), so a wallet with enough is never stopped; see
+ *  feeTight for the softer note. */
+export function feeShort(q: Quote): string | undefined {
+  const t = tok(q.intent, q.intent.pay), N = net(q.intent), fee = feeEstimate(q);
+  if (q.ethBalance === undefined || fee === undefined) return undefined;
+  const spend = t.native ? q.intent.amountIn : 0n;
+  if (q.ethBalance >= spend + fee) return undefined;
+  const eth = N.test ? 'test ETH' : 'ETH';
+  if (t.native && q.ethBalance >= spend) return `Your wallet has ${sig(q.ethBalance, 18, 'down')} ${eth}: after ${q.intent.amount} ETH for this order, too little is left for the network fee of about ${sig(fee, 18, 'up', 2)} ${eth}. Write a smaller amount. Nothing was sent.`;
+  if (t.native) return undefined; // the balance line already says the ETH is short
+  return `Your wallet has ${sig(q.ethBalance, 18, 'down')} ${eth} on ${N.name}, too little for the network fee of about ${sig(fee, 18, 'up', 2)} ${eth}. Add a little ${eth} on ${N.name} to this wallet first. Nothing was sent.`;
+}
+/** SWAP-phone: for a wallet that may pay the fee another way (a smart account: sponsored, or in tokens), never a stop. */
+export const FEE_ELSEWHERE_NOTE = (q: Quote) => `This wallet has little or no ${net(q.intent).test ? 'test ETH' : 'ETH'} for the network fee. If it does not pay the fee another way, add a little ETH on ${net(q.intent).name} first.`;
+/** SWAP-phone: ETH covers r0's estimate but less than three times it: wallets reserve more than they spend (the
+ *  highest fee they would pay), so the wallet may still say the funds are not enough. A note, never a stop. */
+export function feeTight(q: Quote): string | undefined {
+  const t = tok(q.intent, q.intent.pay), N = net(q.intent), fee = feeEstimate(q);
+  if (q.ethBalance === undefined || fee === undefined || feeShort(q)) return undefined;
+  const spend = t.native ? q.intent.amountIn : 0n;
+  if (q.ethBalance >= spend + 3n * fee) return undefined;
+  return `Little ${N.test ? 'test ETH' : 'ETH'} is left for the network fee. If your wallet says the funds are not enough, add a little ETH on ${N.name} first.`;
+}
+/** The fee of the whole plan before it is built: swap gas plus about 50,000 for an approval when one is needed. */
+function feeEstimate(q: Quote): bigint | undefined {
+  if (!q.gasPrice) return undefined;
+  const t = tok(q.intent, q.intent.pay);
+  const approve = !t.native && (q.allowance ?? 0n) < q.intent.amountIn;
+  return q.gasPrice * (q.gasUnits + (approve ? 50_000n : 0n));
+}
 /** The network fee estimate in wei: gas of the swap, plus about 50,000 for an approval when there is one. */
 export const feeWei = (q: Quote, plan: Plan) => (q.gasPrice ? q.gasPrice * (q.gasUnits + (plan.txs.length > 1 ? 50_000n : 0n)) : undefined);
 

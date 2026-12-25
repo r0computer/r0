@@ -232,7 +232,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       const SS = N.test ? undefined : await import('../lib/secondSource.ts');
       const second = SS && await SS.secondCheck(SS.walletReader(eth), { q: fresh, plan, owner, slippageBps: slip, relayUsd: fpc && 'usd' in fpc ? (fpc.usd as Record<string, number> | undefined) : undefined });
       const usdNow = second?.usd;
-      const stop = S.blockers(fresh, { capUsdc: cap, capOk: S.allowCovers(allowed, fresh, slip, usdNow), slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }), price: fpc, usd: usdNow, needSecond: !N.test, second });
+      const plain = !(await atomicOk(eth, owner, N.chainId)); // SWAP-phone: only a plain wallet is stopped for the fee
+      const stop = S.blockers(fresh, { capUsdc: cap, capOk: S.allowCovers(allowed, fresh, slip, usdNow), slippageBps: slip, walletChainId: cid, ageMs: 0, delegateOk, sim: fsim && (fsim.ok ? { ok: true } : { ok: false, why: fsim.why }), price: fpc, usd: usdNow, needSecond: !N.test, second, feeCheck: plain });
       if (stop.length) { setQ(fresh); setQAt(Date.now()); keepChecks(fresh, fsim, fpc); throw new Error(stop.join(' ')); }
       setQ(fresh); setQAt(Date.now()); keepChecks(fresh, fsim, fpc);
       n = plan.txs.length; tradeAt = plan.txs.findIndex((t) => t.to.toLowerCase() === S.NETS[NET].router.toLowerCase());
@@ -405,11 +406,17 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
   const over = q ? S.overLimit(q, cap, slip, curPc?.usd) : undefined;
   const allowOnce = !!q && S.allowCovers(allowed, q, slip, curPc?.usd);
   // The limit is asked on its own (with "Allow this order"), not in the list of blockers.
-  const stop = q ? S.blockers(q, { capUsdc: cap, capOk: true, slippageBps: slip, ageMs: age, delegateOk, sim: curSim, price: curPc }).filter((x) => owner || !/^Simulating/.test(x)) : [];
+  // SWAP-phone: the ETH-for-fee stop only for a plain browser wallet (a smart account may be sponsored or pay in tokens)
+  const feeCheck = walletKind === 'browser' && atomic === false;
+  const stop = q ? S.blockers(q, { capUsdc: cap, capOk: true, slippageBps: slip, ageMs: age, delegateOk, sim: curSim, price: curPc, feeCheck }).filter((x) => owner || !/^Simulating/.test(x)) : [];
   // W-trade-easy (6): not enough of the paying token: the button becomes a way to get some.
   const payTok = q ? (N.tokens[q.intent.pay] as import('../lib/swap.ts').Tok) : undefined;
   const short = !!q && !!plan && q.balance !== undefined && q.balance < (q.intent.out !== undefined ? S.maxInFor(q, slip) : q.intent.amountIn);
-  const shortStop = short ? stop.filter((x) => !/^Your wallet has /.test(x)) : stop;
+  // SWAP-phone: a stop said in the error line (from the last Buy tap) is not listed a second time
+  const shortStop = (short ? stop.filter((x) => !/^Your wallet has /.test(x)) : stop).filter((x) => !err.includes(x));
+  // SWAP-phone: too little ETH for the network fee: the button becomes a way to get some, like a short paying token
+  const needEth = !!q && !short && feeCheck && !!S.feeShort(q);
+  const feeNote = !q || short ? undefined : feeCheck ? S.feeTight(q) : S.feeShort(q) ? S.FEE_ELSEWHERE_NOTE(q) : S.feeTight(q);
   // A finished swap cannot be signed again from this card: another trade needs a new request.
   // NIGHT-2: once the trade step itself is done the card is finished, also when a later step (setting the approval
   // back to 0) was declined: Buy must not offer a second trade.
@@ -450,6 +457,7 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         {allowOnce ? <p class="muted">Allowed for this order only.</p> : <button class="btn ghost" onClick={() => setAllowed(S.allowedValue(q, slip, curPc?.usd))}>{allowed !== undefined ? 'Allow this order at its new value' : 'Allow this order'}</button>}
       </div>}
       {shortStop.length > 0 && q && <ul class="small warn-text plain-list">{shortStop.map((x) => <li>{x}</li>)}</ul>}
+      {!finished && feeNote && <p class="small muted" role="note">{feeNote}</p>}
       {short && payTok && <p class="small warn-text">{`Your wallet has ${S.sig(q!.balance!, payTok.decimals, 'down')} ${payTok.symbol}, not enough for this order.`}</p>}
       {err && <p class="error" role="alert">{err}</p>}
       {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER[NET] + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
@@ -459,6 +467,10 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
           ? N.test
             ? <a class="btn" href={payTok.native ? FAUCET_ETH : FAUCET_USDC} target="_blank" rel="noopener noreferrer"><Icon name="wallet" size={14} />{`Get test ${payTok.symbol}`}</a>
             : <button class="btn" onClick={onAccount} disabled={!onAccount}><Icon name="wallet" size={14} />{`Add ${payTok.symbol}`}</button>
+          : needEth && !finished
+            ? N.test
+              ? <a class="btn" href={FAUCET_ETH} target="_blank" rel="noopener noreferrer"><Icon name="wallet" size={14} />Get test ETH</a>
+              : <button class="btn" onClick={onAccount} disabled={!onAccount}><Icon name="wallet" size={14} />Add ETH</button>
           : <button class="btn" disabled={!canSign} onClick={sign}><Icon name="wallet" size={14} />{buy}</button>}
         <button class="btn ghost" disabled={busy} onClick={() => quote()}>{busy ? 'Getting a quote…' : 'New quote'}</button>
       </div>

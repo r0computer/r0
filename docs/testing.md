@@ -71,3 +71,26 @@ Found 2026-12-24: the new worker deleted the old build's cache as soon as it too
 open tab said "This page could not be loaded. Check the connection and reload." The worker now keeps the caches of
 the last three builds and serves `/assets/` files from them (those names carry a hash of their content), and a part
 that still cannot load says whether r0 was updated or the connection is down. Passes on Chromium and WebKit (iPhone).
+
+## Swap on a phone, on a Base mainnet fork (SWAP-phone)
+
+`tests/browser/swapphone.mjs` runs the whole mainnet swap at iPhone size against a local anvil fork of Base mainnet:
+real Uniswap pools, real Chainlink feeds and real USDC on the fork, nothing mocked in r0's quote, simulation, price
+checks or second check. The wallet in the page behaves like MetaMask's mobile app browser (`isMetaMask`, EIP-6963,
+starts on Ethereum, code 4001 for a refusal, no EIP-5792 batching, its own node for reads) and signs with a throwaway
+key made for each run, on the fork only. No real phone and no real funds are used.
+
+Steps: wallet-signature sign-in (declined once, then signed), connect, "buy 2 USDC of ETH", the card (Base mainnet, real
+funds, fixed addresses), a refused network switch, too little ETH for the fee (stopped before the wallet is asked), a
+price moved by about 1.5% in every pool tier after the card was shown, a declined approval, approve + swap with the
+arrived ETH checked against the card's minimum and the allowance back to 0, then the app closed between approve and swap
+and reopened (one swap, no second approval). The fork is snapshotted at the start and reverted at the end.
+
+```
+anvil --fork-url https://base-rpc.publicnode.com --host 127.0.0.1 --port 18545 --chain-id 8453 --silent &
+R0_TRADE_MAINNET=1 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
+R0_DEVICE=iphone node tests/browser/swapphone.mjs http://127.0.0.1:14173/ /tmp/r0-swapphone
+R0_BROWSER=webkit R0_DEVICE=iphone node tests/browser/swapphone.mjs http://127.0.0.1:14173/ /tmp/r0-swapphone-wk
+```
+
+It shares port 18545 with the other wallet tests: stop anvil before running those.
