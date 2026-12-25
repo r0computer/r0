@@ -210,7 +210,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'verify-app') {
       const res = await verifyAppBuild({ origin: typeof flags.origin === 'string' ? flags.origin : undefined, root: typeof flags.root === 'string' ? flags.root : undefined, fetchImpl });
       if (json) out(JSON.stringify(res, null, 1));
-      else { out(`root ${res.root}\ncommit ${res.commit}`); printChecks(res.checks, out); }
+      // NIGHT-4c: the manifest's commit is r0's internal numbering; a developer looking for it on GitHub finds nothing.
+      else { out(`root ${res.root}\ncommit ${res.commit} (r0's own numbering)`); printChecks(res.checks, out); out(`Public source: the commit at https://github.com/r0computer/r0 whose message names root ${res.root.slice(0, 16)}… (git log --grep=${res.root.slice(0, 16)}); a deploy from the last minutes may not be there yet.`); }
       return fail(res.checks);
     }
     if (cmd === 'serve' || cmd === 'endpoint') {

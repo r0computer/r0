@@ -184,6 +184,12 @@ describe('r0 command line', () => {
     const bad = await verifyAppBuild({ origin: 'https://x', fetchImpl: fake });
     expect(bad.checks.find((c) => c.id === 'files')!.status).toBe('fail');
     expect(bad.checks.find((c) => c.id === 'files')!.detail).toBe('/assets/a.js');
+    // NIGHT-4c: the printed commit is r0's own numbering; the output says how to find the public commit
+    served['/assets/a.js'] = 'export const a=1';
+    const lines: string[] = [];
+    expect(await main(['verify-app', '--origin', 'https://x'], (l) => lines.push(l), fake)).toBe(0);
+    expect(lines.join('\n')).toContain("commit abc (r0's own numbering)");
+    expect(lines.join('\n')).toContain(`whose message names root ${manifest.root.slice(0, 16)}… (git log --grep=${manifest.root.slice(0, 16)})`);
   });
 
   it('keylog: every key the config hands out is logged; a saved head catches a rewritten log', async () => {
