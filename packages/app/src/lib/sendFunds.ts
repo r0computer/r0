@@ -8,7 +8,8 @@
 // launch limit (priced by Chainlink's feed on Base), and the send is run once on a copy of the latest state. r0 never
 // signs and never holds funds.
 import { encodeFunctionData, decodeFunctionResult, namehash, parseAbi } from 'viem';
-import type { Reader } from './walletInsight.ts';
+import { parseAddress, type Reader } from './walletInsight.ts';
+import { NETS } from './swap.ts';
 import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
 import { imitates } from './addressBook.ts';
 import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
@@ -80,6 +81,9 @@ export async function resolveRecipient(read: Reader, input: string, book: { addr
   const typed = input.trim();
   if (pickedId) r = { address: pickedId.address, how: 'book', label: pickedId.label, notes };
   else if (ADDR.test(typed)) {
+    // NIGHT-2g: mixed case that does not match the EIP-55 checksum is a typo or a changed address
+    // (a look-alike of a saved address is told as that below, the more useful reason)
+    if (!imitates(typed, book)) await parseAddress(typed).catch((e) => { throw new Error(`${e.message} Check it with the recipient. Nothing was sent.`); });
     const own = book.find((e) => lc(e.address) === lc(typed));
     r = { address: typed, how: own ? 'book' : 'address', label: own?.label, notes };
     if (!own) notes.push('This address is not in your address book. Compare every character with what the recipient gave you, not only the start and the end.');
@@ -96,11 +100,30 @@ export async function resolveRecipient(read: Reader, input: string, book: { addr
     const hit = imitates(r.address, book);
     if (hit) r.block = `${r.address} looks like your saved address "${hit.label}" but is a different one (yours is ${hit.address}). Scammers make look-alike addresses so a copied address goes to them. Not sent. Pick "${hit.label}" from your address book if you meant it.`;
   }
+  // NIGHT-2g: a token's own contract takes a transfer and keeps it for good (the send even simulates fine); other
+  // contracts (smart wallets, exchange deposit addresses) can be right, so they get a note
+  const fixed = fixedContract(r.address);
+  if (fixed && !r.block) r.block = `${r.address} is the ${fixed} contract itself, not a wallet: anything sent there is lost for good. Not sent. Ask the recipient for their own address.`;
+  else if (!r.block) {
+    const [c] = await read('base', [{ method: 'eth_getCode', params: [r.address, 'latest'] }]).catch(() => [] as { result?: unknown }[]);
+    const code = typeof c?.result === 'string' ? c.result : undefined;
+    if (code === undefined) notes.push('r0 could not check whether this address is a contract.');
+    else if (code !== '0x' && !/^0xef0100[0-9a-f]{40}$/i.test(code)) notes.push('This address is a contract, not a plain wallet. Smart wallets and exchange deposit addresses can be contracts: send only if the recipient gave you exactly this address.');
+  }
   const names = await lookupNames(read, [r.address]).catch(() => ({} as Record<string, import('./names.ts').Name>));
   const n = names[lc(r.address)];
   if (r.name) { r.bothWays = n?.name === r.name; if (!r.bothWays) notes.push(`This address does not name itself ${r.name} back, which is common, but means only the name's own record vouches for it.`); }
   else if (n) r.knownName = n.name;
   return r;
+}
+
+/** NIGHT-2g: contracts r0 itself knows on Base (the listed tokens and the swap contracts), by address. */
+export function fixedContract(a: string): string | undefined {
+  const b = NETS.base;
+  for (const t of Object.values(b.tokens)) if (lc(t.address) === lc(a)) return `${t.native ? 'WETH' : t.symbol} token`;
+  if (lc(b.router) === lc(a)) return 'Uniswap router';
+  if (lc(b.quoter) === lc(a)) return 'Uniswap quoter';
+  return undefined;
 }
 
 export interface SendTx { to: string; data: `0x${string}`; value: bigint }

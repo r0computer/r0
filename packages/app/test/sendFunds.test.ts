@@ -20,7 +20,7 @@ const RES = parseAbi(['function addr(bytes32 node) view returns (address)', 'fun
 const feed = (usd: number) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
 (globalThis as any).__r0WalletWaitMs = 200;
 
-function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: any; receipt?: string | null; names?: Record<string, string>; replaced?: boolean; friendAfter?: bigint } = {}) {
+function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: any; receipt?: string | null; names?: Record<string, string>; replaced?: boolean; friendAfter?: bigint; code?: Record<string, string | null> } = {}) {
   const asked: string[] = []; let friendReads = 0;
   const read: Reader = async (chain, calls) => calls.map((c: any) => {
     asked.push(c.method);
@@ -56,6 +56,7 @@ function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: an
     if (c.method === 'eth_getTransactionReceipt') return { result: o.replaced || o.receipt === null ? null : { status: o.receipt ?? '0x1' } };
     if (c.method === 'eth_getTransactionByHash') return o.replaced ? { result: { nonce: '0x9' } } : { error: 'no such transaction' };
     if (c.method === 'eth_getTransactionCount') return { result: '0xa' };
+    if (c.method === 'eth_getCode') { const v = o.code?.[String(c.params[0]).toLowerCase()]; return v === null ? { error: 'down' } : { result: v ?? '0x' }; }
     return { error: 'unexpected ' + c.method };
   });
   return { read, asked };
@@ -92,6 +93,32 @@ describe('amounts and the transaction', () => {
     expect(u.to.toLowerCase()).toBe(USDC); expect(u.value).toBe(0n);
     expect(u.data).toBe(encodeFunctionData({ abi: parseAbi(['function transfer(address,uint256)']), functionName: 'transfer', args: [FRIEND, 7n] }));
     expect(() => sendTx('USDC', 'friend', 7n)).toThrow(/Nothing was sent/);
+  });
+});
+
+describe('NIGHT-2g: checksum and contract recipients', () => {
+  it('mixed case that does not match the checksum is refused; all lower or the right checksum pass', async () => {
+    const good = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC', bad = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293Bc';
+    await expect(resolveRecipient(node().read, bad, [])).rejects.toThrow(/typo: its upper and lower case letters do not match its checksum\. Check it with the recipient\. Nothing was sent\./);
+    for (const a of [good, good.toLowerCase()]) expect((await resolveRecipient(node().read, a, [])).address.toLowerCase()).toBe(good.toLowerCase());
+  });
+  it("a listed token's own contract or the swap router is blocked, also from the address book", async () => {
+    for (const [a, what] of [[USDC, 'USDC token'], ['0x4200000000000000000000000000000000000006', 'WETH token'], ['0x940181a94A35A4569E4529A3CDfB74e38FD98631', 'AERO token'], ['0x2626664c2603336E57B271c5C0b26F421741e481', 'Uniswap router']]) {
+      const r = await resolveRecipient(node({ code: { [a.toLowerCase()]: '0x6080' } }).read, a, []);
+      expect(r.block, a).toMatch(new RegExp(`is the ${what} contract itself, not a wallet: anything sent there is lost for good\\. Not sent\\.`));
+    }
+    const picked = await resolveRecipient(node().read, '', [], { address: USDC, label: 'USDC (saved by mistake)' });
+    expect(picked.block).toMatch(/USDC token contract itself/);
+    const w = wallet();
+    await expect(sendFunds(w.eth, node().read, { asset: 'USDC', amount: 1n, to: picked })).rejects.toThrow(/Not sent/);
+    expect(sent(w)).toHaveLength(0);
+  });
+  it('another contract gets a note; a plain or delegated account none; an unreadable one says so', async () => {
+    const C = '0x' + '77'.repeat(20);
+    expect((await resolveRecipient(node({ code: { [C]: '0x6080604052' } }).read, C, [])).notes.join(' ')).toMatch(/This address is a contract, not a plain wallet\. Smart wallets and exchange deposit addresses can be contracts/);
+    expect((await resolveRecipient(node({ code: { [C]: '0xef0100' + '12'.repeat(20) } }).read, C, [])).notes.join(' ')).not.toMatch(/contract/);
+    expect((await resolveRecipient(node({ code: { [C]: null } }).read, C, [])).notes.join(' ')).toMatch(/could not check whether this address is a contract/);
+    expect((await resolveRecipient(node().read, FRIEND, BOOK)).notes).toEqual([]);
   });
 });
 

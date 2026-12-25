@@ -45,6 +45,7 @@ const node = http.createServer((req, res) => {
           const d = decodeFunctionData({ abi: T, data: call.data });
           return ok([{ calls: [{ status: '0x1', returnData: '0x' + '0'.repeat(63) + '1', logs: [{ address: USDC, topics: [TRANSFER, pad(call.from), pad(d.args[0])], data: '0x' + d.args[1].toString(16).padStart(64, '0') }] }] }]);
         }
+        case 'eth_getCode': return ok(p[0].toLowerCase() === USDC ? '0x6080' : '0x');
         case 'eth_getTransactionReceipt': receipts++; return ok({ status: '0x1', transactionHash: p[0] });
       }
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected ' + c.method } };
@@ -99,6 +100,17 @@ try {
     assert.equal(await p.getByRole('button', { name: 'Send from my wallet' }).count(), 0);
     await p.screenshot({ path: `${out}/b2-lookalike-${name}.png`, caret: 'initial' });
     await auditOrThrow(p, `send lookalike ${name}`, { dialog: '[role=dialog]' });
+
+    // NIGHT-2g: the USDC contract itself pasted as the recipient: blocked; a mistyped checksum: refused
+    await p.locator('#send-to').fill('0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await sheet.getByRole('alert').filter({ hasText: /is the USDC token contract itself, not a wallet: anything sent there is lost for good\. Not sent\./ }).waitFor({ timeout: 30000 });
+    assert.equal(await p.getByRole('button', { name: 'Send from my wallet' }).count(), 0);
+    await p.locator('#send-to').fill('0x90F79bf6EB2c4f870365E785982E1f101E93b906'.replace('F7', 'f7'));
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await sheet.getByText(/do not match its checksum\. Check it with the recipient\. Nothing was sent\./).waitFor({ timeout: 30000 });
+    assert.equal(await p.getByRole('button', { name: 'Send from my wallet' }).count(), 0);
+    assert.equal((await sends()).length, 0);
 
     // 2. Ada from the address book, 150 USDC: above the limit, stopped before the wallet is asked
     await p.locator('#send-book').click();

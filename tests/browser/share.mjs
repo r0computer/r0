@@ -112,6 +112,15 @@ assert.deepEqual(dbs, [], 'the share page opens no vault');
 assert.match(await V1.p.locator('.share-page').innerText(), /What this check shows/);
 assert.match(await V1.p.locator('.share-verdict').innerText(), /(on Base|Anchored on)/, 'Base anchor state in the verdict');
 await shot(V1.p, 'share-page-390');
+// NIGHT-1l: the viewer taps "Ask your own": the normal first start (intro, then setup) opens, still with no vault, and
+// Back returns to the shared answer
+await V1.p.locator('a.btn', { hasText: 'Ask your own' }).click();
+await V1.p.getByText('Skip intro').waitFor();
+assert.equal(await V1.p.locator('.share-verdict').count(), 0, 'the share page is left');
+assert.deepEqual(await V1.p.evaluate(async () => (await indexedDB.databases?.() ?? []).map((d) => d.name)), [], 'no vault before setup');
+await V1.p.goBack();
+await V1.p.locator('.share-verdict').waitFor({ timeout: 45000 });
+assert.ok((await V1.p.locator('.share-body').innerText()).includes(Q), 'Back shows the shared answer again');
 await V1.ctx.close();
 
 const V2 = await view(linkA, 'viewer-answer');
