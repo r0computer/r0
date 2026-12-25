@@ -9,6 +9,7 @@
 // r0 keeps only a SHA-256 hash of what it copied, never the text, and forgets it after ten minutes, at lock and at
 // panic. Clearing writes an empty string; it cannot remove what clipboard history or sync already keep.
 import { stripInvisible } from './hiddenText.ts';
+import { ownMutation } from './pageWatch.ts';
 
 const KEY = 'r0-clipclear';
 export const CLEAR_MS = 60_000;
@@ -107,11 +108,43 @@ export class ClipClearer {
   }
 }
 
+/** NIGHT-1m: copying in browsers without the clipboard API, or where it refuses (the in-app browsers of social and
+ *  messaging apps, where shared r0 links open): the older way, a selected hidden field and the copy command, inside the
+ *  same tap. r0's own change, so the page watch does not count it. */
+export function legacyCopy(text: string): boolean {
+  const d = (globalThis as any).document as Document | undefined;
+  if (!d?.body || typeof d.execCommand !== 'function') return false;
+  return ownMutation(() => {
+    const ta = d.createElement('textarea');
+    ta.value = text; ta.setAttribute('readonly', ''); ta.setAttribute('aria-hidden', 'true');
+    ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none';
+    const keep = d.activeElement as HTMLElement | null;
+    d.body.appendChild(ta);
+    let ok = false;
+    try { ta.select(); ta.setSelectionRange(0, text.length); ok = d.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+    try { keep?.focus?.({ preventScroll: true }); } catch { /* gone */ }
+    return ok;
+  });
+}
+/** The clipboard API first; the older way when it is missing or refuses. Tells the app when both fail. */
+export async function writeClip(text: string): Promise<void> {
+  const nav = globalThis.navigator as Navigator | undefined;
+  if (!nav?.clipboard?.writeText) { if (legacyCopy(text)) return; copyFailed(); throw new Error('copy blocked'); }
+  try { await nav.clipboard.writeText(text); }
+  catch (e) { if (legacyCopy(text)) return; copyFailed(); throw e; }
+}
+const failSubs = new Set<() => void>();
+function copyFailed(): void { for (const f of failSubs) f(); }
+export function onCopyFailed(f: () => void): () => void { failSubs.add(f); return () => failSubs.delete(f); }
+export const COPY_BLOCKED = 'This browser did not let r0 copy. Press and hold the text to copy it, or open r0 in your phone\'s own browser.';
+
 /** The browser's clipboard, focus and events. */
 export function browserClipEnv(): ClipEnv {
   const nav = globalThis.navigator as Navigator | undefined;
   return {
-    write: (t) => nav!.clipboard.writeText(t),
+    // the clear (an empty string, later, outside any tap) uses the clipboard API only and never shows the copy note
+    write: (t) => t === '' ? (nav?.clipboard?.writeText ? nav.clipboard.writeText('') : Promise.reject(new Error('no clipboard API'))) : writeClip(t),
     read: nav?.clipboard?.readText ? () => nav.clipboard.readText() : undefined,
     readAllowed: async () => { try { return (await nav!.permissions.query({ name: 'clipboard-read' as PermissionName })).state === 'granted'; } catch { return false; } },
     hasFocus: () => (globalThis as any).document?.hasFocus?.() ?? false,
@@ -130,7 +163,7 @@ const resultSubs = new Set<(r: ClearResult) => void>();
 /** Item 136: copied chat text never carries invisible Unicode (tag characters and the like): a hidden payload in an
  *  answer would otherwise travel, unseen, into whatever the text is pasted into. */
 export function copyChatText(text: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard) return Promise.resolve(false);
+  if (typeof navigator === 'undefined') return Promise.resolve(false); // NIGHT-1m: no clipboard API: the older way (writeClip)
   text = stripInvisible(text).clean;
   if (!shared) { shared = new ClipClearer(browserClipEnv()); shared.onResult((r) => { for (const f of resultSubs) f(r); }); }
   return shared.copy(text);

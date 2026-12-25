@@ -72,7 +72,7 @@ import { ImportChats } from './ImportChats.tsx';
 import { SOURCE_NAME } from '../lib/importChats.ts';
 import { copyChat } from './md.tsx';
 import { COPY_NOTE } from '../lib/clipboard.ts';
-import { clipClearOn, setClipClearOn, disposeClip, onClipResult } from '../lib/clipboard.ts';
+import { clipClearOn, setClipClearOn, disposeClip, onClipResult, onCopyFailed, COPY_BLOCKED } from '../lib/clipboard.ts';
 import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compareOptions, compareTarget, keepEarlier, replacementFor, waitsForShielded } from '../lib/turns.ts';
 /** SA-shieldrefresh: how often a tab without a Shielded list asks for it again while a Shielded chat is open. */
 const SHIELDED_RETRY_MS = Number(localStorage.getItem('r0-shielded-retry-ms')) || 20_000; // shorter only in tests
@@ -545,6 +545,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   // FIX-previewlink: after an owner preview link was taken (here or in another tab), one line says what swaps use now
   const [pvNote, setPvNote] = useState(() => previewNote(cfg));
   const [howKnow, setHowKnow] = useState(false);
+  useEffect(() => onCopyFailed(() => setNote(COPY_BLOCKED)), []); // NIGHT-1m: a Copy tap that could not copy says so
   useEffect(() => onClipResult((r) => { if (r === 'failed') setNote('Could not clear the clipboard: this browser does not let a page write to it without a click. Clear it yourself if the copied text was sensitive.'); }), []);
   const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setUntyped(true); /* SEC-swapsrc S4: dictated text is not typed */ setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
   const [announce, setAnnounce] = useState('');

@@ -6,12 +6,12 @@ import { parseMarkdown, type Block, type Inline } from '../lib/markdown.ts';
 import { highlight, langOf } from '../lib/highlight.ts';
 import { Icon } from './icons.tsx';
 import { Formula } from './Math.tsx';
-import { copyChatText, COPY_NOTE } from '../lib/clipboard.ts';
+import { copyChatText, COPY_NOTE, writeClip } from '../lib/clipboard.ts';
 import { askToOpen } from '../lib/linkCheck.ts';
 import { blockDir, blocksDir, inlineDir } from '../lib/bidi.ts';
 
 export async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+  try { await writeClip(text); return true; } catch { return false; }
 }
 /** Chat content (answers, code): may be cleared later when the user asked for it (Settings). */
 export const copyChat = copyChatText;
