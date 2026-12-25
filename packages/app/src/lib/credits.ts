@@ -9,8 +9,17 @@ import { append, USAGE_KEY, type UsageEntry, type UsageKind } from './usage.ts';
 import { getWallet, connectWallet, x402Signer, mainnetPayRefusal, SMART_PAY_OFF } from './wallet.ts';
 import { withLocalReset } from './utcReset.ts';
 
+/** NIGHT-1h: a test-USDC purchase without any wallet to pay from. */
+export const NO_PAY_WALLET = 'Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC. Nothing was paid.';
+/** SA-sharedip: today's free claim was refused (429) for this network address; remembered per UTC day on this device. */
+export const FREE_REFUSED = 'r0-free-refused-';
+const utcDay = () => new Date().toISOString().slice(0, 10);
+export function freeRefusedToday(): boolean { try { return !!localStorage.getItem(FREE_REFUSED + utcDay()); } catch { return false; } }
+export function setFreeRefused(on: boolean): void { try { if (on) localStorage.setItem(FREE_REFUSED + utcDay(), '1'); else localStorage.removeItem(FREE_REFUSED + utcDay()); } catch { /* storage off */ } }
+
 /** S1f: one wallet of blind credits. Verified credits (the default key, free and bought) and bought Shielded credits
  *  (their own key and origin, only bought) are kept apart: their own vault entries, locks, open purchases and doubts. */
+
 export interface Pocket { vault: string; key(c: Config): string; origin?: string[]; kind?: 'shielded' | 'base' }
 const VERIFIED: Pocket = { vault: 'credits', key: (c) => c.issuerKey };
 /** MAIN2 (off): credits bought with real USDC on Base; own key and origin (= MAIN2_ORIGIN). */
@@ -269,6 +278,8 @@ function pocket(P: Pocket) {
     if ((have?.kind === 'smart' || (have?.kind === 'browser' && have.via === 'base')) && !c.smartPay) throw new Error(SMART_PAY_OFF); // refuse before any request
     const before = await resumeBuy(c).catch((e) => { if (e.dropped) return undefined; throw e; }); // an interrupted purchase first: never pay twice for one
     if (before) return before;
+    // NIGHT-1h: no payment wallet and no browser wallet to connect: say so now, before about 2 s of preparing credits
+    if (!main && !have && !(globalThis as any).ethereum) throw new Error(NO_PAY_WALLET);
     onProgress?.('Preparing blinded credits…');
     const pend = await prepare(c, pack.credits, (i) => onProgress?.(`Preparing blinded credits ${i}/${pack.credits}…`));
     const body = JSON.stringify({ requests: pend.map((p) => b64url(p.request)) });
@@ -281,7 +292,7 @@ function pocket(P: Pocket) {
     const { ExactEvmScheme } = await import('@x402/evm/exact/client');
     // P4: the payment wallet chosen in Account (created here, imported, or a connected browser wallet). Without one, a
     // browser wallet is connected on the spot, as before.
-    const w = early?.w ?? (await getWallet()) ?? (await connectWallet().catch(() => { throw new Error('Create a payment wallet in Account, or connect a browser wallet (Base Sepolia), to pay with test USDC.'); }));
+    const w = early?.w ?? (await getWallet()) ?? (await connectWallet().catch(() => { throw new Error(NO_PAY_WALLET); }));
     const signer = early?.signer ?? await x402Signer(w);
     const client = new x402Client().register(main ? 'eip155:8453' : 'eip155:84532', new ExactEvmScheme(signer as any));
     const pr = decodePaymentRequiredHeader(r1.paymentRequired!);

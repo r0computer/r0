@@ -18,7 +18,11 @@ import { verifyModel, notCheckedWhy, type Verified } from './verify.ts';
 import { refusedReason } from '../../../attest/src/modelPolicy.ts';
 import { sameModelKey } from './sameModel.ts';
 import * as credits from './credits.ts';
+import { untilUtcMidnight } from './utcReset.ts';
 /** NIGHT-1c: shown instead of "out of credits" while today's free claim waits for an answer from r0. */
+/** NIGHT-1h: out of credits after today's free claim was refused for this network address: "get free daily credits"
+ *  would only be refused again, so point to what works today. */
+export const freeTakenError = (now = new Date()) => `You are out of credits. Today's free credits for your network address were already taken; new ones come at 00:00 UTC (${untilUtcMidnight(now)}). In Credits you can use a code or buy test credits. Nothing was sent.`;
 export const FREE_WAIT_ERROR = 'Your free credits for today have not arrived yet: r0 could not be reached. Nothing was sent. They are asked for again on their own; try again in a moment.';
 import { saveEvidence } from './evidence.ts';
 import { recordSend } from './seen.ts';
@@ -289,7 +293,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     if (e.code === 'chutes-instance-gone' && instanceRetry && !text) { await verifyModel(c, model.id, true); return attempt(c, chat, model, hooks, signal, failover, false, search, from); }
     // NIGHT-1c: today's free claim got no answer yet (no connection): say that, not "out of credits".
     const freeWaiting = e.code === 'no-credits' && !search && await credits.freeOpen().catch(() => false);
-    const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : freeWaiting ? FREE_WAIT_ERROR : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
+    const msg = e.code === 'no-credits' ? search ? `This message needs at least ${model.credits + model.webSearch!} credits with web search, and you have fewer. Nothing was sent.` : freeWaiting ? FREE_WAIT_ERROR : credits.freeRefusedToday() ? freeTakenError() : 'You are out of credits. Get free daily credits or buy more in Credits.' : plainLimitError(String(e.message ?? e), e.status, model);
     // Provider trouble (5xx, network) before any text: another provider with the same model may answer.
     const providerDown = !text && e.code !== 'no-credits' && e.code !== 'failover-pricier' && (e.status === undefined || e.status >= 500);
     return { msg: { ...base, ...(text ? mem : {}), content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };

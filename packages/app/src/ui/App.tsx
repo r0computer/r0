@@ -117,7 +117,7 @@ import { ShieldPanel, ShieldHide, ShieldInvite, preview as shieldPreview } from 
 import { policyAccepted, acceptPolicy } from '../lib/shieldPolicy.ts';
 import { trialOpen, claimTrial, inTrial } from '../lib/shieldTrial.ts';
 /** SA-sharedip: localStorage key prefix (+ UTC day) for a free-credit claim refused at start. */
-const FREE_REFUSED = 'r0-free-refused-';
+const FREE_REFUSED = credits.FREE_REFUSED;
 const FREE_WAIT_NOTE = 'Your free credits for today have not arrived yet: r0 could not be reached. They are asked for again on their own.';
 const SHARED_FREE_NOTE = "Today's free credits for your network address were already taken. Phone networks, offices and VPNs often share one address.";
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
@@ -1593,7 +1593,13 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
   const [payW, setPayW] = useState<PayWallet | null>();
   useEffect(() => { getWallet().then((x) => setPayW(x ?? null)); }, [busy]);
-  const free = async () => { setBusy(true); setMsg(''); try { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); setMsg(`Added ${n} free credits.`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  // NIGHT-1h: the free claim's answer sits under its own button (it was printed under the packs, off-screen on a phone)
+  const [freeMsg, setFreeMsg] = useState(''); const [refused, setRefused] = useState(credits.freeRefusedToday());
+  const free = async () => {
+    setBusy(true); setFreeMsg('');
+    try { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); credits.setFreeRefused(false); setRefused(false); setFreeMsg(`Added ${n} free credits.`); onChange(); }
+    catch (e: any) { if (e?.status === 429) { credits.setFreeRefused(true); setRefused(true); } setFreeMsg(e.message); } finally { setBusy(false); }
+  };
   const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   return (
     <div>
@@ -1601,7 +1607,9 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {span(cfg.models.map((m) => m.credits))} per message. Long chats, documents and images cost more: {span(cfg.models.map((m) => m.creditsPer64k ?? 1))} for each further 64 KB, depending on the model.</p>
       <h3>Free</h3>
       <p class="small">{cfg.freeCreditsPerDay} free credits per day per network address, new ones from 00:00 UTC ({untilUtcMidnight()}). Phone networks, offices and VPNs often share one address, so its credits may already be taken.</p>
-      <button class="btn" disabled={busy} onClick={free}>Get today's free credits</button>
+      {refused && !freeMsg && <p class="small callout">Today's free credits for your network address were already taken. A code or test credits below work today.</p>}
+      <button class={refused ? 'btn ghost' : 'btn'} disabled={busy} onClick={free}>{refused ? 'Ask again' : "Get today's free credits"}</button>
+      {freeMsg && <p class="small" role="status">{freeMsg}</p>}
       <CodeCredits cfg={cfg} busy={busy} setBusy={setBusy} onChange={onChange} />
       <h3>Buy with USDC (Base Sepolia testnet)</h3>
       <p class="small muted">Test network only: payments use test USDC, no real money. Mainnet is switched off.</p>
@@ -1609,7 +1617,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
         ? <>Pays from <span class="mono">{payW.address.slice(0, 6)}…{payW.address.slice(-4)}</span> ({payW.kind === 'browser' ? (payW.via === 'base' ? 'Coinbase Wallet' : 'browser wallet') : payW.kind === 'smart' ? 'passkey account' : 'wallet on this device'}). <button class="link" onClick={onAccount}>Change in Account</button></>
         : <>No payment wallet yet. <button class="link" onClick={onAccount}>Create or connect one in Account</button></>}</p>}
       <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price}</button>)}</div>
-      {msg && <p class="small">{msg}</p>}
+      {msg && <p class="small" role="status">{msg}</p>}
       {cfg.main2?.key && <MainCredits cfg={cfg} payW={payW} busy={busy} setBusy={setBusy} onChange={onChange} onAccount={onAccount} />}
       {shieldedModels(cfg).length > 0 && cfg.shielded?.creditKey && <ShieldCredits cfg={cfg} busy={busy} setBusy={setBusy} />}
       <h3>Why your payments can't be linked to your chats</h3>
