@@ -63,6 +63,45 @@ export const TOOLS: ToolDef[] = [
   { name: 'run_command', readOnly: false, description: 'Run a shell command in the project folder (for example tests or a build). The user sees the exact command and must agree. 120 s limit.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
 ];
 
+/** NIGHT-3q: old_text that is not in the file exactly, as models often write it: with spaces at line ends that the file
+ *  does not have (or without the ones it has), or with other indentation (tabs for spaces, 2 for 4). Whole lines only.
+ *  Only line-end spaces differ, in one place: the edit is made there (the user still sees the diff and agrees). Only the
+ *  indentation differs, in one place: not made (in Python or YAML indentation is meaning), and the error quotes those
+ *  lines as the file has them, so the next try matches. Otherwise the usual "not found". */
+export function nearMatch(t: string, oldText: string, newText: string): { text?: string; why: string } {
+  const NOT = 'old_text was not found; read the file again';
+  const eol = t.includes('\r\n') ? '\r\n' : '\n';
+  const lead = /^(?:\r?\n)*/.exec(oldText)![0], trail = /(?:\r?\n)*$/.exec(oldText)![0];
+  const want = oldText.slice(lead.length, oldText.length - trail.length).split(/\r?\n/);
+  if (!want.join('').trim()) return { why: NOT };
+  // the file's lines with where each starts, so the matched part can be cut out exactly
+  const lines: string[] = [], at: number[] = [];
+  for (let i = 0; ; ) { const j = t.indexOf('\n', i); const end = j < 0 ? t.length : j; at.push(i); lines.push(t.slice(i, end).replace(/\r$/, '')); if (j < 0) break; i = j + 1; }
+  const find = (norm: (l: string) => string) => {
+    const w = want.map(norm), hits: number[] = [];
+    for (let i = 0; i + w.length <= lines.length; i++) if (w.every((x, k) => norm(lines[i + k]) === x)) hits.push(i);
+    return hits;
+  };
+  const trailing = find((l) => l.replace(/\s+$/, ''));
+  if (trailing.length === 1) {
+    const i = trailing[0], s = at[i], e = at[i + want.length - 1] + lines[i + want.length - 1].length;
+    let nt = newText;
+    if (lead && nt.startsWith(lead)) nt = nt.slice(lead.length); // the newlines around old_text are not part of the match
+    if (trail && nt.endsWith(trail)) nt = nt.slice(0, nt.length - trail.length);
+    if (eol === '\r\n') nt = nt.replace(/\r?\n/g, '\r\n');
+    return { text: t.slice(0, s) + nt + t.slice(e), why: '' };
+  }
+  if (trailing.length > 1) return { why: `old_text appears ${trailing.length} times (when spaces at line ends are not counted); give more surrounding text` };
+  const indent = find((l) => l.trim());
+  if (indent.length === 1) {
+    const i = indent[0], quote = lines.slice(i, i + want.length).slice(0, 40).map((l) => l.length > 300 ? l.slice(0, 300) + '...' : l).join('\n');
+    const tabs = /^\t/m.test(quote) ? 'tabs' : 'spaces';
+    return { why: `old_text was not found exactly: lines ${i + 1}-${i + want.length} match it except for the indentation (the file indents with ${tabs}). Nothing was changed. Use those lines as the file has them:\n${quote}` };
+  }
+  if (indent.length > 1) return { why: `old_text was not found exactly; it matches ${indent.length} places when indentation is not counted. Read the file again and copy the lines as they are` };
+  return { why: NOT };
+}
+
 export class Workspace {
   readonly root: string;
   /** Undo stack: each entry is the files one change touched, with their content before (null: did not exist). */
@@ -249,7 +288,8 @@ export class Workspace {
     const crlf = !t.includes(oldText) && oldText.includes('\n') && !oldText.includes('\r') && t.includes('\r\n');
     const o = crlf ? oldText.replace(/\n/g, '\r\n') : oldText, nt = crlf ? newText.replace(/\r?\n/g, '\r\n') : newText;
     const n = t.split(o).length - 1;
-    if (n !== 1) throw new Error(n ? `old_text appears ${n} times; give more surrounding text` : 'old_text was not found; read the file again');
+    if (n === 0) { const near = nearMatch(t, oldText, newText); if (near.text !== undefined) return this.change(f, near.text, 'Edit', true); throw new Error(near.why); }
+    if (n !== 1) throw new Error(`old_text appears ${n} times; give more surrounding text`);
     return this.change(f, t.replace(o, () => nt), 'Edit', true);
   }
 
