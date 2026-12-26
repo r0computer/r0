@@ -245,7 +245,10 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
   if (!eth) throw new Error('The connected browser wallet is not available in this browser. Connect it again or create a wallet in Account.');
   const address = await walletAccount(eth) as `0x${string}`;
   if (String(address).toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account.`);
-  try { await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: '0x14a34' }] }); } catch { /* user may add it */ }
+  // NIGHT-2i: was a bare switch with every refusal swallowed, so a wallet on another network (or one that did not know
+  // Base Sepolia) was asked to sign anyway and answered with its own raw chain-id error. Now as for mainnet: switch, add
+  // the network if the wallet does not know it, and a plain sentence on every refusal; never signed on another network.
+  await ensureChain(eth, 84532);
   const wc = createWalletClient({ account: address, chain: baseSepolia, transport: custom(eth) }).extend(publicActions);
   return { address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: address }), readContract: (a: any) => wc.readContract(a) };
 }

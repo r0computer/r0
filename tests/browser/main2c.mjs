@@ -79,6 +79,16 @@ async function run(viewport, touch, tag) {
   await acctItem(p, /^Credits/);
   await section.waitFor();
   assert.equal(await section.getByText(/wallet app you control/).count(), 0, 'refusal note shown for a browser wallet');
+  // NIGHT-2i: test credits from a browser wallet that is on Ethereum and refuses the switch to Base Sepolia: one plain
+  // sentence, nothing signed (the switch used to be swallowed and the wallet asked to sign on the wrong network)
+  await p.evaluate(() => { window.__wallet.chain = '0x1'; window.__wallet.calls.length = 0; });
+  const testPack = credits.locator('.packs').first().locator('button').first();
+  await testPack.click();
+  await credits.locator('p[role=status]').filter({ hasText: /stayed on Ethereum.*Nothing was sent/ }).waitFor({ timeout: 30000 });
+  const tcalls = await p.evaluate(() => window.__wallet.calls);
+  assert.equal(tcalls.find((c) => c.method === 'wallet_switchEthereumChain')?.params?.[0]?.chainId, '0x14a34', 'not asked to switch to Base Sepolia');
+  assert.ok(!tcalls.some((c) => c.method.startsWith('eth_sign')), 'test credits signed on the wrong network');
+  await p.evaluate(() => { window.__wallet.chain = '0x14a34'; window.__wallet.calls.length = 0; });
   await btns.first().and(p.locator(':enabled')).waitFor();
   await btns.first().click();
   await section.locator('[role=status]').filter({ hasText: /stayed on Base Sepolia.*Nothing was sent/ }).waitFor({ timeout: 30000 });
