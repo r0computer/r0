@@ -87,5 +87,23 @@ export function useBrowserEth(): any {
   return browserEth();
 }
 
+// NIGHT-2k: the user can switch accounts inside the wallet while r0 is open. r0 kept the address from the moment of
+// connecting, so Account went on showing the old address and its balance, and a payment stopped with "connect the new
+// account in Account" when Account had no way to do that. Account now reads the wallet's current account (eth_accounts:
+// no prompt) and follows 'accountsChanged'.
+const ADDR = /^0x[0-9a-fA-F]{40}$/;
+const firstAddr = (a: unknown): string | undefined => Array.isArray(a) && typeof a[0] === 'string' && ADDR.test(a[0]) ? a[0] : undefined;
+/** The account the wallet uses now, without a prompt; undefined when it gives none (locked, or this site not allowed). */
+export async function currentAccount(eth: any): Promise<string | undefined> {
+  try { return firstAddr(await eth?.request?.({ method: 'eth_accounts' })); } catch { return undefined; }
+}
+/** Calls `f` with the wallet's new account (undefined when it gives none) on each switch. Returns the way to stop. */
+export function onAccountChange(eth: any, f: (a: string | undefined) => void): () => void {
+  if (typeof eth?.on !== 'function') return () => {};
+  const h = (a: unknown) => f(firstAddr(a));
+  try { eth.on('accountsChanged', h); } catch { return () => {}; }
+  return () => { try { (eth.removeListener ?? eth.off)?.call(eth, 'accountsChanged', h); } catch { /* gone */ } };
+}
+
 /** Tests only. */
 export function _resetBrowserWallet(): void { try { localStorage.removeItem(PICK); } catch { /* none */ } announced.length = 0; subs.clear(); started = false; lastSeen = undefined; }

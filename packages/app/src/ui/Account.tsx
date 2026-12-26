@@ -11,7 +11,7 @@ import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
 import { WalletQr } from './WalletQr.tsx';
 import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
-import { useBrowserEth, browserWalletName, browserWallets, pickBrowserWallet } from '../lib/browserWallet.ts';
+import { useBrowserEth, browserWalletName, browserWallets, pickBrowserWallet, browserEth, currentAccount, onAccountChange } from '../lib/browserWallet.ts';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export const KEEP_DOC = 'https://docs.r0.computer/how-it-works.html#what-r0-s-servers-keep-about-you';
@@ -86,6 +86,19 @@ export function Account({ onCredits }: { onCredits: () => void }) {
     import('../lib/names.ts').then(async (n) => { const r = await n.lookupNames(n.appReader(), [w.address]); if (live) setName(r[w.address.toLowerCase()]); }).catch(() => {});
     return () => { live = false; };
   }, [w?.address]);
+  // NIGHT-2k: the connected browser wallet may since have switched to another account (see browserWallet.ts).
+  const [other, setOther] = useState<string>();
+  useEffect(() => {
+    setOther(undefined);
+    if (w?.kind !== 'browser' || w.via === 'base') return;
+    const eth = browserEth(), mine = w.address.toLowerCase();
+    if (!eth) return;
+    let live = true;
+    const see = (a: string | undefined) => { if (live) setOther(a && a.toLowerCase() !== mine ? a : undefined); };
+    currentAccount(eth).then(see);
+    const off = onAccountChange(eth, see);
+    return () => { live = false; off(); };
+  }, [w?.address, w?.kind, w?.kind === 'browser' ? w.via : undefined]);
   const browserWallet = vault.hasWallet();
   const inCb = wallet.inCoinbaseWallet();
   const [pkOk, setPkOk] = useState(false);
@@ -153,6 +166,8 @@ export function Account({ onCredits }: { onCredits: () => void }) {
         <div class="wallet-card">
           <div class="row"><span class="mono">{w.address}</span><span class="addr-actions"><button class="link" onClick={async () => { if (await copyText(w.address)) setMsg('Address copied.'); }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button><button class="link" aria-expanded={qr} aria-controls="wallet-qr" onClick={() => setQr(!qr)}><Icon name="qr" size={13} />{qr ? 'Hide QR' : 'QR'}</button></span></div>
           {qr && <WalletQr id="wallet-qr" address={w.address} />}
+          {other && <p class="small warn-text" role="status">Your wallet now uses {short(other)}, not this address, so payments stop until they match.{' '}
+            <button class="link" disabled={busy} onClick={() => act(wallet.connectWallet, `Now using ${short(other)}.`)}>{`Use ${short(other)}`}</button></p>}
           {name && <p class="small wallet-name"><b>{name.name}</b> <span class="muted">· {name.label}, checked both ways (the name points back to this address)</span></p>}
           <p class="small muted">{w.kind === 'browser'
             ? w.via === 'base' ? 'Your Coinbase Wallet account (Base Account). r0 keeps only its address; you confirm each payment in the Coinbase Wallet window. It needs test USDC on Base Sepolia, no ETH.'

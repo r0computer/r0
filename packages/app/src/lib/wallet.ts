@@ -210,7 +210,7 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
     const eth = browserEth();
     if (!eth) throw new Error('The connected browser wallet is not available in this browser. Open r0 in your wallet app or connect it again in Account. Nothing was paid.');
     const address = await walletAccount(eth) as `0x${string}`;
-    if (address.toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account. Nothing was paid.`);
+    if (address.toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or tap "Use" for the new account in Account. Nothing was paid.`);
     await ensureChain(eth, 8453); // plain sentence on every refusal; the payment is never signed on another network
     // the wallet's own node reads the token (no RPC origin is allowed by the page's policy)
     const wc = createWalletClient({ account: address, chain: base, transport: custom(eth) }).extend(publicActions);
@@ -244,7 +244,7 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
   const eth = browserEth();
   if (!eth) throw new Error('The connected browser wallet is not available in this browser. Connect it again or create a wallet in Account.');
   const address = await walletAccount(eth) as `0x${string}`;
-  if (String(address).toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or connect the new account in Account.`);
+  if (String(address).toLowerCase() !== w.address.toLowerCase()) throw new Error(`Switch your browser wallet to ${w.address}, or tap "Use" for the new account in Account.`);
   // NIGHT-2i: was a bare switch with every refusal swallowed, so a wallet on another network (or one that did not know
   // Base Sepolia) was asked to sign anyway and answered with its own raw chain-id error. Now as for mainnet: switch, add
   // the network if the wallet does not know it, and a plain sentence on every refusal; never signed on another network.
