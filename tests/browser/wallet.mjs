@@ -69,7 +69,8 @@ try {
     await p.getByLabel('Address (Base and Ethereum)').fill(OWNER.replace('d8dA', 'd8DA'));
     await p.getByRole('button', { name: 'Read and attach' }).click();
     await p.getByText(/do not match its checksum/).waitFor();
-    await p.getByLabel('Address (Base and Ethereum)').fill(OWNER);
+    // NIGHT-2o: on the phone, the address as a QR scanner gives it (ethereum: link) with a zero-width space from a copy
+    await p.getByLabel('Address (Base and Ethereum)').fill(name === 'mobile' ? `ethereum:\u200b${OWNER}@8453` : OWNER);
     await p.screenshot({ path: `${out}/w1-wallet-sheet-${name}.png` });
     const before = nodeHits;
     await p.getByRole('button', { name: 'Read and attach' }).click();

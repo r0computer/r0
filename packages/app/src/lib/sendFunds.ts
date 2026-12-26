@@ -10,6 +10,7 @@
 import { encodeFunctionData, decodeFunctionResult, namehash, parseAbi } from 'viem';
 import { parseAddress, type Reader } from './walletInsight.ts';
 import { NETS } from './swap.ts';
+import { pastedAddress } from './pastedAddress.ts';
 import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
 import { imitates } from './addressBook.ts';
 import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
@@ -78,7 +79,8 @@ export async function forwardName(read: Reader, name: string): Promise<string | 
 export async function resolveRecipient(read: Reader, input: string, book: { address: string; label: string }[], pickedId?: { address: string; label: string }): Promise<Recipient> {
   const notes: string[] = [];
   let r: Recipient;
-  const typed = input.trim();
+  let typed: string; // NIGHT-2o: invisible characters, ethereum: links, explorer pages
+  try { typed = pastedAddress(input); } catch (e: any) { throw new Error(`${e.message} Nothing was sent.`); }
   if (pickedId) r = { address: pickedId.address, how: 'book', label: pickedId.label, notes };
   else if (ADDR.test(typed)) {
     // NIGHT-2g: mixed case that does not match the EIP-55 checksum is a typo or a changed address

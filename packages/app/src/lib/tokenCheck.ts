@@ -8,6 +8,7 @@
 // token can put instructions for the model into its own name.
 import { decodeFunctionResult, encodeFunctionData, keccak256, parseAbi, toBytes, toEventSelector, type Hex } from 'viem';
 import { formatUnits } from './walletInsight.ts';
+import { pastedAddress } from './pastedAddress.ts';
 import { freshAddress, quote, simulateCalls, ZERO_FEE_NOTE, type Flag, type Reader, type SourceChecker } from './txExplain.ts';
 
 export type TokenChain = 'base' | 'ethereum';
@@ -45,7 +46,7 @@ export interface TokenReport { chain: TokenChain; token: string; facts: TokenFac
 
 /** The address the user typed, or a plain sentence why it is not one. */
 export function parseToken(text: string): string {
-  const t = text.trim();
+  const t = pastedAddress(text, true); // NIGHT-2o
   if (/^0x[0-9a-fA-F]{40}$/.test(t)) return t;
   if (/^0x[0-9a-fA-F]{64}$/.test(t)) throw new Error('This is 64 characters long: a token address has 40 after 0x. (A private key is 64: never paste one.)');
   throw new Error('Paste the token contract address (0x followed by 40 hex characters). Names and symbols can be copied by anyone, so they are not looked up.');

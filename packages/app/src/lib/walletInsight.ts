@@ -4,6 +4,8 @@
 // Nothing here signs or sends. Token names and symbols come from the fixed list below, never from the chain, so a
 // token contract cannot put instructions for the model into the report; spenders are shown as addresses only.
 
+import { pastedAddress } from './pastedAddress.ts';
+
 export type ChainId = 'base' | 'ethereum';
 export interface Token { symbol: string; address: string; decimals: number }
 
@@ -60,7 +62,7 @@ export type Reader = (chain: ChainId, calls: Call[]) => Promise<{ result?: unkno
 
 /** Checks an address typed or pasted by the user. Mixed case must match the EIP-55 checksum. Throws a plain sentence. */
 export async function parseAddress(text: string): Promise<`0x${string}`> {
-  const t = text.trim();
+  const t = pastedAddress(text); // NIGHT-2o: invisible characters, ethereum: links, explorer pages
   if (!/^0x[0-9a-fA-F]{40}$/.test(t)) throw new Error('Enter an address: 0x followed by 40 hexadecimal characters.');
   const { getAddress } = await import('viem');
   const sum = getAddress(t.toLowerCase());
