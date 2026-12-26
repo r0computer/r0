@@ -221,7 +221,7 @@ export async function compareKeyLogHead(o: Options & { code: string }) {
   if (!res.ok) return { log: res, compare: undefined };
   const c = await config(o);
   const ro = relayOpts(o, c);
-  const { verifyMessage } = await import('viem');
+  const { verifyMessage } = await import('./sigDeps.ts');
   const compare = await compareHeads({
     mine: { head: res.head, entries: res.entries }, code: o.code, signer: c.receiptSigner,
     verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),
@@ -261,7 +261,7 @@ export async function verifyKeyLog(o: Options & { seen?: SeenHead; root?: string
     ...(o.root ? [{ kind: 'app-build' as const, value: o.root, label: 'web app build ' + o.root.slice(0, 12), required: true }] : []),
     ...(o.extraUses ?? []),
   ];
-  const { verifyMessage } = await import('viem');
+  const { verifyMessage } = await import('./sigDeps.ts');
   const result = await checkKeyLog({
     head, entries, expectSigner: c.receiptSigner, uses, previous: o.seen, by: ME,
     verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),

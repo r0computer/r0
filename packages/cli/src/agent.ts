@@ -242,9 +242,9 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
   }
   async function buy() {
     for (const b of o.pool.buying) if (b.pack !== 'code' && b.net === net && await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
-    const [{ prepareToken }, { b64url, b64urlDecode }, { x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia }] = await Promise.all([
-      import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('@x402/core/client'), import('@x402/core/http'), import('@x402/evm/exact/client'), import('viem/accounts'), import('viem'), import('viem/chains')]);
-    const { base } = await import('viem/chains');
+    const [{ prepareToken }, { b64url, b64urlDecode }, pay] = await Promise.all([
+      import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('./payDeps.ts')]);
+    const { x402Client, ExactEvmScheme, privateKeyToAccount, base, baseSepolia } = pay, http = pay, viem = pay;
     // The credits are signed with the key in this configuration. A key made for one buyer would let r0 recognise the
     // credits later, so it must be in the public key log, like for a message, before anything is paid.
     const cfg: any = await config(o);

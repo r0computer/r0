@@ -31,8 +31,8 @@ async function call(o: PaidOptions, cfg: any, job: PaidJob, body: Uint8Array, pa
 export async function paidJob(o: PaidOptions, job: PaidJob, input: object): Promise<{ body: any; tx?: string }> {
   if (!o.privateKey && !o.wallet) throw new Error('a paid job needs privateKey or wallet (Base Sepolia test USDC); nothing was paid');
   const main = o.network === 'base';
-  const [{ x402Client }, http, { ExactEvmScheme }, { privateKeyToAccount }, viem, { baseSepolia, base }] = await Promise.all([
-    import('@x402/core/client'), import('@x402/core/http'), import('@x402/evm/exact/client'), import('viem/accounts'), import('viem'), import('viem/chains')]);
+  const pay = await import('./payDeps.ts');
+  const { x402Client, ExactEvmScheme, privateKeyToAccount, baseSepolia, base } = pay, http = pay, viem = pay;
   const cfg: any = await config(o);
   const body = enc.encode(JSON.stringify(input));
   const first = await call(o, cfg, job, body);
