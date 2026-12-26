@@ -14,7 +14,11 @@ import type { Check } from '../../../attest/src/types.ts';
 import type { Use } from '../../../attest/src/parts.ts';
 import { cannotShare, questionIndex, makeShare, withReply, checkReply, encodeShare, decodeShare, parseShare, checkParts, shareVerdict, MAX_LINK_CHARS, type ShareMode, type SharePayload, type Opened, type Verdict } from '../../../attest/src/share.ts';
 import { sizeLabel, saveFile } from '../lib/download.ts';
+import { canShareLink, canShareFile, shareLink, shareFile, shareNote } from '../lib/nativeShare.ts';
 
+const SHARE_TITLE = 'r0 · shared answer';
+/** The made file as a File for the share sheet (it needs a name and type). */
+const asFile = (f: { name: string; blob: Blob } | undefined): File | undefined => f && typeof File === 'function' ? new File([f.blob], f.name, { type: f.blob.type || 'application/json' }) : undefined;
 const USE_WORDS: Record<Use, string> = {
   persona: 'a persona (its text is not shown)', notes: 'memory notes (not shown)', document: 'an attached document', record: "a keldrin record (live data on a tokenized stock)",
   image: 'a picture', search: 'web search', tools: 'tools offered to the model',
@@ -100,13 +104,16 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
       {err && <p class="error" role="alert">{err}</p>}
       {made?.withProof && made.file && <div class="share-made">
         <p class="small">With the proof this answer is too long for a link ({sizeLabel(made.file.blob.size)}). Save the file with the proof and send it; anyone can check it at {location.host}/#/s.{made.link ? ' Or share the link below, without the proof.' : ''}</p>
-        <button class="btn" onClick={() => saveFile(made.file!.name, made.file!.blob)}>Save file with proof</button>
+        <div class="row wrap"><button class="btn" onClick={() => saveFile(made.file!.name, made.file!.blob)}>Save file with proof</button>
+          {canShareFile(asFile(made.file)) && <button class="btn ghost" onClick={async () => setNote(shareNote(await shareFile(asFile(made.file)!, SHARE_TITLE), 'file'))}><Icon name="share" size={14} />Share file…</button>}</div>
+        {!made.link && note && <p class="small" role="status">{note}</p>}
       </div>}
       {made?.link && <div class="share-made">
         <label class="small muted" for="share-link">{made.withProof ? 'Link without the proof' : 'Link'} ({sizeLabel(made.link.length)})</label>
         <input id="share-link" {...CODE_FIELD} class="share-link mono" readOnly value={made.link} onFocus={(e) => (e.target as HTMLInputElement).select()} />
         <div class="row wrap">
           <button class="btn" onClick={async () => setNote((await onCopy(made.link!)) ? 'Link copied.' : 'Could not copy: select the link and copy it.')}><Icon name="copy" size={14} />Copy link</button>
+          {canShareLink(made.link) && <button class="btn ghost" onClick={async () => setNote(shareNote(await shareLink(made.link!, SHARE_TITLE), 'link'))}><Icon name="share" size={14} />Share…</button>}
           <a class="btn ghost" href={xHref(made.link)} target="_blank" rel="noopener noreferrer"><Icon name="x" size={14} />Post on X</a>
           <a class="btn ghost" href={made.link} target="_blank" rel="noopener noreferrer">Open</a>
         </div>
@@ -114,7 +121,9 @@ export function ShareSheet({ receipt, onCopy }: { receipt?: Receipt; onCopy: (te
       </div>}
       {made?.file && !made.withProof && <div class="share-made">
         <p class="small">This answer is too long for a link ({sizeLabel(made.file.blob.size)}). Save it as a file and send the file instead; anyone can check it at {location.host}/#/s.</p>
-        <button class="btn" onClick={() => saveFile(made.file!.name, made.file!.blob)}>Save file</button>
+        <div class="row wrap"><button class="btn" onClick={() => saveFile(made.file!.name, made.file!.blob)}>Save file</button>
+          {canShareFile(asFile(made.file)) && <button class="btn ghost" onClick={async () => setNote(shareNote(await shareFile(asFile(made.file)!, SHARE_TITLE), 'file'))}><Icon name="share" size={14} />Share file…</button>}</div>
+        {!made.link && note && <p class="small" role="status">{note}</p>}
       </div>}
     </div>
   );
@@ -182,6 +191,7 @@ export function SharePage() {
       {res && res.checks.length > 0 && <section><h2>Checks on this device</h2><PlainChecks checks={res.checks} /></section>}
       {o && fromLink && <div class="row wrap share-acts">
         <button class="btn ghost" onClick={async () => { const { copyChatText } = await import('../lib/clipboard.ts'); setNote((await copyChatText(location.href)) ? 'Link copied.' : 'Could not copy.'); }}><Icon name="copy" size={14} />Copy link</button>
+        {canShareLink(location.href) && <button class="btn ghost" onClick={async () => setNote(shareNote(await shareLink(location.href, SHARE_TITLE), 'link'))}><Icon name="share" size={14} />Share…</button>}
         <a class="btn ghost" href={xHref(location.href)} target="_blank" rel="noopener noreferrer"><Icon name="x" size={14} />Post on X</a>
       </div>}
       {note && <p class="small" role="status">{note}</p>}
