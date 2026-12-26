@@ -256,7 +256,16 @@ export class Workspace {
     const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(Math.min(st.size, MAX_READ * 4));
     let got = 0; try { got = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
     const text = buf.subarray(0, got).toString('utf8').slice(0, MAX_READ);
-    if (text.includes('\0')) return '(binary file, not shown)';
+    if (text.includes('\0')) {
+      // NIGHT-3ab: UTF-16 text (Windows PowerShell 5 writes it with >, Notepad's "Unicode") has a zero byte in every
+      // other place and was called binary; it is shown converted. A real binary is named, with its size.
+      const u = utf16Text(buf.subarray(0, got));
+      if (u === undefined) return binaryText(this.rel(f), buf.subarray(0, got), st.size);
+      const note = `(${this.rel(f)} is UTF-16 text, shown converted; r0 code does not change UTF-16 files: convert it to UTF-8 first, or write a new file)`;
+      if (!s && !e) return `${note}\n${u.slice(0, MAX_READ)}`;
+      const lines = u.split(/\r?\n/), a = Math.max(1, Math.floor(Number(s)) || 1), b = Math.min(lines.length, Math.floor(Number(e)) || Infinity);
+      return `${note}\n${lines.slice(a - 1, b).map((l, i) => `${a + i}: ${l}`).join('\n')}`.slice(0, MAX_READ);
+    }
     if (!s && !e) return st.size > MAX_READ && text.length >= MAX_READ ? cutWhole(text, st.size) : text;
     return readLines(f, Math.max(1, Math.floor(Number(s)) || 1), Math.floor(Number(e)) || Infinity);
   }
@@ -537,6 +546,32 @@ export function cutWhole(text: string, size: number): string {
   return `${shown}\n(cut: lines 1-${lines} of a ${size}-byte file; read on with start_line ${lines + 1}, or search for what you need)`;
 }
 
+/** NIGHT-3ab: UTF-16 text (with a byte order mark, or without one when nearly every other byte is zero), decoded; else undefined. */
+export function utf16Text(b: Buffer): string | undefined {
+  const n = b.length - (b.length % 2);
+  if (n >= 2 && b[0] === 0xff && b[1] === 0xfe) return b.subarray(2, n).toString('utf16le');
+  if (n >= 2 && b[0] === 0xfe && b[1] === 0xff) { const c = Buffer.from(b.subarray(2, n)); c.swap16(); return c.toString('utf16le'); }
+  const m = Math.min(n, 4096); if (m < 4) return undefined;
+  let oddZero = 0, evenZero = 0;
+  for (let i = 0; i < m; i += 2) { if (b[i] === 0) evenZero++; if (b[i + 1] === 0) oddZero++; }
+  const half = m / 2;
+  if (oddZero / half > 0.9 && evenZero / half < 0.05) return b.subarray(0, n).toString('utf16le');
+  return undefined;
+}
+const KINDS: [RegExp | ((b: Buffer) => boolean), string][] = [
+  [(b) => b[0] === 0x89 && b.subarray(1, 4).toString('latin1') === 'PNG', 'a PNG image'],
+  [(b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff, 'a JPEG image'],
+  [/^GIF8/, 'a GIF image'], [/^RIFF....WEBP/s, 'a WebP image'], [/^%PDF-/, 'a PDF document'], [/^PK\x03\x04/, 'a ZIP archive (also .docx, .xlsx, .jar)'],
+  [(b) => b[0] === 0x1f && b[1] === 0x8b, 'a gzip archive'], [/^\x7fELF/, 'a Linux program'], [/^MZ/, 'a Windows program'], [/^SQLite format 3\0/, 'an SQLite database'],
+  [/^\0asm/, 'a WebAssembly module'], [/^(\xcf\xfa\xed\xfe|\xca\xfe\xba\xbe)/, 'a macOS program or Java class'], [/^ID3|^\xff\xfb/, 'an MP3 file'], [/^....ftyp/s, 'an MP4/MOV video or HEIC photo'],
+];
+/** NIGHT-3ab: what a binary file is (from its first bytes) and how big, instead of "(binary file, not shown)". */
+export function binaryText(rel: string, head: Buffer, size: number): string {
+  const s = head.subarray(0, 16).toString('latin1');
+  const kind = KINDS.find(([k]) => typeof k === 'function' ? k(head) : k.test(s))?.[1] ?? 'a binary file';
+  const kb = size < 1024 ? `${size} bytes` : size < 1024 * 1024 ? `${Math.round(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
+  return `${rel} is ${kind} (${kb}), not text: r0 code reads text files only. Nothing was read.`;
+}
 export function readLines(f: string, a: number, b: number): string {
   // NIGHT-3w: a range given the wrong way round said "the file has 3 lines" of a longer file (reading stopped at end_line)
   if (b < a) return `(start_line ${a} is after end_line ${b}, so nothing was read; ask for lines ${b}-${a})`;

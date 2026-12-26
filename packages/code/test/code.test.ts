@@ -220,7 +220,7 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     const d = tmp(), ws = new Workspace(d, yes); const big = path.join(d, 'big.log');
     const fd = fs.openSync(big, 'w'); fs.writeSync(fd, 'first line\n'); fs.ftruncateSync(fd, 50_000_000); fs.closeSync(fd);
     const r = await ws.read('big.log');
-    expect(r).toBe('(binary file, not shown)'); // zero bytes after the first line
+    expect(r).toBe('big.log is a binary file (47.7 MB), not text: r0 code reads text files only. Nothing was read.'); // zero bytes after the first line
     fs.writeFileSync(big, 'a\n'.repeat(400_000));
     const t = await ws.read('big.log');
     expect(t.length).toBeLessThan(200_200); expect(t).toMatch(/\n\(cut: lines 1-100000 of a 800000-byte file; read on with start_line 100001, or search for what you need\)$/); // NIGHT-3r
