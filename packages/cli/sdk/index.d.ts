@@ -51,6 +51,8 @@ export declare class R0Error extends Error {
 }
 export declare class R0 {
   constructor(options: R0Options);
+  /** Credits on hand now, read from the credits file or store (nothing is sent); null with free: true. A code is claimed at the first call, and privateKey or wallet buys a pack when they run out (from SDK 0.3.43). */
+  readonly credits: { left(): Promise<number | null> };
   readonly chat: { completions: {
     create(params: CompletionParams & { stream: true }, options?: { signal?: AbortSignal }): Promise<AsyncIterable<Chunk>>;
     create(params: CompletionParams & { stream?: false }, options?: { signal?: AbortSignal }): Promise<Completion>;

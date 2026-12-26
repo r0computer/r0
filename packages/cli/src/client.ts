@@ -133,8 +133,14 @@ export class R0 {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     return new TokenPool(file, fs);
   }
+  private src?: Promise<TokenSource | undefined>;
+  private source() { return (this.src ??= this.tokens()); }
+  /** NIGHT-4u: how many credits this client has on hand, so an app can show a balance or top up before a call fails
+   *  with insufficient_credits. Read from the credits file or store (nothing is sent); null with free: true. A code is
+   *  claimed at the first call, and privateKey or wallet buys a pack when the credits run out, so 0 is not an error. */
+  readonly credits = { left: async (): Promise<number | null> => { const t = await this.source(); return t ? t.left() : null; } };
   private handle(r: Request): Promise<Response> {
-    this.handler ??= Promise.all([this.tokens(), this.o.shieldedInvite ? this.shieldedPool() : undefined]).then(([tokens, shPool]) => {
+    this.handler ??= Promise.all([this.source(), this.o.shieldedInvite ? this.shieldedPool() : undefined]).then(([tokens, shPool]) => {
       const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, network: _n, tokens: _t, onBuy: _ob, identityHint: _ih, shieldedInvite, shieldedTicketsFile: _stf, ...rest } = this.o;
       return agentHandler({ ...rest, tokens, ...(shieldedInvite && shPool ? { shielded: { invite: shieldedInvite.trim(), pool: shPool } } : {}) });
     });

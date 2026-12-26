@@ -102,6 +102,7 @@ the SDK's code, can be paid from r0's own hosts.
   `presence_penalty`, `frequency_penalty`, `seed`, `stop`, `tools`, `tool_choice`, `parallel_tool_calls` and
   `response_format`. Tool calls and JSON answers are new and not yet tried with every live model. `logprobs` is an
   error, not ignored.
+- `await r0.credits.left()`: credits on hand now, read from the credits file (nothing is sent); `null` with `free: true`.
 - `r0.models.list()`: the models r0 lists now, with their price in credits.
 - `r0.models.verify(id)`: a fresh check of that model's enclave. Sends no text and costs nothing.
 - `r0.receipts.verify(receipt)`: signatures, conversation and the record on Base (receipts anchored until 2026-12-21: Base Sepolia).
