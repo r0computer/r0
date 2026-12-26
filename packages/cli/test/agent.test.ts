@@ -252,7 +252,7 @@ describe('U-devapi: settings, thinking, web pages', () => {
     const n = opened.length;
     for (const [b, why] of [[{ temperature: 3 }, /temperature/], [{ top_p: '1' }, /top_p/], [{ seed: 1.5 }, /seed/], [{ stop: ['a', 'b', 'c', 'd', 'e'] }, /stop/], [{ stop: '' }, /stop/],
       [{ response_format: { type: 'xml' } }, /response_format/], [{ response_format: { type: 'json_schema' } }, /response_format/], [{ logprobs: true }, /logprobs/],
-      [{ reasoning_effort: 'high' }, /reasoning_effort/], [{ reasoning_effort: 0 }, /reasoning_effort/], [{ tools: [{}] }, /each tool/], [{ tools: [TOOL, TOOL] }, /two tools/], [{ tools: [TOOL], tool_choice: { type: 'function', function: { name: 'other' } } }, /tool_choice/], [{ tool_choice: 'required' }, /needs tools/], [{ functions: [{}] }, /old form/]] as const) {
+      [{ reasoning_effort: 'high' }, /reasoning_effort/], [{ reasoning_effort: 0 }, /reasoning_effort/], [{ tools: [{}] }, /tools\[0\] needs type "function"/], [{ tools: [TOOL, TOOL] }, /two tools/], [{ tools: [TOOL], tool_choice: { type: 'function', function: { name: 'other' } } }, /tool_choice/], [{ tool_choice: 'required' }, /needs tools/], [{ functions: [{}] }, /old form/]] as const) {
       const r = await post(h(), { messages: ask, ...b }), j: any = await r.json();
       expect(r.status).toBe(400); expect(j.error.message).toMatch(why);
     }

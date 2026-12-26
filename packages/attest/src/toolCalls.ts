@@ -17,8 +17,15 @@ export function readTools(x: unknown): Tool[] | string {
   if (!Array.isArray(x)) return 'tools must be an array';
   if (x.length > MAX_CALLS) return `at most ${MAX_CALLS} tools`;
   const seen = new Set<string>();
-  for (const t of x) {
-    if (!obj(t) || t.type !== 'function' || !obj(t.function) || typeof t.function.name !== 'string' || !NAME.test(t.function.name)) return 'each tool needs type "function" and a function with a name (letters, digits, _ and -, at most 64)';
+  for (const [i, t] of x.entries()) {
+    if (!obj(t) || t.type !== 'function' || !obj(t.function) || typeof t.function.name !== 'string' || !NAME.test(t.function.name)) {
+      // NIGHT-4z: the forms of other APIs, named, with the form wanted here
+      const form = `{ "type": "function", "function": { "name": "${obj(t) && typeof (t.name ?? t.function?.name) === 'string' && NAME.test(t.name ?? t.function.name) ? t.name ?? t.function.name : 'get_weather'}", "description": "...", "parameters": { "type": "object", "properties": { ... } } } }`;
+      if (obj(t) && !obj(t.function) && typeof t.name === 'string' && (t.input_schema !== undefined || t.type === undefined)) return `tools[${i}] is in the Anthropic API's form (name and input_schema at the top); here each tool is ${form}`;
+      if (obj(t) && !obj(t.function) && typeof t.name === 'string') return `tools[${i}] has its name outside "function" (the form of OpenAI's Responses API); chat completions take ${form}`;
+      if (obj(t) && obj(t.function) && typeof t.function.name === 'string' && !NAME.test(t.function.name)) return `tools[${i}]: the name ${JSON.stringify(t.function.name).slice(0, 70)} may have only letters, digits, _ and - (at most 64)`;
+      return `tools[${i}] needs type "function" and a function with a name (letters, digits, _ and -, at most 64), such as ${form}`;
+    }
     if (t.function.description !== undefined && typeof t.function.description !== 'string') return `tool ${t.function.name}: description must be a text`;
     if (t.function.parameters !== undefined && !obj(t.function.parameters)) return `tool ${t.function.name}: parameters must be a JSON schema object`;
     if (seen.has(t.function.name)) return `two tools are called ${t.function.name}`;

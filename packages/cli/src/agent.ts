@@ -367,6 +367,28 @@ const err = (status: number, message: string, type = 'invalid_request_error', co
 export const NO_CREDITS = 'insufficient_credits';
 const noCredits = (m: string) => Object.assign(new Error(m), { code: NO_CREDITS });
 
+/** NIGHT-4z: the request fields r0 reads (and the usual ones of OpenAI's clients that it lets through). */
+const FIELDS = ['model', 'messages', 'max_tokens', 'max_completion_tokens', 'stream', 'stream_options', 'temperature', 'top_p', 'presence_penalty',
+  'frequency_penalty', 'seed', 'stop', 'tools', 'tool_choice', 'parallel_tool_calls', 'response_format', 'reasoning_effort', 'n', 'user', 'logprobs',
+  'top_logprobs', 'logit_bias', 'metadata', 'store', 'service_tier', 'modalities', 'prediction', 'audio', 'web_search_options', 'verbosity', 'functions', 'function_call', 'system'];
+/** Fields of other servers (vLLM, Ollama, OpenRouter, Mistral) that are near one of FIELDS but are not typos. */
+const OTHERS = ['top_k', 'min_p', 'top_a', 'typical_p', 'repetition_penalty', 'best_of', 'echo', 'suffix', 'num_ctx', 'random_seed', 'safe_prompt', 'reasoning', 'thinking', 'include_reasoning', 'extra_body', 'stream_usage', 'tool_config', 'options', 'models', 'provider', 'transforms', 'route'];
+/** A field that is not one of FIELDS but one or two letters away from one (or the same with other case, - for _): [field, meant]. */
+export function misspelledField(keys: string[]): [string, string] | undefined {
+  const dist = (a: string, b: string) => {
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+    return prev[b.length];
+  };
+  for (const k of keys) {
+    if (FIELDS.includes(k) || OTHERS.includes(k)) continue;
+    const flat = k.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase().replace(/-/g, '_');
+    const hit = FIELDS.find((f) => f === flat) ?? FIELDS.filter((f) => f.length >= 4).find((f) => dist(flat, f) <= (f.length >= 8 ? 2 : 1));
+    if (hit) return [k, hit];
+  }
+  return undefined;
+}
+
 /** NIGHT-4y: shape mistakes said what was wrong in general only ("messages must be a non-empty array" for a plain
  *  string, "message content must be ..." for { text } or Gemini's parts); now which message, what it had, and the form. */
 const FORM = '[{ "role": "user", "content": "Hello" }]';
@@ -459,6 +481,11 @@ export function agentHandler(o: ServeOptions) {
     // NIGHT-4y: Anthropic's form puts the instructions in a top-level system field; it was dropped without a word, so
     // the model answered without them. OpenAI's API refuses unknown fields too.
     if (b.system !== undefined && b.system !== null) return err(400, 'system is not a field of a chat request here (that is the Anthropic API\'s form), so the instructions would be left out: put them first in messages, as { "role": "system", "content": "..." }');
+    // NIGHT-4z: a misspelled field (temprature, max_token) was ignored without a word, so the answer came with the
+    // model's own setting. Fields r0 does not know are still let through (clients send their own), unless one is a
+    // near miss of a field r0 reads.
+    const typo = misspelledField(Object.keys(b));
+    if (typo) return err(400, `${typo[0]} is not a field r0 reads, so it would be ignored: did you mean ${typo[1]}?`);
     for (const k of ['max_tokens', 'max_completion_tokens']) if (b[k] !== undefined && b[k] !== null && !(typeof b[k] === 'number' && Number.isInteger(b[k]) && b[k] > 0)) return err(400, `${k} must be a whole number above 0 (it is ${JSON.stringify(b[k]).slice(0, 30)}), or left out`);
     if (b.n !== undefined && b.n !== 1) return err(400, 'n must be 1');
     if (typeof b.model === 'string' && b.model.startsWith(SHIELDED_PREFIX)) return shieldedRoute(b, messages, req.signal);
