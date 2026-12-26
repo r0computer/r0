@@ -268,6 +268,8 @@ export class Workspace {
   async write(p: unknown, content: string) {
     const f = this.resolve(p);
     if (!fs.existsSync(f)) return this.change(f, content, 'Create');
+    const lazy = typeof content === 'string' ? placeholderLine(content, fs.statSync(f).size <= 50_000_000 ? fs.readFileSync(f, 'utf8') : '') : undefined;
+    if (lazy) return `Not written: the new text of ${this.rel(f)} has a placeholder line instead of code ("${lazy.trim().slice(0, 80)}"), so writing it would delete what that line stands for. Nothing was written. Use edit_file for the part that changes, or write the whole file with every line.`;
     // NIGHT-3c: replacing a file that uses Windows line ends with text in plain newlines keeps its CRLF (else the
     // diff to approve shows every line changed)
     let after = content;
@@ -414,6 +416,24 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
  *  MAX_READ characters are returned, and a range past the end says how many lines the file has. */
 /** NIGHT-3r: a file read without a line range that is cut: at the end of the last whole line, saying which lines came
  *  and from which line to go on (the model had only "ask for a line range" and guessed, often reading it all again). */
+/** NIGHT-3s: a comment line that stands for code left out ("// ... rest of the code unchanged", "# existing code here",
+ *  "<!-- ... -->"), as models write when they replace a whole file but mean only a part. Returned when the old text did
+ *  not have that line; written, it would have deleted the rest of the file. */
+const COMMENT = /^\s*(?:\/\/+|#+|\/\*+|\*|<!--|--|;+|%|\{\/\*)\s?(.*?)\s*(?:\*\/\}?|-->)?\s*$/;
+const ABOUT = /\b(rest|remaining|existing|other|previous|original|unchanged|same|code|omitted|methods?|functions?|imports?|content|lines|implementation|logic|tests?|styles?|properties|fields)\b/i;
+export function placeholderLine(after: string, before: string): string | undefined {
+  const had = new Set(before.split(/\r?\n/).map((l) => l.trim()));
+  for (const line of after.split(/\r?\n/)) {
+    if (line.length > 160 || had.has(line.trim())) continue;
+    const m = COMMENT.exec(line); if (!m) continue;
+    const body = m[1].trim();
+    const dots = /^(\.{3}|…)$/.test(body) || ((/^(\.{3}|…)/.test(body) || /(\.{3}|…)$/.test(body)) && ABOUT.test(body));
+    const said = /\b(unchanged|omitted|as before|remains? the same|stays? the same|goes here|left out)\s*[.)]?$/i.test(body) && ABOUT.test(body.replace(/\b(unchanged|same)\b/gi, '')) ;
+    if (dots || said) return line;
+  }
+  return undefined;
+}
+
 export function cutWhole(text: string, size: number): string {
   const nl = text.lastIndexOf('\n');
   if (nl < 0) return `${text}\n(cut: the first ${text.length} characters of a ${size}-byte file that is one long line here, minified or data; search it, or read it with a tool through run_command)`;
