@@ -20,3 +20,19 @@ export async function keepQuietly(): Promise<void> {
   asked = true;
   if ((await keptState()) === 'may-go') await askToKeep();
 }
+
+// NIGHT-1s: Safari on an iPhone or iPad deletes a site's storage after seven days of Safari use without a visit, and the
+// vault is the only copy of the chats. r0 said so only in Settings, as "adding r0 to your Home Screen avoids that",
+// without how. Now the chat shows it once, after the first chat is stored, until dismissed; never on the Home Screen.
+export const HOME_TIP_KEY = 'r0-home-tip';
+export const HOW_HOME = 'tap Share, then Add to Home Screen';
+/** iPhone or iPad Safari, not opened from the Home Screen. iPadOS says "Macintosh", so a touch screen decides there. */
+export function homeTipFor(ua: string, standalone: boolean, touchPoints: number): 'iPhone' | 'iPad' | undefined {
+  if (!deletesUnused(ua, standalone) || /CriOS|FxiOS|EdgiOS/.test(ua)) return undefined; // other iOS browsers cannot add to the Home Screen the same way
+  if (/iPhone|iPod/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1)) return 'iPad';
+  return undefined;
+}
+export const homeTipText = (d: 'iPhone' | 'iPad') => `Safari deletes r0's data on this ${d} after seven days of Safari use without opening r0, and your history exists only here. To keep it, add r0 to your Home Screen: ${HOW_HOME}.`;
+export function homeTipDismissed(): boolean { try { return localStorage.getItem(HOME_TIP_KEY) === 'dismissed'; } catch { return true; } }
+export function dismissHomeTip(): void { try { localStorage.setItem(HOME_TIP_KEY, 'dismissed'); } catch { /* storage blocked */ } }

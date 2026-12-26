@@ -97,7 +97,7 @@ const APPROVALS_QUESTION = 'Explain these approvals in plain words: who may take
 const TOKEN_QUESTION = 'Explain these facts about the token in plain words: what is known, what is unknown, and what the flags mean. No buy or sell advice.';
 import { Usage } from './Usage.tsx';
 import { isLow, span } from '../lib/usage.ts';
-import { keepQuietly, keptState, askToKeep, deletesUnused, type Kept } from '../lib/keepStorage.ts';
+import { keepQuietly, keptState, askToKeep, deletesUnused, homeTipFor, homeTipText, homeTipDismissed, dismissHomeTip, HOW_HOME, type Kept } from '../lib/keepStorage.ts';
 import { VoiceButton, VoicePanel, VoiceSettings, useVoice } from './Voice.tsx';
 import { scan, redact, describe as describeFindings, guardEnabled, setGuardEnabled, type Finding } from '../lib/promptGuard.ts';
 import type { Receipt } from '../../../attest/src/receipt.ts';
@@ -396,6 +396,9 @@ function rememberChat(c: chats.Chat) {
 
 function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onCfg: (c: Config) => void; onLock: (reason?: string) => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
+  // NIGHT-1s: iPhone / iPad Safari outside the Home Screen deletes unvisited sites' storage: say so once, with how.
+  const homeTipDevice = useMemo(() => homeTipFor(navigator.userAgent, matchMedia('(display-mode: standalone)').matches || !!(navigator as any).standalone, navigator.maxTouchPoints ?? 0), []);
+  const [homeTip, setHomeTip] = useState(false);
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
   const shModels = shieldedModels(cfg); // S1c: empty until r0's server switches Shielded mode on
   const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(startModel(cfg, models)?.id ?? ''));
@@ -995,6 +998,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
         if (s) {
           if (unsavedRef.current.some((u) => u.chat.id === c.id)) setUnsaved((l) => l.filter((u) => u.chat.id !== c.id)); // this copy has the earlier messages too
           void keepQuietly();
+          if (homeTipDevice && !homeTipDismissed()) setHomeTip(true); // NIGHT-1s
           setChat((x) => (x.id === c.id ? { ...x, title: s.title, updatedAt: s.updatedAt, ...(x.ttl === s.ttl ? { expiresAt: s.expiresAt } : {}) } : x));
           if (chatRef.current.id !== c.id) setNote(`${ans.error ? 'No answer' : ans.stopped ? 'Answer stopped' : 'Answer ready'} in "${s.title}".`);
         }
@@ -1461,6 +1465,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {moved?.chat === chat.id && !streaming && <div class="chip notice moved-chip" role="status"><span>{moved.from.split('/').pop()} is not offered right now, so this chat continues with {modelName(moved.to)} ({curModel?.credits} credit{curModel?.credits === 1 ? '' : 's'} per message). You can pick another model at the top.</span><button class="x" onClick={() => setMoved(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
           {!streaming && tooLong && <div class="chip notice long-chip" role="status"><span>This is about {Math.round(tokens / 1000)}k tokens. {curModel!.name} reads {contextLabel(curModel!.context)} at once, so it will probably refuse. Pick a model with a larger context, or start a new chat.</span></div>}
           {editing !== undefined && <div class="chip editing-chip"><span><Icon name="edit" size={14} />Editing your last message. Sending replaces it and its answer.</span><button class="x" onClick={cancelEdit} aria-label="Cancel editing"><Icon name="close" size={14} /></button></div>}
+          {homeTip && homeTipDevice && !streaming && <div class="chip notice home-tip" role="status"><span>{homeTipText(homeTipDevice)}</span><button class="x" onClick={() => { dismissHomeTip(); setHomeTip(false); }} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
           <VoicePanel v={voice} />
           {!streaming && <StockChips cfg={cfg} draft={draft} attached={docs.filter((d) => d.wallet && d.name.startsWith('stock ')).map((d) => d.name.slice(6))} disabled={isShielded(cfg, chat.model)}
             onAttach={(r) => { const ok = attachReport(r); if (ok) setAnnounce(`keldrin's record for ${r.name.slice(6)} is attached to your message.`); return ok; }} onNote={setNote} />}
@@ -2004,7 +2009,7 @@ function KeepStorage() {
   if (!k) return null;
   return (<div class="keep-storage">
     <p class="small muted">{k === 'kept' ? 'This browser has agreed not to delete your history on its own when the device runs low on space.' : 'Your history exists only on this device, and the browser may delete it when the device runs low on space.'}
-      {old && ' Safari can also delete it when you use Safari for seven days without opening r0; adding r0 to your Home Screen avoids that.'}{(k !== 'kept' || old) && ' Keep a backup of chats you need.'}</p>
+      {old && ` Safari can also delete it when you use Safari for seven days without opening r0; adding r0 to your Home Screen avoids that (${HOW_HOME}).`}{(k !== 'kept' || old) && ' Keep a backup of chats you need.'}</p>
     {k === 'may-go' && <button class="btn ghost" onClick={async () => { setK(await askToKeep()); setAsked(true); }}>Ask the browser to keep it</button>}
     {asked && k === 'may-go' && <p class="small" role="status">The browser did not agree. Some browsers agree only after you have used or installed r0 for a while.</p>}
   </div>);
