@@ -146,7 +146,11 @@ const IMPORT_ADDR = privateKeyToAccount(IMPORT).address;
 await p.locator('#import-key').fill('not a key');
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/64 hexadecimal characters/).waitFor();
-await p.locator('#import-key').fill(IMPORT);
+// NIGHT-2q: an address is named as one; the key pasted from a password manager (quoted, labelled) imports
+await p.locator('#import-key').fill(IMPORT_ADDR);
+await p.getByRole('button', { name: 'Import' }).click();
+await p.getByText(/This is a wallet address \(40 characters after 0x\), not its private key/).waitFor();
+await p.locator('#import-key').fill(`Private key: "${IMPORT}"`);
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/Wallet imported/).waitFor();
 await p.waitForFunction((a) => document.querySelector('.wallet-card .mono')?.textContent?.trim() === a, IMPORT_ADDR, { timeout: 5000 }).catch(() => {});

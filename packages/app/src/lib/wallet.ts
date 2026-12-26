@@ -48,7 +48,14 @@ export async function forgetWallet(): Promise<void> { await vault.del(REC); }
 
 /** Normalises a pasted private key: optional 0x, 64 hex digits, inside the secp256k1 range. Throws a plain sentence. */
 export function parseKey(text: string): `0x${string}` {
-  const t = text.trim().replace(/^0x/i, '');
+  // NIGHT-2q: keys as they are pasted from a password manager, a note or a terminal: invisible characters, quotes,
+  // a "Private key:" label, a line break where the text wrapped. An address or an encrypted keystore file is named.
+  let raw = String(text ?? '').replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, '').trim();
+  if (/^\{[\s\S]*"(crypto|Crypto)"[\s\S]*"ciphertext"/.test(raw)) throw new Error('This is an encrypted keystore file (JSON), not a plain key. r0 does not take your keystore password: export the plain private key from the wallet that made it, or use its recovery phrase.');
+  raw = raw.replace(/^(private[ _-]?key|key)\s*[:=]\s*/i, '').replace(/^(["'`])([\s\S]*)\1$/, '$2').trim();
+  if (/^(0x)?[0-9a-fA-F\s]+$/i.test(raw)) raw = raw.replace(/\s+/g, '');
+  const t = raw.replace(/^0x/i, '');
+  if (/^[0-9a-fA-F]{40}$/.test(t)) throw new Error('This is a wallet address (40 characters after 0x), not its private key (64). To pay from a wallet you only know by address, connect it with "Connect browser wallet" instead.');
   if (!/^[0-9a-fA-F]{64}$/.test(t)) throw new Error('Paste a private key (64 hexadecimal characters, optionally starting with 0x) or a recovery phrase of 12 to 24 words.');
   const n = BigInt('0x' + t);
   const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
