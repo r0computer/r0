@@ -147,7 +147,7 @@ describe('X3 client', () => {
     for (const bad of [{}, null, [], 'x', { core: {} }, { core: {}, receiptHash: '0x1', r0: {} }, { core: {}, receiptHash: '0x1', r0: { signer: '0x1', signature: '0x1' }, r0pq: {} }] as any[]) {
       const e = await r0.receipts.verify(bad).then((r) => (r.ok ? 'passed' : 'failed'), (x) => x);
       if (typeof e === 'string') { expect(e).toBe('failed'); continue; } // has the shape of a receipt: its checks fail
-      expect(e).toBeInstanceOf(R0Error); expect(e.type).toBe('invalid_request_error'); expect(e.message).toMatch(/not an r0 receipt/);
+      expect(e).toBeInstanceOf(R0Error); expect(e.type).toBe('invalid_request_error'); expect(e.message).toMatch(/not an r0 receipt|is not JSON/); // NIGHT-4x: text is read as JSON first
     }
     await expect(r0.models.verify('no/such-model')).rejects.toBeInstanceOf(R0Error);
     // r0 down or busy: an error, never an empty list

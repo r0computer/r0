@@ -59,7 +59,8 @@ export declare class R0 {
   } };
   readonly models: { /** `{ shielded: true }`: the Shielded models instead (never mixed in). */ list(options?: { shielded?: boolean }): Promise<{ object: 'list'; data: Model[] }>; verify(model: string): Promise<Verification> };
   readonly receipts: {
-    verify(receipt: Receipt): Promise<{ checks: Check[]; ok: boolean; explorer?: string }>;
+    /** A receipt object, the text of a receipt file, or the app's answer-with-proof download (its receipt is checked; from SDK 0.3.43 for text and downloads). */
+    verify(receipt: Receipt | string): Promise<{ checks: Check[]; ok: boolean; explorer?: string }>;
     /** A shared answer (an app.r0.computer/#/s/ link or a shared file's text), checked as the share page does. `opened`
      *  holds the text only when the verdict allows it; `fromEnclave` is true when the enclave's signed reply opened to it. */
     verifyShare(input: string): Promise<SharedAnswerCheck>;

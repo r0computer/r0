@@ -177,8 +177,14 @@ export class R0 {
   };
   readonly receipts = {
     /** Signatures, conversation and the record on Base (Base Sepolia for receipts anchored until 2026-12-21). */
-    verify: async (r: Receipt) => {
-      if (!isReceipt(r)) throw new R0Error('this is not an r0 receipt', 'invalid_request_error');
+    verify: async (input: Receipt | string) => {
+      // NIGHT-4x: receipts as developers have them: completion.r0.receipt, the text of a saved receipt file (or one line of
+      // r0 endpoint's receipts.jsonl), or the app's "answer with proof" download (its receipt is checked)
+      let r: any = input;
+      if (typeof r === 'string') { try { r = JSON.parse(r.trim()); } catch { throw new R0Error('this text is not JSON: give completion.r0.receipt, or the text of a receipt file', 'invalid_request_error'); } }
+      if (r?.kind === 'r0-answer-proof' && isReceipt(r.receipt)) r = r.receipt;
+      else if (r?.kind === 'r0-chat-proof') throw new R0Error("this is a whole chat's audit file: check it with the command line (r0 verify FILE); receipts.verify takes one receipt, such as one of its answers[i].receipt", 'invalid_request_error');
+      if (!isReceipt(r)) throw new R0Error('this is not an r0 receipt: give completion.r0.receipt (or the last stream chunk\'s r0.receipt), or the text of a receipt file', 'invalid_request_error');
       return wrap(verifyReceiptFile(r, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase }));
     },
     /** A shared answer (link or file text), checked as the share page does; `opened` holds the text only if it passed. */
