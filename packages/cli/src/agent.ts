@@ -570,6 +570,11 @@ export async function serve(o: ServeOptions & { port: number; host?: string }) {
     if (r.body) { const rd = r.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; res.write(value); } }
     res.end();
   } catch { /* a malformed address, or the caller went away: never the end of the server */ if (!res.headersSent) res.statusCode = 400; res.end(); } });
-  await new Promise<void>((ok) => server.listen(o.port, host, ok));
+  // NIGHT-4v: a port already taken (a second r0 serve, another dev server) was an unhandled 'error' event: Node's
+  // stack trace and exit. Now a plain sentence with what to do.
+  await new Promise<void>((ok, no) => {
+    server.once('error', (e: any) => no(new Error(e?.code === 'EADDRINUSE' ? `port ${o.port} on this machine is already in use (another r0 serve, or another program). Stop that one, or pick a free port: --port ${o.port + 1}` : e?.code === 'EACCES' ? `port ${o.port} needs administrator rights on this machine; pick a port above 1024, such as --port 8790` : `could not listen on ${host}:${o.port} (${e?.code ?? e?.message ?? e})`)));
+    server.listen(o.port, host, () => { server.removeAllListeners('error'); ok(); });
+  });
   return server;
 }
