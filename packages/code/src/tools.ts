@@ -142,6 +142,17 @@ export class Workspace {
   }
 
   async call(name: string, a: any): Promise<string> {
+    // NIGHT-3v: a path that does not exist came back as Node's "ENOENT: no such file or directory, stat '/home/you/...'"
+    // (the full home path went to the model, and nothing said what is there), and list_files said "1 folder could not
+    // be read". Now: the path as the model gave it, the nearest names that do exist, and nothing else.
+    if (['read_file', 'edit_file', 'list_files', 'search'].includes(name)) {
+      const given = name === 'list_files' || name === 'search' ? a?.path ?? '.' : a?.path;
+      if (typeof given === 'string' && given) {
+        const f = this.resolve(given);
+        if (!fs.existsSync(f)) throw new Error(this.missing(f));
+        if (name === 'list_files' && !fs.statSync(f).isDirectory()) return `${this.rel(f)} is a file, not a folder: read_file reads it.`;
+      }
+    }
     switch (name) {
       case 'list_files': return this.list(a?.path ?? '.', Math.min(6, Math.max(1, Number(a?.depth) || 2)));
       case 'read_file': return this.read(a?.path, a?.start_line, a?.end_line);
@@ -151,6 +162,20 @@ export class Workspace {
       case 'run_command': return this.run(String(a?.command ?? ''));
       default: throw new Error(`no tool called ${name}`);
     }
+  }
+
+  /** NIGHT-3v: what to say about a path that does not exist: similar names in the nearest folder that does. */
+  missing(f: string): string {
+    const rel = this.rel(f);
+    let dir = path.dirname(f);
+    while (dir.length > this.root.length && !fs.existsSync(dir)) dir = path.dirname(dir);
+    const where = path.dirname(f) === dir ? '' : ` The folder ${this.rel(path.dirname(f))} does not exist either; the nearest one that does is ${this.rel(dir) === '.' ? 'the project folder' : this.rel(dir)}.`;
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir); } catch { /* unreadable */ }
+    const want = path.basename(path.dirname(f) === dir ? f : path.relative(dir, f).split(path.sep)[0]).toLowerCase(), stem = (n: string) => n.toLowerCase().replace(/\.[^.]*$/, '');
+    const near = names.filter((n) => { const l = n.toLowerCase(); return l === want || stem(n) === stem(want) || editDistance(l, want) <= Math.max(1, Math.min(2, Math.floor(want.length / 4))); }).slice(0, 5);
+    const show = (n: string) => this.rel(path.join(dir, n));
+    return `${rel} does not exist. Nothing was read or changed.${where}${near.length ? ` Similar name${near.length > 1 ? 's' : ''} there: ${near.map(show).join(', ')}.` : ` No similar name in ${this.rel(dir) === '.' ? 'the project folder' : this.rel(dir)}: list_files shows what is there.`}`;
   }
 
   /** NIGHT-3k: what git ignores in this project (.gitignore, .git/info/exclude, the global excludes), as paths relative
@@ -492,4 +517,19 @@ export function readLines(f: string, a: number, b: number): string {
   if (cut) out.push(`(cut at ${MAX_READ} characters: ask for a shorter range from line ${a + out.length})`);
   if (!out.length) return `(the file has ${n} line${n === 1 ? '' : 's'}; nothing in lines ${a}-${b === Infinity ? 'end' : b})`;
   return out.join('\n');
+}
+
+/** NIGHT-3v: edit distance for short names (file names), two swapped letters counting as one; 9 when the lengths differ by more than 3. */
+export function editDistance(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 3) return 9;
+  let prev2: number[] = [], prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) cur[j] = Math.min(cur[j], prev2[j - 2] + 1); // swapped letters
+    }
+    prev2 = prev; prev = cur;
+  }
+  return prev[b.length];
 }
