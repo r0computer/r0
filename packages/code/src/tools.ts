@@ -251,8 +251,13 @@ export class Workspace {
  *  to the model, and a test or `env` would print them. Everything else of the user's environment stays. */
 // FIX-redci: any case, as Windows looks up environment names without case (`set r0_code=...` is R0_CODE to a command)
 export const PRIVATE_ENV = /^R0_(CODE|SHIELDED_INVITE|PRIVATE_KEY.*|CREDITS?.*)$/i;
+/** NIGHT-3l: commands get no keyboard and no terminal, so an editor can never be used there. With EDITOR=vi (common),
+ *  `git commit` without -m opened vi and hung until the time limit, and the model got vi's screen codes. Editors are set
+ *  to `false`, so git stops at once and asks for -m or -F; git never waits for a password at a terminal either. */
+export const NO_INPUT_ENV: Record<string, string> = { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_TERMINAL_PROMPT: '0' };
 export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k)));
+  const kept = Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k) && !(k.toUpperCase() in NO_INPUT_ENV)));
+  return { ...kept, ...NO_INPUT_ENV };
 }
 
 /** NIGHT-3j: how long the output may stay open after the command itself ended. */

@@ -471,7 +471,7 @@ describe('NIGHT-3 first day', () => {
 
 // NIGHT-3d: a small project, used as people do: edits by hand between r0 code's changes, a long failing test run,
 // r0's own secrets in the environment
-import { commandEnv } from '../src/tools.ts';
+import { commandEnv, NO_INPUT_ENV } from '../src/tools.ts';
 describe('r0 code in a small project (NIGHT-3d)', () => {
   it('undo leaves a file alone that changed after r0 code wrote it, unless forced', async () => {
     const d = tmp(), ws = new Workspace(d, yes), f = path.join(d, 'a.txt');
@@ -502,7 +502,7 @@ describe('r0 code in a small project (NIGHT-3d)', () => {
   });
   it("r0's credit code and invite are not passed to commands; the rest of the environment is", async () => {
     const env = commandEnv({ R0_CODE: 'r0c-secret', R0_SHIELDED_INVITE: 'r0i-x', R0_PRIVATE_KEY_FILE: '/k', r0_code: 'lower', R0_Credits_Key: 'mixed', PATH: '/bin', R0_API: 'keep', HOME: '/h' });
-    expect(env).toEqual({ PATH: '/bin', R0_API: 'keep', HOME: '/h' });
+    expect(env).toEqual({ PATH: '/bin', R0_API: 'keep', HOME: '/h', ...NO_INPUT_ENV }); // NIGHT-3l: no editor, no password prompt
     const before = process.env.R0_CODE; process.env.R0_CODE = 'r0c-secret';
     // FIX-redci: node prints it on every system (cmd.exe does not expand $R0_CODE, so the old echo proved nothing on Windows)
     try { expect(await runShell(`node -e "console.log(JSON.stringify([process.env.R0_CODE ?? null]))"`, tmp(), 5000)).toBe('exit code 0\n[null]\n'); }
