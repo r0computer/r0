@@ -264,8 +264,8 @@ export class Workspace {
         } catch { unread++; continue; }
         if (t.includes('\0')) continue;
         t.split('\n').forEach((l, i) => {
-          if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`);
-          else if (!hits.length && loose.length < 100 && l.toLowerCase().includes(lc)) loose.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`);
+          if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${around(l, l.indexOf(text), text.length)}`);
+          else if (!hits.length && loose.length < 100 && l.toLowerCase().includes(lc)) loose.push(`${this.rel(full)}:${i + 1}: ${around(l, l.toLowerCase().indexOf(lc), lc.length)}`);
         });
       }
     };
@@ -542,4 +542,12 @@ export function editDistance(a: string, b: string): number {
     prev2 = prev; prev = cur;
   }
   return prev[b.length];
+}
+
+/** NIGHT-3x: a search hit in a long line (minified code, JSON, lock files) was its first 200 characters, so
+ *  the match itself was often cut off. Now the part around the match, with the column, and "…" where text is left out. */
+export function around(line: string, at: number, len: number, width = 200): string {
+  if (line.length <= width) return line;
+  const start = Math.max(0, Math.min(at - 60, line.length - width)), end = Math.min(line.length, start + Math.max(width, len + 60));
+  return `${start ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''} (column ${at + 1} of ${line.length})`;
 }
