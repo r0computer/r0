@@ -116,7 +116,11 @@ try {
     await p.locator('#send-book').click();
     await p.getByRole('option', { name: /^Ada/ }).click();
     assert.equal(await p.locator('#send-to').count(), 0, 'the typed field is gone once an entry is picked');
-    await p.locator('#send-amount').fill('150');
+    // NIGHT-2r: a comma keypad: "1,500" is asked about, "150,0" is read as 150 and shown back with a dot
+    await p.locator('#send-amount').fill('1,500');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await sheet.getByRole('alert').filter({ hasText: /Is 1,500 meant as 1500 or as 1\.500\?/ }).waitFor({ timeout: 30000 });
+    await p.locator('#send-amount').fill('150,0');
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     const card = sheet.getByRole('group', { name: 'Review the send' });
     await card.waitFor({ timeout: 30000 });

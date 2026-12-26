@@ -34,12 +34,22 @@ const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a
 const pad32 = (h: string) => '0x' + h.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 const lc = (a: string) => a.toLowerCase();
 
-/** Strict decimal amount typed by the user: digits, one dot, at most `decimals` places, above zero. */
+/** Strict decimal amount typed by the user: digits, one dot, at most `decimals` places, above zero.
+ *  NIGHT-2r: phone decimal keypads in many regions have only a comma key, so one comma with no dot is the decimal
+ *  mark ("0,5" is 0.5); "1,000" could be a thousand or one, so it is asked about instead of guessed. ".5" and "5." are
+ *  read as 0.5 and 5. The review step shows the amount back with a dot before anything is sent. */
 export function parseAmount(text: string, decimals: number): bigint {
-  const s = text.trim();
-  if (!/^\d{1,12}(\.\d+)?$/.test(s)) throw new Error('Type the amount as a number, for example 12.5 (no commas, no letters).');
+  let s = text.trim();
+  if (/^\d*,\d*$/.test(s) && /\d/.test(s)) {
+    const [a, b] = s.split(',');
+    if (/^[1-9]\d{0,2}$/.test(a) && /^\d{3}$/.test(b)) throw new Error(`Is ${s} meant as ${a}${b} or as ${a}.${b}? Type it without the comma (${a}${b}) or with a dot (${a}.${b}).`);
+    s = `${a}.${b}`;
+  }
+  if (/^\.\d/.test(s)) s = '0' + s;
+  if (/^\d+\.$/.test(s)) s = s.slice(0, -1);
+  if (!/^\d{1,12}(\.\d+)?$/.test(s)) throw new Error('Type the amount as a number, for example 12.5 or 12,5 (no thousands separators, no letters).');
   const [w, f = ''] = s.split('.');
-  if (f.length > decimals) throw new Error(`At most ${decimals} digits after the dot.`);
+  if (f.length > decimals) throw new Error(`At most ${decimals} digits after the decimal mark.`);
   const v = BigInt(w) * 10n ** BigInt(decimals) + BigInt((f + '0'.repeat(decimals)).slice(0, decimals) || '0');
   if (v <= 0n) throw new Error('The amount must be above zero.');
   return v;
