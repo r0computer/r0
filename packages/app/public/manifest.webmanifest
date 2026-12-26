@@ -2,9 +2,16 @@
   "name": "r0",
   "short_name": "r0",
   "description": "Verifiable privacy for AI.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "launch_handler": {
+    "client_mode": [
+      "navigate-existing",
+      "auto"
+    ]
+  },
   "background_color": "#000000",
   "theme_color": "#000000",
   "icons": [
