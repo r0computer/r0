@@ -4,7 +4,7 @@
 // diff, a command as the exact text. Changes are remembered so /undo can put the files back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 
@@ -24,7 +24,7 @@ const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target'
 export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?|\.envrc|\.dev\.vars(\..*)?|kubeconfig(\.[a-z]+)?|\.s3cfg|\.boto|.*\.kdbx|service[-_]?account.*\.json|\.docker[\\/]config\.json)$|(^|[\\/])(\.?secrets?|\.ssh|\.gnupg|\.kube|\.aws)[\\/]/i; // both separators (Windows); NIGHT-3e: direnv, wrangler, kube, docker, cloud keys, .ssh/.gnupg/.aws folders
 
 export const TOOLS: ToolDef[] = [
-  { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules and build output.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },
+  { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules, build output and what git ignores.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },
   { name: 'read_file', readOnly: true, description: 'Read a text file of the project. Optional 1-based line range; for a big file use one (without it only the first 200,000 characters come back).', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } },
   { name: 'search', readOnly: true, description: 'Search the project files for a plain text (not a regular expression). Returns path:line: text, at most 100 hits.', parameters: { type: 'object', properties: { text: { type: 'string' }, path: { type: 'string' } }, required: ['text'] } },
   { name: 'write_file', readOnly: false, description: 'Create or replace a whole file. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
@@ -80,9 +80,25 @@ export class Workspace {
     }
   }
 
+  /** NIGHT-3k: what git ignores in this project (.gitignore, .git/info/exclude, the global excludes), as paths relative
+   *  to the project folder with '/' (folders end in '/'). Search and list leave them out, as `git grep` would: build
+   *  output, coverage, caches, logs and vendored copies otherwise filled the model's context. Not a git project, or no
+   *  git: undefined, and only the fixed SKIP folders are left out. Asked once per call (the files change). */
+  private gitIgnored(): Set<string> | undefined {
+    try {
+      const out = execFileSync('git', ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], { cwd: this.root, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, windowsHide: true, env: commandEnv() });
+      return new Set(out.toString('utf8').split('\0').filter(Boolean));
+    } catch { return undefined; }
+  }
+  private isIgnored(ign: Set<string> | undefined, full: string, dir: boolean): boolean {
+    if (!ign?.size) return false;
+    const r = path.relative(this.root, full).split(path.sep).join('/');
+    return dir ? ign.has(r + '/') : ign.has(r);
+  }
+
   list(p: string, depth: number): string {
-    const start = this.resolve(p), out: string[] = [];
-    let hidden = 0;
+    const start = this.resolve(p), out: string[] = [], ign = this.gitIgnored();
+    let hidden = 0, ignored = 0;
     const walk = (dir: string, d: number) => {
       let entries: fs.Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { hidden++; return; } // NIGHT-3: unreadable folder
@@ -90,12 +106,13 @@ export class Workspace {
         if (out.length >= MAX_LIST) return;
         if (SKIP.has(e.name)) continue;
         const full = path.join(dir, e.name);
+        if (this.isIgnored(ign, full, e.isDirectory())) { ignored++; continue; }
         out.push(this.rel(full) + (e.isDirectory() ? '/' : ''));
         if (e.isDirectory() && d > 1) walk(full, d - 1);
       }
     };
     walk(start, depth);
-    return (out.join('\n') + (out.length >= MAX_LIST ? `\n(stopped at ${MAX_LIST} entries)` : '') + (hidden ? `\n(${hidden} folder${hidden === 1 ? '' : 's'} could not be read)` : '')).trim() || '(empty)';
+    return (out.join('\n') + (out.length >= MAX_LIST ? `\n(stopped at ${MAX_LIST} entries)` : '') + (hidden ? `\n(${hidden} folder${hidden === 1 ? '' : 's'} could not be read)` : '') + (ignored ? `\n(${ignored} entr${ignored === 1 ? 'y' : 'ies'} ignored by git left out; read_file still reads them by name)` : '')).trim() || '(empty)';
   }
 
   async read(p: unknown, s?: number, e?: number): Promise<string> {
@@ -117,7 +134,8 @@ export class Workspace {
     const hits: string[] = [];
     // NIGHT-3: a very large project (or a slow disk) must not hold the terminal for minutes: the search stops after
     // SEARCH_MS and says how far it got, so the model can search a smaller folder
-    const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0, big = 0;
+    const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0, big = 0, ignored = 0;
+    const ign = this.gitIgnored();
     const walk = (dir: string) => {
       let entries: fs.Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { unread++; return; }
@@ -126,6 +144,7 @@ export class Workspace {
         if ((++files & 63) === 0 && Date.now() > until) { late = true; return; }
         if (SKIP.has(e.name)) continue;
         const full = path.join(dir, e.name);
+        if (this.isIgnored(ign, full, e.isDirectory())) { ignored++; continue; }
         if (e.isDirectory()) { walk(full); continue; }
         // Links: only to a file inside the project, judged by both names; linked folders are not entered (loops).
         let real = full;
@@ -143,7 +162,7 @@ export class Workspace {
     };
     const start = this.resolve(p);
     fs.statSync(start).isDirectory() ? walk(start) : walk(path.dirname(start));
-    const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : '', big ? `(${big} file${big === 1 ? '' : 's'} over 2 MB not searched: read_file with a line range reads them)` : ''].filter(Boolean).join('\n');
+    const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : '', big ? `(${big} file${big === 1 ? '' : 's'} over 2 MB not searched: read_file with a line range reads them)` : '', ignored ? `(${ignored} file${ignored === 1 ? '' : 's'} or folder${ignored === 1 ? '' : 's'} ignored by git not searched)` : ''].filter(Boolean).join('\n');
     return [hits.join('\n') || (late ? 'no match so far' : 'no match'), notes].filter(Boolean).join('\n');
   }
 
