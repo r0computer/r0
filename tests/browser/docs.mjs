@@ -90,7 +90,9 @@ await p.getByRole('button', { name: 'Remove document' }).click();
 await p.locator('input[type=file]').setInputFiles({ name: 'fake.pdf', mimeType: 'application/pdf', buffer: Buffer.from('not a pdf at all') });
 await p.locator('.toast').filter({ hasText: /not a valid PDF/ }).waitFor({ timeout: 5000 });
 await p.locator('input[type=file]').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]) });
-await p.locator('.toast').filter({ hasText: /does not read images/ }).waitFor({ timeout: 5000 });
+// NIGHT-1e: a picture for a model that does not read images waits in a notice with a one-tap switch (it was a toast)
+await p.locator('.img-else').filter({ hasText: /does not read images/ }).waitFor({ timeout: 5000 });
+await p.locator('.img-else .link', { hasText: /Not now|Close/ }).click();
 await p.locator('input[type=file]').setInputFiles({ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(2_100_000, 97) });
 await p.locator('.toast').filter({ hasText: /too large/ }).waitFor({ timeout: 5000 });
 r.badFiles = 'ok';

@@ -119,3 +119,23 @@ export async function openBounties(pc: ReturnType<typeof client>, m: any, max = 
   }
   return { count, open: out };
 }
+
+/** AZZLE-verify: what Base says about one Bounty task, for the verifier: the posted task text (null when none is
+ *  onchain) and every submission's worker and workHash. Read-only. */
+export async function readSubmissions(pc: ReturnType<typeof client>, m: any, id: string, max = 500): Promise<{ taskId: string; scope: string | null; submissions: { index: number; worker: string; workHash: string }[]; contract: string }> {
+  if ((await pc.getChainId()) !== 8453) throw new Error('the RPC is not Base mainnet');
+  const localId = parseTaskId(id);
+  const reg = getAddress(m.taskRegistry), bountyMode = getAddress(m.modes.bounty);
+  const count = await pc.readContract({ address: reg, abi: registryAbi, functionName: 'taskCount' });
+  if (localId > count) throw new Error(`${id} does not exist (${count} tasks)`);
+  const mode = getAddress(await pc.readContract({ address: reg, abi: registryAbi, functionName: 'taskMode', args: [localId] }));
+  if (mode !== bountyMode) throw new Error(`${id} is not a Bounty task (mode contract ${mode})`);
+  const n = Number(await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: 'submissionCount', args: [localId] }));
+  const submissions = [];
+  for (let i = 0; i < Math.min(n, max); i++) {
+    const s = await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: 'submission', args: [localId, BigInt(i)] });
+    submissions.push({ index: i, worker: getAddress(s.worker), workHash: s.workHash });
+  }
+  const scope = await pc.readContract({ address: getAddress(m.taskScopeRegistry), abi: scopeAbi, functionName: 'scopeOf', args: [localId] });
+  return { taskId: id, scope: scope ? scope : null, submissions, contract: bountyMode };
+}

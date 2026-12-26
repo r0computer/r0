@@ -1,0 +1,37 @@
+{
+  "name": "@r0computer/azzle",
+  "version": "0.1.1",
+  "description": "Check an Azzle delivery made with an r0 enclave proof: reads the submitted workHash and the task text from Base, replays the hardware evidence offline, and ends with VALID or NOT VALID.",
+  "type": "module",
+  "bin": {
+    "azzle": "bin/r0-azzle.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "bin/r0-azzle.mjs",
+    "bin/r0-azzle.mjs.LICENSES.txt",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "Apache-2.0",
+  "keywords": [
+    "azzle",
+    "base",
+    "confidential-computing",
+    "tee",
+    "attestation",
+    "verifier"
+  ],
+  "author": "r0 <dev@r0.computer>",
+  "homepage": "https://github.com/r0computer/r0/tree/main/examples/azzle",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/r0computer/r0.git",
+    "directory": "examples/azzle/package"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

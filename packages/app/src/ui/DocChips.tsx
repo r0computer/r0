@@ -1,4 +1,5 @@
 // The documents attached to the message being written (U-manyfiles: up to MAX_DOCS), with what was hidden in each.
+import { SHIELDED_TRAVEL } from '../lib/shieldTurn.ts';
 import { useMemo, useState } from 'preact/hooks';
 import { docSummary } from '../lib/docs.ts';
 import { findInstructions } from '../lib/docInstructions.ts';
@@ -23,7 +24,7 @@ function DocInstructions({ text, name }: { text: string; name?: string }) {
   </details>;
 }
 
-export function DocChips({ docs, reading, onStop, onChange }: { docs: AttachedDoc[]; reading: string; onStop: () => void; onChange: (f: (l: AttachedDoc[]) => AttachedDoc[]) => void }) {
+export function DocChips({ docs, shielded, reading, onStop, onChange }: { docs: AttachedDoc[]; /** APP-words: a Shielded model is picked */ shielded?: boolean; reading: string; onStop: () => void; onChange: (f: (l: AttachedDoc[]) => AttachedDoc[]) => void }) {
   const [show, setShow] = useState<number>();
   if (!docs.length && !reading) return null;
   const many = docs.length > 1;
@@ -34,7 +35,7 @@ export function DocChips({ docs, reading, onStop, onChange }: { docs: AttachedDo
       {docs.map((d, i) => <div key={d.id} class="doc-item">
         <div class="chip doc-chip">
           <span><Icon name={d.wallet ? 'wallet' : 'doc'} size={14} /><span><b>{d.name}</b> <span class="muted">· {d.wallet ?? docSummary(d)}</span>
-            {i === docs.length - 1 && <><br /><span class="small muted">{many ? 'Read on this device. ' : d.wallet ? 'Public data read through r0\'s relay (read-only). ' : 'Read on this device. '}Sent only inside the encrypted message to the enclave; never stored by r0.</span></>}</span></span>
+            {i === docs.length - 1 && <><br /><span class="small muted">{many ? 'Read on this device. ' : d.wallet ? 'Public data read through r0\'s relay (read-only). ' : 'Read on this device. '}{shielded ? `${SHIELDED_TRAVEL}.` : 'Sent only inside the encrypted message to the enclave; never stored by r0.'}</span></>}</span></span>
           <button class="x" onClick={() => onChange((l) => l.filter((x) => x.id !== d.id))} aria-label={many ? `Remove document ${d.name}` : 'Remove document'}><Icon name="close" size={14} /></button>
         </div>
         {d.hidden && (

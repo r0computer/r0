@@ -115,13 +115,13 @@ import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
 import { ShieldPanel, ShieldHide, ShieldInvite, preview as shieldPreview } from './ShieldPanel.tsx';
 import { policyAccepted, acceptPolicy } from '../lib/shieldPolicy.ts';
-import { trialOpen, claimTrial, inTrial } from '../lib/shieldTrial.ts';
+import { trialOpen, claimTrial, inTrial, trialCount } from '../lib/shieldTrial.ts';
 /** SA-sharedip: localStorage key prefix (+ UTC day) for a free-credit claim refused at start. */
 const FREE_REFUSED = credits.FREE_REFUSED;
 const FREE_WAIT_NOTE = 'Your free credits for today have not arrived yet: r0 could not be reached. They are asked for again on their own.';
 const SHARED_FREE_NOTE = "Today's free credits for your network address were already taken. Phone networks, offices and VPNs often share one address.";
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
-import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
+import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, SHIELDED_EMPTY, VERIFIED_EMPTY, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 import { saveFile, sizeLabel } from '../lib/download.ts';
 import { untilUtcMidnight } from '../lib/utcReset.ts';
@@ -340,7 +340,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
   return (
     <div class="onboard" ref={top}>
       <Brand as="h1" size={28} tabIndex={-1} />
-      <p class="lead">Verifiable privacy for AI. No account. Your messages are encrypted to a verified hardware enclave, and your history stays encrypted on this device.</p>
+      <p class="lead">Verifiable privacy for AI. No account. Messages to Verified models are encrypted to a verified hardware enclave, and your history stays encrypted on this device.</p>
       {live > 0 && <p class="live-count"><span class="hwdot ok" aria-hidden="true" />{live} open model{live === 1 ? '' : 's'} in verified hardware right now. Your device checks each one again before it sends anything.</p>}
       {inCoinbaseWallet() && <p class="small muted">You are in Coinbase Wallet's browser. History saved here stays here: Safari or Chrome on this phone will not show it. To move it later, use a backup or sync in Settings.</p>}
       <h3>Lock your history on this device</h3>
@@ -580,6 +580,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const startup = useRef<Promise<void>>(Promise.resolve()); // sweep + today's free-credit claim; a first message waits for it
   const [editing, setEditing] = useState<number | undefined>(undefined);
   const shOn = shModels.some((m) => m.id === chat.model); // S1c: a Shielded model is picked (no enclave to check)
+  // APP-words: the new-chat line shows what pays for the picked model: Verified credits do not pay for Shielded messages
+  const [trialN, setTrialN] = useState<number>();
+  useEffect(() => { setTrialN(undefined); if (shOn && cfg && inTrial(cfg, chat.model)) void trialCount(cfg).then(setTrialN).catch(() => {}); }, [shOn, chat.model, chat.messages.length, sheet]);
   const model = models.find((m) => m.id === chat.model) ?? shModels.find((m) => m.id === chat.model) ?? models[0];
 
   const refresh = async () => { setList(await chats.index()); setBal(await credits.spendable(cfg)); };
@@ -1143,7 +1146,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     return <>
       {typeof m.reasoning === 'string' && m.reasoning && <Reasoning text={m.reasoning} thinking={!!live && !m.content} />}
       <Markdown text={m.content} />
-      {live && !m.content && !m.reasoning && <p class="small muted waiting">{checked[col ?? 'main'] ? 'Waiting for the model…' : 'Checking the enclave…'}</p>}
+      {live && !m.content && !m.reasoning && <p class="small muted waiting">{checked[col ?? 'main'] || m.shielded || shOn ? 'Waiting for the model…' : 'Checking the enclave…'}</p>}
       <SearchRecord m={m} live={!!live} />
       {!live && m.content && <InvisibleNote text={m.content} />}
       {!live && !m.content && !m.error && !m.stopped && typeof m.reasoning === 'string' && m.reasoning && <div class="small muted no-answer">The model used its output on reasoning and gave no answer. Try again{canQuick && !quick && !shortHere && m.model === chat.model ? ' with Quick turned on under the message box' : ', or ask for a shorter answer'}.</div>}
@@ -1404,8 +1407,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {chat.messages.length === 0 && (
             <div class="empty">
               <h2>What's on your mind?</h2>
-              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted on your device to that enclave, so r0 can't read them. Only your chat history stays here."}</p>
-              <p class="small muted">Model: {model?.name} · <span class="nowrap">{model?.credits} credit{model?.credits === 1 ? '' : 's'} per message</span> · <span class="nowrap">balance {booted ? bal : '…'}</span></p>
+              <p class="muted">{cfg.mode === 'demo' ? "Demo mode: a simulator on r0's server answers and could read your messages. Do not send anything sensitive." : shOn ? SHIELDED_EMPTY : VERIFIED_EMPTY}</p>
+              <p class="small muted">Model: {model?.name} · <span class="nowrap">{model?.credits} credit{model?.credits === 1 ? '' : 's'} per message</span> · {shOn ? <span class="nowrap">{trialN !== undefined ? `free trial messages left today: ${trialN}` : 'paid with Shielded credits, not Verified ones'}</span> : <span class="nowrap">balance {booted ? bal : '…'}</span>}</p>
               <div class="persona-pick small">
                 <label for="persona-sel">Persona</label>
                 <Select id="persona-sel" label="Persona" value={chat.persona?.id ?? ''} onChange={(id) => { const p = plist.find((x) => x.id === id); setChat({ ...chat, persona: personas.forChat(p) }); }}
@@ -1419,7 +1422,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
                 {STARTERS.map((t) => <button key={t} class="starter" aria-expanded={t === HOW_KNOW ? howKnow : undefined}
                   onClick={() => { if (t === HOW_KNOW) { setHowKnow(true); return; } setDraft(t); box.current?.focus(); }}>{t}</button>)}
               </div>
-              {howKnow && <HowKnowCard v={v} modelName={model?.name ?? chat.model} incognito={chat.incognito} onClose={() => setHowKnow(false)}
+              {howKnow && <HowKnowCard v={v} modelName={model?.name ?? chat.model} shielded={shOn} incognito={chat.incognito} onClose={() => setHowKnow(false)}
                 onVerify={() => setSheet('verify')}
                 onReceipt={(r) => { setReceipt(r.msg.receipt); setReceiptNonce(r.msg.verify?.nonce); setSheet('receipt'); }} />}
             </div>
@@ -1499,7 +1502,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {imgElse && <ImagesElsewhere cfg={cfg} to={imgCand} same={!!imgCand && !!curModel && sameModelKey(imgCand) === sameModelKey(curModel)} v={imgCand && vmap[imgCand.id]} busy={imgBusy}
             name={curModel?.name ?? 'This model'} n={heldPics.length || imgs.length} held={heldPics.length > 0}
             onClose={() => { setHeldPics([]); setImgElseOff(true); box.current?.focus(); }} onSwitch={() => { setChat((x) => ({ ...x, model: imgCand!.id })); setCompare(false); box.current?.focus(); }} />}
-          {guard && <GuardPanel guard={guard} incognito={!!chat.incognito} demo={cfg.mode === 'demo'}
+          {guard && <GuardPanel guard={guard} incognito={!!chat.incognito} demo={cfg.mode === 'demo'} shielded={shOn}
             onRedact={() => { const t = redact(draft, guard.msg); setDraft(t); setGuard(guard.doc.length ? { ...guard, msg: [] } : undefined); box.current?.focus(); setAnnounce('Removed from the message.'); }}
             onEdit={() => { const f = guard.msg[0]; setGuard(undefined); const el = box.current; if (el) { el.focus(); if (f) el.setSelectionRange(f.start, f.end); } }}
             onRemoveDoc={() => { const ids = guard.from?.map((d) => d.id); setDocs((l) => l.filter((d) => !ids?.includes(d.id))); setGuard(guard.msg.length ? { msg: guard.msg, doc: [] } : undefined); }}
@@ -1522,7 +1525,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
             onChange={(m) => setChat((x) => ({ ...x, shield: m }))} onAlways={(t) => { void setHideList([...always, t]).then(setAlways).catch(() => setNote('Not saved on this device.')); }}
             onSend={() => { acceptPolicy(); void send(true); }} onEdit={() => { setShPrev(false); box.current?.focus(); }}
             onVerified={() => { const to = replacementFor(models, chat.model); setShPrev(false); if (to) { setChat((x) => ({ ...x, model: to.id })); setNote(`Switched to ${to.name}, a Verified model. Press Send again.`); } box.current?.focus(); }} />}
-          <ImageChips imgs={imgs} model={curModel} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
+          <ImageChips imgs={imgs} model={curModel} shielded={shOn} onRemove={(x) => { setImgs((l) => l.filter((y) => y !== x)); box.current?.focus(); }} />
           {imgTool && imageModel(cfg) && <ImagePanel key={chat.id} chat={chat.id} cfg={cfg} incognito={!!chat.incognito} disabled={streaming} onSpent={() => { void credits.spendable(cfg).then(setBal); }} onClose={() => setImgTool(false)} />}
           {audio && (() => { const am = audioModel(cfg); return (
             <div class="chip doc-chip audio-chip">
@@ -1540,7 +1543,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
               }}>{audio.busy ? 'Transcribing…' : 'Transcribe'}</button>
               <button class="x" onClick={() => setAudio(undefined)} aria-label="Remove audio file" disabled={audio.busy}><Icon name="close" size={14} /></button>
             </div>); })()}
-          <DocChips docs={docs} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
+          <DocChips docs={docs} shielded={shOn} reading={nameList(reading)} onStop={stopReading} onChange={setDocs} />
           <div class="row">
             <label class="icon" aria-label={curModel?.images ? 'Attach an image or a document' : 'Attach a document'} title={`Attach up to ${MAX_DOCS} documents: PDF, Word, Excel or PowerPoint files (up to ${MAX_PDF_BYTES / 1e6} MB) or text files (up to ${MAX_TEXT_BYTES / 1e6} MB)${curModel?.images ? `, and up to ${MAX_IMAGES} images` : ''}. ${audioModel(cfg) ? ' An audio file is turned into text first.' : ''} Read on your device, sent only encrypted.`}>
               <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images || (!shChat && imgCand) ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />

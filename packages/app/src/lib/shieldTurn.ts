@@ -31,6 +31,12 @@ export interface ChatShield extends ShieldMap { show?: string[]; /** words hidde
 /** The plain sentence on every Shielded surface. Never green, never "private". */
 export const SHIELDED_TEXT = 'The provider reads the text. Personal details we detect are swapped on your device first.';
 export const SHIELDED_LINE = `Shielded: ${SHIELDED_TEXT}`;
+/** APP-words: the new-chat screen with a Shielded model picked. The Verified text (enclave, r0 can't read) is false here. */
+export const SHIELDED_EMPTY = "Shielded: this model runs at an outside provider, not in a verified hardware enclave, and the provider reads your question. Personal details we detect are swapped for placeholders on this device first, but some can be missed. r0's gateway passes the swapped text on to the provider. Only your chat history stays here.";
+/** The Verified text of the same screen (kept as it was). */
+export const VERIFIED_EMPTY = "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted on your device to that enclave, so r0 can't read them. Only your chat history stays here.";
+/** APP-words: how a message or file travels to a Shielded model, for the prompt guard and the attachment chips. */
+export const SHIELDED_TRAVEL = "The provider reads it after the details we detect are swapped on this device (some can be missed), and r0's gateway passes the swapped text on";
 export const MISSES_LINE = 'Removal runs on this device and does not catch everything: a name without a cue, an unusual address, or a detail that identifies someone in context can still reach the provider.';
 export const THOUGHT_TOO_LONG = 'The model used its whole length limit thinking and wrote no answer. Try a shorter question, or another model.';
 export const NOT_YET = 'Shielded models are not switched on, so nothing was sent. Pick a Verified model.';
