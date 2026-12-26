@@ -356,7 +356,7 @@ export function fromWebPage(h: Record<string, string | string[] | undefined>): b
 }
 
 type Json = Record<string, unknown>;
-const NOT_LISTED = 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models.';
+const NOT_LISTED = 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models (r0.models.list() in the SDK).';
 const notListed = (e: unknown) => /^model not offered: /.test(String((e as Error)?.message ?? ''));
 const err = (status: number, message: string, type = 'invalid_request_error', code?: string) => new Response(JSON.stringify({ error: { message, type, ...(code ? { code } : {}) } }), { status, headers: { 'content-type': 'application/json' } });
 /** NIGHT-4n: no credits left is its own case: status 402 with code 'insufficient_credits'. It used to be 502 r0_error,

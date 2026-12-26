@@ -64,12 +64,33 @@ const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instance
 /** A web page (or its worker), where requests carry the website's name. */
 const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.protocol ?? '');
 
+/** NIGHT-4p: options a developer brings from the OpenAI client (apiKey, baseURL) or writes in another letter case
+ *  (privatekey) were ignored without a word: `{ free: true, baseURL: 'http://localhost/api' }` quietly went to
+ *  app.r0.computer, and `{ apiKey }` alone only heard "give exactly one of ...". Returns the sentence that names them,
+ *  or ''. Other unknown keys stay allowed (packages built on the SDK pass their own). */
+const OPTION_NAMES = ['api', 'code', 'credits', 'creditsFile', 'creditsStore', 'fetchImpl', 'free', 'identityHint', 'network', 'onBuy', 'onFreeLeft', 'privateKey', 'relayUrl', 'rpc', 'rpcBase', 'shieldedInvite', 'shieldedTicketsFile', 'strict', 'tokens', 'wallet'];
+const KEY_LIKE = /^(api[-_]?key|key|token|secret|bearer|authorization|organization|project)$/i, URL_LIKE = /^(base[-_]?url|url|endpoint|host|server|base[-_]?path|api[-_]?base|api[-_]?url)$/i;
+export function optionHints(o: unknown): string {
+  if (!o || typeof o !== 'object') return '';
+  const out: string[] = [];
+  for (const k of Object.keys(o)) {
+    if (OPTION_NAMES.includes(k)) continue;
+    const same = OPTION_NAMES.find((n) => n.toLowerCase() === k.toLowerCase().replace(/[-_]/g, ''));
+    if (same) out.push(`"${k}" is not an option: did you mean ${same}?`);
+    else if (KEY_LIKE.test(k)) out.push(`r0 has no API keys, so "${k}" is not used: pay with privateKey (a Base Sepolia test wallet key), a credit code (code: 'r0c-...'), or try it with free: true`);
+    else if (URL_LIKE.test(k)) out.push(`"${k}" is not an option: the server address is api (default https://app.r0.computer/api, or your own gateway's address ending in /api)`);
+  }
+  return out.join('. ');
+}
+
 export class R0 {
   private handler?: Promise<(r: Request) => Promise<Response>>;
   private o: Omit<R0Options, 'privateKey'> & { privateKey?: `0x${string}` }; // privateKey normalised below
   constructor(o: R0Options) {
     this.o = o as typeof this.o;
-    if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true', 'invalid_request_error');
+    const misnamed = optionHints(o);
+    if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true' + (misnamed ? `. ${misnamed}` : ''), 'invalid_request_error');
+    if (misnamed) throw new R0Error(misnamed, 'invalid_request_error');
     if (o.free && inPage()) throw new R0Error("the free tier does not work in web pages (a website could use up its visitors' free credits); give a wallet or tokens", 'invalid_request_error');
     if (o.shieldedInvite !== undefined && (typeof o.shieldedInvite !== 'string' || !/^r0i-/i.test(o.shieldedInvite.trim()))) throw new R0Error('shieldedInvite must be an invite code (r0i-...)', 'invalid_request_error');
     if (typeof o.creditsFile === 'string' && !NODE) throw new R0Error('creditsFile needs a file system; give creditsStore instead', 'invalid_request_error');
