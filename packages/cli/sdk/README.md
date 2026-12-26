@@ -30,9 +30,29 @@ console.log(res.r0.verification.state, res.r0.receipt?.receiptHash);
 Streaming works as usual; the last chunk holds the receipt:
 
 ```js
+const messages = [{ role: 'user', content: 'Count to five.' }];
 for await (const chunk of await r0.chat.completions.create({ messages, stream: true }))
   process.stdout.write(chunk.choices[0].delta.content ?? '');
 ```
+
+Errors are `R0Error`s with a `type`, an HTTP-like `status` and, where r0 knows more, a `code`:
+
+```js
+import { R0Error } from '@r0computer/sdk';
+
+try {
+  await r0.chat.completions.create({ messages: [] });
+} catch (e) {
+  if (!(e instanceof R0Error)) throw e;
+  console.log(e.type, e.code ?? '-', e.message);   // invalid_request_error - messages must be a non-empty array
+}
+```
+
+TypeScript: types come with the package. In strict mode check `res.r0.receipt` before use: Shielded answers and
+messages with pictures have none. A CommonJS program (`require`) needs Node.js 22.12 or newer.
+
+Every `js` sample above runs as printed (a test runs them against r0's gateway code with a simulated enclave). The
+paid-job lines below need a funded test wallet and are fragments.
 
 ## Paying
 
@@ -87,7 +107,8 @@ the SDK's code, can be paid from r0's own hosts.
 - `r0.receipts.verify(receipt)`: signatures, conversation and the record on Base (receipts anchored until 2026-12-21: Base Sepolia).
 - `r0.receipts.verifyShare(linkOrFileText)`: a shared answer (app.r0.computer/#/s/ link or shared file), checked as the share page does; `opened` holds the text only if it passed, `fromEnclave` when the enclave's signed reply opened to it.
 - `R0Error` with `type`: `r0_verification_failed` (a check failed, **nothing was sent**), `invalid_request_error` or
-  `r0_error`.
+  `r0_error`; and `code` where r0 knows more: `insufficient_credits` (status 402: no credits left and none can be
+  bought) or `model_not_found` (404).
 
 Full guide: https://docs.r0.computer/build.html
 

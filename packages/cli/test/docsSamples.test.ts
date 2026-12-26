@@ -92,6 +92,17 @@ describe.skipIf(!fs.existsSync(PAGE))('X3-docs: the samples of the Build with r0
     expect(out.match(/<-/g)).toHaveLength(2); expect(bought).toBe(1);
     expect(fs.readFileSync(path.join(dir, 'receipts.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).receiptHash)).toHaveLength(2);
   });
+  it('NIGHT-4o: the npm README samples run as printed (quick start, streaming, errors); only the paid-job fragments are left out', async () => {
+    const readme = fs.readFileSync(new URL('../sdk/README.md', import.meta.url), 'utf8');
+    const js = [...readme.matchAll(/^```js\n([\s\S]*?)^```$/gm)].map((m) => m[1]);
+    const paid = js.filter((b) => /r0\.paid\./.test(b)), rest = js.filter((b) => !paid.includes(b));
+    expect(paid).toHaveLength(1); expect(rest).toHaveLength(3);
+    const [q, stream, errors] = rest;
+    expect(q).toMatch(/free: true/); expect(stream).toMatch(/stream: true/); expect(errors).toMatch(/instanceof R0Error/);
+    expect(await run(q)).toMatch(/\S{3,}[\s\S]*(verified|degraded|demo) 0x[0-9a-f]{64}\n$/);
+    expect(await run(q, stream)).toMatch(/0x[0-9a-f]{64}\n\S/); // the streamed text follows the quick start's output
+    expect(await run(q, errors)).toMatch(/invalid_request_error - messages must be a non-empty array\n$/);
+  });
   it('no sample is left out', () => {
     const run = [/free: true/, /tool_call_id/, /receipts\.verify/, /stream: true/, /models\.list/, /instanceof R0Error/, /generatePrivateKey\(\)/, /readFileSync\('wallet\.key'/];
     const web = /creditsStore/; // the web page sample: tests/browser/webclient.mjs
