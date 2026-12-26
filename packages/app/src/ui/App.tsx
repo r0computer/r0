@@ -130,6 +130,7 @@ import { previewNote } from '../lib/tradePreview.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
 import { answerEnded, noticeOn, noticeSupported, setNotice } from '../lib/doneNotice.ts';
+import { installState, installNow, onInstallChange } from '../lib/installApp.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
 function useHash() {
@@ -1724,6 +1725,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <TextSize />
       <h3>Answer ready notice</h3>
       <DoneNotice />
+      <InstallApp />
       {shieldedModels(cfg).length > 0 && cfg && <><ShieldInvite cfg={cfg} /><ShieldHide /></>}
       <h3>Personas</h3>
       <p class="small muted">Saved instructions for the model, stored on this device (and synced, encrypted, if sync is on).</p>
@@ -2096,6 +2098,20 @@ function DoneNotice() {
     <label class="check"><input type="checkbox" checked={on} onChange={async (e) => { const want = (e.target as HTMLInputElement).checked; const m = await setNotice(want); setOn(noticeOn()); setMsg(m); }} />
       Tell me when an answer is ready while r0 is in the background</label>
     <p class="small muted">A notice on this device that says only "Your answer is ready." (or that it stopped), never any of the answer. No push service: if your phone stops r0 in the background, no notice comes.</p>
+    {msg && <p class="small" role="status">{msg}</p>}
+  </>);
+}
+
+function InstallApp() {
+  const [st, setSt] = useState(installState()); const [msg, setMsg] = useState('');
+  useEffect(() => onInstallChange(() => setSt(installState())), []);
+  if (st === 'none' && !msg) return null;
+  return (<>
+    <h3>Install r0</h3>
+    {st === 'installed' ? <p class="small muted">r0 runs as an installed app on this device.</p>
+      : st === 'ios' ? <p class="small muted">In Safari, tap Share, then Add to Home Screen. r0 then opens from its own icon, and Safari keeps its stored chats (Safari deletes the data of sites you have not opened for a while).</p>
+      : st === 'can' ? <><button class="btn ghost" onClick={async () => { setMsg(await installNow()); setSt(installState()); }}>Install r0 on this device</button>
+        <p class="small muted">Adds r0 to your home screen or app list: it opens in its own window, keeps its stored chats longer, and other apps can share text and files to it. You confirm it first.</p></> : null}
     {msg && <p class="small" role="status">{msg}</p>}
   </>);
 }

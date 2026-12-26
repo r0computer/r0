@@ -1,6 +1,8 @@
 import "./trustedTypes.ts"; // first: installs the Trusted Types policy before any other module runs
 import "./frameGuard.ts"; // item 123: inside a frame, shows a notice and stops every module after it
 import "./streamIter.ts"; // U-safari: stream async iteration where the browser lacks it (WebKit)
+import { watchInstall } from './lib/installApp.ts';
+watchInstall(); // NIGHT-1y: Chrome's install offer can come before the app has rendered
 import { installImeGuard } from './lib/shortcuts.ts';
 import { render, options } from 'preact';
 import { Start } from './ui/Start.tsx';
