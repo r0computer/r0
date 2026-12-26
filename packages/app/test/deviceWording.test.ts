@@ -23,6 +23,8 @@ const KEEP: string[] = [
   // the browser itself: what it can open or read, its own settings, its offline copy, its wallet extension
   'could not be read in this browser', 'r0 also follows the text size set in your browser', 'this browser keeps the current one',
   'is not available in this browser', 'No browser wallet found in this browser',
+  // NIGHT-2l: the wallet extension is in one browser, and the vault is stored per browser (another browser has none)
+  'No wallet found in this browser', 'The history stays only in this browser',
   'the text size set in your browser', 'your browser asks to save data', 'Set by your browser and the web server',
   'a web page in your browser cannot use', 'installed from your browser menu',
 ];

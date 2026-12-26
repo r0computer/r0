@@ -358,15 +358,18 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
 
 function Unlock({ why, onDone, onReset }: { why: string; onDone: () => void; onReset: () => void }) {
   const [e, setE] = useState(''); const [m, setM] = useState<string>(); const [busy, setBusy] = useState(false);
+  const [addr, setAddr] = useState<string>(); // NIGHT-2l: the wallet that locked the history, named on the screen
+  const eth = useBrowserEth(); // drawn again when a wallet turns up late
   const go = () => {
     setBusy(true); setE('');
     vault.unlock().then(onDone).catch((x) => { setE(x?.name === 'NotAllowedError' ? 'The passkey prompt was closed or timed out, or this device does not have the passkey. Your history is unchanged: try again.' : x?.message ?? String(x)); setBusy(false); });
   };
-  useEffect(() => { vault.getMeta().then((x) => { setM(x?.method); if (x?.method === 'device') vault.unlock().then(onDone).catch((er) => setE(er.message)); }); }, []);
+  useEffect(() => { vault.getMeta().then((x) => { setM(x?.method); setAddr(x?.method === 'wallet' && typeof x.address === 'string' ? x.address : undefined); if (x?.method === 'device') vault.unlock().then(onDone).catch((er) => setE(er.message)); }); }, []);
   return (
     <div class="onboard">
       <Brand as="h1" size={28} />
-      <p>Your history is locked{m ? ` with a ${m === 'wallet' ? 'wallet signature' : m}` : ''}.</p>
+      <p>Your history is locked{m ? ` with a ${m === 'wallet' ? 'wallet signature' : m}` : ''}{addr ? ` from ${addr.slice(0, 6)}…${addr.slice(-4)}` : ''}.</p>
+      {m === 'wallet' && !eth && !e && <p class="small warn-text" role="status">No wallet found in this browser yet. Turn on the wallet extension that holds {addr ? `${addr.slice(0, 6)}…${addr.slice(-4)}` : 'that account'}; this screen notices it. The history stays only in this browser, so open r0 here, not in another browser or app.</p>}
       {why && <p class="small muted" role="status">{why}</p>}
       <button class="btn block" disabled={busy} onClick={go}>{busy ? (m === 'wallet' ? 'Waiting for wallet…' : 'Waiting for passkey…') : 'Unlock'}</button>
       {e && <p class="error" role="alert">{e}</p>}

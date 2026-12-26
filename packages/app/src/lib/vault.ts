@@ -262,11 +262,15 @@ export async function setupPasskey(): Promise<void> {
 }
 
 // ---- wallet signature ----
+const short4 = (a: string | undefined) => a ? `${a.slice(0, 6)}…${a.slice(-4)}` : 'another account';
 export function hasWallet() { return !!browserEth(); }
 export async function walletSign(message: string, want?: string): Promise<{ address: string; sig: string }> {
   const eth = browserEth();
-  if (!eth) throw new Error('No browser wallet found.');
-  return walletPersonalSign(eth, message, want ? { want, wrong: () => 'Please switch to the wallet ' + want } : {}); // FIX-wallet4100: one more permission prompt on 4100, plain errors
+  // NIGHT-2l: name the account that locked the history and what to do, instead of "No browser wallet found." and
+  // "Please switch to the wallet 0x…".
+  const sh = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+  if (!eth) throw new Error(want ? `No wallet found in this browser. Your history was locked by the wallet ${sh(want)}: turn on the wallet extension that holds it, then tap Unlock.` : 'No wallet found in this browser.');
+  return walletPersonalSign(eth, message, want ? { want, wrong: (have) => `This history was locked by the wallet ${sh(want)}, but your wallet now uses ${sh(have)}. Switch to ${sh(want)} in the wallet, then tap Unlock.` } : {}); // FIX-wallet4100: one more permission prompt on 4100, plain errors
 }
 export async function setupWallet(): Promise<void> {
   const a = await walletSign(WALLET_MESSAGE);
@@ -306,7 +310,7 @@ export async function unlock(): Promise<void> {
   if (m.method === 'passkey') ikm = (await prfGet(b64urlDecode(m.credId!))).out;
   else {
     const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1, m.address);
-    if (address.toLowerCase() !== m.address) throw new Error('Please switch to the wallet ' + m.address);
+    if (address.toLowerCase() !== m.address) throw new Error(`This history was locked by the wallet ${short4(m.address)}, but your wallet now uses ${address.slice(0, 6)}…${address.slice(-4)}. Switch accounts in the wallet, then tap Unlock.`);
     ikm = enc.encode(sig);
     // NIGHT-2h: the key comes from the signature's exact text, and wallet apps write the same signature differently
     // (v as 00/01 or 1b/1c, upper-case hex, the other valid s). Same seed, other app or a wallet update: try those
