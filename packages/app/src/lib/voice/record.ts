@@ -6,11 +6,23 @@ export const MAX_SECONDS = 30;
 
 export interface Recording { stop(): Promise<Float32Array>; cancel(): void; readonly startedAt: number }
 
+// NIGHT-1q2: what went wrong with the microphone, in words that say what to do. A phone in a call (or another app
+// recording) answers NotReadableError, which used to read "No microphone found."; apps that open links in their own
+// browser often cannot record at all.
+export const NO_RECORDING = 'This browser cannot record audio. If r0 opened inside another app, open it in your phone\'s own browser (Safari or Chrome) to use voice input.';
+export function micError(e: unknown): string {
+  const name = (e as any)?.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Microphone access is blocked for this site. Allow the microphone in the browser\'s site settings, then tap the microphone again.';
+  if (name === 'NotReadableError' || name === 'AbortError') return 'The microphone is in use by another app (a call or a recording). End that, then tap the microphone again.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone found.';
+  return `The microphone could not be opened${name ? ` (${String(name).slice(0, 40)})` : ''}. Try again.`;
+}
+
 export async function startRecording(onAutoStop?: () => void): Promise<Recording> {
-  if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser cannot record audio.');
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error(NO_RECORDING);
   let stream: MediaStream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
-  catch (e: any) { throw new Error(e?.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow it in the browser to use voice input.' : 'No microphone found.'); }
+  catch (e: any) { throw new Error(micError(e)); }
   const release = () => stream.getTracks().forEach((t) => t.stop());
   let rec: MediaRecorder;
   const chunks: Blob[] = [];
@@ -22,7 +34,7 @@ export async function startRecording(onAutoStop?: () => void): Promise<Recording
     rec.start(250);
   } catch {
     release(); // U-micrace: never leave the microphone on when recording cannot start
-    throw new Error('This browser cannot record audio.');
+    throw new Error(NO_RECORDING);
   }
   const timer = setTimeout(() => { if (rec.state === 'recording') { rec.stop(); onAutoStop?.(); } }, MAX_SECONDS * 1000);
   return {
