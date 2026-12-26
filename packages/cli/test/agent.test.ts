@@ -63,6 +63,24 @@ describe('W6 agent API', () => {
     expect(typeof j.data[0].id).toBe('string');
   });
 
+  it('NIGHT-4n: no credits left is 402 insufficient_credits (OpenAI clients do not retry it), plain and streamed', async () => {
+    const h = agentHandler({ api: API, fetchImpl: f, tokens: x402Credits({ api: API, fetchImpl: f, pool: new TokenPool() }) });
+    const models: any = await (await h(new Request('http://127.0.0.1/v1/models'))).json();
+    const ask = { model: models.data[0].id, messages: [{ role: 'user', content: 'hi' }] };
+    const r = await post(h, ask);
+    const rb: any = await r.json(); expect(r.status, JSON.stringify(rb)).toBe(402);
+    expect(rb.error).toMatchObject({ type: 'r0_error', code: 'insufficient_credits' });
+    const s = await (await post(h, { ...ask, stream: true })).text();
+    expect(s).toContain('"code":"insufficient_credits"'); expect(s.trim().endsWith('data: [DONE]')).toBe(true);
+    // the SDK hands the code on
+    const { R0, R0Error } = await import('../src/client.ts');
+    const r0 = new R0({ credits: true, api: API, fetchImpl: f, creditsFile: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'r0n4n-')), 'credits.json') });
+    const e: any = await r0.chat.completions.create(ask).catch((x) => x);
+    expect(e).toBeInstanceOf(R0Error); expect(e.code, JSON.stringify({ m: e.message, s: e.status, t: e.type })).toBe('insufficient_credits'); expect(e.status).toBe(402);
+    const e2: any = await (async () => { for await (const _ of await r0.chat.completions.create({ ...ask, stream: true })) { /* none */ } })().catch((x) => x);
+    expect(e2).toBeInstanceOf(R0Error); expect(e2.code).toBe('insufficient_credits'); expect(e2.status).toBe(402);
+  });
+
   it('NIGHT-4g: a chat with a model r0 does not list is 404 model_not_found (OpenAI clients do not retry it), plain and streamed', async () => {
     const h = agentHandler({ api: API, fetchImpl: f });
     const r = await post(h, { model: 'openai/gpt-4o-my-secret', messages: [{ role: 'user', content: 'hi' }] });

@@ -48,8 +48,12 @@ export interface Completion { id: string; object: 'chat.completion'; created: nu
 export interface Chunk { id: string; object: 'chat.completion.chunk'; created: number; model: string; choices: { index: 0; delta: { role?: 'assistant'; content?: string; /** the model's thinking, when it sends any */ reasoning_content?: string; tool_calls?: ToolCallDelta[] }; finish_reason: null | 'stop' | 'length' | 'tool_calls' }[]; /** in a last chunk without choices, with stream_options.include_usage */ usage?: Record<string, number> | null; r0?: R0Extra }
 
 /** `type`: invalid_request_error, r0_verification_failed (a check failed and nothing was sent) or r0_error. */
+const NO_CREDITS_CODE = 'insufficient_credits';
 export class R0Error extends Error {
-  constructor(message: string, readonly type: string, readonly status?: number) { super(message); this.name = 'R0Error'; }
+  /** NIGHT-4n: a finer reason when r0 gives one: 'insufficient_credits' (no credits left: buy or claim more; status
+   *  402), 'model_not_found' (status 404). */
+  readonly code?: string;
+  constructor(message: string, readonly type: string, readonly status?: number, code?: string) { super(message); this.name = 'R0Error'; if (code) this.code = code; }
 }
 
 /** Whatever goes wrong inside a check reaches the caller as an R0Error. */
@@ -119,7 +123,7 @@ export class R0 {
     const res = await this.handle(new Request('http://localhost/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), signal: stop.signal }));
     if (!p.stream || !res.ok) {
       const j: any = await res.json();
-      if (!res.ok) { const m = String(j.error?.message ?? 'failed'); throw new R0Error(res.status === 429 && this.o.free && /free credits/i.test(m) ? m + FREE_SDK_HINT : m, j.error?.type ?? 'r0_error', res.status); }
+      if (!res.ok) { const m = String(j.error?.message ?? 'failed'); throw new R0Error(res.status === 429 && this.o.free && /free credits/i.test(m) ? m + FREE_SDK_HINT : m, j.error?.type ?? 'r0_error', res.status, typeof j.error?.code === 'string' ? j.error.code : undefined); }
       return j as Completion;
     }
     return chunks(res.body!, stop);
@@ -131,7 +135,7 @@ export class R0 {
     /** `{ shielded: true }` (S1-dev): the Shielded models instead, whose provider reads the text. Never mixed in. */
     list: async (p: { shielded?: boolean } = {}): Promise<{ object: 'list'; data: { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }[] }> => {
       const res = await wrap(this.handle(new Request('http://localhost/v1/models' + (p.shielded ? '?shielded=1' : '')))), j: any = await res.json();
-      if (!res.ok) throw new R0Error(j.error?.message ?? 'failed', j.error?.type ?? 'r0_error', res.status);
+      if (!res.ok) throw new R0Error(j.error?.message ?? 'failed', j.error?.type ?? 'r0_error', res.status, typeof j.error?.code === 'string' ? j.error.code : undefined);
       return j;
     },
     /** Fresh attestation of a model's enclave, checked in this process. Costs nothing and sends no text. */
@@ -178,7 +182,7 @@ async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortController):
         if (!line.startsWith('data: ')) continue;
         if (line === 'data: [DONE]') { done = true; break; }
         const j = JSON.parse(line.slice(6));
-        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error');
+        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error', j.error.code === NO_CREDITS_CODE ? 402 : undefined, typeof j.error.code === 'string' ? j.error.code : undefined);
         yield j as Chunk;
       }
     }

@@ -44,7 +44,9 @@ export interface Chunk { id: string; object: 'chat.completion.chunk'; created: n
 export interface Model { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }
 export declare class R0Error extends Error {
   readonly type: string; readonly status?: number;
-  constructor(message: string, type: string, status?: number);
+  /** A finer reason when r0 gives one: 'insufficient_credits' (no credits left; status 402) or 'model_not_found' (404). */
+  readonly code?: string;
+  constructor(message: string, type: string, status?: number, code?: string);
 }
 export declare class R0 {
   constructor(options: R0Options);

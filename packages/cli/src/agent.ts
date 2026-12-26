@@ -156,7 +156,7 @@ export const savedCredits = (o: Options & { pool: TokenPool }): TokenSource => {
     async take(n) {
       await o.pool.settleDoubt(o);
       const id = (last = await issuer()), t = o.pool.take(n, id), have = o.pool.left(id);
-      if (!t) throw new Error(`this needs ${n} credit${n === 1 ? '' : 's'} and ${have} ${have === 1 ? 'is' : 'are'} left for this r0 server${otherNote(o.pool, id)}; nothing was sent and nothing is bought without a wallet`);
+      if (!t) throw noCredits(`this needs ${n} credit${n === 1 ? '' : 's'} and ${have} ${have === 1 ? 'is' : 'are'} left for this r0 server${otherNote(o.pool, id)}; nothing was sent and nothing is bought without a wallet`);
       return t;
     },
   };
@@ -202,7 +202,7 @@ export function codeCredits(o: Options & { code: string; pool: TokenPool }): Tok
     async take(n) {
       try { return await base.take(n); } catch (e) {
         claiming ??= claim().finally(() => { claiming = undefined; });
-        try { await claiming; } catch (c: any) { throw new Error(`${(e as Error).message}; the code gave no credits: ${c.message}`); }
+        try { await claiming; } catch (c: any) { throw Object.assign(new Error(`${(e as Error).message}; the code gave no credits: ${c.message}`), (e as any)?.code ? { code: (e as any).code } : {}); }
         return base.take(n);
       }
     },
@@ -241,6 +241,7 @@ export function x402Credits(o: Options & { privateKey?: `0x${string}`; wallet?: 
     return true;
   }
   async function buy() {
+    if (!o.privateKey && !o.wallet) throw noCredits(`no credits left for this r0 server${otherNote(o.pool, last ?? '')}; nothing was sent and nothing is bought without a wallet`); // NIGHT-4n: was a crash (reading 'slice')
     for (const b of o.pool.buying) if (b.pack !== 'code' && b.net === net && await finish(b, false)) return; // an interrupted purchase first: never pay twice for one
     const [{ prepareToken }, { b64url, b64urlDecode }, pay] = await Promise.all([
       import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('./payDeps.ts')]);
@@ -357,7 +358,12 @@ export function fromWebPage(h: Record<string, string | string[] | undefined>): b
 type Json = Record<string, unknown>;
 const NOT_LISTED = 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models.';
 const notListed = (e: unknown) => /^model not offered: /.test(String((e as Error)?.message ?? ''));
-const err = (status: number, message: string, type = 'invalid_request_error') => new Response(JSON.stringify({ error: { message, type } }), { status, headers: { 'content-type': 'application/json' } });
+const err = (status: number, message: string, type = 'invalid_request_error', code?: string) => new Response(JSON.stringify({ error: { message, type, ...(code ? { code } : {}) } }), { status, headers: { 'content-type': 'application/json' } });
+/** NIGHT-4n: no credits left is its own case: status 402 with code 'insufficient_credits'. It used to be 502 r0_error,
+ *  like a provider that is down, so callers could not tell "buy credits" from "try later", and OpenAI's own clients
+ *  retried it twice with backoff (they retry 5xx and 429, not 402). */
+export const NO_CREDITS = 'insufficient_credits';
+const noCredits = (m: string) => Object.assign(new Error(m), { code: NO_CREDITS });
 
 function cleanMessages(x: unknown): ChatMessage[] | string {
   if (!Array.isArray(x) || !x.length) return 'messages must be a non-empty array';
@@ -474,6 +480,7 @@ export function agentHandler(o: ServeOptions) {
         // NIGHT-4g: a model r0 does not list is the caller's mistake (404 model_not_found, as OpenAI's API answers), not
         // r0 being down: a 502 made OpenAI's own clients retry it twice with backoff before showing the error
         if (notListed(e)) return new Response(JSON.stringify({ error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+        if (e?.code === NO_CREDITS) return err(402, m, 'r0_error', NO_CREDITS);
         return err(e?.status === 429 ? 429 : 502, m, 'r0_error');
       }
     }
@@ -495,7 +502,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error' } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : {}) } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },
