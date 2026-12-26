@@ -46,6 +46,10 @@ export interface AppDeps {
   freeTotalPerDay?: number;
   /** SA-restart: file that keeps today's free total across restarts ({day, n} only). */
   freeTotalFile?: string;
+  /** FREE-day (owner, 2026-12-26): until `until` (ms since 1970), each address may take `grants` grants of
+   *  freeCreditsPerDay a day and everyone together `total`; from `until` on the usual limits hold again, without a
+   *  restart. The IPv6 /64 rule and the lost-answer rule are unchanged. */
+  freeBoost?: { until: number; grants: number; total: number };
   relayLimitPerMin: number;
   /** Requests per IP per minute on /gateway (third-party relays send many users from one IP). Default 1200. */
   gatewayLimitPerMin?: number;
@@ -134,11 +138,13 @@ export const FREE_ALL_USED_UP = "Today's free credits for everyone are used up. 
  *  refilled the ceiling. An unreadable file counts as nothing signed yet (the per-address limit still holds). */
 export class FreeTotal {
   private day = ''; private n = 0;
-  constructor(private max: number, private now = () => Date.now(), private file?: string) {
+  /** FREE-day: `maxOf` may be a function of the time (a ceiling raised until a set time). */
+  constructor(private maxOf: number | ((now: number) => number), private now = () => Date.now(), private file?: string) {
     if (file) try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); if (typeof j?.day === 'string' && Number.isSafeInteger(j?.n) && j.n >= 0) { this.day = j.day; this.n = j.n; } } catch { /* none yet */ }
   }
   private roll() { const d = new Date(this.now()).toISOString().slice(0, 10); if (d !== this.day) { this.day = d; this.n = 0; } }
   private save() { if (!this.file) return; try { fs.writeFileSync(this.file + '.tmp', JSON.stringify({ day: this.day, n: this.n }), { mode: 0o600 }); fs.renameSync(this.file + '.tmp', this.file); } catch { /* the in-memory count still holds */ } }
+  private get max(): number { return typeof this.maxOf === 'function' ? this.maxOf(this.now()) : this.maxOf; }
   take(k: number): boolean { this.roll(); if (this.n + k > this.max) return false; this.n += k; this.save(); return true; }
   give(k: number) { this.roll(); this.n = Math.max(0, this.n - k); this.save(); }
   get used() { this.roll(); return this.n; }
@@ -152,8 +158,9 @@ export const COMPOSE_KEEP_MAX = 700_000, COMPOSE_KEEP_TOTAL = 16_000_000;
 export const COMPOSE_REPOS = new Set(['nearai/cvm-compose-files']);
 
 export function createApp(d: AppDeps) {
-  const free = new RateLimiter(d.freeCreditsPerDay, 24 * 3600 * 1000);
-  const freeAll = new FreeTotal(d.freeTotalPerDay ?? FREE_TOTAL_PER_DAY, undefined, d.freeTotalFile);
+  const boostOn = (now = Date.now()) => !!d.freeBoost && now < d.freeBoost.until;
+  const free = new RateLimiter(() => d.freeCreditsPerDay * (boostOn() ? d.freeBoost!.grants : 1), 24 * 3600 * 1000);
+  const freeAll = new FreeTotal((now) => (boostOn(now) ? d.freeBoost!.total : d.freeTotalPerDay ?? FREE_TOTAL_PER_DAY), undefined, d.freeTotalFile);
   const answered = new AnsweredClaims();
   const provBusy = d.busy ?? new BusyBoard();
   const relayLimit = new RateLimiter(d.relayLimitPerMin, 60 * 1000);

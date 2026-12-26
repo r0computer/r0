@@ -10,7 +10,9 @@ export class RateLimiter {
   /** SA-memsoak: `maxKeys` bounds memory. With a day-long window (free tier, Shielded trial) pruning frees almost
    *  nothing, so many one-off addresses (an IPv6 /44 holds a million /64s) once grew the table without bound and made
    *  every hit scan it. Now a full table refuses new keys until entries expire; known keys keep their counts. */
-  constructor(private limit: number, private windowMs: number, private maxKeys = 200_000) {}
+  /** FREE-day: `limit` may be a function, read at every call, so a limit that ends at a set time goes back by itself. */
+  constructor(private limitOf: number | (() => number), private windowMs: number, private maxKeys = 200_000) {}
+  private get limit(): number { return typeof this.limitOf === 'function' ? this.limitOf() : this.limitOf; }
   private key(k: string) {
     const d = new Date().toISOString().slice(0, 10);
     if (d !== this.saltDay) { this.salt = randomBytes(16); this.saltDay = d; this.hits.clear(); }

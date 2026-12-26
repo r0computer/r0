@@ -120,6 +120,8 @@ import { trialOpen, claimTrial, inTrial, trialCount } from '../lib/shieldTrial.t
 const FREE_REFUSED = credits.FREE_REFUSED;
 const FREE_WAIT_NOTE = 'Your free credits for today have not arrived yet: r0 could not be reached. They are asked for again on their own.';
 const SHARED_FREE_NOTE = "Today's free credits for your network address were already taken. Phone networks, offices and VPNs often share one address.";
+/** FREE-day: the free credits for everyone together are used up today. */
+const ALL_FREE_NOTE = "Today's free credits for everyone are used up. New ones come at 00:00 UTC.";
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
 import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, SHIELDED_EMPTY, VERIFIED_EMPTY, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
@@ -561,7 +563,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const voice = useVoice((text) => { setDraft((d) => (d.trim() ? d.replace(/\s*$/, ' ') : '') + text); setUntyped(true); /* SEC-swapsrc S4: dictated text is not typed */ setGuard(undefined); requestAnimationFrame(() => box.current?.focus()); setAnnounce('Transcribed: ' + text); }, setNote);
   const [announce, setAnnounce] = useState('');
   const [booted, setBooted] = useState(false);
-  const [freeRefused, setFreeRefused] = useState(false); // SA-sharedip
+  const [freeRefused, setFreeRefused] = useState<false | 'address' | 'all'>(false); // SA-sharedip; FREE-day: and why
   // NIGHT-1c: today's free claim was sent (or about to be) but no answer came (no connection): not "out of credits".
   const [freeWait, setFreeWait] = useState(false);
   const [doubtWait, setDoubtWait] = useState(false); // NIGHT-1d: credits of a failed request wait to be asked about
@@ -598,8 +600,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       if (((await credits.balance(cfg)) === 0 || await credits.freeOpen()) && !localStorage.getItem('r0-free-' + day) && !localStorage.getItem(FREE_REFUSED + day)) {
         // SA-sharedip: refused (429) means this network address had today's free credits, maybe through another
         // device on a shared address; remembered for the day so the notice can say so and reloads do not ask again.
-        try { await claimToday(); setBal(await credits.spendable(cfg)); } catch (e: any) { if (e?.status === 429) { localStorage.setItem(FREE_REFUSED + day, '1'); setFreeRefused(true); } else setFreeWait(await credits.freeOpen().catch(() => false)); /* no answer: settle() asks again */ }
-      } else if (localStorage.getItem(FREE_REFUSED + day)) setFreeRefused(true);
+        try { await claimToday(); setBal(await credits.spendable(cfg)); } catch (e: any) { if (e?.status === 429) { const k = credits.refusalKind(e); credits.setFreeRefused(k === 'all' ? 'all' : true); setFreeRefused(k); } else setFreeWait(await credits.freeOpen().catch(() => false)); /* no answer: settle() asks again */ }
+      } else if (localStorage.getItem(FREE_REFUSED + day)) setFreeRefused(credits.freeRefusedKind() || 'address');
     })().catch(() => {}).finally(() => setBooted(true));
     // P3e: only the current model's row is checked at start; the others when the picker or Compare is opened (checkRest).
     verifyAll(cfg, [checkRows(models).find((g) => g.includes(chat.model)) ?? [chat.model]], note1, chat.model);
@@ -1483,7 +1485,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {booted && !streaming && isLow(bal, (models.find((m) => m.id === chat.model)?.credits ?? 1) + (cmpModel ? models.find((m) => m.id === cmpModel)?.credits ?? 0 : 0)) && <div class="chip notice low short" role="status"><span>{bal} credit{bal === 1 ? '' : 's'} left.</span><button class="link" onClick={() => setSheet('credits')}>Credits</button></div>}
           {booted && bal === 0 && !streaming && (freeWait && !freeRefused
             ? <div class="chip notice short" role="status"><span>{FREE_WAIT_NOTE}</span><button class="link" onClick={() => { void settleRef.current().catch(() => {}); }}>Try now</button></div>
-            : <div class="chip notice short" role="status"><span>{freeRefused ? SHARED_FREE_NOTE : 'You are out of credits.'}</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>)}
+            : <div class="chip notice short" role="status"><span>{freeRefused === 'all' ? ALL_FREE_NOTE : freeRefused ? SHARED_FREE_NOTE : 'You are out of credits.'}</span><button class="link" onClick={() => setSheet('credits')}>Get free or test credits</button></div>)}
           {unsaved.length > 0 && !streaming && <div class="chip notice unsaved" role="alert"><span>{unsaved.length === 1 ? `"${unsaved[0].chat.title}" is` : `${unsaved.length} chats are`} not saved. {unsaved[0].why.replace(/[.\s]*$/, '.')} The newest messages exist only in this tab. Delete old chats or free some space, then save again.
             {' '}<button class="link" onClick={saveAgain}>Save again</button>{unsaved[0].chat.id !== chat.id && <> <button class="link" onClick={() => { if (leaveOk()) setChat(unsaved[0].chat); }}>Open</button></>}</span></div>}
           {noNew?.chat === chat.id && !streaming && <div class="chip notice kept-chip"><span>{noNew.error ? <>No new answer: {noNew.error.replace(/[.\s]*$/, '.')}{errorDoc(noNew.error) && <> <DocLink href={errorDoc(noNew.error)} what="why this message was not sent" /></>}</> : 'Stopped before any text arrived.'} Your earlier answer is kept{noNew.edit ? '; your edited text is back in the box' : ''}.</span><button class="x" onClick={() => setNoNew(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
@@ -1630,11 +1632,11 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
   const [payW, setPayW] = useState<PayWallet | null>();
   useEffect(() => { getWallet().then((x) => setPayW(x ?? null)); }, [busy]);
   // NIGHT-1h: the free claim's answer sits under its own button (it was printed under the packs, off-screen on a phone)
-  const [freeMsg, setFreeMsg] = useState(''); const [refused, setRefused] = useState(credits.freeRefusedToday());
+  const [freeMsg, setFreeMsg] = useState(''); const [refused, setRefused] = useState<'' | 'address' | 'all'>(credits.freeRefusedKind());
   const free = async () => {
     setBusy(true); setFreeMsg('');
-    try { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); credits.setFreeRefused(false); setRefused(false); setFreeMsg(`Added ${n} free credits.`); onChange(); }
-    catch (e: any) { if (e?.status === 429) { credits.setFreeRefused(true); setRefused(true); } setFreeMsg(e.message); } finally { setBusy(false); }
+    try { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); credits.setFreeRefused(false); setRefused(''); setFreeMsg(`Added ${n} free credits.`); onChange(); }
+    catch (e: any) { if (e?.status === 429) { const k = credits.refusalKind(e); credits.setFreeRefused(k === 'all' ? 'all' : true); setRefused(k); } setFreeMsg(e.message); } finally { setBusy(false); }
   };
   const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   return (
@@ -1643,7 +1645,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <p class="small muted">1 credit = ${cfg.creditUsd.toFixed(3)}. Models cost {span(cfg.models.map((m) => m.credits))} per message. Long chats, documents and images cost more: {span(cfg.models.map((m) => m.creditsPer64k ?? 1))} for each further 64 KB, depending on the model.</p>
       <h3>Free</h3>
       <p class="small">{cfg.freeCreditsPerDay} free credits per day per network address, new ones from 00:00 UTC ({untilUtcMidnight()}). Phone networks, offices and VPNs often share one address, so its credits may already be taken.</p>
-      {refused && !freeMsg && <p class="small callout">Today's free credits for your network address were already taken. A code or test credits below work today.</p>}
+      {refused && !freeMsg && <p class="small callout">{refused === 'all' ? "Today's free credits for everyone are used up." : "Today's free credits for your network address were already taken."} A code or test credits below work today.</p>}
       <button class={refused ? 'btn ghost' : 'btn'} disabled={busy} onClick={free}>{refused ? 'Ask again' : "Get today's free credits"}</button>
       {freeMsg && <p class="small" role="status">{freeMsg}</p>}
       <CodeCredits cfg={cfg} busy={busy} setBusy={setBusy} onChange={onChange} />

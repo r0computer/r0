@@ -203,18 +203,49 @@ function seeds(text: string): Finding[] {
   const out: Finding[] = [];
   let run: { start: number; end: number; n: number; loose: boolean; words: Set<string> } | undefined;
   let lastEnd = 0;
+  const spans: [number, number][] = []; // FREE-day: each list word's offsets in the current run
   const close = () => { // with other signs between the words, code that repeats a few words ("check", "false") is not a phrase
-    if (run && run.n >= 12 && (!run.loose || run.words.size >= 8)) out.push({ kind: 'seed', start: run.start, end: run.end, hint: `${run.n} words` }); run = undefined; };
+    if (run && run.n >= 12 && (!run.loose || run.words.size >= 8)) out.push(phraseIn(text, spans, run)); run = undefined; spans.length = 0; };
   for (const m of text.matchAll(WORD)) {
     const gap = text.slice(lastEnd, m.index);
     const joined = run && gap.length < 24 && !/\p{L}/u.test(gap) && (!gap.includes(':') || /[\d"']/.test(gap)); // "phrase: abandon" starts a new run
     const isWord = BIP39.has(m[0].toLowerCase()) && !/[\p{L}\p{N}]/u.test((text[m.index - 1] ?? '') + (text[m.index + m[0].length] ?? ''));
-    if (isWord && joined) { run!.end = m.index + m[0].length; run!.n++; run!.words.add(m[0].toLowerCase()); if (!/^[\s\d.,)-]*$/.test(gap)) run!.loose = true; }
-    else { close(); if (isWord) run = { start: m.index, end: m.index + m[0].length, n: 1, loose: false, words: new Set([m[0].toLowerCase()]) }; }
+    if (isWord && joined) { run!.end = m.index + m[0].length; run!.n++; run!.words.add(m[0].toLowerCase()); spans.push([m.index, m.index + m[0].length]); if (!/^[\s\d.,)-]*$/.test(gap)) run!.loose = true; }
+    else { close(); if (isWord) { run = { start: m.index, end: m.index + m[0].length, n: 1, loose: false, words: new Set([m[0].toLowerCase()]) }; spans.push([m.index, m.index + m[0].length]); } }
     lastEnd = m.index + m[0].length;
   }
   close();
   return out;
+}
+
+/** FREE-day (owner: "counted 13 words for a 12 word phrase"): a list word next to the phrase ("test", "please")
+ *  joined the run. A real phrase is 12, 15, 18, 21 or 24 words and ends in a checksum, so the longest stretch of the run
+ *  whose checksum holds is the phrase (only it is marked, or every such stretch together). Without one, the whole run is marked and the hint never
+ *  names a count no phrase has ("at least 12 words"). */
+const PHRASE_LENGTHS = [24, 21, 18, 15, 12];
+const INDEX = new Map(english.map((w, i) => [w, i]));
+export function checksumOk(words: string[]): boolean {
+  if (!PHRASE_LENGTHS.includes(words.length)) return false;
+  const bits = words.map((w) => INDEX.get(w.toLowerCase())).map((i) => (i === undefined ? 'x' : i.toString(2).padStart(11, '0'))).join('');
+  if (bits.includes('x')) return false;
+  const ent = (words.length * 32) / 3, cs = ent / 32;
+  const bytes = new Uint8Array(ent / 8);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(bits.slice(i * 8, i * 8 + 8), 2);
+  const want = Array.from(sha256(bytes)).map((b) => b.toString(2).padStart(8, '0')).join('').slice(0, cs);
+  return bits.slice(ent) === want;
+}
+function phraseIn(text: string, spans: [number, number][], run: { start: number; end: number; n: number }): Finding {
+  const words = spans.map(([a, b]) => text.slice(a, b));
+  // A 12-word checksum is 4 bits, so a stretch shifted by a word next to the phrase also holds about 1 time in 16:
+  // then every stretch that holds is marked together, so the phrase is always covered whole. The longest length that
+  // holds wins (a 24-word phrase holds 12-word stretches by chance); three list words in a row next to a 12-word
+  // phrase can so read as 15 about 1 time in 16, still covering the phrase.
+  for (const L of PHRASE_LENGTHS) {
+    const at: number[] = [];
+    for (let i = 0; i + L <= words.length; i++) if (checksumOk(words.slice(i, i + L))) at.push(i);
+    if (at.length) return { kind: 'seed', start: spans[at[0]][0], end: spans[at[at.length - 1] + L - 1][1], hint: `${L} words` };
+  }
+  return { kind: 'seed', start: run.start, end: run.end, hint: PHRASE_LENGTHS.includes(run.n) ? `${run.n} words` : `at least ${PHRASE_LENGTHS.find((L) => L <= run.n)} words` };
 }
 
 /** Everything sensitive-looking in `text`, sorted, without overlaps. */

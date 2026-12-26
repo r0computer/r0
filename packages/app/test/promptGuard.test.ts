@@ -174,3 +174,31 @@ group('S1-ids: national ID numbers and cued phones', () => {
     expect(found('we sold 532 000 00 01 units')).toEqual([]);
   });
 });
+
+// FREE-day (owner): the warning said 13 words for a 12-word phrase: a list word next to it ("test", "please") was
+// counted. The checksum finds the phrase itself; without one, no count that no phrase has is named.
+group('prompt guard: the length of a recovery phrase', async () => {
+  const { generateMnemonic } = await import('@scure/bip39');
+  const { wordlist } = await import('@scure/bip39/wordlists/english');
+  const { checksumOk } = await import('../src/lib/promptGuard.ts');
+  const one = (t: string) => { const f = scan(t).filter((x) => x.kind === 'seed'); expect(f, t).toHaveLength(1); return { hint: f[0].hint, text: t.slice(f[0].start, f[0].end) }; };
+  it('a 12- or 24-word phrase with list words next to it is counted as 12 or 24, and the phrase is marked whole', () => {
+    for (let k = 0; k < 40; k++) for (const [bits, n] of [[128, 12], [256, 24]] as const) {
+      const p = generateMnemonic(wordlist, bits);
+      expect(checksumOk(p.split(' '))).toBe(true);
+      for (const t of [`test ${p}`, `${p} please`, `check ${p} please`, `my wallet seed ${p}`, `Here is my recovery phrase ${p}. Is it valid?`, p])
+        { const f = one(t); expect(f.hint, t).toBe(`${n} words`); expect(f.text.includes(p), t).toBe(true); expect(f.text.split(/\s+/).length - n, t).toBeLessThanOrEqual(3); }
+    }
+    expect(one(`test ${SEED12} please`)).toEqual({ hint: '12 words', text: SEED12 }); // the standard test vector
+  });
+  // Known limit: three or more list words in a row next to a 12-word phrase ("can you check ...") hold a 15-word
+  // checksum about 1 time in 16; the longest stretch wins because a 24-word phrase holds 12-word stretches by chance.
+  it('a run with no valid checksum: all of it is marked, the hint never names an impossible count', () => {
+    const P = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+    expect(one(`${P} please`).hint).toBe('at least 12 words');
+    expect(one(`${P} please`).text).toBe(`${P} please`);
+    expect(one(P).hint).toBe('12 words');
+    expect(checksumOk(P.split(' '))).toBe(false);
+    expect(checksumOk(['abandon'])).toBe(false);
+  });
+});

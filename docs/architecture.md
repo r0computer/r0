@@ -81,6 +81,6 @@ Notes on the table:
 ## Pricing (v1)
 
 1 credit = 0.001 USDC. Per message: Qwen 3.6 35B A3B 1 credit, Qwen 3.8 27B and GLM 5.3 Flash 2, DeepSeek V4.1 Flash 3; other models are priced from the provider's token prices (docs/models.md). Each started 64 KiB of encrypted request beyond the first 64 KiB adds the price of about 16,384 input tokens (at least 1 credit), which covers documents.
-Free tier: 20 credits per IP per day. Packs: 100 credits / $0.10, 500 / $0.50, 1000 / $1.00 (test USDC).
+Free tier: 20 credits per IP (IPv6: per /64) per day, 10,000 for everyone together (26-27 Dec 2026 UTC: 5 grants of 20 per address, 50,000 in total, set by R0_FREE_BOOST_* and ending by itself). Packs: 100 credits / $0.10, 500 / $0.50, 1000 / $1.00 (test USDC).
 NEAR list prices (per 1M tokens): Qwen3.8-27B $0.04 in / $1.35 out, DeepSeek V4.1 Flash $0.30 / $1.20. A typical 2k-in / 700-out message costs about $0.001–0.002.
 Output is capped per model (`max_tokens`). The gateway also stops streams after about 1.25 × that many encrypted events, since it cannot read `max_tokens` inside the ciphertext.

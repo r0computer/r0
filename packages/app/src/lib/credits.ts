@@ -16,7 +16,13 @@ export const NO_PAY_WALLET = 'Create a payment wallet in Account, or connect a b
 export const FREE_REFUSED = 'r0-free-refused-';
 const utcDay = () => new Date().toISOString().slice(0, 10);
 export function freeRefusedToday(): boolean { try { return !!localStorage.getItem(FREE_REFUSED + utcDay()); } catch { return false; } }
-export function setFreeRefused(on: boolean): void { try { if (on) localStorage.setItem(FREE_REFUSED + utcDay(), '1'); else localStorage.removeItem(FREE_REFUSED + utcDay()); } catch { /* storage off */ } }
+/** FREE-day: why today's claim was refused: this network address took its share ('address'), or the free credits for
+ *  everyone together are used up ('all'; the gateway's FREE_ALL_USED_UP). The two need different words. */
+export const FREE_ALL_START = "Today's free credits for everyone are used up";
+export function freeRefusedKind(): '' | 'address' | 'all' { try { const v = localStorage.getItem(FREE_REFUSED + utcDay()); return !v ? '' : v === 'all' ? 'all' : 'address'; } catch { return ''; } }
+/** The kind of a refused claim from its error (429 only). */
+export const refusalKind = (e: any): 'address' | 'all' => (String(e?.message ?? '').startsWith(FREE_ALL_START) ? 'all' : 'address');
+export function setFreeRefused(on: boolean | 'all'): void { try { if (on) localStorage.setItem(FREE_REFUSED + utcDay(), on === 'all' ? 'all' : '1'); else localStorage.removeItem(FREE_REFUSED + utcDay()); } catch { /* storage off */ } }
 
 /** S1f: one wallet of blind credits. Verified credits (the default key, free and bought) and bought Shielded credits
  *  (their own key and origin, only bought) are kept apart: their own vault entries, locks, open purchases and doubts. */

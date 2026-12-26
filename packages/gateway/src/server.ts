@@ -77,6 +77,7 @@ import { AgentDemo } from './agentDemo.ts';
 import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { encodeVkey, SIG_ED25519 } from '../../attest/src/note.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { freeBoostFromEnv } from './freeBoost.ts';
 
 const HOME = os.homedir();
 const SECRETS = process.env.R0_SECRETS ?? path.join(HOME, 'work/.secrets');
@@ -346,6 +347,7 @@ async function main() {
     freeCreditsPerDay: Number(process.env.R0_FREE_CREDITS ?? 20),
     ...(Number(process.env.R0_FREE_DAILY_TOTAL) > 0 ? { freeTotalPerDay: Number(process.env.R0_FREE_DAILY_TOTAL) } : {}), // SEC-self
     freeTotalFile: path.join(DATA, 'free-total.json'), // SA-restart
+    ...freeBoostFromEnv(process.env, log), // FREE-day
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
