@@ -51,7 +51,7 @@ export interface Chunk { id: string; object: 'chat.completion.chunk'; created: n
 const NO_CREDITS_CODE = 'insufficient_credits';
 export class R0Error extends Error {
   /** NIGHT-4n: a finer reason when r0 gives one: 'insufficient_credits' (no credits left: buy or claim more; status
-   *  402), 'model_not_found' (status 404). */
+   *  402), 'model_not_found' (status 404), 'aborted' / 'timeout' (NIGHT-4s: stopped by the caller's own signal). */
   readonly code?: string;
   constructor(message: string, readonly type: string, readonly status?: number, code?: string) { super(message); this.name = 'R0Error'; if (code) this.code = code; }
 }
@@ -144,10 +144,11 @@ export class R0 {
     const res = await this.handle(new Request('http://localhost/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p), signal: stop.signal }));
     if (!p.stream || !res.ok) {
       const j: any = await res.json();
+      if (!res.ok && o.signal?.aborted) throw stoppedError(o.signal, String(j.error?.message ?? ''));
       if (!res.ok) { const m = String(j.error?.message ?? 'failed'); throw new R0Error(res.status === 429 && this.o.free && /free credits/i.test(m) ? m + FREE_SDK_HINT : m, j.error?.type ?? 'r0_error', res.status, typeof j.error?.code === 'string' ? j.error.code : undefined); }
       return j as Completion;
     }
-    return chunks(res.body!, stop);
+    return chunks(res.body!, stop, o.signal);
   }
   readonly chat = { completions: { create: this.create.bind(this) as R0['create'] } };
 
@@ -190,7 +191,17 @@ export class R0 {
 }
 
 /** The events of a streamed answer. Leaving the loop early stops the request. An error in the stream is thrown. */
-async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortController): AsyncGenerator<Chunk> {
+/** NIGHT-4s: a call stopped by the caller's own signal (an AbortController, AbortSignal.timeout) is its own case: it was
+ *  thrown as a 502 r0_error, which retry code takes for r0 being down and sends again. Now name 'AbortError' (the
+ *  name fetch uses, still an R0Error), type 'aborted', no status, code 'timeout' for AbortSignal.timeout else 'aborted'. */
+export function stoppedError(signal: AbortSignal, inner: string): R0Error {
+  const timeout = (signal.reason as any)?.name === 'TimeoutError';
+  const e = new R0Error(`${timeout ? 'stopped: your timeout signal ran out' : 'stopped by your abort signal'}; ${/nothing was sent/.test(inner) ? 'nothing was sent' : 'the request may have reached the model already'}`, 'aborted', undefined, timeout ? 'timeout' : 'aborted');
+  e.name = 'AbortError';
+  return e;
+}
+
+export async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortController, signal?: AbortSignal): AsyncGenerator<Chunk> {
   const reader = body.getReader(), dec = new TextDecoder();
   let buf = '', done = false;
   try {
@@ -201,13 +212,16 @@ async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortController):
       for (let i; (i = buf.indexOf('\n\n')) >= 0;) {
         const line = buf.slice(0, i); buf = buf.slice(i + 2);
         if (!line.startsWith('data: ')) continue;
+        // NIGHT-4s: once the caller's signal fired, the rest is not handed out as if the answer were whole (the
+        // relay closed it with a finish chunk and [DONE], so a cut answer looked complete)
+        if (signal?.aborted) { let inner = ''; try { inner = String(JSON.parse(line.slice(6)).error?.message ?? ''); } catch { /* [DONE] */ } throw stoppedError(signal, inner); }
         if (line === 'data: [DONE]') { done = true; break; }
         const j = JSON.parse(line.slice(6));
         if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error', j.error.code === NO_CREDITS_CODE ? 402 : undefined, typeof j.error.code === 'string' ? j.error.code : undefined);
         yield j as Chunk;
       }
     }
-    if (!done) throw new R0Error('the answer ended early', 'r0_error');
+    if (!done) throw signal?.aborted ? stoppedError(signal, '') : new R0Error('the answer ended early', 'r0_error');
   } finally {
     if (!done) { stop.abort(); reader.cancel().catch(() => {}); }
   }

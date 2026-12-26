@@ -108,7 +108,8 @@ the SDK's code, can be paid from r0's own hosts.
 - `r0.receipts.verifyShare(linkOrFileText)`: a shared answer (app.r0.computer/#/s/ link or shared file), checked as the share page does; `opened` holds the text only if it passed, `fromEnclave` when the enclave's signed reply opened to it.
 - `R0Error` with `type`: `r0_verification_failed` (a check failed, **nothing was sent**), `invalid_request_error` or
   `r0_error`; and `code` where r0 knows more: `insufficient_credits` (status 402: no credits left and none can be
-  bought) or `model_not_found` (404).
+  bought) or `model_not_found` (404). A call you stop with `{ signal }` (an AbortController or `AbortSignal.timeout(ms)`)
+  throws `name` `AbortError`, `type` `aborted`, `code` `aborted` or `timeout`, also in the middle of a stream: do not retry it as an r0 failure.
 
 Full guide: https://docs.r0.computer/build.html
 
