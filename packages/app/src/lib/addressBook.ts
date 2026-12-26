@@ -75,6 +75,13 @@ export async function save(p: { id?: string; address: string; label: string; not
     const items = old ?? [];
     const same = (p.id ? items.find((x) => x.id === p.id) : undefined) ?? items.find((x) => x.address.toLowerCase() === address.toLowerCase());
     if (!same && items.length >= MAX_ENTRIES) throw new Error(`You can keep up to ${MAX_ENTRIES} addresses.`);
+    // NIGHT-2u: address poisoning at the moment of saving. A look-alike copied from the wallet's history and saved (or
+    // pasted over a saved entry) would make every later send "from the book" go to the scammer, past the look-alike
+    // check that protects typed addresses. By chance such a match happens once in about 4 billion, so it is refused.
+    const like = imitates(address, items);
+    if (like) throw new Error(`Not saved: ${imitationText(address, like)} If the recipient really gave you this new address, remove "${like.label}" first, then save this one.`);
+    const twin = items.find((x) => x.id !== same?.id && x.label.toLowerCase() === label.toLowerCase());
+    if (twin) throw new Error(`Not saved: "${twin.label}" is already the label of ${twin.address}. Two entries with one label could be mixed up when you pick one to send to; give this one another label.`);
     e = { id: same?.id ?? 'a-' + bytesToHex(randomBytes(6)), address, label, ...(note ? { note } : {}), updatedAt: new Date().toISOString() };
     // Editing an entry to an address another entry already has: keep one.
     const rest = items.filter((x) => x.id !== e.id && x.address.toLowerCase() !== address.toLowerCase());

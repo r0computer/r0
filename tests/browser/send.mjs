@@ -90,6 +90,17 @@ try {
     await p.locator('#bk-label').fill('Ada');
     await p.getByRole('button', { name: 'Save', exact: true }).click();
     await sheet.getByText('Ada', { exact: true }).waitFor();
+    // NIGHT-2u: a look-alike of Ada cannot be saved (address poisoning), nor a second "Ada"
+    await p.getByRole('button', { name: 'Add an address' }).click();
+    await p.locator('#bk-addr').fill(LOOKALIKE.toLowerCase()); // (its mixed case is not a valid checksum)
+    await p.locator('#bk-label').fill('Ada new');
+    await p.getByRole('button', { name: 'Save', exact: true }).click();
+    await sheet.getByText(/^Not saved: .* looks like your saved address "Ada" but is a different one/).waitFor({ timeout: 15000 });
+    await p.locator('#bk-addr').fill('0x90F79bf6EB2c4f870365E785982E1f101E93b906');
+    await p.locator('#bk-label').fill('ada');
+    await p.getByRole('button', { name: 'Save', exact: true }).click();
+    await sheet.getByText(/^Not saved: "Ada" is already the label of/).waitFor({ timeout: 15000 });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
     await sheet.getByRole('tab', { name: 'Send' }).click();
     const sends = () => p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction'));
 
