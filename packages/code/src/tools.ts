@@ -277,6 +277,15 @@ export class Workspace {
       const t = fs.readFileSync(f, 'utf8'), lf = (t.match(/\n/g) ?? []).length;
       if (lf && (t.match(/\r\n/g) ?? []).length === lf) after = content.replace(/\n/g, '\r\n');
     }
+    // NIGHT-3t: models write a whole file without the byte order mark it started with and without its last line end;
+    // keeping both means the diff shows only the real change (no invisible first-line change, no "No newline at end of
+    // file" in git). A file that had neither is written as given.
+    if (typeof after === 'string' && after && fs.statSync(f).size <= 50_000_000) {
+      const t = fs.readFileSync(f, 'utf8');
+      if (t.startsWith('\uFEFF') && !after.startsWith('\uFEFF')) after = '\uFEFF' + after;
+      const end = t.endsWith('\r\n') ? '\r\n' : t.endsWith('\n') ? '\n' : '';
+      if (end && !after.endsWith('\n')) after += after.includes('\r\n') || end === '\r\n' && !after.includes('\n') ? '\r\n' : '\n';
+    }
     return this.change(f, after, 'Replace');
   }
   async edit(p: unknown, oldText: unknown, newText: unknown) {
