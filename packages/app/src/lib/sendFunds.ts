@@ -186,6 +186,24 @@ export async function simulateSend(read: Reader, asset: Asset, from: string, to:
   return moved ? { ok: true } : { ok: false, why: `it would not move ${formatAmount(amount, 6)} USDC to that address` };
 }
 
+/** NIGHT-2z: sends made from this page, kept in memory only (never stored): a send that seemed to fail (the wallet was
+ *  slow, the sheet was closed, "not confirmed after 10 minutes") was easily made a second time. The review card of
+ *  another send to the same address in the next hour says so. */
+export interface RecentSend { to: string; asset: Asset; amount: bigint; at: number; hash: string; state: SendResult['state']; arrived?: boolean }
+const recent: RecentSend[] = [];
+export const RECENT_MS = 60 * 60_000;
+export function rememberSend(r: RecentSend): void { recent.push(r); while (recent.length > 20) recent.shift(); }
+export function forgetSends(): void { recent.length = 0; }
+/** The latest send to this address within the hour, as a sentence for the review card; '' when there is none. */
+export function sentBefore(to: string, now = Date.now()): string {
+  const r = [...recent].reverse().find((x) => lc(x.to) === lc(to) && now - x.at < RECENT_MS);
+  if (!r) return '';
+  const min = Math.max(1, Math.round((now - r.at) / 60_000));
+  const what = `${formatAmount(r.amount, ASSETS[r.asset].decimals)} ${r.asset}`;
+  const how = r.state === 'done' || (r.state === 'replaced' && r.arrived) ? 'and it arrived' : r.state === 'reverted' ? 'and it failed on Base (nothing was moved)' : r.state === 'replaced' && r.arrived === false ? 'and it was cancelled in the wallet (nothing was moved)' : 'and it was not confirmed yet when r0 stopped watching; it may still land';
+  return `You already sent ${what} to this address ${min === 1 ? 'a minute' : `${min} minutes`} ago from this page, ${how} (transaction ${r.hash.slice(0, 10)}…). Sending now sends again; check your wallet's activity list first.`;
+}
+
 /** NIGHT-2y: "All" on the Send form. Typing a balance by hand is where digits get lost (0.04 for 0.4), and an ETH
  *  balance sent whole leaves nothing for the fee (the send then stops at the balance check). The amount is the whole
  *  balance, less FEE_RESERVE for ETH, and at most 99 USD's worth (r0's limit is 100 USD a send, and the price moves). */

@@ -198,6 +198,12 @@ try {
     await auditOrThrow(p, `send done ${name}`, { dialog: '[role=dialog]' });
     assert.equal(await sheet.locator('#send-save-label').count(), 0, 'save offered for a picked entry');
 
+    // NIGHT-2z: Ada again right after: the review card says the 25 USDC went there minutes ago
+    await p.locator('#send-amount').fill('25');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await card.getByRole('alert').filter({ hasText: /^You already sent 25 USDC to this address a minute ago from this page, and it arrived \(transaction 0x[0-9a-f]{8}…\)\. Sending now sends again/ }).waitFor({ timeout: 30000 });
+    assert.equal((await sends()).length, 1, 'sent again without a tap');
+
     // NIGHT-2v: 5 USDC to a typed address that arrived: offer to save it; saved, it is in the book
     const BEA = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
     await p.locator('#send-amount').fill('5');
