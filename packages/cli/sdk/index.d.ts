@@ -24,6 +24,7 @@ export interface R0Options {
   /** Base Sepolia node (payments; receipts anchored until 2026-12-21). */ rpc?: string;
   /** Base mainnet node (receipts anchored since 2026-12-21; token details when network is 'base'). */ rpcBase?: string;
   /** Where privateKey or wallet pays: 'base-sepolia' (default, test USDC) or 'base' (real USDC on Base mainnet, only while r0 sells it; those credits are kept apart and spent only with this setting). */ network?: 'base-sepolia' | 'base';
+  /** Called after a credit pack was bought with privateKey or wallet: how many credits, and the payment's transaction when r0 names it (from SDK 0.3.43 in these types; the option itself is older). */ onBuy?: (credits: number, tx?: string) => void;
   api?: string;
   fetchImpl?: typeof fetch;
   /** An invite code (r0i-...) for Shielded models. Used only when a call names one ("shielded/..."): the model's provider reads what is sent, so personal data is swapped on this computer first. Verified stays the default. */ shieldedInvite?: string;
