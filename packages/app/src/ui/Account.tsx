@@ -2,11 +2,12 @@
 // wallet that buys credits (create one here, or connect a browser wallet). Import and key export are under Advanced.
 // Nothing here is sent to r0: the vault lock and wallet key stay on this device; the wallet address reaches the
 // Base Sepolia network only when you pay or check a balance.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import * as vault from '../lib/vault.ts';
 import * as wallet from '../lib/wallet.ts';
 import type { PayWallet } from '../lib/wallet.ts';
 import { copyText } from './md.tsx';
+import { watchFunds } from '../lib/fundsWatch.ts';
 import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
 import { WalletQr } from './WalletQr.tsx';
@@ -76,6 +77,15 @@ export function Account({ onCredits }: { onCredits: () => void }) {
   const [qr, setQr] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
   const [phrase, setPhrase] = useState<string>();
+  // NIGHT-2p: after Copy, QR or a faucet link, the balance is read again when the page comes back (and every 15 s, 3 min)
+  const [watching, setWatching] = useState(0); const [arrived, setArrived] = useState('');
+  const balRef = useRef<string | undefined>(undefined); balRef.current = bal;
+  const watch = () => { setArrived(''); setWatching(Date.now()); };
+  useEffect(() => {
+    if (!watching || !w) return;
+    const addr = w.address, before = balRef.current;
+    return watchFunds(() => wallet.usdcBalance(addr), before, (v, up) => { if (up) setArrived(`Test USDC arrived: the balance went from ${balRef.current ?? before} to ${v}.`); setBal(v); });
+  }, [watching, w?.address]);
   // W4: a verified Basename / ENS name, looked up through the relay only for wallets that existed before (connected or
   // imported); a wallet created here is new and cannot have one, so creating it still sends nothing.
   const [name, setName] = useState<import('../lib/names.ts').Name>();
@@ -164,7 +174,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
         </div>
       </>      ) : (
         <div class="wallet-card">
-          <div class="row"><span class="mono">{w.address}</span><span class="addr-actions"><button class="link" onClick={async () => { if (await copyText(w.address)) setMsg('Address copied.'); }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button><button class="link" aria-expanded={qr} aria-controls="wallet-qr" onClick={() => setQr(!qr)}><Icon name="qr" size={13} />{qr ? 'Hide QR' : 'QR'}</button></span></div>
+          <div class="row"><span class="mono">{w.address}</span><span class="addr-actions"><button class="link" onClick={async () => { if (await copyText(w.address)) { setMsg('Address copied. r0 checks the test USDC balance again when you come back.'); watch(); } }} aria-label="Copy wallet address"><Icon name="copy" size={13} />Copy</button><button class="link" aria-expanded={qr} aria-controls="wallet-qr" onClick={() => { if (!qr) watch(); setQr(!qr); }}><Icon name="qr" size={13} />{qr ? 'Hide QR' : 'QR'}</button></span></div>
           {qr && <WalletQr id="wallet-qr" address={w.address} />}
           {other && <p class="small warn-text" role="status">Your wallet now uses {short(other)}, not this address, so payments stop until they match.{' '}
             <button class="link" disabled={busy} onClick={() => act(wallet.connectWallet, `Now using ${short(other)}.`)}>{`Use ${short(other)}`}</button></p>}
@@ -182,13 +192,14 @@ export function Account({ onCredits }: { onCredits: () => void }) {
           {w.kind === 'local' && w.backup === 'phrase' && <p class="small muted">Backed up with its recovery phrase.</p>}
           {w.kind === 'smart' && <p class="small muted">Your passkey confirms each payment. The account needs test USDC only, no ETH: r0 sets it up on Base Sepolia with your first payment.</p>}
           {w.kind === 'browser' && w.via === 'base' && <div class="add-funds">
-            <p class="small"><b>Add funds</b> (test network): send test USDC to this address from <a href="https://faucet.circle.com/" target="_blank" rel="noopener noreferrer">Circle's test faucet</a> (pick Base Sepolia), and a little test ETH for the network fee from a <a href="https://docs.base.org/base-chain/tools/network-faucets" target="_blank" rel="noopener noreferrer">Base Sepolia faucet</a>. Test money has no value. Adding real funds stays off until trading on Base mainnet is switched on.</p>
+            <p class="small"><b>Add funds</b> (test network): send test USDC to this address from <a href="https://faucet.circle.com/" target="_blank" rel="noopener noreferrer" onClick={watch}>Circle's test faucet</a> (pick Base Sepolia), and a little test ETH for the network fee from a <a href="https://docs.base.org/base-chain/tools/network-faucets" target="_blank" rel="noopener noreferrer">Base Sepolia faucet</a>. Test money has no value. Adding real funds stays off until trading on Base mainnet is switched on.</p>
             <CreateWalletLines />
           </div>}
           <div class="account-actions">
             <button class="btn ghost" disabled={busy} onClick={() => act(async () => setBal(await wallet.usdcBalance(w.address)))}>Check test USDC balance</button>
             <button class="btn ghost" onClick={onCredits}>Buy credits</button>
           </div>
+          {arrived && <p class="small" role="status"><b>{arrived}</b></p>}
           {bal !== undefined && <p class="small">Balance: <b>{bal} test USDC</b>. <span class="muted">Read through r0's relay: the public node sees r0's server, not your IP; the relay sees your IP, not the address.</span></p>}
           {!confirmForget
             ? <button class="link danger" onClick={() => setConfirmForget(true)}>{w.kind === 'browser' ? 'Disconnect' : w.kind === 'smart' ? 'Remove passkey account from this device' : 'Remove wallet from this device'}</button>
