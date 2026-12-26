@@ -236,7 +236,7 @@ function pocket(P: Pocket) {
     const j = r.json;
     if (!r.ok) {
       const why = String(j.error ?? 'payment failed');
-      if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); throw Object.assign(new Error(why), { dropped: true }); }
+      if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); const { plainBuyError } = await import('./buyError.ts'); throw Object.assign(new Error(plainBuyError(why, P.kind === 'base' ? 'main' : 'test')), { dropped: true }); }
       throw pending(why);
     }
     const { finalizeTokens } = await import('./tokenWork.ts');
