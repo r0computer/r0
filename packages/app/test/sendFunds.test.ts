@@ -25,6 +25,7 @@ function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: an
   const read: Reader = async (chain, calls) => calls.map((c: any) => {
     asked.push(c.method);
     if (c.method === 'eth_getBalance') return { result: '0x' + (o.eth ?? 10n ** 18n).toString(16) };
+    if (c.method === 'eth_gasPrice') return { result: '0x' + (5_000_000n).toString(16) };
     if (c.method === 'eth_call') {
       const { to, data } = c.params[0]; const t = to.toLowerCase();
       if (t === ETH_FEED) return o.ethUsd === null ? { error: 'x' } : { result: feed(o.ethUsd ?? 3000) };
@@ -179,6 +180,9 @@ describe('sendFunds', () => {
     const w = wallet();
     await expect(sendFunds(w.eth, node({ usdc: 1_000_000n }).read, { asset: 'USDC', amount: 2_000_000n, to: to() })).rejects.toThrow(/holds 1 USDC on Base: not enough for 2 USDC. Nothing was sent/);
     await expect(sendFunds(w.eth, node({ eth: 10n ** 16n }).read, { asset: 'ETH', amount: 10n ** 16n, to: to() })).rejects.toThrow(/network fee is paid in ETH too/);
+    // NIGHT-2x: USDC with no ETH (or too little) for the fee stops before the wallet is asked
+    await expect(sendFunds(w.eth, node({ eth: 0n }).read, { asset: 'USDC', amount: 1_000_000n, to: to() })).rejects.toThrow(/holds no ETH on Base, and the network fee for a USDC send is paid in ETH\. Nothing was sent\./);
+    await expect(sendFunds(w.eth, node({ eth: 1000n }).read, { asset: 'USDC', amount: 1_000_000n, to: to() })).rejects.toThrow(/holds 0\.000000000000001 ETH on Base, less than the network fee for a USDC send \(up to 0\.0000005 ETH/);
     expect(sent(w)).toHaveLength(0);
   });
   it('a simulation that fails or moves something else stops', async () => {

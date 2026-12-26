@@ -24,7 +24,7 @@ const AGG = parseAbi(['function latestRoundData() view returns (uint80, int256, 
 const T = parseAbi(['function transfer(address,uint256)']);
 const feed = (usd) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
-const sims = []; let receipts = 0;
+const sims = []; let receipts = 0, ethBal = 10n ** 18n;
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
@@ -33,7 +33,8 @@ const node = http.createServer((req, res) => {
       const ok = (result) => ({ jsonrpc: '2.0', id: c.id, result });
       const p = c.params;
       switch (c.method) {
-        case 'eth_getBalance': return ok('0x' + (10n ** 18n).toString(16));
+        case 'eth_getBalance': return ok('0x' + ethBal.toString(16));
+        case 'eth_gasPrice': return ok('0x' + (5_000_000n).toString(16));
         case 'eth_call': {
           const t = p[0].to.toLowerCase();
           if (t === ETH_FEED) return ok(feed(3000));
@@ -167,6 +168,12 @@ try {
     await card.waitFor();
     assert.doesNotMatch(await card.innerText(), /about .* USD\)/, 'USDC needs no dollar line');
     await card.getByLabel('I compared the full address with the one the recipient gave me').check();
+    // NIGHT-2x: no ETH for the network fee: said before the wallet is asked; with ETH back, the same card sends
+    ethBal = 0n;
+    await go.click();
+    await sheet.getByText(/Your wallet holds no ETH on Base, and the network fee for a USDC send is paid in ETH\. Nothing was sent\./).waitFor({ timeout: 30000 });
+    assert.equal((await sends()).length, 0, 'wallet asked without ETH for the fee');
+    ethBal = 10n ** 18n;
     await p.evaluate(() => { window.__wallet.slow = 1500; });
     await go.click();
     await sheet.getByText(/Confirm it in your wallet: 25 USDC to 0x3C44…93BC/).waitFor({ timeout: 30000 });

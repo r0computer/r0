@@ -186,6 +186,22 @@ export async function simulateSend(read: Reader, asset: Asset, from: string, to:
   return moved ? { ok: true } : { ok: false, why: `it would not move ${formatAmount(amount, 6)} USDC to that address` };
 }
 
+/** NIGHT-2x: gas for one USDC transfer on Base with room to spare (a transfer uses about 40,000 to 65,000). */
+export const USDC_SEND_GAS = 100_000n;
+/** ETH the sender holds on Base and the fee a USDC send needs at today's gas price (1 wei when the price cannot be read,
+ *  so only an empty balance stops it); undefined when the balance cannot be read. */
+export async function ethForFee(read: Reader, from: string): Promise<{ have: bigint; need: bigint } | undefined> {
+  const [b, g] = await onBase(read)([{ method: 'eth_getBalance', params: [from, 'latest'] }, { method: 'eth_gasPrice', params: [] }]);
+  const hex = (r: { result?: unknown } | undefined) => typeof r?.result === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(r.result) ? BigInt(r.result) : undefined;
+  const have = hex(b), price = hex(g);
+  return have === undefined ? undefined : { have, need: price ? price * USDC_SEND_GAS : 1n };
+}
+export function feeShortText(f: { have: bigint; need: bigint }): string {
+  const tail = 'Nothing was sent. Put a little ETH on Base in this wallet first (from an exchange or another wallet; 0.0001 ETH covers many sends today), then send again.';
+  return f.have === 0n ? `Your wallet holds no ETH on Base, and the network fee for a USDC send is paid in ETH. ${tail}`
+    : `Your wallet holds ${formatAmount(f.have, 18)} ETH on Base, less than the network fee for a USDC send (up to ${formatAmount(f.need, 18)} ETH at today's price). ${tail}`;
+}
+
 export type SendStep = 'checking' | 'sign' | 'mining';
 export type SendResult =
   | { state: 'done' | 'reverted'; hash: string }
@@ -213,6 +229,12 @@ export async function sendFunds(eth: Eth, read: Reader, p: { asset: Asset; amoun
     if (bal === undefined) throw new Error(`Your ${A.symbol} balance on Base could not be read. Nothing was sent. Try again in a minute.`);
     const need = A.native ? p.amount + FEE_RESERVE : p.amount;
     if (bal < need) throw new Error(`Your wallet holds ${formatAmount(bal, A.decimals)} ${A.symbol} on Base${A.native ? ', and the network fee is paid in ETH too' : ''}: not enough for ${amt}. Nothing was sent.`);
+    // NIGHT-2x: a USDC send's network fee is paid in ETH. With no ETH on Base the wallet failed in its own words (or
+    // showed a fee screen with no way on), after the address had been compared; now it is said before the wallet opens
+    if (!A.native) {
+      const f = await ethForFee(read, from).catch(() => undefined);
+      if (f && f.have < f.need) throw new Error(feeShortText(f));
+    }
     const sim = await simulateSend(read, p.asset, from, p.to.address, p.amount).catch((e) => ({ ok: false as const, why: String(e?.message ?? e).slice(0, 80) }));
     if (!sim.ok) throw new Error(`The send was tried on a copy of Base first and ${sim.why}. Nothing was sent.`);
     if (o.open && !o.open()) throw new Error('Closed. Nothing was sent.');
