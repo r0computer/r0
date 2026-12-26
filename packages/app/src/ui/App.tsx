@@ -128,6 +128,7 @@ import { untilUtcMidnight } from '../lib/utcReset.ts';
 import { isDeclined } from '../lib/walletAsk.ts';
 import { previewNote } from '../lib/tradePreview.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
+import { keepAwake } from '../lib/wakeLock.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -636,6 +637,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const syncTimer = useRef<any>(undefined);
   const streamingRef = useRef(false);
   streamingRef.current = streaming;
+  useEffect(() => (streaming ? keepAwake() : undefined), [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
   const chatRef = useRef(chat);
   chatRef.current = chat;
   /** SA-upgrade: the chat being opened from the list (its records are read and decrypted first). While it is, the
