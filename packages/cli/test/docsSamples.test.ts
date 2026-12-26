@@ -79,7 +79,7 @@ describe.skipIf(!fs.existsSync(PAGE))('X3-docs: the samples of the Build with r0
     expect(await run(quick, find(/stream: true/))).toMatch(/\S{3,}[\s\S]*0x[0-9a-f]{64}\n$/);
     const models = await run(quick, find(/models\.list/));
     expect(models).toMatch(/ \d+ credits/); expect(models).toMatch(/pass /);
-    expect(await run(quick, find(/instanceof R0Error/))).toMatch(/invalid_request_error messages must be a non-empty array\n$/);
+    expect(await run(quick, find(/instanceof R0Error/))).toMatch(/invalid_request_error messages is empty: give at least one, such as \[\{ "role": "user", "content": "Hello" \}\]\n$/);
   });
   it('a tool call and its result', async () => {
     expect(await run(quick, find(/tool_call_id/))).toMatch(/The tool said: Order Where is order 7\?: shipped on Monday\n$/); // the simulated model passes the question on as q
@@ -101,7 +101,7 @@ describe.skipIf(!fs.existsSync(PAGE))('X3-docs: the samples of the Build with r0
     expect(q).toMatch(/free: true/); expect(stream).toMatch(/stream: true/); expect(errors).toMatch(/instanceof R0Error/);
     expect(await run(q)).toMatch(/\S{3,}[\s\S]*(verified|degraded|demo) 0x[0-9a-f]{64}\n$/);
     expect(await run(q, stream)).toMatch(/0x[0-9a-f]{64}\n\S/); // the streamed text follows the quick start's output
-    expect(await run(q, errors)).toMatch(/invalid_request_error - messages must be a non-empty array\n$/);
+    expect(await run(q, errors)).toMatch(/invalid_request_error - messages is empty: give at least one, such as \[\{ "role": "user", "content": "Hello" \}\]\n$/);
   });
   it('no sample is left out', () => {
     const run = [/free: true/, /tool_call_id/, /receipts\.verify/, /stream: true/, /models\.list/, /instanceof R0Error/, /generatePrivateKey\(\)/, /readFileSync\('wallet\.key'/];

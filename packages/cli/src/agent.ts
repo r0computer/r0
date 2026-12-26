@@ -367,12 +367,23 @@ const err = (status: number, message: string, type = 'invalid_request_error', co
 export const NO_CREDITS = 'insufficient_credits';
 const noCredits = (m: string) => Object.assign(new Error(m), { code: NO_CREDITS });
 
-function cleanMessages(x: unknown): ChatMessage[] | string {
-  if (!Array.isArray(x) || !x.length) return 'messages must be a non-empty array';
+/** NIGHT-4y: shape mistakes said what was wrong in general only ("messages must be a non-empty array" for a plain
+ *  string, "message content must be ..." for { text } or Gemini's parts); now which message, what it had, and the form. */
+const FORM = '[{ "role": "user", "content": "Hello" }]';
+const ROLE_FOR: Record<string, string> = { human: 'user', model: 'assistant', ai: 'assistant', bot: 'assistant', function: 'tool' };
+export function cleanMessages(x: unknown): ChatMessage[] | string {
+  if (x === undefined || x === null) return `messages is missing: give a list such as ${FORM}`;
+  if (typeof x === 'string') return `messages is a text, not a list: give ${FORM.replace('Hello', x.length > 40 ? x.slice(0, 40) + '...' : x.replace(/["\\]/g, '\\$&'))}`;
+  if (!Array.isArray(x)) return `messages is ${typeof x === 'object' ? 'one object' : `a ${typeof x}`}, not a list: put the message${typeof x === 'object' ? '' : 's'} in [ ], such as ${FORM}`;
+  if (!x.length) return `messages is empty: give at least one, such as ${FORM}`;
   if (x.length > MAX_MESSAGES) return `at most ${MAX_MESSAGES} messages`;
   const out: ChatMessage[] = [];
-  for (const m of x as any[]) {
-    if (!m || !['system', 'user', 'assistant', 'developer', 'tool'].includes(m.role)) return 'each message needs role system, user, assistant or tool';
+  for (const [i, m] of (x as any[]).entries()) {
+    if (!m || typeof m !== 'object') return `messages[${i}] is ${m === null ? 'null' : `a ${typeof m}`}: each message is an object such as { "role": "user", "content": "Hello" }`;
+    if (!['system', 'user', 'assistant', 'developer', 'tool'].includes(m.role)) {
+      const like = typeof m.role === 'string' ? ROLE_FOR[m.role.toLowerCase()] ?? (['system', 'user', 'assistant', 'developer', 'tool'].includes(m.role.toLowerCase()) ? m.role.toLowerCase() : undefined) : undefined;
+      return `messages[${i}] has ${m.role === undefined ? 'no role' : `role ${JSON.stringify(m.role).slice(0, 40)}`}: use system, user, assistant or tool${like ? ` (here probably "${like}")` : ''}`;
+    }
     if (m.role === 'tool') {
       const t = typeof m.content === 'string' ? m.content : Array.isArray(m.content) && m.content.every((p: any) => p?.type === 'text' && typeof p.text === 'string') ? m.content.map((p: any) => p.text).join('\n') : undefined;
       if (typeof m.tool_call_id !== 'string' || !m.tool_call_id || t === undefined) return 'a tool message needs tool_call_id and its result as text';
@@ -385,7 +396,10 @@ function cleanMessages(x: unknown): ChatMessage[] | string {
     }
     const role = m.role === 'developer' ? 'system' : m.role;
     if (typeof m.content === 'string') { out.push({ role, content: m.content }); continue; }
-    if (!Array.isArray(m.content)) return 'message content must be a string or an array of parts';
+    if (!Array.isArray(m.content)) {
+      const other = ['text', 'parts', 'message', 'msg', 'prompt', 'body'].find((k) => m[k] !== undefined);
+      return `messages[${i}] ${m.content === undefined ? `has no content${other ? ` (it has "${other}", which is not read)` : ''}` : `has content that is a ${m.content === null ? 'null' : typeof m.content}`}: content must be a text, or a list of parts such as [{ "type": "text", "text": "Hello" }]`;
+    }
     const parts: any[] = [];
     for (const p of m.content) {
       if (p?.type === 'text' && typeof p.text === 'string') parts.push({ type: 'text', text: p.text });
@@ -442,6 +456,10 @@ export function agentHandler(o: ServeOptions) {
     try { b = JSON.parse(raw); } catch { return err(400, 'body is not JSON'); }
     const messages = cleanMessages(b.messages);
     if (typeof messages === 'string') return err(400, messages);
+    // NIGHT-4y: Anthropic's form puts the instructions in a top-level system field; it was dropped without a word, so
+    // the model answered without them. OpenAI's API refuses unknown fields too.
+    if (b.system !== undefined && b.system !== null) return err(400, 'system is not a field of a chat request here (that is the Anthropic API\'s form), so the instructions would be left out: put them first in messages, as { "role": "system", "content": "..." }');
+    for (const k of ['max_tokens', 'max_completion_tokens']) if (b[k] !== undefined && b[k] !== null && !(typeof b[k] === 'number' && Number.isInteger(b[k]) && b[k] > 0)) return err(400, `${k} must be a whole number above 0 (it is ${JSON.stringify(b[k]).slice(0, 30)}), or left out`);
     if (b.n !== undefined && b.n !== 1) return err(400, 'n must be 1');
     if (typeof b.model === 'string' && b.model.startsWith(SHIELDED_PREFIX)) return shieldedRoute(b, messages, req.signal);
     const how = sampling(b);

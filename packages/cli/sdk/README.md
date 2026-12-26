@@ -44,7 +44,7 @@ try {
   await r0.chat.completions.create({ messages: [] });
 } catch (e) {
   if (!(e instanceof R0Error)) throw e;
-  console.log(e.type, e.code ?? '-', e.message);   // invalid_request_error - messages must be a non-empty array
+  console.log(e.type, e.code ?? '-', e.message);   // invalid_request_error - messages is empty: give at least one, such as [{ "role": "user", "content": "Hello" }]
 }
 ```
 
