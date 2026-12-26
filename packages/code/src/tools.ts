@@ -60,9 +60,15 @@ export const TOOLS: ToolDef[] = [
   { name: 'search', readOnly: true, description: 'Search the project files for a plain text (not a regular expression). Returns path:line: text, at most 100 hits (and how many there are in all). A path may name a folder or one file.', parameters: { type: 'object', properties: { text: { type: 'string' }, path: { type: 'string' } }, required: ['text'] } },
   { name: 'write_file', readOnly: false, description: 'Create or replace a whole file. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
   { name: 'edit_file', readOnly: false, description: 'Replace one exact piece of text in a file with another. old_text must appear exactly once. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } }, required: ['path', 'old_text', 'new_text'] } },
-  { name: 'run_command', readOnly: false, description: 'Run a shell command in the project folder (for example tests or a build). The user sees the exact command and must agree. 120 s limit.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
+  { name: 'run_command', readOnly: false, description: 'Run a shell command in the project folder (for example tests or a build). Every command starts in the project folder: to work in a subfolder, use cd FOLDER && COMMAND in one command. The user sees the exact command and must agree. 120 s limit.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
 ];
 
+/** NIGHT-3aa: the folder when a command does nothing but change folder (cd, pushd, chdir, Set-Location, sl), '' for a
+ *  bare `cd`; undefined for anything else (`cd src && npm test`, `cd src; ls` run as usual). */
+export function onlyCd(command: string): string | undefined {
+  const m = /^\s*(?:cd|pushd|chdir|set-location|sl)(?:\s+(?:-[a-z]+\s+)?("[^"]*"|'[^']*'|[^\s;&|<>]+))?\s*;?\s*$/i.exec(command);
+  return m ? (m[1] ?? '') : undefined;
+}
 /** NIGHT-3z: "old_text appears 3 times" alone left the model guessing which one to widen (it often re-sent the same
  *  text, or rewrote the whole file). Now the lines are named, so it can read around them and add a line that differs. */
 const WIDEN = 'Add a line above or below it that differs between these places (read_file with start_line and end_line shows them), so it appears once.';
@@ -367,6 +373,10 @@ export class Workspace {
 
   async run(command: string): Promise<string> {
     if (!command.trim()) throw new Error('command is empty');
+    // NIGHT-3aa: `cd frontend` as a command of its own, then `npm test` as the next: every command starts in the project
+    // folder again, so the second ran in the wrong place (and the user was asked twice). Said at once, nothing run.
+    const dir = onlyCd(command);
+    if (dir !== undefined) return `Not run, and the user was not asked: every command starts in the project folder, so "${command.trim()}" on its own changes nothing for the next command. Put it in the same command, for example: ${dir ? `cd ${dir} && ` : 'cd FOLDER && '}npm test`;
     if (!this.opts.autoApprove && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${command}\n(in ${homeShort(this.root)})` }))) return 'The user did not allow this command. It was not run.';
     return runShell(command, this.root, this.opts.timeoutMs ?? 120_000, this.signal);
   }
