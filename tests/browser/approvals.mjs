@@ -103,7 +103,7 @@ try {
     await auditOrThrow(p, `approvals attached ${name}`);
     assert.match(await p.locator('textarea').inputValue(), /^Explain these approvals/);
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
-    await p.keyboard.press('Enter');
+    await p.keyboard.press('Control+Enter');
     await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
     assert.match(await p.locator('.msg.assistant').last().innerText(), /and an attached document/);
     r[name] = 'ok';

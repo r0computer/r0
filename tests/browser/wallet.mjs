@@ -84,7 +84,7 @@ try {
 
     // Focus is back in the message box, so Enter sends the question with the report
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
-    await p.keyboard.press('Enter');
+    await p.keyboard.press('Control+Enter');
     await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
     // The prompt guard did not stop the report (the user chose to share the address) ...
     assert.equal(await p.locator('#guard-msg').count(), 0);

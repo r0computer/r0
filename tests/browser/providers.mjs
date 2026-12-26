@@ -80,7 +80,7 @@ await p.locator('.badge').filter({ hasText: /Demo mode/ }).waitFor({ timeout: 30
 await p.waitForTimeout(300);
 c0 = await credits(p);
 await p.locator('textarea').fill('#outage please answer anyway');
-await p.keyboard.press('Enter');
+await p.keyboard.press('Control+Enter');
 await idle(p);
 const fo = last().locator('.failover');
 await fo.waitFor({ timeout: 30000 });

@@ -28,7 +28,7 @@ await Promise.all(Object.entries({ narrow: { width: 360, height: 640 }, mobile: 
   await audit(p, `${size} chat-empty`);
   await p.locator('.model-btn').click(); await audit(p, `${size} picker`); await p.locator('.hw-btn').first().click(); await p.getByRole('dialog').waitFor(); await audit(p, `${size} picker details`); await focusStaysIn(p, `${size} picker details`, '[role=dialog]'); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
   await p.locator('textarea').fill('Show formatting please');
-  await p.keyboard.press('Enter');
+  await p.keyboard.press('Control+Enter');
   try { await p.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 }); }
   catch (e) { console.log('NO ANSWER at', size, (await p.locator('.msgs').innerText()).slice(-400)); throw e; }
   await audit(p, `${size} chat-answer`);
@@ -45,10 +45,10 @@ await Promise.all(Object.entries({ narrow: { width: 360, height: 640 }, mobile: 
   await p.getByRole('button', { name: 'New persona' }).click(); await audit(p, `${size} persona-editor`);
   await p.keyboard.press('Escape');
   await p.getByRole('button', { name: 'Compare', exact: true }).click(); await audit(p, `${size} compare-composer`);
-  await p.locator('textarea').fill('Compare these'); await p.keyboard.press('Enter');
+  await p.locator('textarea').fill('Compare these'); await p.keyboard.press('Control+Enter');
   await p.locator('.compare .cmp-col').nth(1).getByRole('button', { name: /Copy answer from/ }).waitFor({ timeout: 30000 });
   await audit(p, `${size} compare-answers`);
-  await p.locator('textarea').fill('Leave a guard: a@b.example'); await p.keyboard.press('Enter'); await p.locator('.guard').waitFor();
+  await p.locator('textarea').fill('Leave a guard: a@b.example'); await p.keyboard.press('Control+Enter'); await p.locator('.guard').waitFor();
   await audit(p, `${size} prompt-guard`); await p.locator('textarea').fill('');
   await p.getByRole('button', { name: 'Compare', exact: true }).click();
   if (size !== 'desktop') { await p.getByLabel('Menu', { exact: true }).click(); await audit(p, `${size} drawer`); await focusStaysIn(p, `${size} drawer`, '.drawer'); }
@@ -67,7 +67,7 @@ await Promise.all(Object.entries({ narrow: { width: 360, height: 640 }, mobile: 
   const conn = p.getByRole('button', { name: 'Manage connected assistants' });
   if (await conn.count()) { await conn.click(); await sheet('Connected assistants', 'connections'); } else await p.keyboard.press('Escape');
   if (size !== 'desktop') await p.getByLabel('Menu', { exact: true }).click();
-  await p.locator('.newfolder').click(); await p.getByLabel('New folder name').fill('Work notes'); await p.keyboard.press('Enter');
+  await p.locator('.newfolder').click(); await p.getByLabel('New folder name').fill('Work notes'); await p.keyboard.press('Control+Enter');
   await p.getByRole('button', { name: 'Options for folder Work notes' }).click(); await audit(p, `${size} folder menu`);
   await p.getByRole('menuitem', { name: /^Instructions/ }).click(); await sheet('Folder Work notes', 'folder instructions');
   await p.locator('.wallet-toggle').click(); await sheet('Wallet', 'wallet');

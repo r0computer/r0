@@ -36,7 +36,7 @@ await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ ti
 await p.getByRole('button', { name: 'Incognito' }).click();
 await p.getByText('Incognito: this chat is not saved').waitFor();
 await p.locator('textarea').fill('incognito secret question ZQX');
-await p.keyboard.press('Enter');
+await p.keyboard.press('Control+Enter');
 await p.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 });
 await waitIdle();
 await p.screenshot({ path: `${out}/17-incognito-desktop.png` });
@@ -59,7 +59,7 @@ r.incognito = { vaultChatKeys: 0, listed: 0, searchable: false, leavePrompt: tru
 // turning incognito off, then a normal chat is saved
 await p.getByRole('button', { name: 'Incognito' }).click();
 await p.locator('textarea').fill('normal saved chat');
-await p.keyboard.press('Enter');
+await p.keyboard.press('Control+Enter');
 await p.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 });
 await waitIdle();
 s = await storage();
@@ -104,7 +104,7 @@ await m.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ ti
 await m.getByRole('button', { name: 'Incognito' }).click();
 await m.getByText('Incognito: this chat is not saved').waitFor();
 await m.locator('textarea').fill('mobile incognito');
-await m.keyboard.press('Enter');
+await m.keyboard.press('Control+Enter');
 await m.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 });
 assert.equal(await overflow(), false, 'mobile incognito overflows');
 await m.screenshot({ path: `${out}/20-incognito-mobile.png` });

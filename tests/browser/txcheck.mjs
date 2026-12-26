@@ -142,7 +142,7 @@ try {
     await p.screenshot({ path: `${out}/w2-txcheck-attached-${name}.png`, caret: 'initial' });
     await auditOrThrow(p, `txcheck attached ${name}`);
     await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
-    await p.keyboard.press('Enter');
+    await p.keyboard.press('Control+Enter');
     await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
     assert.equal(await p.locator('#guard-msg').count(), 0, 'the prompt guard stopped the hex report');
     assert.match(await p.locator('.msg.assistant').last().innerText(), /and an attached document/);

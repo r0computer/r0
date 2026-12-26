@@ -18,7 +18,7 @@ await Promise.all([['mobile', 390, 844, true], ['desktop', 1280, 820, false]].ma
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 20000 }).catch(async (e) => { throw new Error(`${size}: no verified badge. Page: ${(await p.locator('body').innerText()).slice(0, 400)} Errors: ${errors}`); });
   const box = p.locator('.composer textarea');
   const said = () => p.locator('.user-text').allInnerTexts();
-  const ask = async (t) => { const n = await p.locator('.user-text').count(); if (t !== undefined) await box.fill(t); await box.press('Enter'); await p.locator('.user-text').nth(n).waitFor(); await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 }); };
+  const ask = async (t) => { const n = await p.locator('.user-text').count(); if (t !== undefined) await box.fill(t); await box.press('Control+Enter'); await p.locator('.user-text').nth(n).waitFor(); await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 }); };
   const menu = async () => { if (size === 'mobile') await p.getByRole('button', { name: 'Menu', exact: true }).click(); };
   await ask('first question'); await ask('second question'); await ask('third question');
   const edits = p.getByRole('button', { name: 'Edit this message in a new chat' });

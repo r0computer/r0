@@ -24,7 +24,7 @@ const last = () => p.locator('.msg.assistant').last();
 const drawer = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); if (await m.isVisible()) await m.click(); };
 const newChat = async () => { await drawer(); await p.getByRole('button', { name: 'New chat', exact: true }).click(); await p.waitForTimeout(300); };
 const pick = async (name) => { await p.locator('.model-btn').click(); await p.locator('.picker-opt', { hasText: new RegExp(name) }).click(); await p.waitForTimeout(300); };
-const sendText = async (t) => { await p.locator('textarea').fill(t); await p.keyboard.press('Enter'); await p.waitForTimeout(300); await idle(); await p.waitForTimeout(400); };
+const sendText = async (t) => { await p.locator('textarea').fill(t); await p.keyboard.press('Control+Enter'); await p.waitForTimeout(300); await idle(); await p.waitForTimeout(400); };
 const done = [];
 try {
   await p.goto(url);

@@ -22,6 +22,15 @@ export const SHORTCUTS: Shortcut[] = [
  *  key press after the word is finished (isComposing false) and marks it only with key code 229. */
 export const plainEnter = (e: { key: string; shiftKey?: boolean; isComposing?: boolean; keyCode?: number }): boolean => e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
 
+/** NIGHT-1n: a phone or tablet with only its on-screen keyboard. That keyboard has no Shift+Enter, so if Return sent the
+ *  message a phone user could never write a line break; there Return makes a new line and the Send button sends, as
+ *  in phone messaging apps. A hardware keyboard (or mouse, trackpad) attached counts as a desktop. */
+export const touchKeyboardOnly = (mm: (q: string) => { matches: boolean } = (q) => globalThis.matchMedia?.(q) ?? { matches: false }): boolean =>
+  mm('(hover: none) and (pointer: coarse)').matches && !mm('(any-pointer: fine)').matches;
+/** Enter that sends from a message box: plain Enter on a desktop; on a touch-only device only Ctrl/Cmd+Enter. */
+export const sendEnter = (e: { key: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number }, touchOnly = touchKeyboardOnly()): boolean =>
+  plainEnter(e) && (!touchOnly || !!e.ctrlKey || !!e.metaKey);
+
 /** A key press that belongs to a word still being written in a Japanese, Chinese or Korean input method (or, in Safari,
  *  the Enter that just finished it). */
 export const composing = (e: { isComposing?: boolean; keyCode?: number }): boolean => !!e.isComposing || e.keyCode === 229;

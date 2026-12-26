@@ -152,7 +152,7 @@ try {
   await p.locator('.doc-chip').getByText('swap check').waitFor();
   assert.match(await p.getByRole('textbox', { name: 'Message' }).inputValue(), /^What does this do if I sign it/);
   await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
-  await p.keyboard.press('Enter');
+  await p.keyboard.press('Control+Enter');
   await p.locator('.msg.assistant').first().waitFor({ timeout: 60000 });
   await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
   assert.match(await p.locator('.msg.assistant').last().innerText(), /and an attached document/);
@@ -170,7 +170,7 @@ try {
   await p.evaluate(() => { window.__wallet.batch = true; });
   await box2.fill('100 dolarlik eth al');
   await p.locator('.swap-chip').getByText(/swap of 100 USDC for ETH/).waitFor();
-  await box2.press('Enter');
+  await box2.press('Control+Enter');
   let s2 = p.getByRole('dialog', { name: 'Swap (test network)' });
   await s2.locator('.swap-short').waitFor({ timeout: 30000 });
   assert.match(await s2.locator('.swap-short').innerText(), /100 USDC → about 0\.04 ETH/);
@@ -194,7 +194,7 @@ try {
   const ask = p.locator('.swap-ask');
   await ask.getByText('Sell half of your USDC for which token?').waitFor();
   assert.equal(await ask.getByLabel('Amount you pay').count(), 0, 'asked for an amount the user gave');
-  await box2.press('Enter');
+  await box2.press('Control+Enter');
   await p.getByText(/Answer it above the message box\. Nothing was sent to the model/).waitFor();
   assert.equal(await users(), before, 'the half order went to the model');
   await watch('ask chip');

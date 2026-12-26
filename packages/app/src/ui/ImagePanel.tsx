@@ -2,7 +2,7 @@
 // sealed and is shown and saved from this device only. Not stored in the chat. U-unfinished: the pictures of a chat stay
 // in this tab until they are removed, so closing the tool or making another one does not lose one that was paid for.
 import { useTextField } from './useTyping.ts';
-import { plainEnter } from '../lib/shortcuts.ts';
+import { sendEnter } from '../lib/shortcuts.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { nCredits, providerName, type Config } from '../lib/api.ts';
 import { imageModel, generateImage, MAX_PROMPT } from '../lib/imagegen.ts';
@@ -69,7 +69,7 @@ export function ImagePanel({ cfg, chat, incognito, disabled, onSpent, onClose }:
           : 'The prompt is encrypted on this device to the model\'s checked enclave; r0 cannot read it or see the image. Images are not saved in the chat: they stay in this tab until you close or lock r0, so download the ones you want to keep.'}</span>
         <textarea ref={box} class="image-prompt" {...tf} rows={2} maxLength={MAX_PROMPT} value={prompt} placeholder="Describe the image" aria-label="Image description" disabled={busy}
           onInput={(e) => { setPrompt((e.target as HTMLTextAreaElement).value); setFound([]); }}
-          onKeyDown={(e) => { if (plainEnter(e)) { e.preventDefault(); void go(); } }} />
+          onKeyDown={(e) => { if (sendEnter(e)) { e.preventDefault(); void go(); } }} />
         <span class="row image-gen-actions">
           <Select label="Image size" value={size} disabled={busy} onChange={(v) => change({ size: String(v) })} options={m.sizes.map((s) => ({ value: s, label: s.replace('x', ' × ') }))} />
           <button class="btn small image-go" disabled={busy || disabled || !prompt.trim()} onClick={() => go()}>{busy ? 'Generating…' : 'Generate image'}</button>

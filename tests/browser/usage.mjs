@@ -26,7 +26,7 @@ async function open(viewport, touch) {
   return p;
 }
 // waits until the message is really sent: right after Compare is turned on it is held (text still in the box) until the second model is checked
-const ask = async (p, t) => { const n = await p.locator('.user-text').count(); await p.locator('textarea').fill(t); await p.keyboard.press('Enter'); await p.locator('.user-text').nth(n).waitFor({ timeout: 60000 }); await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 }); await p.locator('.msg.assistant').last().getByRole('button', { name: /^Copy answer/ }).first().waitFor({ timeout: 30000 }); };
+const ask = async (p, t) => { const n = await p.locator('.user-text').count(); await p.locator('textarea').fill(t); await p.keyboard.press('Control+Enter'); await p.locator('.user-text').nth(n).waitFor({ timeout: 60000 }); await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 }); await p.locator('.msg.assistant').last().getByRole('button', { name: /^Copy answer/ }).first().waitFor({ timeout: 30000 }); };
 const stat = async (p, l) => Number(await p.locator('.stat', { hasText: l }).locator('.stat-v').innerText());
 
 const p = await open({ width: 1280, height: 820 }, false);

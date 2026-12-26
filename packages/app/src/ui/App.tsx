@@ -77,7 +77,7 @@ import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compa
 /** SA-shieldrefresh: how often a tab without a Shielded list asks for it again while a Shielded chat is open. */
 const SHIELDED_RETRY_MS = Number(localStorage.getItem('r0-shielded-retry-ms')) || 20_000; // shorter only in tests
 import { roughTokens } from '../lib/limits.ts';
-import { plainEnter, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
+import { sendEnter, touchKeyboardOnly, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
 import { GUIDE_ID, autoGuide } from '../lib/r0guide.ts';
@@ -1516,9 +1516,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
               <Icon name="attach" size={18} /><input type="file" multiple accept={`${DOC_ACCEPT}${curModel?.images || (!shChat && imgCand) ? ',' + IMAGE_TYPES.join(',') : ''}${audioModel(cfg) ? ',audio/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.flac,.aac' : ''}`} onChange={pickFile} class="sr-only" />
             </label>
             <VoiceButton v={voice} disabled={streaming} />
-            <textarea ref={box} rows={1} dir="auto" {...tf} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); setStockAsk(undefined); }}
+            <textarea ref={box} rows={1} dir="auto" {...tf} enterkeyhint={touchKeyboardOnly() ? 'enter' : 'send'} value={draft} aria-describedby={guard ? 'guard-msg' : undefined} onPaste={pasteClean} aria-label="Message" aria-keyshortcuts="/" placeholder={s.cls === 'bad' ? 'Enclave not verified: sending blocked' : 'Message'} onInput={(e) => { setDraft((e.target as HTMLTextAreaElement).value); setGuard(undefined); setStockAsk(undefined); }}
               onKeyDown={(e) => {
-                if (plainEnter(e)) { e.preventDefault(); send(); }
+                if (sendEnter(e)) { e.preventDefault(); send(); }
                 else if (e.key === 'ArrowUp' && !draft && editing === undefined) { e.preventDefault(); startEdit(); }
               }} />
             {streaming ? <button class="send stop" onClick={() => { abort.current?.abort(); toBox(); }} aria-label="Stop"><Icon name="stop" /></button> : <button class="send" onClick={() => send()} disabled={(!draft.trim() && !docs.length && !imgs.length) || !!held || reading.length > 0 || !!opening} aria-label="Send"><Icon name="send" size={18} /></button>}

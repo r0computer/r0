@@ -26,7 +26,7 @@ async function ask(p, text, full = false, phone = false) {
   await p.keyboard.press('Control+Shift+O');
   if (!phone) await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA', null, { timeout: 5000 }); // U-newfocus
   await p.locator('textarea').fill(text);
-  await p.locator('textarea').press('Enter');
+  await p.locator('textarea').press('Control+Enter');
   if (!full) { await p.locator('.send.stop').click(); await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 }); return; } // one whole answer is enough: this test is about the menu
   await p.getByRole('button', { name: 'Copy answer' }).last().waitFor({ timeout: 30000 });
   await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 });
@@ -80,7 +80,7 @@ const desktop = (async () => {
   for (let i = 1; i <= 8; i++) {
     await p.locator('.newfolder').click();
     await p.getByLabel('New folder name').fill(`Folder ${i}`);
-    await p.getByLabel('New folder name').press('Enter');
+    await p.getByLabel('New folder name').press('Control+Enter');
     await p.locator('.hsec-name', { hasText: `Folder ${i}` }).waitFor();
   }
   await p.locator(".history").evaluate((e) => { e.scrollTop = e.scrollHeight; }); await p.waitForTimeout(200);
@@ -103,7 +103,7 @@ const desktop = (async () => {
   for (let i = 9; i <= 12; i++) {
     await p.locator('.newfolder').click();
     await p.getByLabel('New folder name').fill(`Folder ${i}`);
-    await p.getByLabel('New folder name').press('Enter');
+    await p.getByLabel('New folder name').press('Control+Enter');
     await p.locator('.hsec-name', { hasText: `Folder ${i}` }).waitFor();
   }
   await p.locator('.history').evaluate((e) => { e.scrollTop = e.scrollHeight; }); await p.waitForTimeout(200);

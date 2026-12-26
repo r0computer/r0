@@ -19,7 +19,7 @@ const sendOne = async (n, how) => {
   assert.equal(await p.locator('.picker-list').count(), 0, 'picker still open');
   await p.locator('textarea').fill(`message ${n}`);
   await p.waitForTimeout(50); // longer than one frame: a deferred focus() would fire here
-  await p.keyboard.press('Enter');
+  await p.keyboard.press('Control+Enter');
   await p.locator('.msg.user', { hasText: `message ${n}` }).waitFor({ timeout: 5000 });
   await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 });
 };
