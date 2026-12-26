@@ -223,7 +223,7 @@ describe('SA-codetools (self-audit 2026-12-24)', () => {
     expect(r).toBe('(binary file, not shown)'); // zero bytes after the first line
     fs.writeFileSync(big, 'a\n'.repeat(400_000));
     const t = await ws.read('big.log');
-    expect(t.length).toBeLessThan(200_100); expect(t).toMatch(/cut at 200000 characters of 800000/);
+    expect(t.length).toBeLessThan(200_200); expect(t).toMatch(/\n\(cut: lines 1-100000 of a 800000-byte file; read on with start_line 100001, or search for what you need\)$/); // NIGHT-3r
     expect(await ws.read('big.log', 2, 3)).toBe('2: a\n3: a');
   });
   it('a line range deep in a big file is read (NIGHT-3c), and a range past the end says so', async () => {

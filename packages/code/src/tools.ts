@@ -198,7 +198,7 @@ export class Workspace {
     let got = 0; try { got = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
     const text = buf.subarray(0, got).toString('utf8').slice(0, MAX_READ);
     if (text.includes('\0')) return '(binary file, not shown)';
-    if (!s && !e) return text + (st.size > MAX_READ ? `\n(cut at ${MAX_READ} characters of ${st.size}: ask for a line range to read further)` : '');
+    if (!s && !e) return st.size > MAX_READ && text.length >= MAX_READ ? cutWhole(text, st.size) : text;
     return readLines(f, Math.max(1, Math.floor(Number(s)) || 1), Math.floor(Number(e)) || Infinity);
   }
 
@@ -412,6 +412,15 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
 /** NIGHT-3c: a line range of a file of any size. The file is read in 1 MB pieces only up to the last line asked for
  *  (a range deep in a big log used to come back empty, as only the first 200,000 characters were read); at most
  *  MAX_READ characters are returned, and a range past the end says how many lines the file has. */
+/** NIGHT-3r: a file read without a line range that is cut: at the end of the last whole line, saying which lines came
+ *  and from which line to go on (the model had only "ask for a line range" and guessed, often reading it all again). */
+export function cutWhole(text: string, size: number): string {
+  const nl = text.lastIndexOf('\n');
+  if (nl < 0) return `${text}\n(cut: the first ${text.length} characters of a ${size}-byte file that is one long line here, minified or data; search it, or read it with a tool through run_command)`;
+  const shown = text.slice(0, nl), lines = shown.split('\n').length;
+  return `${shown}\n(cut: lines 1-${lines} of a ${size}-byte file; read on with start_line ${lines + 1}, or search for what you need)`;
+}
+
 export function readLines(f: string, a: number, b: number): string {
   const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(1 << 20), out: string[] = [];
   let n = 0, size = 0, rest = Buffer.alloc(0), pos = 0, cut = false, skipLine = false;
