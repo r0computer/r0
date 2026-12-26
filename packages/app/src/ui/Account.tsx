@@ -76,6 +76,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
   const [imp, setImp] = useState('');
   const [qr, setQr] = useState(false);
   const [confirmForget, setConfirmForget] = useState(false);
+  const [lossOk, setLossOk] = useState(false);
   const [phrase, setPhrase] = useState<string>();
   // NIGHT-2p: after Copy, QR or a faucet link, the balance is read again when the page comes back (and every 15 s, 3 min)
   const [watching, setWatching] = useState(0); const [arrived, setArrived] = useState('');
@@ -188,7 +189,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
           {w.kind === 'local' && phrase && <PhraseBackup phrase={phrase}
             onDone={async () => { await wallet.markExported('phrase'); setPhrase(undefined); setW(await wallet.getWallet()); setMsg('Backup checked. Keep the paper somewhere safe: those words restore this wallet under Advanced > Import.'); }}
             onSkip={() => { setPhrase(undefined); setMsg(''); }} />}
-          {w.kind === 'local' && !w.exportedAt && !phrase && <p class="small warn-text">Not backed up: if this device's vault is erased, this wallet and any test USDC in it are gone. Save the key under Advanced.</p>}
+          {w.kind === 'local' && !w.exportedAt && !w.imported && !phrase && <p class="small warn-text">Not backed up: if this device's vault is erased, this wallet and any test USDC in it are gone. Save the key under Advanced.</p>}
           {w.kind === 'local' && w.backup === 'phrase' && <p class="small muted">Backed up with its recovery phrase.</p>}
           {w.kind === 'smart' && <p class="small muted">Your passkey confirms each payment. The account needs test USDC only, no ETH: r0 sets it up on Base Sepolia with your first payment.</p>}
           {w.kind === 'browser' && w.via === 'base' && <div class="add-funds">
@@ -202,10 +203,16 @@ export function Account({ onCredits }: { onCredits: () => void }) {
           {arrived && <p class="small" role="status"><b>{arrived}</b></p>}
           {bal !== undefined && <p class="small">Balance: <b>{bal} test USDC</b>. <span class="muted">Read through r0's relay: the public node sees r0's server, not your IP; the relay sees your IP, not the address.</span></p>}
           {!confirmForget
-            ? <button class="link danger" onClick={() => setConfirmForget(true)}>{w.kind === 'browser' ? 'Disconnect' : w.kind === 'smart' ? 'Remove passkey account from this device' : 'Remove wallet from this device'}</button>
-            : <p class="small">{w.kind === 'local' && !w.exportedAt ? 'This wallet was never backed up. Removing it loses it and anything in it. ' : ''}
-                <button class="btn danger" onClick={() => act(async () => { await wallet.forgetWallet(); setW(undefined); setShown(undefined); setConfirmForget(false); }, 'Removed.')}>Remove</button>{' '}
-                <button class="btn ghost" onClick={() => setConfirmForget(false)}>Cancel</button></p>}
+            ? <button class="link danger" onClick={() => { setConfirmForget(true); if (w.kind === 'local' && !w.exportedAt && !w.imported && bal === undefined) wallet.usdcBalance(w.address).then(setBal).catch(() => {}); }}>{w.kind === 'browser' ? 'Disconnect' : w.kind === 'smart' ? 'Remove passkey account from this device' : 'Remove wallet from this device'}</button>
+            : <div class="small">{w.kind === 'local' && !w.exportedAt && !w.imported ? <>
+                {/* NIGHT-2w: a wallet never backed up went with one more tap; now its balance is read and said, the key can be
+                    saved first, and Remove waits for a tick that says what is lost */}
+                <p>This wallet was never backed up{bal !== undefined && Number(bal) > 0 ? <> and holds <b>{bal} test USDC</b></> : ''}. Removing it loses it and anything in it for good: nobody, r0 included, can bring it back.</p>
+                <p><button class="btn ghost" onClick={async () => { setShown(w.key); setW({ ...w, exportedAt: new Date().toISOString(), backup: w.backup ?? 'key' }); await wallet.markExported('key'); setConfirmForget(false); setMsg('Save the private key below before removing the wallet.'); }}>Show its private key first</button></p>
+                <label class="check"><input type="checkbox" checked={lossOk} onChange={(e) => setLossOk((e.target as HTMLInputElement).checked)} /> I understand that this wallet{bal !== undefined && Number(bal) > 0 ? ` and its ${bal} test USDC` : ''} will be lost</label>
+              </> : null}
+                <p><button class="btn danger" disabled={w.kind === 'local' && !w.exportedAt && !w.imported && !lossOk} onClick={() => act(async () => { await wallet.forgetWallet(); setW(undefined); setShown(undefined); setConfirmForget(false); setLossOk(false); }, 'Removed.')}>Remove</button>{' '}
+                <button class="btn ghost" onClick={() => { setConfirmForget(false); setLossOk(false); }}>Cancel</button></p></div>}
         </div>
       )}
       {msg && <p class="small" role="status">{msg}</p>}

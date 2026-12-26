@@ -133,6 +133,26 @@ r.phraseChecked = pos;
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
 await p.getByRole('button', { name: 'Remove', exact: true }).click();
 await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
+// NIGHT-2w: a wallet never backed up: Remove says so and waits for the tick; "Show its private key first" saves it
+await p.getByRole('button', { name: 'Create a wallet' }).click();
+await p.getByRole('button', { name: 'Skip for now' }).click();
+await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
+await p.getByText(/This wallet was never backed up.*Removing it loses it and anything in it for good/).waitFor();
+const rm = p.getByRole('button', { name: 'Remove', exact: true });
+if (!(await rm.isDisabled())) await fail('Remove enabled before the tick');
+await p.getByRole('button', { name: 'Show its private key first' }).click();
+await p.locator('.key-box code').waitFor();
+await p.getByRole('button', { name: 'Hide' }).click();
+await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
+if (await p.getByText(/never backed up/).count()) await fail('still "never backed up" after the key was shown');
+await rm.click();
+await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
+await p.getByRole('button', { name: 'Create a wallet' }).click();
+await p.getByRole('button', { name: 'Skip for now' }).click();
+await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
+await p.getByLabel(/I understand that this wallet/).check();
+await rm.click();
+await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
 // P4c: import a recovery phrase (the well-known public test phrase)
 await p.locator('#import-key').fill('test test test test test test test test test test test test');
 await p.getByRole('button', { name: 'Import' }).click();

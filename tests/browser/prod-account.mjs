@@ -40,6 +40,7 @@ await p.keyboard.press('Escape');
 await p.getByRole('button', { name: 'Menu', exact: true }).click();
 await acctItem(p, 'Account');
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
+await p.getByLabel(/I understand that this wallet/).check(); // NIGHT-2w: never backed up, so Remove waits for the tick
 await p.getByRole('button', { name: 'Remove', exact: true }).click();
 await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
 if (errors.length) await fail('page errors');

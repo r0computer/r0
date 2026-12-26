@@ -72,6 +72,7 @@ async function run(viewport, touch, tag) {
   // 3. a browser wallet: buttons on; a refused switch to Base signs nothing and says so
   await acctItem(p, 'Account');
   await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
+  const tick = p.getByLabel(/I understand that this wallet/); if (await tick.count()) await tick.check(); // NIGHT-2w: a wallet never backed up
   await p.locator('.btn.danger', { hasText: /^Remove$/ }).click();
   await p.getByRole('button', { name: 'Connect browser wallet' }).click();
   await p.locator('.wallet-card').getByText(ME).waitFor();
