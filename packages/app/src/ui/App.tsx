@@ -130,6 +130,7 @@ import { previewNote } from '../lib/tradePreview.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
 import { answerEnded, noticeOn, noticeSupported, setNotice } from '../lib/doneNotice.ts';
+import { endedText } from '../lib/answerAnnounce.ts';
 import { installState, installNow, onInstallChange } from '../lib/installApp.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
@@ -643,7 +644,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   useEffect(() => (streaming ? keepAwake() : undefined), [streaming]);
   // NIGHT-1v: an answer that ends while r0 is in the background gives a notice (if turned on in Settings)
   const wasStreaming = useRef(false);
-  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); void answerEnded(!!last && last.role === 'assistant' && !last.error); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
+  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); const ok = !!last && last.role === 'assistant' && !last.error; void answerEnded(ok); setAnnounce(endedText(last as any, modelName)); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
   const chatRef = useRef(chat);
   chatRef.current = chat;
   /** SA-upgrade: the chat being opened from the list (its records are read and decrypted first). While it is, the
@@ -2265,3 +2266,4 @@ export function closestTrial(cfg: Config, id: string): Model | undefined {
   const score = (m: Model) => (cur && m.family === cur.family ? 0 : 1e6) + Math.abs(m.credits - (cur?.credits ?? 0));
   return [...ok].sort((a, b) => score(a) - score(b))[0];
 }
+
