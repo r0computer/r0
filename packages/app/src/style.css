@@ -1097,3 +1097,15 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .lc-ok { color: var(--accent); }
 .lc-compare { margin: var(--sp-4) 0; max-width: 360px; }
 .lc-compare summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
+
+/* NIGHT-1aa: press feedback on touch screens. There is no hover on a phone and the app had no :active
+   style, so a tap showed nothing but the browser's grey or blue flash until something changed. Now the pressed control
+   darkens (and shrinks a little, unless reduced motion is asked for); the browser's own flash is turned off for them. */
+@media (hover: none) {
+  button, [role="button"], a.btn, .chip, .act, .icon, .x, summary { -webkit-tap-highlight-color: transparent; }
+  button:not(:disabled):active, [role="button"]:active, a.btn:active, .chip:active, summary:active { background-color: var(--surface-2); }
+  .btn:not(.ghost):not(:disabled):active { background-color: var(--accent); filter: brightness(0.85); }
+}
+@media (hover: none) and (prefers-reduced-motion: no-preference) {
+  .btn:not(:disabled):active, .act:active, .icon:active, .x:active, .chip:active { transform: scale(0.97); }
+}
