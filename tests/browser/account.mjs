@@ -136,7 +136,7 @@ await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
 // P4c: import a recovery phrase (the well-known public test phrase)
 await p.locator('#import-key').fill('test test test test test test test test test test test test');
 await p.getByRole('button', { name: 'Import' }).click();
-await p.getByText(/not valid: check each word/).waitFor();
+await p.getByText(/together they do not form a valid phrase/).waitFor();
 await p.locator('#import-key').fill('test test test test test test test test test test test junk');
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/Wallet imported/).waitFor();

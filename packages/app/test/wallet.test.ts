@@ -47,7 +47,7 @@ describe('payment wallet', () => {
     const T = 'test test test test test test test test test test test junk';
     expect(await wallet.keyFromPhrase(T)).toBe(K);
     expect(await wallet.keyFromPhrase('  TEST test\ntest test test test test test test test test   junk ')).toBe(K);
-    await expect(wallet.keyFromPhrase('test test test test test test test test test test test test')).rejects.toThrow(/not valid/); // checksum
+    await expect(wallet.keyFromPhrase('test test test test test test test test test test test test')).rejects.toThrow(/do not form a valid phrase/); // checksum (NIGHT-2n wording)
     await expect(wallet.keyFromPhrase('test test test test test test test test test test junk')).rejects.toThrow(/12, 15, 18, 21 or 24/);
     expect(wallet.looksLikePhrase(T)).toBe(true);
     expect(wallet.looksLikePhrase(K)).toBe(false);

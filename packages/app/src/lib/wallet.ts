@@ -62,7 +62,11 @@ async function addressOf(key: `0x${string}`): Promise<`0x${string}`> {
 }
 
 /** Normalises a typed recovery phrase: lower case, single spaces. */
-export function normPhrase(text: string): string { return text.trim().toLowerCase().split(/\s+/).filter(Boolean).join(' '); }
+// NIGHT-2n: phrases as people write them down: numbered ("1. apple 2) banana", "3:cherry"), with commas or on several
+// lines. The numbers and separators go; the words stay in their order.
+export function normPhrase(text: string): string {
+  return text.trim().toLowerCase().replace(/[,;|]/g, ' ').split(/\s+/).map((w) => w.replace(/^\d{1,2}[.):-]?(?=[a-z]|$)/, '')).filter(Boolean).join(' ');
+}
 export function looksLikePhrase(text: string): boolean { return /^[a-z]+( [a-z]+){11,23}$/.test(normPhrase(text)); }
 
 /** Derives the account key of a BIP-39 phrase (first account of the standard Ethereum path). Throws a plain sentence. */
@@ -71,7 +75,10 @@ export async function keyFromPhrase(text: string): Promise<`0x${string}`> {
   const n = phrase.split(' ').length;
   const [{ validateMnemonic }, { english, mnemonicToAccount }] = await Promise.all([import('@scure/bip39'), import('viem/accounts')]);
   if (![12, 15, 18, 21, 24].includes(n)) throw new Error('A recovery phrase has 12, 15, 18, 21 or 24 words.');
-  if (!validateMnemonic(phrase, english)) throw new Error('This recovery phrase is not valid: check each word and their order.');
+  // NIGHT-2n: name the words that are not in the list (a typo), by position; all known but still wrong: order or a word
+  const unknown = phrase.split(' ').map((w, i) => ({ w, i })).filter((x) => !english.includes(x.w));
+  if (unknown.length) throw new Error(unknown.length === 1 ? `Word ${unknown[0].i + 1} ("${unknown[0].w.slice(0, 20)}") is not a recovery-phrase word: check its spelling.` : `Words ${unknown.slice(0, 6).map((x) => x.i + 1).join(', ')}${unknown.length > 6 ? ' and more' : ''} are not recovery-phrase words: check their spelling.`);
+  if (!validateMnemonic(phrase, english)) throw new Error('Every word is a recovery-phrase word, but together they do not form a valid phrase: check the order, and that no word was swapped for another.');
   const hd = mnemonicToAccount(phrase).getHdKey();
   if (!hd.privateKey) throw new Error('This recovery phrase is not valid.');
   return `0x${Array.from(hd.privateKey, (b) => b.toString(16).padStart(2, '0')).join('')}`;
