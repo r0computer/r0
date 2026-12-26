@@ -16,7 +16,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const [to, setTo] = useState('');
   const [asset, setAsset] = useState<Asset>('USDC');
   const [amount, setAmount] = useState('');
-  const [rev, setRev] = useState<{ to: Recipient; amount: bigint; text: string }>();
+  const [rev, setRev] = useState<{ to: Recipient; amount: bigint; text: string; usd?: number; max: number }>();
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -41,8 +41,11 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
       setBusy(true);
       const picked = book.find((b) => b.address === pick);
       const r = await S.resolveRecipient(read(), to, book, picked);
+      // NIGHT-2t: the amount in dollars on the review card (0.5 vs 5 ETH is hard to see), and the 100 USD limit said
+      // there, before the address is compared, instead of after Send
+      const usd = await S.usdValue(read(), asset, amt).catch(() => undefined);
       if (id !== run.current) return;
-      setRev({ to: r, amount: amt, text: `${S.formatAmount(amt, S.ASSETS[asset].decimals)} ${asset}` });
+      setRev({ to: r, amount: amt, text: `${S.formatAmount(amt, S.ASSETS[asset].decimals)} ${asset}`, usd, max: S.MAX_USD });
     } catch (x: any) { if (id === run.current) setErr(x?.message ?? String(x)); }
     finally { if (id === run.current) setBusy(false); }
   }
@@ -78,10 +81,10 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
       {!rev && <div class="row"><button class="btn" type="submit" disabled={busy || !amount.trim() || (!pick && !to.trim())}><Icon name="shield" size={14} />{busy ? 'Checking\u2026' : 'Review'}</button></div>}
       {rev && S && (
         <div class="tx-result send-card" role="group" aria-label="Review the send" tabIndex={-1} ref={cardRef}>
-          <p><b>Send {rev.text} on Base</b></p>
+          <p><b>Send {rev.text} on Base</b>{rev.usd !== undefined && asset !== 'USDC' && <span class="muted"> (about {usdText(rev.usd)} USD)</span>}</p>
           <p class="small">To {S.label ? <><b>{S.label}</b> <span class="muted">(your label)</span></> : S.name ? <b>{S.name}</b> : 'this address'}{S.knownName && <> · <b>{S.knownName}</b> <span class="muted">(checked both ways)</span></>}{S.name && S.bothWays && <span class="muted"> (checked both ways)</span>}:</p>
           <p class="mono send-addr" aria-label={`Full address ${S.address}`}>{'0x ' + S.address.slice(2).match(/.{1,4}/g)!.join(' ')}</p>
-          {S.block ? <p class="error" role="alert">{S.block}</p> : <>
+          {S.block ? <p class="error" role="alert">{S.block}</p> : rev.usd !== undefined && rev.usd > rev.max ? <p class="error" role="alert">{rev.text} is about {usdText(rev.usd)} USD, above r0's limit of {rev.max} USD per send. Nothing was sent. Send less, or use your wallet app directly.</p> : <>
             {S.notes.length > 0 && <ul class="tx-flags">{S.notes.map((n) => <li class="flag-warn"><span class="tx-pill">Check</span> {n}</li>)}</ul>}
             <ul class="small muted plain-list">
               <li>Limit: at most 100 USD per send, priced by Chainlink's feed on Base. The network fee is paid in ETH by your wallet.</li>
@@ -106,3 +109,5 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
     </form>
   );
 }
+
+export const usdText = (v: number) => (v < 10 ? v.toFixed(2) : Math.round(v).toLocaleString('en-US'));

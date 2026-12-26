@@ -7,6 +7,7 @@
 // Usage: node tests/browser/send.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
+import { pickOption } from './_select.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -129,21 +130,31 @@ try {
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     const card = sheet.getByRole('group', { name: 'Review the send' });
     await card.waitFor({ timeout: 30000 });
+    // NIGHT-2t: ETH shows its dollar value on the card (Chainlink price 3000 on the mock node: 0.01 ETH is about 30 USD)
+    await pickOption(p, '#send-asset', 'ETH');
+    await p.locator('#send-amount').fill('0,01');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await card.getByText(/Send 0\.01 ETH on Base/).waitFor({ timeout: 30000 });
+    assert.match(await card.innerText(), /Send 0\.01 ETH on Base\s*\(about 30 USD\)/);
+    await pickOption(p, '#send-asset', 'USDC');
+    await p.locator('#send-amount').fill('150');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await card.getByText('Send 150 USDC on Base').waitFor({ timeout: 30000 });
     const ct = await card.innerText();
     assert.match(ct, /Send 150 USDC on Base/);
     assert.match(ct, /0x 3C44 CdDd B6a9 00fa 2b58 5dd2 99e0 3d12 FA42 93BC/);
     assert.match(ct, /Ada\s*\(your label\)/);
+    // NIGHT-2t: the limit is said on the review card, before the address is compared; no Send button
+    await card.getByRole('alert').filter({ hasText: /150 USDC is about 150 USD, above r0's limit of 100 USD per send\. Nothing was sent\./ }).waitFor({ timeout: 30000 });
     const go = p.getByRole('button', { name: 'Send from my wallet' });
-    assert.equal(await go.isDisabled(), true, 'Send before the address was compared');
-    await card.getByLabel('I compared the full address with the one the recipient gave me').check();
-    await go.click();
-    await sheet.getByRole('alert').filter({ hasText: /about 150 USD, above r0's limit of 100 USD.*Nothing was sent/ }).waitFor({ timeout: 30000 });
+    assert.equal(await go.count(), 0, 'Send offered above the limit');
     assert.equal((await sends()).length, 0);
 
     // 3. 25 USDC to Ada: the one transfer, form locked while the wallet is open, then Sent
     await p.locator('#send-amount').fill('25');
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     await card.waitFor();
+    assert.doesNotMatch(await card.innerText(), /about .* USD\)/, 'USDC needs no dollar line');
     await card.getByLabel('I compared the full address with the one the recipient gave me').check();
     await p.evaluate(() => { window.__wallet.slow = 1500; });
     await go.click();
