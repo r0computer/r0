@@ -57,7 +57,7 @@ export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|ke
 export const TOOLS: ToolDef[] = [
   { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules, build output and what git ignores.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },
   { name: 'read_file', readOnly: true, description: 'Read a text file of the project. Optional 1-based line range; for a big file use one (without it only the first 200,000 characters come back).', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'integer' }, end_line: { type: 'integer' } }, required: ['path'] } },
-  { name: 'search', readOnly: true, description: 'Search the project files for a plain text (not a regular expression). Returns path:line: text, at most 100 hits.', parameters: { type: 'object', properties: { text: { type: 'string' }, path: { type: 'string' } }, required: ['text'] } },
+  { name: 'search', readOnly: true, description: 'Search the project files for a plain text (not a regular expression). Returns path:line: text, at most 100 hits (and how many there are in all). A path may name a folder or one file.', parameters: { type: 'object', properties: { text: { type: 'string' }, path: { type: 'string' } }, required: ['text'] } },
   { name: 'write_file', readOnly: false, description: 'Create or replace a whole file. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
   { name: 'edit_file', readOnly: false, description: 'Replace one exact piece of text in a file with another. old_text must appear exactly once. The user sees the diff and must agree.', parameters: { type: 'object', properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } }, required: ['path', 'old_text', 'new_text'] } },
   { name: 'run_command', readOnly: false, description: 'Run a shell command in the project folder (for example tests or a build). The user sees the exact command and must agree. 120 s limit.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
@@ -242,11 +242,27 @@ export class Workspace {
     // SEARCH_MS and says how far it got, so the model can search a smaller folder
     const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0, big = 0, ignored = 0;
     const ign = this.gitIgnored();
+    // NIGHT-3y: past 100 hits the search went on counting, not stopping, so the answer says how many there are (a model
+    // renaming every use read the first 100 as all of them)
+    let all = 0; const inFiles = new Set<string>();
+    const scan = (full: string, real: string) => {
+      let t: string;
+      try {
+        if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real))) return; // never searched: secrets
+        if (fs.statSync(real).size > 2_000_000) { big++; return; } // nor big files, but the answer says so (NIGHT-3c)
+        t = fs.readFileSync(real, 'utf8');
+      } catch { unread++; return; }
+      if (t.includes('\0')) return;
+      t.split('\n').forEach((l, i) => {
+        if (l.includes(text)) { all++; inFiles.add(full); if (hits.length < 100) hits.push(`${this.rel(full)}:${i + 1}: ${around(l, l.indexOf(text), text.length)}`); }
+        else if (!hits.length && loose.length < 100 && l.toLowerCase().includes(lc)) loose.push(`${this.rel(full)}:${i + 1}: ${around(l, l.toLowerCase().indexOf(lc), lc.length)}`);
+      });
+    };
     const walk = (dir: string) => {
       let entries: fs.Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { unread++; return; }
       for (const e of entries) {
-        if (hits.length >= 100 || late) return;
+        if (late) return;
         if ((++files & 63) === 0 && Date.now() > until) { late = true; return; }
         if (SKIP.has(e.name)) continue;
         const full = path.join(dir, e.name);
@@ -256,22 +272,14 @@ export class Workspace {
         let real = full;
         if (e.isSymbolicLink()) { try { real = this.resolve(this.rel(full)); } catch { continue; } if (!fs.statSync(real).isFile()) continue; }
         else if (!e.isFile()) continue;
-        let t: string;
-        try {
-          if (SECRETISH.test(this.rel(full)) || SECRETISH.test(this.rel(real))) continue; // never searched: secrets
-          if (fs.statSync(real).size > 2_000_000) { big++; continue; } // nor big files, but the answer says so (NIGHT-3c)
-          t = fs.readFileSync(real, 'utf8');
-        } catch { unread++; continue; }
-        if (t.includes('\0')) continue;
-        t.split('\n').forEach((l, i) => {
-          if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${around(l, l.indexOf(text), text.length)}`);
-          else if (!hits.length && loose.length < 100 && l.toLowerCase().includes(lc)) loose.push(`${this.rel(full)}:${i + 1}: ${around(l, l.toLowerCase().indexOf(lc), lc.length)}`);
-        });
+        scan(full, real);
       }
     };
     const start = this.resolve(p);
-    fs.statSync(start).isDirectory() ? walk(start) : walk(path.dirname(start));
-    const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : '', big ? `(${big} file${big === 1 ? '' : 's'} over 2 MB not searched: read_file with a line range reads them)` : '', ignored ? `(${ignored} file${ignored === 1 ? '' : 's'} or folder${ignored === 1 ? '' : 's'} ignored by git not searched)` : ''].filter(Boolean).join('\n');
+    // NIGHT-3y: a path that names one file searches that file (it searched the whole folder the file is in)
+    if (fs.statSync(start).isDirectory()) walk(start); else scan(start, start);
+    const more = all > hits.length ? `(${hits.length} of ${late ? 'at least ' : ''}${all} matching lines shown, in ${inFiles.size} file${inFiles.size === 1 ? '' : 's'}: search a longer text or a smaller folder for the rest)` : '';
+    const notes = [more, late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : '', big ? `(${big} file${big === 1 ? '' : 's'} over 2 MB not searched: read_file with a line range reads them)` : '', ignored ? `(${ignored} file${ignored === 1 ? '' : 's'} or folder${ignored === 1 ? '' : 's'} ignored by git not searched)` : ''].filter(Boolean).join('\n');
     // NIGHT-3o: models send regular expressions (foo|bar, function\s+\w+) although the tool says plain text, and read
     // "no match" as "not in the project". Say what was searched, and offer lines that differ only in letter case.
     if (!hits.length && loose.length) return [`no exact match for "${text.slice(0, 80)}"; these lines match when letter case is ignored:`, loose.join('\n'), notes].filter(Boolean).join('\n');
