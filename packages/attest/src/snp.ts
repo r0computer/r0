@@ -16,6 +16,10 @@ export interface SnpPlatform {
   launchSnp?: number; committedSnp?: number;
   /** PLATFORM_INFO bit 4: ciphertext hiding for DRAM is on (the host cannot read guest ciphertext). */
   ciphertextHiding?: boolean;
+  /** R59: CPUID family, model and stepping (report version 3+, 0x188-0x18A), for advisories whose fix differs per stepping. */
+  cpuid?: { fam: number; mod: number; step: number };
+  /** R59: TCB[MICROCODE] of LAUNCH_TCB and COMMITTED_TCB (byte 7 in both layouts). */
+  launchMicrocode?: number; committedMicrocode?: number;
 }
 
 export function parseSnpPlatform(r: Uint8Array): SnpPlatform | undefined {
@@ -34,11 +38,13 @@ export function parseSnpPlatform(r: Uint8Array): SnpPlatform | undefined {
   const snpOf = (off: number) => r[off + (turin ? 3 : 6)];
   const launchSnp = snpOf(0x1f0), committedSnp = snpOf(0x1e0);
   const ciphertextHiding = (dv.getUint32(0x40, true) & 0x10) !== 0;
+  const cpuid = version >= 3 ? { fam, mod, step: r[0x18a] } : undefined;
+  const launchMicrocode = r[0x1f0 + 7], committedMicrocode = r[0x1e0 + 7];
   const tcb = turin ? { fmc: t[0], bootloader: t[1], tee: t[2], snp: t[3], microcode: t[7] } : { bootloader: t[0], tee: t[1], snp: t[6], microcode: t[7] };
   return {
     cpu, firmware: `${r[0x1ea]}.${r[0x1e9]} build ${r[0x1e8]}`, tcb, reportedTcb: [...t].map((b) => b.toString(16).padStart(2, '0')).join(''),
     ...(family ? { family } : {}), ...(mitVector !== undefined ? { mitVector } : {}), ...(launchMitVector !== undefined ? { launchMitVector } : {}),
-    launchSnp, committedSnp, ciphertextHiding,
+    launchSnp, committedSnp, ciphertextHiding, ...(cpuid ? { cpuid } : {}), launchMicrocode, committedMicrocode,
   };
 }
 
@@ -56,13 +62,29 @@ export const AMD_FLOORS: AmdFloor[] = [{
   fixed: { Milan: { snp: 0x1f, mitBit: 8 }, Genoa: { snp: 0x1e, mitBit: 6 }, Turin: { snp: 0x08, mitBit: 12 } },
 }];
 
+/** R59: AMD advisories whose fix the report shows as TCB[MICROCODE], with AMD's value per CPU stepping (from the
+ *  microcode patch IDs in the bulletin: 0x0A0011xx is family 19h model 01h stepping 1, and so on). */
+export interface AmdUcodeStep { line: string; fam: number; mod: number; step: number; min: number }
+export interface AmdUcodeFloor { id: string; cve: string; name: string; url: string; published: string; reviewed: string; impact: string; fixed: AmdUcodeStep[] }
+export const AMD_UCODE_FLOORS: AmdUcodeFloor[] = [{
+  id: 'AMD-SB-3027', cve: 'CVE-2025-29943', name: 'StackWarp', published: '2026-01-15', reviewed: '2026-12-26',
+  url: 'https://www.amd.com/en/resources/product-security/bulletin/amd-sb-3027.html',
+  impact: 'a malicious host can corrupt the stack pointer of the enclave on the sibling SMT thread',
+  fixed: [
+    { line: 'Milan B1', fam: 0x19, mod: 0x01, step: 1, min: 0xde }, { line: 'Milan-X', fam: 0x19, mod: 0x01, step: 2, min: 0x47 },
+    { line: 'Genoa B1', fam: 0x19, mod: 0x11, step: 1, min: 0x56 }, { line: 'Genoa-X', fam: 0x19, mod: 0x11, step: 2, min: 0x51 },
+    { line: 'Bergamo, Siena', fam: 0x19, mod: 0xa0, step: 2, min: 0x1b },
+    { line: 'Turin C1', fam: 0x1a, mod: 0x02, step: 1, min: 0x51 }, { line: 'Turin Dense B0', fam: 0x1a, mod: 0x11, step: 0, min: 0x4e },
+  ],
+}];
+
 export interface AmdVerdict { status: 'pass' | 'warn'; detail: string; /** Undefined when r0 has no table for the CPU. */ open?: string[] }
 
 /** r0's own floor for an AMD SEV-SNP platform (only call on a report whose signature verified). A fix counts when the
  *  lowest of the reported, launch and committed TCB reaches AMD's value (so the VM did not start exposed and the host
  *  cannot roll back to vulnerable firmware), or both the launch and the current mitigation vector carry AMD's bit.
  *  Below the floor is a warning naming the advisory, as Intel's out-of-date verdicts are. */
-export function amdVerdict(p: SnpPlatform, floors: AmdFloor[] = AMD_FLOORS): AmdVerdict {
+export function amdVerdict(p: SnpPlatform, floors: AmdFloor[] = AMD_FLOORS, ucode: AmdUcodeFloor[] = AMD_UCODE_FLOORS): AmdVerdict {
   const ch = `ciphertext hiding ${p.ciphertextHiding ? 'on' : 'off'}`;
   if (!p.family) return { status: 'warn', detail: `r0 has no AMD advisory table for ${p.cpu}, so it cannot say which known attacks are fixed; ${ch}` };
   const fam = p.family;
@@ -80,6 +102,14 @@ export function amdVerdict(p: SnpPlatform, floors: AmdFloor[] = AMD_FLOORS): Amd
       open.push(f.id);
       parts.push(`${f.id} (${f.name}, ${f.cve}) not fixed: SNP firmware security version ${seen}, fixed from ${want.snp} (or mitigation bit ${want.mitBit} since launch); ${f.impact}`);
     }
+  }
+  for (const f of ucode) {
+    const c = p.cpuid, want = c && f.fixed.find((x) => x.fam === c.fam && x.mod === c.mod && x.step === c.step);
+    if (!want) { parts.push(`${f.id} (${f.name}) not checked: AMD's bulletin gives no microcode value for this CPU${c ? ` (family ${c.fam.toString(16)}h model ${c.mod.toString(16)}h stepping ${c.step})` : ' (the report does not name the stepping)'}`); continue; }
+    const low = Math.min(p.tcb.microcode, p.launchMicrocode ?? p.tcb.microcode, p.committedMicrocode ?? p.tcb.microcode);
+    const seen = low === p.tcb.microcode ? `${low}` : `${low} (at launch or committed; ${p.tcb.microcode} now)`;
+    if (low >= want.min) parts.push(`${f.id} (${f.name}) fixed (microcode security version ${seen}, fixed from ${want.min} on ${want.line})`);
+    else { open.push(f.id); parts.push(`${f.id} (${f.name}, ${f.cve}) not fixed: microcode security version ${seen}, fixed from ${want.min} on ${want.line}; ${f.impact}`); }
   }
   return { status: open.length ? 'warn' : 'pass', detail: `${parts.join('; ')}; ${ch}`, open };
 }

@@ -125,6 +125,7 @@ export function IntegrityPage({ cfg }: { cfg?: Config }) {
           <td><a href={r.url} target="_blank" rel="noopener noreferrer">{r.vendor} {r.id}</a>{r.name ? <><br />{r.name}{r.cve ? `, ${r.cve}` : ''}</> : null}{r.published ? <><br /><span class="muted">published {r.published}</span></> : null}</td>
           <td><b>{r.how === 'floor' ? "Checked: r0's floor" : r.how === 'vendor-verdict' ? "Checked: the vendor's own verdict" : r.how === 'shown' ? 'Checked: shown in the details' : r.how === 'warn' ? 'Checked: a warning when not fixed' : 'Not checkable'}</b><br />{r.rule}
             {r.floor ? <ul>{r.floor.map((f) => <li key={f.line}>{lineName(f.line)}: <span class="mono">TCB[SNP] {hex(f.snp)}</span> or mitigation bit {f.mitBit}</li>)}</ul> : null}
+            {r.ucode ? <ul>{r.ucode.map((f) => <li key={f.line}>{f.line}: <span class="mono">TCB[MICROCODE] {hex(f.min)}</span></li>)}</ul> : null}
             {r.reviewed ? <><br /><span class="muted">Vendor page last read by r0: {r.reviewed}</span></> : null}</td>
         </tr>)}</tbody>
       </table></div>

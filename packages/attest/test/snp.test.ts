@@ -10,7 +10,7 @@ const fx = (n: string) => fs.readFileSync(new URL(`./fixtures/${n}`, import.meta
 describe('AMD SEV-SNP platform versions', () => {
   it('reads CPU, firmware and reported TCB from a recorded router report', () => {
     const p = parseSnpPlatform(new Uint8Array(Buffer.from(fx('snp-report-tinfoil-router.b64').trim(), 'base64')))!;
-    expect(p).toEqual({ cpu: 'Genoa', firmware: '1.55 build 49', tcb: { bootloader: 10, tee: 0, snp: 27, microcode: 88 }, reportedTcb: '0a00000000001b58', family: 'Genoa', mitVector: 0b1111, launchMitVector: 0b1111, launchSnp: 27, committedSnp: 27, ciphertextHiding: false });
+    expect(p).toEqual({ cpu: 'Genoa', firmware: '1.55 build 49', tcb: { bootloader: 10, tee: 0, snp: 27, microcode: 88 }, reportedTcb: '0a00000000001b58', family: 'Genoa', mitVector: 0b1111, launchMitVector: 0b1111, launchSnp: 27, committedSnp: 27, ciphertextHiding: false, cpuid: { fam: 0x19, mod: 0x11, step: 1 }, launchMicrocode: 88, committedMicrocode: 88 });
     expect(describeSnp(p)).toBe('AMD Genoa, SEV firmware 1.55 build 49; TCB boot loader 10, TEE 0, SNP 27, microcode 88');
     expect(parseSnpPlatform(new Uint8Array(100))).toBeUndefined();
   });
@@ -33,7 +33,7 @@ describe('AMD SEV-SNP platform versions', () => {
   }, 60_000);
 });
 
-const plat = (o: Partial<SnpPlatform> & { snp: number }): SnpPlatform => ({ cpu: o.cpu ?? 'Genoa', firmware: '1.55 build 49', tcb: { bootloader: 10, tee: 0, snp: o.snp, microcode: 88 }, reportedTcb: '', family: 'family' in o ? o.family : 'Genoa', mitVector: o.mitVector, launchMitVector: 'launchMitVector' in o ? o.launchMitVector : o.mitVector, launchSnp: o.launchSnp, committedSnp: o.committedSnp, ciphertextHiding: o.ciphertextHiding });
+const plat = (o: Partial<SnpPlatform> & { snp: number }): SnpPlatform => ({ cpuid: { fam: 0x19, mod: 0x11, step: 1 }, cpu: o.cpu ?? 'Genoa', firmware: '1.55 build 49', tcb: { bootloader: 10, tee: 0, snp: o.snp, microcode: 88 }, reportedTcb: '', family: 'family' in o ? o.family : 'Genoa', mitVector: o.mitVector, launchMitVector: 'launchMitVector' in o ? o.launchMitVector : o.mitVector, launchSnp: o.launchSnp, committedSnp: o.committedSnp, ciphertextHiding: o.ciphertextHiding });
 
 describe('r0 AMD advisory floor', () => {
   it('uses AMD-SB-3059 values per product line', () => {
@@ -48,7 +48,7 @@ describe('r0 AMD advisory floor', () => {
   it('the mitigation bit counts as fixed; another bit does not', () => {
     const ok = amdVerdict(plat({ snp: 27, mitVector: 1 << 6, ciphertextHiding: true }));
     expect(ok.status).toBe('pass');
-    expect(ok.detail).toBe('AMD-SB-3059 (Mior) fixed (mitigation bit 6 set since launch); ciphertext hiding on');
+    expect(ok.detail).toBe('AMD-SB-3059 (Mior) fixed (mitigation bit 6 set since launch); AMD-SB-3027 (StackWarp) fixed (microcode security version 88, fixed from 86 on Genoa B1); ciphertext hiding on');
     expect(amdVerdict(plat({ snp: 27, mitVector: 1 << 8 })).status).toBe('warn');
     expect(amdVerdict(plat({ snp: 27, family: 'Turin', cpu: 'Turin', mitVector: 1 << 12 })).status).toBe('pass');
   });
@@ -79,5 +79,31 @@ describe('r0 AMD advisory floor', () => {
     expect(at(0x19, 0x30).family).toBeUndefined();
     new DataView(r.buffer).setUint32(0x40, 0x10, true);
     expect(at(0x19, 0x11).ciphertextHiding).toBe(true);
+  });
+});
+
+describe('R59: AMD-SB-3027 StackWarp, a microcode floor per CPU stepping', () => {
+  const gen = (o: Partial<SnpPlatform>): SnpPlatform => ({ ...plat({ snp: 0x1e }), ...o });
+  it('the recorded Tinfoil router (Genoa B1, microcode 88) is fixed; 85 is not, and the warning names it', () => {
+    const v = amdVerdict(gen({ tcb: { bootloader: 10, tee: 0, snp: 0x1e, microcode: 85 } }));
+    expect(v.status).toBe('warn'); expect(v.open).toEqual(['AMD-SB-3027']);
+    expect(v.detail).toMatch(/AMD-SB-3027 \(StackWarp, CVE-2025-29943\) not fixed: microcode security version 85, fixed from 86 on Genoa B1; a malicious host can corrupt the stack pointer/);
+    expect(amdVerdict(gen({})).status).toBe('pass');
+  });
+  it('the stepping decides the value: Genoa-X fixed from 0x51, Bergamo/Siena from 0x1B, Turin C1 0x51, Turin Dense 0x4E', () => {
+    const at = (fam: number, mod: number, step: number, mc: number, family: any = 'Genoa', snp = 0x1e) => amdVerdict({ ...plat({ snp, family, cpu: 'x' }), cpuid: { fam, mod, step }, tcb: { bootloader: 0, tee: 0, snp, microcode: mc } }).open;
+    expect(at(0x19, 0x11, 2, 0x51)).toEqual([]); expect(at(0x19, 0x11, 2, 0x50)).toEqual(['AMD-SB-3027']);
+    expect(at(0x19, 0xa0, 2, 0x1b)).toEqual([]); expect(at(0x19, 0xa0, 2, 0x1a)).toEqual(['AMD-SB-3027']);
+    expect(at(0x1a, 0x02, 1, 118, 'Turin', 8)).toEqual([]); expect(at(0x1a, 0x02, 1, 0x50, 'Turin', 8)).toEqual(['AMD-SB-3027']);
+    expect(at(0x1a, 0x11, 0, 0x4e, 'Turin', 8)).toEqual([]);
+    expect(at(0x19, 0x01, 1, 0xdd, 'Milan', 0x1f)).toEqual(['AMD-SB-3027']); expect(at(0x19, 0x01, 2, 0x47, 'Milan', 0x1f)).toEqual([]);
+  });
+  it('a lower microcode at launch or committed (roll-back) counts; an unknown stepping or no stepping is named, not a warning', () => {
+    const late = amdVerdict(gen({ launchMicrocode: 80 }));
+    expect(late.open).toEqual(['AMD-SB-3027']); expect(late.detail).toMatch(/microcode security version 80 \(at launch or committed; 88 now\)/);
+    expect(amdVerdict(gen({ committedMicrocode: 70 })).open).toEqual(['AMD-SB-3027']);
+    const odd = amdVerdict(gen({ cpuid: { fam: 0x19, mod: 0x11, step: 7 } }));
+    expect(odd.status).toBe('pass'); expect(odd.detail).toMatch(/AMD-SB-3027 \(StackWarp\) not checked: AMD's bulletin gives no microcode value for this CPU \(family 19h model 11h stepping 7\)/);
+    expect(amdVerdict(gen({ cpuid: undefined })).detail).toMatch(/not checked: .*the report does not name the stepping/);
   });
 });
