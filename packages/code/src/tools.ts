@@ -280,9 +280,24 @@ export const PRIVATE_ENV = /^R0_(CODE|SHIELDED_INVITE|PRIVATE_KEY.*|CREDITS?.*)$
  *  `git commit` without -m opened vi and hung until the time limit, and the model got vi's screen codes. Editors are set
  *  to `false`, so git stops at once and asks for -m or -F; git never waits for a password at a terminal either. */
 export const NO_INPUT_ENV: Record<string, string> = { GIT_EDITOR: 'false', GIT_SEQUENCE_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_TERMINAL_PROMPT: '0' };
+// NIGHT-3n: colour codes (ESC[31m ...) went to the model as text when the user's shell sets FORCE_COLOR or git has
+// color.ui = always: tokens spent on noise, and words split by codes. Commands get NO_COLOR, lose the force settings,
+// and what is left of terminal codes is taken out of the output (stripTerminal).
+const FORCE_COLOR_ENV = /^(FORCE_COLOR|CLICOLOR_FORCE|NO_COLOR)$/i;
 export function commandEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const kept = Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k) && !(k.toUpperCase() in NO_INPUT_ENV)));
-  return { ...kept, ...NO_INPUT_ENV };
+  const kept = Object.fromEntries(Object.entries(env).filter(([k]) => !PRIVATE_ENV.test(k) && !(k.toUpperCase() in NO_INPUT_ENV) && !FORCE_COLOR_ENV.test(k)));
+  return { ...kept, ...NO_INPUT_ENV, NO_COLOR: '1' };
+}
+/** Takes terminal control codes out of command output: colours and cursor moves (CSI), titles and links (OSC), other
+ *  two-byte escapes; a progress line redrawn with \r keeps its last state. Plain text is unchanged. */
+export function stripTerminal(t: string): string {
+  if (!t.includes('\x1b') && !t.includes('\r') && !t.includes('\x9b')) return t;
+  return t
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '') // OSC: title, hyperlink
+    .replace(/(?:\x1b\[|\x9b)[0-?]*[ -\/]*[@-~]/g, '') // CSI: colour, cursor, erase
+    .replace(/\x1b[@-Z\\-_]/g, '') // other escapes
+    .replace(/\x1b/g, '')
+    .split('\n').map((l) => { const i = l.replace(/\r+$/, '').lastIndexOf('\r'); return i < 0 ? l.replace(/\r+$/, '') : l.slice(i + 1); }).join('\n');
 }
 
 /** NIGHT-3j: how long the output may stay open after the command itself ended. */
@@ -318,7 +333,7 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     let grace: ReturnType<typeof setTimeout> | undefined;
     const done = (s: string) => { if (ended) return; ended = true; clearTimeout(t); clearTimeout(grace); signal?.removeEventListener('abort', onStop); ok(s); };
     // FIX-redci: Windows line ends (\r\n) become \n, so the model sees the same output on every system
-    const result = (code: number | string | null) => { add(dec.out.end()); add(dec.err.end()); return `exit code ${code}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n'); };
+    const result = (code: number | string | null) => { add(dec.out.end()); add(dec.err.end()); return stripTerminal(`exit code ${code}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n')); };
     c.on('close', (code, sig) => done(result(code ?? sig)));
     // NIGHT-3j: `npm run dev &` or `server & echo started`: the command ends, but what it left running keeps its output
     // open, so 'close' came only at the time limit (two minutes, then a wrong "stopped after 120 s"). Now: when the

@@ -502,7 +502,7 @@ describe('r0 code in a small project (NIGHT-3d)', () => {
   });
   it("r0's credit code and invite are not passed to commands; the rest of the environment is", async () => {
     const env = commandEnv({ R0_CODE: 'r0c-secret', R0_SHIELDED_INVITE: 'r0i-x', R0_PRIVATE_KEY_FILE: '/k', r0_code: 'lower', R0_Credits_Key: 'mixed', PATH: '/bin', R0_API: 'keep', HOME: '/h' });
-    expect(env).toEqual({ PATH: '/bin', R0_API: 'keep', HOME: '/h', ...NO_INPUT_ENV }); // NIGHT-3l: no editor, no password prompt
+    expect(env).toEqual({ PATH: '/bin', R0_API: 'keep', HOME: '/h', ...NO_INPUT_ENV, NO_COLOR: '1' }); // NIGHT-3l: no editor, no password prompt; NIGHT-3n: no colour codes
     const before = process.env.R0_CODE; process.env.R0_CODE = 'r0c-secret';
     // FIX-redci: node prints it on every system (cmd.exe does not expand $R0_CODE, so the old echo proved nothing on Windows)
     try { expect(await runShell(`node -e "console.log(JSON.stringify([process.env.R0_CODE ?? null]))"`, tmp(), 5000)).toBe('exit code 0\n[null]\n'); }
