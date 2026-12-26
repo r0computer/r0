@@ -368,6 +368,13 @@ export function stripTerminal(t: string): string {
     .split('\n').map((l) => { const i = l.replace(/\r+$/, '').lastIndexOf('\r'); return i < 0 ? l.replace(/\r+$/, '') : l.slice(i + 1); }).join('\n');
 }
 
+/** NIGHT-3u: lines a dev server or a watch mode prints once it waits for the user (models run `npm run dev`,
+ *  `vitest`, `tsc -w`, which never end, and the call took the whole time limit). Only waiting-for-you signals: a plain
+ *  "listening on" is left out, as test runs start servers and go on quietly. */
+export const WAITING_LINE = /(waiting for file changes|watching for file changes|watch usage|press h(?: \+ enter)? to show help|press ctrl\s*\+?\s*-?c to (?:quit|stop|exit)|hit ctrl-c to stop|\blocal:\s+https?:\/\/|\bready in \d+(?:\.\d+)?\s*m?s\b|uvicorn running on|running on https?:\/\/|starting development server at|serving http on \S+ port \d+)/i;
+/** NIGHT-3u: how long output must stay quiet after such a line before the command is stopped. */
+export let WAITING_QUIET_MS = 10_000;
+export function setWaitingQuiet(ms: number) { WAITING_QUIET_MS = ms; }
 /** NIGHT-3j: how long the output may stay open after the command itself ended. */
 export const BACKGROUND_GRACE_MS = 2000;
 export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
@@ -389,7 +396,16 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
       if (!tail) { const room = HEAD - out.length; out += t.slice(0, room); tail = t.slice(room); } else tail += t;
       if (tail.length > TAIL) { dropped += tail.length - TAIL; tail = tail.slice(-TAIL); }
     };
-    c.stdout!.on('data', (b: Buffer) => add(dec.out.write(b))); c.stderr!.on('data', (b: Buffer) => add(dec.err.write(b)));
+    let waiting: ReturnType<typeof setTimeout> | undefined, seen = '', recent = '';
+    const heard = (t: string) => {
+      add(t);
+      recent = (recent + t).slice(-2000);
+      const m = stripTerminal(recent).match(WAITING_LINE);
+      if (m) seen = m[0];
+      clearTimeout(waiting);
+      if (seen) waiting = setTimeout(() => kill(`it printed "${seen.trim()}" and then nothing for ${WAITING_QUIET_MS / 1000} s: a server or a watch mode, which does not end by itself, so r0 code stopped it. Run tests once (vitest run, jest without --watch, tsc without -w); to try a server, start it in the background, use it and stop it in one command`), WAITING_QUIET_MS);
+    };
+    c.stdout!.on('data', (b: Buffer) => heard(dec.out.write(b))); c.stderr!.on('data', (b: Buffer) => heard(dec.err.write(b)));
     const kill = (why: string) => {
       if (ended) return;
       tail += `\n(${why})`;
@@ -399,7 +415,7 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     const onStop = () => kill('stopped by the user');
     signal?.addEventListener('abort', onStop, { once: true });
     let grace: ReturnType<typeof setTimeout> | undefined;
-    const done = (s: string) => { if (ended) return; ended = true; clearTimeout(t); clearTimeout(grace); signal?.removeEventListener('abort', onStop); ok(s); };
+    const done = (s: string) => { if (ended) return; ended = true; clearTimeout(t); clearTimeout(grace); clearTimeout(waiting); signal?.removeEventListener('abort', onStop); ok(s); };
     // FIX-redci: Windows line ends (\r\n) become \n, so the model sees the same output on every system
     const result = (code: number | string | null) => { add(dec.out.end()); add(dec.err.end()); return stripTerminal(`exit code ${code}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n')); };
     c.on('close', (code, sig) => done(result(code ?? sig)));
