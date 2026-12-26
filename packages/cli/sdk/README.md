@@ -4,7 +4,8 @@ Call open models that run in verified hardware. The client looks like the OpenAI
 before a request leaves your process. It checks the enclave's hardware report and r0's public key log, encrypts the
 conversation to that enclave, and only then sends it. The answer comes back with a signed receipt.
 
-Status: test network. Payment uses test USDC on Base Sepolia, which has no value.
+Payment: test USDC on Base Sepolia (no value) by default; with `network: 'base'`, real USDC on Base mainnet (sold since
+2026-12-26).
 
 ## Install
 
@@ -66,8 +67,8 @@ Give exactly one of these:
   in once), or `true` for the ones already saved.
 - `tokens`: your own source of credits.
 
-Real USDC on Base mainnet (soon: r0 does not sell credits this way yet, and the SDK refuses with "nothing was paid"
-until it does): add `network: 'base'` to `privateKey` or `wallet`. The SDK checks r0's mainnet credit key against the
+Real USDC on Base mainnet (sold since 2026-12-26: 0.10 for 100 credits, also 0.50 and 1.00; the wallet needs no ETH):
+add `network: 'base'` to `privateKey` or `wallet`. The SDK checks r0's mainnet credit key against the
 public key log, pays only the token, amount and payee written in its code, and keeps those credits apart in the credits
 file; they are spent only by a client with the same setting. `rpcBase` names your own Base node.
 
@@ -79,10 +80,10 @@ credit names the key that signed it, and a server is sent only its own. A credit
 A credit the server says was used before (a copy of the file, or a list given twice) is set aside, nothing reaches the
 model, and the request goes again with the next credits, at most twice; the others sent with it come back if unused.
 
-## Paid jobs (x402, test network)
+## Paid jobs (x402)
 
-With `privateKey` or `wallet`, `r0.paid` buys one item from r0's x402 shelf with test USDC on Base Sepolia (test
-network only; nothing is sold for real money yet):
+With `privateKey` or `wallet`, `r0.paid` buys one item from r0's x402 shelf with test USDC on Base Sepolia, or with
+`network: 'base'` real USDC on Base at the same prices:
 
 ```js
 const check = await r0.paid.check('Qwen/Qwen3.6-35B-A3B-FP8'); // 0.01: a machine check of the enclave, verified here
@@ -92,9 +93,9 @@ const report = await r0.paid.report('0x...');                 // 0.05: a report 
 
 Before signing, the SDK checks the price, token, network and r0's address against values in its code. r0 settles the
 payment only for a finished result; if the answer is lost, the same signed payment is sent again and returns the same
-result. `payment.tx` is the settlement transaction. With `network: 'base'` the same calls pay real USDC on Base (soon:
-r0 does not sell them this way yet; until then the SDK stops with "nothing was paid"). Only r0's mainnet payee, written in
-the SDK's code, can be paid from r0's own hosts.
+result. `payment.tx` is the settlement transaction. With `network: 'base'` the same calls pay real USDC on Base (limits:
+10 USD per payment and per wallet a day, 100 USD a day for everyone). Only r0's mainnet payee, written in the SDK's code,
+can be paid from r0's own hosts.
 
 ## API
 

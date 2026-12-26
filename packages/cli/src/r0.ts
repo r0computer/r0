@@ -69,7 +69,7 @@ const USAGE = `usage:
   r0 keys
   r0 witness --key FILE --state FILE --name NAME
   r0 verify-evidence <evidence.json> [--fresh]
-  r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address> --key-file FILE [--out FILE] [--network base --yes]   (one paid job, x402 on Base Sepolia test USDC, or real USDC on Base with --network base once r0 sells it there; checked before signing and after)
+  r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address> --key-file FILE [--out FILE] [--network base --yes]   (one paid job, x402 on Base Sepolia test USDC, or real USDC on Base with --network base (sold since 2026-12-26); checked before signing and after)
   r0 verify-notary <0x hash | note.json> [--key HEX]   (a timestamped hash: in which batch on Base, and since when)
   r0 verify-check <check.json> [--key HEX]   (a paid machine check from r0's server: signature, then every check repeated offline)
   r0 verify-report <report.json>   (a paid report on a Base address: its receipt, and that the facts and text are what it covers)
@@ -462,7 +462,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'buy') {
       // X402-live: one paid job from r0's x402 shelf (Base Sepolia test USDC), checked here before and after paying
       const [job, arg] = pos;
-      const usage = 'usage: r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address>  --key-file FILE [--out FILE] [--key HEX] [--network base --yes]   (Base Sepolia test USDC; --network base: real USDC on Base, only once r0 sells it there)';
+      const usage = 'usage: r0 buy check <model> | notary <0x hash | --file PATH> | report <0x address>  --key-file FILE [--out FILE] [--key HEX] [--network base --yes]   (Base Sepolia test USDC; --network base: real USDC on Base, sold since 2026-12-26)';
       if (!['check', 'notary', 'report'].includes(job ?? '')) { out(usage); return 2; }
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
       if (!keyFile) { out('Give --key-file FILE: a Base Sepolia test wallet key that holds test USDC (it signs one payment for this job, nothing else).'); return 2; }

@@ -23,7 +23,7 @@ export interface R0Options {
   /** Someone else's relay. */ relayUrl?: string;
   /** Base Sepolia node (payments; receipts anchored until 2026-12-21). */ rpc?: string;
   /** Base mainnet node (receipts anchored since 2026-12-21; token details when network is 'base'). */ rpcBase?: string;
-  /** Where privateKey or wallet pays: 'base-sepolia' (default, test USDC) or 'base' (real USDC on Base mainnet, only while r0 sells it; those credits are kept apart and spent only with this setting). */ network?: 'base-sepolia' | 'base';
+  /** Where privateKey or wallet pays: 'base-sepolia' (default, test USDC) or 'base' (real USDC on Base mainnet, sold since 2026-12-26; those credits are kept apart and spent only with this setting). */ network?: 'base-sepolia' | 'base';
   /** Called after a credit pack was bought with privateKey or wallet: how many credits, and the payment's transaction when r0 names it (from SDK 0.3.43 in these types; the option itself is older). */ onBuy?: (credits: number, tx?: string) => void;
   api?: string;
   fetchImpl?: typeof fetch;
@@ -65,8 +65,8 @@ export declare class R0 {
      *  holds the text only when the verdict allows it; `fromEnclave` is true when the enclave's signed reply opened to it. */
     verifyShare(input: string): Promise<SharedAnswerCheck>;
   };
-  /** r0's x402 shelf on the Base Sepolia test network (test USDC; with network 'base', real USDC on Base only while r0
-   *  sells it there and its payee is pinned in the SDK: refused until then), paid from privateKey or wallet: one payment per
+  /** r0's x402 shelf on the Base Sepolia test network (test USDC; with network 'base', real USDC on Base, sold since
+   *  2026-12-26, to the payee pinned in the SDK), paid from privateKey or wallet: one payment per
    *  call, checked against the prices and r0's address pinned in the SDK before signing, settled only for a finished
    *  result. Each result is checked here; `payment.tx` is the settlement on Base Sepolia. */
   readonly paid: {
