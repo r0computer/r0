@@ -88,6 +88,12 @@ export class R0 {
   private o: Omit<R0Options, 'privateKey'> & { privateKey?: `0x${string}` }; // privateKey normalised below
   constructor(o: R0Options) {
     this.o = o as typeof this.o;
+    // NIGHT-4t: api as developers write it: a trailing slash or /v1 (the OpenAI habit) is dropped; no http(s):// is named
+    if (o && o.api !== undefined) {
+      const a = typeof o.api === 'string' ? o.api.trim().replace(/\/+$/, '').replace(/\/v1$/, '') : '';
+      if (!/^https?:\/\/[^/\s]+/i.test(a)) throw new R0Error(`api must be a full address starting with https:// (or http:// for your own machine), such as ${DEFAULT_API}; got ${JSON.stringify(String(o.api).slice(0, 80))}`, 'invalid_request_error');
+      this.o = { ...o, api: a } as typeof this.o;
+    }
     const misnamed = optionHints(o);
     if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true' + (misnamed ? `. ${misnamed}` : ''), 'invalid_request_error');
     if (misnamed) throw new R0Error(misnamed, 'invalid_request_error');
@@ -99,7 +105,7 @@ export class R0 {
     if (o.network !== undefined && !o.privateKey && !o.wallet) throw new R0Error('network applies to privateKey or wallet only (the wallet that pays for credits)', 'invalid_request_error');
     if (o.privateKey) {
       if (!/^(0x)?[0-9a-fA-F]{64}$/.test(o.privateKey)) throw new R0Error('privateKey must be 64 hex characters, with or without 0x', 'invalid_request_error'); // never repeats the value
-      this.o = { ...o, privateKey: (o.privateKey.startsWith('0x') ? o.privateKey : '0x' + o.privateKey) as `0x${string}` };
+      this.o = { ...this.o, privateKey: (o.privateKey.startsWith('0x') ? o.privateKey : '0x' + o.privateKey) as `0x${string}` };
     }
   }
 

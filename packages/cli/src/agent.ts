@@ -417,9 +417,9 @@ export function agentHandler(o: ServeOptions) {
     // SA-apiedges: GET /v1/models/{model} (OpenAI "retrieve model"; r0 ids hold a slash, raw or %2F) reads the same list
     const one = /^\/(?:v1\/)?models\/(.+)$/.exec(url.pathname);
     if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models' || one)) {
-      let cfg: any;
-      try { const r = await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config'); cfg = r.ok ? await r.json() : undefined; } catch { /* no network, or not JSON */ }
-      if (!Array.isArray(cfg?.models)) return err(502, 'r0 could not be reached: the model list did not load', 'r0_error');
+      let cfg: any, why = '';
+      try { cfg = await config({ api: o.api, fetchImpl: o.fetchImpl }); } catch (e) { why = plainError(e); /* no network, wrong api, not JSON */ }
+      if (!Array.isArray(cfg?.models)) return err(502, `r0 could not be reached: the model list did not load${why ? ` (${why})` : ''}`, 'r0_error');
       const now = Math.floor(Date.now() / 1000);
       // S1-dev: Shielded models only when asked for by name (?shielded=1), never mixed into the default list
       const shieldedList = () => (cfg.shielded?.programs ? cfg.shielded.models ?? [] : []).map((m: any) => ({ id: m.id, object: 'model', created: now, owned_by: 'shielded', r0: { shielded: true, note: SHIELDED_LABEL, name: m.name, family: m.family, context: m.context, tools: (cfg.shielded.programs.tools ?? []).includes(m.id) } }));

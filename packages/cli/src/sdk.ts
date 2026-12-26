@@ -70,9 +70,14 @@ async function readCert(o: Options): Promise<{ cert?: CertInfo; why?: string; fa
 export async function config(o: Options) {
   if (o.savedConfig) return o.savedConfig;
   const f = o.fetchImpl ?? fetch;
-  const r = await f((o.api ?? DEFAULT_API) + '/config');
-  if (!r.ok) throw new Error(`r0 gateway unreachable (status ${r.status})`);
-  return r.json() as Promise<any>;
+  const api = o.api ?? DEFAULT_API;
+  const r = await f(api + '/config');
+  // NIGHT-4t: api set to the site (https://app.r0.computer) instead of its API gave "Unexpected token '<'" or "gateway
+  // unreachable (status 404)"; now the address tried is named, with the right one for r0 itself
+  const hint = `Is api the address of r0's API? For r0 itself it is ${DEFAULT_API}`;
+  if (!r.ok) throw new Error(r.status === 404 ? `${api}/config was not found (404). ${hint}` : `r0 gateway unreachable (status ${r.status} from ${api}/config)`);
+  const text = await r.text();
+  try { return JSON.parse(text); } catch { throw new Error(`${api}/config answered with ${/^\s*</.test(text) ? 'a web page' : 'something that is not JSON'}, not r0's configuration. ${hint}`); }
 }
 /** OHTTP options. When the gateway rejects the key (daily rotation), the new configuration is used only after its
  *  keys are found in r0's public key log (item 75); the check itself never retries, so it cannot loop. */
