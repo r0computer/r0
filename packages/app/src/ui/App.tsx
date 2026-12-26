@@ -129,6 +129,7 @@ import { isDeclined } from '../lib/walletAsk.ts';
 import { previewNote } from '../lib/tradePreview.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
+import { answerEnded, noticeOn, noticeSupported, setNotice } from '../lib/doneNotice.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
 function useHash() {
@@ -638,7 +639,10 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const syncTimer = useRef<any>(undefined);
   const streamingRef = useRef(false);
   streamingRef.current = streaming;
-  useEffect(() => (streaming ? keepAwake() : undefined), [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
+  useEffect(() => (streaming ? keepAwake() : undefined), [streaming]);
+  // NIGHT-1v: an answer that ends while r0 is in the background gives a notice (if turned on in Settings)
+  const wasStreaming = useRef(false);
+  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); void answerEnded(!!last && last.role === 'assistant' && !last.error); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
   const chatRef = useRef(chat);
   chatRef.current = chat;
   /** SA-upgrade: the chat being opened from the list (its records are read and decrypted first). While it is, the
@@ -1718,6 +1722,8 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
         : m && <><button class="btn ghost" onClick={onLock}>Lock now</button><AutoLock /></>}
       <h3>Text size</h3>
       <TextSize />
+      <h3>Answer ready notice</h3>
+      <DoneNotice />
       {shieldedModels(cfg).length > 0 && cfg && <><ShieldInvite cfg={cfg} /><ShieldHide /></>}
       <h3>Personas</h3>
       <p class="small muted">Saved instructions for the model, stored on this device (and synced, encrypted, if sync is on).</p>
@@ -2080,6 +2086,17 @@ function SpellToggle() {
     <label class="check"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setSpellcheckOn(v); setOn(v); }} />
       Let the browser check spelling in r0's text fields (message box, personas, search, names)</label>
     <p class="small muted spell-note">Off by default. Some browsers send what you type to their maker to check it (Chrome's Enhanced spell check sends it to Google, Edge's Microsoft Editor to Microsoft), outside r0's encryption. Basic spell check stays on your device, but r0 cannot see which one your browser uses. Writing suggestions stay off either way.</p>
+  </>);
+}
+
+function DoneNotice() {
+  const [on, setOn] = useState(noticeOn()); const [msg, setMsg] = useState('');
+  if (!noticeSupported()) return <p class="small muted">This browser cannot show notices. On an iPhone, add r0 to the Home Screen, then find this setting there.</p>;
+  return (<>
+    <label class="check"><input type="checkbox" checked={on} onChange={async (e) => { const want = (e.target as HTMLInputElement).checked; const m = await setNotice(want); setOn(noticeOn()); setMsg(m); }} />
+      Tell me when an answer is ready while r0 is in the background</label>
+    <p class="small muted">A notice on this device that says only "Your answer is ready." (or that it stopped), never any of the answer. No push service: if your phone stops r0 in the background, no notice comes.</p>
+    {msg && <p class="small" role="status">{msg}</p>}
   </>);
 }
 

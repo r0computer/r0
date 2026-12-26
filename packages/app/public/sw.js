@@ -27,6 +27,11 @@ self.addEventListener('activate', (e) => {
     return Promise.all(ks.filter((k) => k !== CACHE && k !== PIN && !k.startsWith('r0-voice-') && !keep.has(k)).map((k) => caches.delete(k)));
   }).then(() => self.clients.claim()));
 });
+// NIGHT-1v: tapping the "answer ready" notice brings r0 back (or opens it)
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => (cs.length ? cs[0].focus() : self.clients.openWindow('/'))));
+});
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'r0-use-waiting-build') self.skipWaiting();
   if (e.data?.type === 'r0-build' && e.ports?.[0]) e.ports[0].postMessage({ cache: CACHE });
