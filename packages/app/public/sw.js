@@ -30,9 +30,22 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('message', (e) => {
   if (e.data?.type === 'r0-use-waiting-build') self.skipWaiting();
   if (e.data?.type === 'r0-build' && e.ports?.[0]) e.ports[0].postMessage({ cache: CACHE });
+  if (e.data?.type === 'r0-take-share' && e.ports?.[0]) { const s = shared && Date.now() - shared.at < SHARE_MS ? shared : null; shared = null; e.ports[0].postMessage(s && { title: s.title, text: s.text, url: s.url, files: s.files }); }
 });
+// NIGHT-1u: "Share → r0" (Web Share Target). The share is posted here and taken by this worker, so it never reaches
+// r0's server; it is kept in memory only, until the app takes it (once) or for 5 minutes.
+let shared = null;
+const SHARE_MS = 5 * 60_000;
+async function takeShareRequest(req) {
+  try {
+    const f = await req.formData(), s = (k) => { const v = f.get(k); return typeof v === 'string' ? v.slice(0, 100_000) : ''; };
+    shared = { title: s('title'), text: s('text'), url: s('url'), files: f.getAll('files').filter((x) => typeof x !== 'string' && x.size > 0).slice(0, 10), at: Date.now() };
+  } catch { shared = null; }
+  return Response.redirect('/?share=1', 303);
+}
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
+  if (e.request.method === 'POST' && u.origin === location.origin && u.pathname === '/share-target') { e.respondWith(takeShareRequest(e.request)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
   if (e.request.mode === 'navigate') {
     e.respondWith(pinned().then((p) => (p ? mine('/').then((hit) => hit || fetch(e.request)) : fetch(e.request).catch(() => mine('/')))));

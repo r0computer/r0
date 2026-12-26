@@ -129,6 +129,7 @@ import { isDeclined } from '../lib/walletAsk.ts';
 import { previewNote } from '../lib/tradePreview.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
+import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -754,6 +755,19 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     document.addEventListener('visibilitychange', vis);
     return () => document.removeEventListener('visibilitychange', vis);
   }, []);
+  // NIGHT-1u: "Share → r0": the shared text goes into the message box (after any kept draft) and the files are attached
+  // once the model list is there (whether the model reads pictures decides where they go). Nothing is sent by itself.
+  const [incoming, setIncoming] = useState<Shared>(); const [shareWaited, setShareWaited] = useState(false);
+  useEffect(() => { void sharedNow().then((s) => { if (s === 'lost') setNote(SHARE_LOST); else if (s) { setIncoming(s); setTimeout(() => setShareWaited(true), 8000); } }); }, []);
+  useEffect(() => {
+    if (!incoming || (!models.length && !shareWaited) || !draftReady.current) return;
+    const s = incoming; setIncoming(undefined);
+    const t = sharedText(s);
+    if (t) { setDraft((d) => (d.trim() ? d.replace(/\s*$/, '\n\n') : '') + t); setUntyped(true); /* SEC-swapsrc: shared text is not the user's own words */ }
+    if (s.files.length) void attachAll(s.files);
+    setAnnounce(`Shared into r0: ${[t && 'text', s.files.length && `${s.files.length} file${s.files.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}. Nothing is sent until you send it.`);
+    requestAnimationFrame(() => box.current?.focus());
+  }, [incoming, models.length, shareWaited]);
   useEffect(() => {
     if (!keep) { void flushDraft.current(); return; } // sent, cleared or now incognito: gone at once
     const t = setTimeout(() => flushDraft.current(), 500);

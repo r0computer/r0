@@ -8,11 +8,13 @@ import { startPageWatch, ownMutation } from './lib/pageWatch.ts';
 import { applyTextSize } from './lib/textSize.ts';
 import { takePreviewLink, onOtherTab } from './lib/tradePreview.ts';
 import './style.css';
+import { takeShare } from './lib/shareTarget.ts';
 
 // Item 112: before the first render. Every Preact render (this one and all re-renders) is marked as r0's own.
 startPageWatch(document, options, import.meta.env.DEV);
 installImeGuard(window); // U-ime: before every other key handler
 applyTextSize(); // before the first paint
+takeShare(); // NIGHT-1u: a share from the system share sheet, asked of the service worker at once
 takePreviewLink(); // MAIN-test: an owner preview link is read once and taken out of the address bar
 addEventListener('hashchange', () => { if (takePreviewLink()) location.reload(); }); // opened in a tab that is already open
 addEventListener('storage', (e) => { if (onOtherTab(e)) location.reload(); }); // FIX-previewlink: opened in another tab
