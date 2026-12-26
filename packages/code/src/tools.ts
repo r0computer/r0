@@ -153,6 +153,14 @@ export class Workspace {
         if (name === 'list_files' && !fs.statSync(f).isDirectory()) return `${this.rel(f)} is a file, not a folder: read_file reads it.`;
       }
     }
+    // NIGHT-3w: a write or an edit aimed at a folder gave Node's "EISDIR: illegal operation on a directory", and a
+    // write_file call without content (a call cut off at the model's output limit) replaced the file with nothing.
+    if (name === 'write_file' || name === 'edit_file') {
+      if (typeof a?.path !== 'string' || !a.path.trim()) throw new Error('path is empty: give the file to change, relative to the project folder. Nothing was written.');
+      const f = this.resolve(a.path);
+      if (fs.existsSync(f) && fs.statSync(f).isDirectory()) throw new Error(`${this.rel(f)} is a folder, not a file. Nothing was written. Give a file path inside it.`);
+      if (name === 'write_file' && (a.content === undefined || a.content === null)) throw new Error(`write_file came without content (the call may have been cut off at the output limit), so ${this.rel(f)} was not written. Nothing was written. For a big file, write a smaller part with edit_file, or the file in pieces.`);
+    }
     switch (name) {
       case 'list_files': return this.list(a?.path ?? '.', Math.min(6, Math.max(1, Number(a?.depth) || 2)));
       case 'read_file': return this.read(a?.path, a?.start_line, a?.end_line);
@@ -492,6 +500,8 @@ export function cutWhole(text: string, size: number): string {
 }
 
 export function readLines(f: string, a: number, b: number): string {
+  // NIGHT-3w: a range given the wrong way round said "the file has 3 lines" of a longer file (reading stopped at end_line)
+  if (b < a) return `(start_line ${a} is after end_line ${b}, so nothing was read; ask for lines ${b}-${a})`;
   const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(1 << 20), out: string[] = [];
   let n = 0, size = 0, rest = Buffer.alloc(0), pos = 0, cut = false, skipLine = false;
   const take = (line: Buffer) => {
