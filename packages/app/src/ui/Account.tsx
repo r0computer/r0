@@ -11,7 +11,7 @@ import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
 import { WalletQr } from './WalletQr.tsx';
 import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
-import { useBrowserEth, browserWalletName } from '../lib/browserWallet.ts';
+import { useBrowserEth, browserWalletName, browserWallets, pickBrowserWallet } from '../lib/browserWallet.ts';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export const KEEP_DOC = 'https://docs.r0.computer/how-it-works.html#what-r0-s-servers-keep-about-you';
@@ -64,6 +64,7 @@ export function lockText(m?: { method: string; address?: string }): { title: str
 export function Account({ onCredits }: { onCredits: () => void }) {
   useBrowserEth(); // NIGHT-2d: draw again when a wallet turns up late
   const walletName = browserWalletName();
+  const several = browserWallets(); // NIGHT-2j: one Connect button per wallet when several announce themselves
   const [meta, setMeta] = useState<Awaited<ReturnType<typeof vault.getMeta>>>();
   const [w, setW] = useState<PayWallet>();
   const [loaded, setLoaded] = useState(false);
@@ -135,7 +136,9 @@ export function Account({ onCredits }: { onCredits: () => void }) {
         </div>
         <p class="small acct-sub"><b>I already have a wallet</b></p>
         <div class="account-actions">
-          <button class={inCb ? 'btn' : 'btn ghost'} disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>{inCb ? 'Connect Coinbase Wallet' : walletName ? `Connect ${walletName}` : 'Connect browser wallet'}</button>
+          {!inCb && several.length >= 2
+            ? several.map((x) => <button key={x.id} class="btn ghost" disabled={busy} onClick={() => { pickBrowserWallet(x.id); act(wallet.connectWallet, `${x.name} connected.`); }}>{`Connect ${x.name}`}</button>)
+            : <button class={inCb ? 'btn' : 'btn ghost'} disabled={busy || !browserWallet} onClick={() => act(wallet.connectWallet, 'Browser wallet connected.')}>{inCb ? 'Connect Coinbase Wallet' : walletName ? `Connect ${walletName}` : 'Connect browser wallet'}</button>}
           {!inCb && <button class="btn ghost" disabled={busy} onClick={() => act(wallet.connectBase, 'Coinbase Wallet connected.')}>Connect Coinbase Wallet</button>}
           {!browserWallet && <p class="small muted">No browser wallet found on this device. Creating one above needs no app or extension.</p>}
           {!browserWallet && showWalletApps() && <p class="small">{WALLET_APPS.map((w) => <a class="link" href={w.href} rel="noopener noreferrer">{`Open in the ${w.name} app`}</a>)} <span class="muted">{WALLET_APP_NOTE}</span></p>}

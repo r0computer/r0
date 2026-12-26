@@ -14,15 +14,39 @@ const announced: Announced[] = [];
 const subs = new Set<() => void>();
 let started = false, lastSeen: any;
 
-/** The wallet r0 talks to: window.ethereum, else the first EIP-6963 wallet. */
+// NIGHT-2j: with several wallet extensions (MetaMask and Rabby, say) window.ethereum belongs to whichever one won the
+// race for it, and the user could not choose. When two or more wallets announce themselves, Account offers one Connect
+// button per wallet; the choice (the wallet's rdns, or its name) is kept on this device and used everywhere after.
+const PICK = 'r0-wallet-pick';
+const idOf = (a: Announced) => a.info.rdns || a.info.name;
+function picked(): Announced | undefined {
+  let id: string | null = null;
+  try { id = localStorage.getItem(PICK); } catch { /* storage blocked */ }
+  return id ? announced.find((a) => idOf(a) === id) : undefined;
+}
+/** The wallet r0 talks to: the one picked in Account (when it is still there), else window.ethereum, else the first
+ *  EIP-6963 wallet. */
 export function browserEth(): any {
   const g = globalThis as any;
   if (!started) watchBrowserWallet();
-  return g.ethereum ?? announced[0]?.provider;
+  return picked()?.provider ?? g.ethereum ?? announced[0]?.provider;
 }
-/** Name of the EIP-6963 wallet in use (undefined for window.ethereum). */
+/** Name of the wallet in use when r0 knows it: the picked one, or the EIP-6963 wallet used without window.ethereum. */
 export function browserWalletName(): string | undefined {
-  return (globalThis as any).ethereum ? undefined : announced[0]?.info.name;
+  return picked()?.info.name ?? ((globalThis as any).ethereum ? undefined : announced[0]?.info.name);
+}
+/** The wallets that announced themselves, one per wallet (by rdns or name), for a choice when there are several. */
+export function browserWallets(): { id: string; name: string; picked: boolean }[] {
+  const p = picked(), seen = new Set<string>(), out: { id: string; name: string; picked: boolean }[] = [];
+  for (const a of announced) { const id = idOf(a); if (seen.has(id)) continue; seen.add(id); out.push({ id, name: a.info.name, picked: a === p }); }
+  return out;
+}
+/** Use this announced wallet from now on (kept on this device). */
+export function pickBrowserWallet(id: string): void {
+  try { localStorage.setItem(PICK, id); } catch { /* storage blocked: used for this page only below */ }
+  const a = announced.find((x) => idOf(x) === id);
+  if (a) { const i = announced.indexOf(a); announced.splice(i, 1); announced.unshift(a); } // also without storage
+  changed();
 }
 
 function changed() {
@@ -64,4 +88,4 @@ export function useBrowserEth(): any {
 }
 
 /** Tests only. */
-export function _resetBrowserWallet(): void { announced.length = 0; subs.clear(); started = false; lastSeen = undefined; }
+export function _resetBrowserWallet(): void { try { localStorage.removeItem(PICK); } catch { /* none */ } announced.length = 0; subs.clear(); started = false; lastSeen = undefined; }
