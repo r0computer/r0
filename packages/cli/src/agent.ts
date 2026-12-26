@@ -358,6 +358,8 @@ export function fromWebPage(h: Record<string, string | string[] | undefined>): b
 type Json = Record<string, unknown>;
 const NOT_LISTED = 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models (r0.models.list() in the SDK).';
 const notListed = (e: unknown) => /^model not offered: /.test(String((e as Error)?.message ?? ''));
+/** NIGHT-4w: the not-listed answer with the closest listed ids, when there are any. */
+const notListedText = (e: unknown) => { const near = /; closest: (.+)$/.exec(String((e as Error)?.message ?? ''))?.[1]; return near ? `${NOT_LISTED} Did you mean ${near.split(', ').join(' or ')}?` : NOT_LISTED; };
 const err = (status: number, message: string, type = 'invalid_request_error', code?: string) => new Response(JSON.stringify({ error: { message, type, ...(code ? { code } : {}) } }), { status, headers: { 'content-type': 'application/json' } });
 /** NIGHT-4n: no credits left is its own case: status 402 with code 'insufficient_credits'. It used to be 502 r0_error,
  *  like a provider that is down, so callers could not tell "buy credits" from "try later", and OpenAI's own clients
@@ -479,7 +481,7 @@ export function agentHandler(o: ServeOptions) {
         const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); log(`error ${m}`);
         // NIGHT-4g: a model r0 does not list is the caller's mistake (404 model_not_found, as OpenAI's API answers), not
         // r0 being down: a 502 made OpenAI's own clients retry it twice with backoff before showing the error
-        if (notListed(e)) return new Response(JSON.stringify({ error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+        if (notListed(e)) return new Response(JSON.stringify({ error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
         if (e?.code === NO_CREDITS) return err(402, m, 'r0_error', NO_CREDITS);
         return err(e?.status === 429 ? 429 : 502, m, 'r0_error');
       }
@@ -502,7 +504,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: NOT_LISTED, type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : {}) } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : {}) } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },

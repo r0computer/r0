@@ -415,7 +415,7 @@ export async function chat(p: Options & { question?: string; model?: string; rec
   const c = await config(p);
   const models: any[] = c.models ?? [];
   const m = p.model ? models.find((x) => x.id === p.model) : [...models].sort((a, b) => (a.credits ?? 1) - (b.credits ?? 1))[0];
-  if (!m) throw new Error(p.model ? `model not offered: ${p.model}` : 'no model offered');
+  if (!m) { const near = p.model ? nearModels(p.model, models.filter(sendable).map((x) => x.id)) : []; throw new Error(p.model ? `model not offered: ${p.model}${near.length ? `; closest: ${near.join(', ')}` : ''}` : 'no model offered'); }
   if (!sendable(m)) throw new Error(`${m.id}: this version of the command line does not know this provider's encryption (${m.e2ee}); get a newer one`);
   const kl = await verifyKeyLog({ ...p, seen: p.keyLogSeen, config: c });
   let v = await verifyEnclave({ ...p, model: m.id });
@@ -625,3 +625,22 @@ export async function fetchConfig(o: Options) { return config({ ...o, savedConfi
 
 /** NIGHT-4a: shown when credits were refused as used three times in a row. */
 export const SPENT_TEXT = 'r0 refused the credits sent: they had been used before (perhaps by another program, or a copy of the same credits file). Nothing was sent to the model and nothing more was charged. The others sent with them are checked with the gateway and come back if unused; add new credits or a code to go on';
+
+/** NIGHT-4w: the listed models closest to a model id that is not listed: another letter case, the id without or with a
+ *  provider prefix ("glm-5" for "zai/glm-5"), a missing or extra version part, or a typo of a few letters. At most 3. */
+export function nearModels(want: string, ids: string[]): string[] {
+  const w = want.trim().toLowerCase(), tail = (x: string) => x.toLowerCase().split('/').pop()!;
+  const dist = (a: string, b: string) => { // edit distance, small strings
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+    return prev[b.length];
+  };
+  const score = (id: string) => {
+    const l = id.toLowerCase();
+    if (l === w || tail(id) === tail(w)) return 0;
+    if (l.includes(w) || w.includes(l) || tail(id).includes(tail(w)) || tail(w).includes(tail(id))) return 1;
+    const d = dist(tail(id), tail(w));
+    return d <= Math.max(2, Math.floor(tail(w).length / 4)) ? 1 + d : 99;
+  };
+  return ids.map((id) => [id, score(id)] as const).filter(([, n]) => n < 99).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([id]) => id);
+}
