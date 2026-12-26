@@ -101,7 +101,7 @@ npx -y @r0computer/azzle verify https://github.com/r0computer/r0/tree/main/examp
 ```
 
 The delivery can be a folder or an https link to one. With `--task-id` the check reads from Base (chain 8453,
-`https://mainnet.base.org` or `--rpc URL`) the posted task text and the workHash that the receipt's worker submitted,
+`--rpc URL` if given, then `https://mainnet.base.org`, then `https://base-rpc.publicnode.com`) the posted task text and the workHash that the receipt's worker submitted,
 and prints the chain from Base to the files before the checks below:
 
 ```
@@ -112,7 +112,8 @@ receipt lists  proof.json sha256 0x5695cfc9…ecb1d6; the file is 0x5695cfc9…e
 ```
 
 So the submitted workHash is the hash of the receipt, and the receipt covers the work and the proof. The last line is
-`VALID` or `NOT VALID` with one plain reason; the exit code is 0, 1, or 2 when something is missing. If the task text
+`VALID`, `NOT VALID` or `COULD NOT CHECK` with one plain reason; the exit code is 0, 1, 2 when something is missing,
+or 3 when the network, every RPC or a download failed (nothing was decided about the delivery). If the task text
 is not on Base, it says so and asks for `--task FILE`; a `--task` file that differs from the text on Base is NOT VALID.
 The package's source is `src/` here, built with `build.sh` into `package/`.
 
@@ -175,6 +176,8 @@ exact-bond approval and calldata).
 
 ## Changes
 
+- 2026-12-26 (0.1.2): a failed network, RPC or download prints COULD NOT CHECK (exit 3), not NOT VALID; a second public
+  RPC is tried first. NOT VALID is kept for a delivery that fails a check (or a task Base says does not exist).
 - 2026-12-26: `verify` takes a folder or an https link and `--task-id`: it reads the task text and the submitted
   workHash from Base and ends with VALID or NOT VALID and one reason. Published as `@r0computer/azzle`. Asked for by
   Azzle.

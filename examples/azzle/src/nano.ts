@@ -4,6 +4,7 @@
 // Contract addresses come from Azzle's deployment manifest, loaded at run time (contracts/deployments/base-8453-nano.json).
 import { createPublicClient, http, parseAbi, encodeFunctionData, getAddress, formatUnits, formatEther, type Address, type Hex } from 'viem';
 import { base } from 'viem/chains';
+import { CouldNotCheck, NotOnBase, isNotOnBase } from './errors.ts';
 
 export const MANIFEST_URL = 'https://raw.githubusercontent.com/azzle-lab/azzle/main/contracts/deployments/base-8453-nano.json';
 const MODE_STATE = 8; // TaskRegistryV2 state MODE: the task runs in a mode contract
@@ -26,7 +27,7 @@ export interface UnsignedTx { step: string; to: Address; data: Hex; value: '0x0'
 
 export function parseTaskId(id: string): bigint {
   const m = /^v2:nano:([1-9]\d*)$/.exec(id);
-  if (!m) throw new Error('task id must be v2:nano:N');
+  if (!m) throw new NotOnBase('task id must be v2:nano:N');
   return BigInt(m[1]);
 }
 
@@ -38,18 +39,42 @@ export async function loadManifest(fetchImpl: typeof fetch = fetch, url = MANIFE
   return m;
 }
 
-export function client(rpc = process.env.BASE_RPC_URL ?? 'https://mainnet.base.org') { return createPublicClient({ chain: base, transport: http(rpc) }); }
+export function client(rpc = process.env.BASE_RPC_URL ?? 'https://mainnet.base.org') { return createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000, retryCount: 1 }) }); }
+
+/** AZZLE-err: the public Base RPCs tried in order after the one given (--rpc or BASE_RPC_URL), when one fails. */
+export const PUBLIC_RPCS = ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'];
+export function rpcList(given?: string): string[] { return [...new Set([given ?? process.env.BASE_RPC_URL, ...PUBLIC_RPCS].filter((x): x is string => !!x))]; }
+
+/** The manifest, tried twice; when it cannot be had, CouldNotCheck (not a verdict on any delivery). */
+export async function loadManifestOrCouldNot(fetchImpl: typeof fetch = fetch): Promise<any> {
+  let last: any;
+  for (let i = 0; i < 2; i++) { try { return await loadManifest(fetchImpl); } catch (e) { last = e; } }
+  throw new CouldNotCheck(`Azzle's contract manifest could not be loaded from GitHub (${last?.message ?? last})`);
+}
+
+/** readSubmissions on each RPC in turn. An answer that fails the check (NotOnBase) ends it at once; when every RPC
+ *  fails, CouldNotCheck names each one and why. */
+export async function readSubmissionsAny(rpcs: string[], m: any, id: string, mk: (rpc: string) => ReturnType<typeof client> = client) {
+  const why: string[] = [];
+  for (const rpc of rpcs) {
+    try { return await readSubmissions(mk(rpc), m, id); } catch (e: any) {
+      if (isNotOnBase(e)) throw e;
+      why.push(`${new URL(rpc).host}: ${String(e?.shortMessage ?? e?.message ?? e).split('\n')[0].slice(0, 160)}`);
+    }
+  }
+  throw new CouldNotCheck(`Base could not be read (${why.join('; ')})`);
+}
 
 export async function readTask(pc: ReturnType<typeof client>, m: any, id: string, worker: Address): Promise<NanoTask> {
   if ((await pc.getChainId()) !== 8453) throw new Error('the RPC is not Base mainnet');
   const localId = parseTaskId(id);
   const reg = getAddress(m.taskRegistry), bountyMode = getAddress(m.modes.bounty);
   const count = await pc.readContract({ address: reg, abi: registryAbi, functionName: 'taskCount' });
-  if (localId > count) throw new Error(`${id} does not exist (${count} tasks)`);
+  if (localId > count) throw new NotOnBase(`${id} does not exist on Base (${count} tasks)`);
   const t = await pc.readContract({ address: reg, abi: registryAbi, functionName: 'tasks', args: [localId] });
   if (t[8] !== MODE_STATE) throw new Error(`${id} is not a mode task (state ${t[8]})`);
   const mode = getAddress(await pc.readContract({ address: reg, abi: registryAbi, functionName: 'taskMode', args: [localId] }));
-  if (mode !== bountyMode) throw new Error(`${id} is not a Bounty task (mode contract ${mode})`);
+  if (mode !== bountyMode) throw new NotOnBase(`${id} is not a Bounty task on Base (mode contract ${mode})`);
   const b = await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: 'bounties', args: [localId] });
   const n = Number(await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: 'submissionCount', args: [localId] }));
   let already = false;
@@ -127,9 +152,9 @@ export async function readSubmissions(pc: ReturnType<typeof client>, m: any, id:
   const localId = parseTaskId(id);
   const reg = getAddress(m.taskRegistry), bountyMode = getAddress(m.modes.bounty);
   const count = await pc.readContract({ address: reg, abi: registryAbi, functionName: 'taskCount' });
-  if (localId > count) throw new Error(`${id} does not exist (${count} tasks)`);
+  if (localId > count) throw new NotOnBase(`${id} does not exist on Base (${count} tasks)`);
   const mode = getAddress(await pc.readContract({ address: reg, abi: registryAbi, functionName: 'taskMode', args: [localId] }));
-  if (mode !== bountyMode) throw new Error(`${id} is not a Bounty task (mode contract ${mode})`);
+  if (mode !== bountyMode) throw new NotOnBase(`${id} is not a Bounty task on Base (mode contract ${mode})`);
   const n = Number(await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: 'submissionCount', args: [localId] }));
   const submissions = [];
   for (let i = 0; i < Math.min(n, max); i++) {

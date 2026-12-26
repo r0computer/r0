@@ -22,16 +22,19 @@ async function main() {
     if (!where || (!taskFile && !taskId)) usage();
     const { checkDelivery, folderSource, urlSource } = await import('./check.ts');
     const src = /^[a-z]+:\/\//i.test(where) ? urlSource(where) : folderSource(where);
-    const chain = taskId ? { read: async (id: string) => { const n = await import('./nano.ts'); return n.readSubmissions(n.client(rpc), await n.loadManifest(), id); } } : undefined;
+    // AZZLE-err: the given RPC (--rpc or BASE_RPC_URL) first, then each public Base RPC in turn.
+    const chain = taskId ? { read: async (id: string) => { const n = await import('./nano.ts'); return n.readSubmissionsAny(n.rpcList(rpc), await n.loadManifestOrCouldNot(), id); } } : undefined;
     const out = await checkDelivery(src, { taskId, task: taskFile ? readFileSync(taskFile, 'utf8') : undefined, hash, requireMeasuredModel }, chain);
-    if (json) console.log(JSON.stringify({ valid: out.valid, reason: out.reason, chain: out.chain, steps: out.res?.steps ?? [], receiptHash: out.res?.receiptHash }, null, 2));
+    const verdict = out.valid ? 'VALID' : out.couldNotCheck ? 'COULD NOT CHECK' : 'NOT VALID';
+    if (json) console.log(JSON.stringify({ result: verdict, valid: out.valid, reason: out.reason, chain: out.chain, steps: out.res?.steps ?? [], receiptHash: out.res?.receiptHash }, null, 2));
     else {
       console.log(`delivery       ${src.label}`);
       for (const l of out.chain) console.log(l);
       if (out.res) { console.log(''); for (const s of out.res.steps) console.log(`${s.info ? 'info' : s.ok ? 'pass' : 'FAIL'}  ${s.id}: ${s.detail}`); }
-      console.log(`\n${out.valid ? 'VALID' : 'NOT VALID'}: ${out.reason}`);
+      console.log(`\n${verdict}: ${out.reason}${out.couldNotCheck ? '. Nothing was decided about the delivery; try again later or pass --rpc URL.' : ''}`);
     }
-    process.exit(out.valid ? 0 : out.needTask ? 2 : 1);
+    // 0 VALID, 1 NOT VALID, 2 something missing (the task text), 3 COULD NOT CHECK (network, RPC or download)
+    process.exit(out.valid ? 0 : out.couldNotCheck ? 3 : out.needTask ? 2 : 1);
   } else if (cmd === 'deliver') {
     const { deliver, writeDelivery } = await import('./worker.ts');
     const taskId = flag('task-id'), worker = flag('worker'), taskFile = flag('task'), out = flag('out'), model = flag('model'), max = flag('max-tokens'), api = flag('api');

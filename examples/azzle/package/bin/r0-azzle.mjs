@@ -45984,6 +45984,22 @@ var init_verify = __esm({
   }
 });
 
+// examples/azzle/src/errors.ts
+var CouldNotCheck, NotOnBase, isCouldNotCheck, isNotOnBase;
+var init_errors2 = __esm({
+  "examples/azzle/src/errors.ts"() {
+    "use strict";
+    CouldNotCheck = class extends Error {
+      couldNotCheck = true;
+    };
+    NotOnBase = class extends Error {
+      notOnBase = true;
+    };
+    isCouldNotCheck = (e) => !!(e && typeof e === "object" && e.couldNotCheck === true);
+    isNotOnBase = (e) => !!(e && typeof e === "object" && e.notOnBase === true);
+  }
+});
+
 // examples/azzle/src/check.ts
 var check_exports = {};
 __export(check_exports, {
@@ -46012,7 +46028,17 @@ function urlSource(link, fetchImpl = fetch) {
     label: link,
     async get(name) {
       const url = `${base2}/${encodeURIComponent(path.posix.basename(name))}`;
-      const r = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(3e4) });
+      let r, why = "";
+      for (let i = 0; i < 2 && !r; i++) {
+        try {
+          const x = await fetchImpl(url, { redirect: "follow", signal: AbortSignal.timeout(3e4) });
+          if (x.status >= 500 || x.status === 429) why = `${x.status} from ${url}`;
+          else r = x;
+        } catch (e) {
+          why = `${url}: ${e?.name === "TimeoutError" ? "no answer in 30 s" : e?.cause?.code ?? e?.message ?? e}`;
+        }
+      }
+      if (!r) throw new CouldNotCheck(`${name} could not be downloaded (${why})`);
       if (!r.url.startsWith("https://")) throw new Error(`${name}: the link left https`);
       if (!r.ok) throw new Error(`${name}: ${r.status} from ${url}`);
       if (Number(r.headers.get("content-length") ?? 0) > MAX_FILE) throw new Error(`${name} is larger than 32 MB`);
@@ -46025,11 +46051,12 @@ function urlSource(link, fetchImpl = fetch) {
 async function checkDelivery(src, o, chain) {
   const lines = [];
   const no = (reason, res2) => ({ valid: false, reason, chain: lines, res: res2 });
+  const couldNot = (e) => ({ valid: false, couldNotCheck: true, reason: String(e?.message ?? e), chain: lines });
   let receipt;
   try {
     receipt = JSON.parse(dec.decode(await src.get("receipt.json")));
   } catch (e) {
-    return no(`receipt.json could not be read as JSON (${e?.message ?? e})`);
+    return isCouldNotCheck(e) ? couldNot(e) : no(`receipt.json could not be read as JSON (${e?.message ?? e})`);
   }
   if (!receipt || typeof receipt !== "object" || !Array.isArray(receipt.artifacts)) return no("receipt.json is not an Azzle receipt (no artifacts list)");
   const named = (n) => String(receipt.artifacts.find((a) => path.posix.basename(String(a?.uri)) === n)?.uri ?? n);
@@ -46038,7 +46065,7 @@ async function checkDelivery(src, o, chain) {
     work = await src.get(named("work.md"));
     proof = await src.get(named("proof.json"));
   } catch (e) {
-    return no(`the delivery is incomplete: ${e?.message ?? e}`);
+    return isCouldNotCheck(e) ? couldNot(e) : no(`the delivery is incomplete: ${e?.message ?? e}`);
   }
   let task = o.task, hash3 = o.hash, taskFrom = "the task file";
   if (o.taskId) {
@@ -46048,7 +46075,8 @@ async function checkDelivery(src, o, chain) {
     try {
       f = await chain.read(o.taskId);
     } catch (e) {
-      return no(`could not read ${o.taskId} from Base: ${e?.message ?? e}`);
+      if (isNotOnBase(e)) return no(e.message);
+      return couldNot(isCouldNotCheck(e) ? e : new CouldNotCheck(`Base could not be read (${e?.message ?? e})`));
     }
     if (f.scope) {
       if (o.task !== void 0 && o.task !== f.scope) return no(`the task file is not the task text posted on Base for ${o.taskId}`);
@@ -46090,6 +46118,7 @@ var init_check = __esm({
     "use strict";
     init_verify();
     init_proof();
+    init_errors2();
     MAX_FILE = 32 * 1024 * 1024;
     H322 = /^0x[0-9a-fA-F]{64}$/;
     short = (h2) => `${h2.slice(0, 10)}\u2026${h2.slice(-6)}`;
@@ -46106,7 +46135,7 @@ var init_version = __esm({
 
 // node_modules/abitype/dist/esm/errors.js
 var BaseError;
-var init_errors2 = __esm({
+var init_errors3 = __esm({
   "node_modules/abitype/dist/esm/errors.js"() {
     init_version();
     BaseError = class _BaseError extends Error {
@@ -46312,7 +46341,7 @@ var init_signatures = __esm({
 var InvalidAbiItemError, UnknownTypeError, UnknownSolidityTypeError;
 var init_abiItem = __esm({
   "node_modules/abitype/dist/esm/human-readable/errors/abiItem.js"() {
-    init_errors2();
+    init_errors3();
     InvalidAbiItemError = class extends BaseError {
       constructor({ signature }) {
         super("Failed to parse ABI item.", {
@@ -46362,7 +46391,7 @@ var init_abiItem = __esm({
 var InvalidParameterError, SolidityProtectedKeywordError, InvalidModifierError, InvalidFunctionModifierError, InvalidAbiTypeParameterError;
 var init_abiParameter = __esm({
   "node_modules/abitype/dist/esm/human-readable/errors/abiParameter.js"() {
-    init_errors2();
+    init_errors3();
     InvalidParameterError = class extends BaseError {
       constructor({ param }) {
         super("Invalid ABI parameter.", {
@@ -46446,7 +46475,7 @@ var init_abiParameter = __esm({
 var InvalidSignatureError, UnknownSignatureError, InvalidStructSignatureError;
 var init_signature = __esm({
   "node_modules/abitype/dist/esm/human-readable/errors/signature.js"() {
-    init_errors2();
+    init_errors3();
     InvalidSignatureError = class extends BaseError {
       constructor({ signature, type }) {
         super(`Invalid ${type} signature.`, {
@@ -46494,7 +46523,7 @@ var init_signature = __esm({
 var CircularReferenceError;
 var init_struct = __esm({
   "node_modules/abitype/dist/esm/human-readable/errors/struct.js"() {
-    init_errors2();
+    init_errors3();
     CircularReferenceError = class extends BaseError {
       constructor({ type }) {
         super("Circular reference detected.", {
@@ -46515,7 +46544,7 @@ var init_struct = __esm({
 var InvalidParenthesisError;
 var init_splitParameters = __esm({
   "node_modules/abitype/dist/esm/human-readable/errors/splitParameters.js"() {
-    init_errors2();
+    init_errors3();
     InvalidParenthesisError = class extends BaseError {
       constructor({ current, depth }) {
         super("Unbalanced parentheses.", {
@@ -56017,7 +56046,7 @@ var init_version3 = __esm({
 function getVersion() {
   return version3;
 }
-var init_errors3 = __esm({
+var init_errors4 = __esm({
   "node_modules/ox/_esm/core/internal/errors.js"() {
     init_version3();
   }
@@ -56034,7 +56063,7 @@ function walk2(err, fn) {
 var BaseError3;
 var init_Errors = __esm({
   "node_modules/ox/_esm/core/Errors.js"() {
-    init_errors3();
+    init_errors4();
     BaseError3 = class _BaseError extends Error {
       // A getter, and defaults read in the constructor rather than installed on the prototype by a
       // static block, keep the class free of top-level side effects. Otherwise any bundle that
@@ -59306,7 +59335,7 @@ function isNullUniversalResolverError(err) {
     return true;
   return false;
 }
-var init_errors4 = __esm({
+var init_errors5 = __esm({
   "node_modules/viem/_esm/utils/ens/errors.js"() {
     init_base();
     init_contract();
@@ -59501,7 +59530,7 @@ var init_getEnsAddress = __esm({
     init_size();
     init_trim();
     init_toHex();
-    init_errors4();
+    init_errors5();
     init_localBatchGatewayRequest();
     init_namehash();
     init_packetToBytes();
@@ -59906,7 +59935,7 @@ var init_getEnsText = __esm({
     init_encodeFunctionData();
     init_getChainContractAddress();
     init_toHex();
-    init_errors4();
+    init_errors5();
     init_localBatchGatewayRequest();
     init_namehash();
     init_packetToBytes();
@@ -59984,7 +60013,7 @@ var init_getEnsName = __esm({
   "node_modules/viem/_esm/actions/ens/getEnsName.js"() {
     init_abis();
     init_getChainContractAddress();
-    init_errors4();
+    init_errors5();
     init_localBatchGatewayRequest();
     init_getAction();
     init_readContract();
@@ -69386,17 +69415,21 @@ var init_chains = __esm({
 var nano_exports = {};
 __export(nano_exports, {
   MANIFEST_URL: () => MANIFEST_URL,
+  PUBLIC_RPCS: () => PUBLIC_RPCS,
   client: () => client,
   loadManifest: () => loadManifest,
+  loadManifestOrCouldNot: () => loadManifestOrCouldNot,
   openBounties: () => openBounties,
   parseTaskId: () => parseTaskId,
   prepareSubmit: () => prepareSubmit,
   readSubmissions: () => readSubmissions,
-  readTask: () => readTask
+  readSubmissionsAny: () => readSubmissionsAny,
+  readTask: () => readTask,
+  rpcList: () => rpcList
 });
 function parseTaskId(id) {
   const m = /^v2:nano:([1-9]\d*)$/.exec(id);
-  if (!m) throw new Error("task id must be v2:nano:N");
+  if (!m) throw new NotOnBase("task id must be v2:nano:N");
   return BigInt(m[1]);
 }
 async function loadManifest(fetchImpl = fetch, url = MANIFEST_URL) {
@@ -69407,18 +69440,44 @@ async function loadManifest(fetchImpl = fetch, url = MANIFEST_URL) {
   return m;
 }
 function client(rpc = process.env.BASE_RPC_URL ?? "https://mainnet.base.org") {
-  return createPublicClient({ chain: base, transport: http(rpc) });
+  return createPublicClient({ chain: base, transport: http(rpc, { timeout: 15e3, retryCount: 1 }) });
+}
+function rpcList(given) {
+  return [...new Set([given ?? process.env.BASE_RPC_URL, ...PUBLIC_RPCS].filter((x) => !!x))];
+}
+async function loadManifestOrCouldNot(fetchImpl = fetch) {
+  let last;
+  for (let i = 0; i < 2; i++) {
+    try {
+      return await loadManifest(fetchImpl);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw new CouldNotCheck(`Azzle's contract manifest could not be loaded from GitHub (${last?.message ?? last})`);
+}
+async function readSubmissionsAny(rpcs, m, id, mk = client) {
+  const why = [];
+  for (const rpc of rpcs) {
+    try {
+      return await readSubmissions(mk(rpc), m, id);
+    } catch (e) {
+      if (isNotOnBase(e)) throw e;
+      why.push(`${new URL(rpc).host}: ${String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 160)}`);
+    }
+  }
+  throw new CouldNotCheck(`Base could not be read (${why.join("; ")})`);
 }
 async function readTask(pc, m, id, worker) {
   if (await pc.getChainId() !== 8453) throw new Error("the RPC is not Base mainnet");
   const localId = parseTaskId(id);
   const reg = getAddress(m.taskRegistry), bountyMode = getAddress(m.modes.bounty);
   const count = await pc.readContract({ address: reg, abi: registryAbi, functionName: "taskCount" });
-  if (localId > count) throw new Error(`${id} does not exist (${count} tasks)`);
+  if (localId > count) throw new NotOnBase(`${id} does not exist on Base (${count} tasks)`);
   const t = await pc.readContract({ address: reg, abi: registryAbi, functionName: "tasks", args: [localId] });
   if (t[8] !== MODE_STATE) throw new Error(`${id} is not a mode task (state ${t[8]})`);
   const mode = getAddress(await pc.readContract({ address: reg, abi: registryAbi, functionName: "taskMode", args: [localId] }));
-  if (mode !== bountyMode) throw new Error(`${id} is not a Bounty task (mode contract ${mode})`);
+  if (mode !== bountyMode) throw new NotOnBase(`${id} is not a Bounty task on Base (mode contract ${mode})`);
   const b = await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: "bounties", args: [localId] });
   const n = Number(await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: "submissionCount", args: [localId] }));
   let already = false;
@@ -69501,9 +69560,9 @@ async function readSubmissions(pc, m, id, max = 500) {
   const localId = parseTaskId(id);
   const reg = getAddress(m.taskRegistry), bountyMode = getAddress(m.modes.bounty);
   const count = await pc.readContract({ address: reg, abi: registryAbi, functionName: "taskCount" });
-  if (localId > count) throw new Error(`${id} does not exist (${count} tasks)`);
+  if (localId > count) throw new NotOnBase(`${id} does not exist on Base (${count} tasks)`);
   const mode = getAddress(await pc.readContract({ address: reg, abi: registryAbi, functionName: "taskMode", args: [localId] }));
-  if (mode !== bountyMode) throw new Error(`${id} is not a Bounty task (mode contract ${mode})`);
+  if (mode !== bountyMode) throw new NotOnBase(`${id} is not a Bounty task on Base (mode contract ${mode})`);
   const n = Number(await pc.readContract({ address: bountyMode, abi: bountyAbi, functionName: "submissionCount", args: [localId] }));
   const submissions = [];
   for (let i = 0; i < Math.min(n, max); i++) {
@@ -69513,12 +69572,13 @@ async function readSubmissions(pc, m, id, max = 500) {
   const scope = await pc.readContract({ address: getAddress(m.taskScopeRegistry), abi: scopeAbi, functionName: "scopeOf", args: [localId] });
   return { taskId: id, scope: scope ? scope : null, submissions, contract: bountyMode };
 }
-var MANIFEST_URL, MODE_STATE, registryAbi, scopeAbi, bountyAbi, erc20Abi2;
+var MANIFEST_URL, MODE_STATE, registryAbi, scopeAbi, bountyAbi, erc20Abi2, PUBLIC_RPCS;
 var init_nano = __esm({
   "examples/azzle/src/nano.ts"() {
     "use strict";
     init_esm();
     init_chains();
+    init_errors2();
     MANIFEST_URL = "https://raw.githubusercontent.com/azzle-lab/azzle/main/contracts/deployments/base-8453-nano.json";
     MODE_STATE = 8;
     registryAbi = parseAbi([
@@ -69534,6 +69594,7 @@ var init_nano = __esm({
       "function submit(uint256 taskId, bytes32 workHash) returns (uint256)"
     ]);
     erc20Abi2 = parseAbi(["function allowance(address owner, address spender) view returns (uint256)", "function balanceOf(address account) view returns (uint256)", "function approve(address spender, uint256 amount) returns (bool)"]);
+    PUBLIC_RPCS = ["https://mainnet.base.org", "https://base-rpc.publicnode.com"];
   }
 });
 
@@ -70859,7 +70920,7 @@ function stamp(err, brand) {
   Object.defineProperty(err, BRAND, { value: brand, enumerable: false, writable: false, configurable: false });
 }
 var BRAND, byPrototype, VerifyError, UsageError, VerificationError2;
-var init_errors5 = __esm({
+var init_errors6 = __esm({
   "node_modules/@r0computer/verifier/dist/errors.js"() {
     BRAND = /* @__PURE__ */ Symbol.for("@tinfoilsh/verifier.error");
     byPrototype = (cls, value) => Function.prototype[Symbol.hasInstance].call(cls, value);
@@ -73685,7 +73746,7 @@ var init_manifest = __esm({
 
 // node_modules/@r0computer/sigstore/dist/errors.js
 var VerificationError3, PolicyError;
-var init_errors6 = __esm({
+var init_errors7 = __esm({
   "node_modules/@r0computer/sigstore/dist/errors.js"() {
     VerificationError3 = class _VerificationError extends Error {
       constructor(code, message9) {
@@ -74519,7 +74580,7 @@ var init_cert = __esm({
 var SingleX509ExtPolicyV1, SingleX509ExtPolicyV2, OIDCIssuer, OIDCIssuerV2, AnyOf, AllOf, Identity;
 var init_policy = __esm({
   "node_modules/@r0computer/sigstore/dist/policy.js"() {
-    init_errors6();
+    init_errors7();
     init_cert();
     SingleX509ExtPolicyV1 = class {
       constructor(value) {
@@ -78912,7 +78973,7 @@ var BUILT_HERE, construct, VerifiedFacts, HPKE_KEY_FORMATS;
 var init_verification = __esm({
   "node_modules/@r0computer/verifier/dist/verification.js"() {
     init_document();
-    init_errors5();
+    init_errors6();
     init_measurement();
     BUILT_HERE = /* @__PURE__ */ Symbol("VerifiedFacts");
     VerifiedFacts = class {
@@ -79090,7 +79151,7 @@ var __classPrivateFieldGet7, _ReportBuilder_steps, REPORT_SCHEMA_VERSION, BUILT_
 var init_report2 = __esm({
   "node_modules/@r0computer/verifier/dist/report.js"() {
     init_document();
-    init_errors5();
+    init_errors6();
     init_bytes2();
     init_measurement();
     init_verification();
@@ -79443,7 +79504,7 @@ var init_verifier = __esm({
     init_collateral();
     init_runtime();
     init_document();
-    init_errors5();
+    init_errors6();
     init_bytes2();
     init_canonical();
     init_approval();
@@ -79869,7 +79930,7 @@ var init_verifier = __esm({
 var init_dist3 = __esm({
   "node_modules/@r0computer/verifier/dist/index.js"() {
     init_verifier();
-    init_errors5();
+    init_errors6();
     init_document();
     init_bytes2();
   }
@@ -91393,10 +91454,11 @@ async function main() {
     const src = /^[a-z]+:\/\//i.test(where) ? urlSource2(where) : folderSource2(where);
     const chain = taskId ? { read: async (id) => {
       const n = await Promise.resolve().then(() => (init_nano(), nano_exports));
-      return n.readSubmissions(n.client(rpc), await n.loadManifest(), id);
+      return n.readSubmissionsAny(n.rpcList(rpc), await n.loadManifestOrCouldNot(), id);
     } } : void 0;
     const out = await checkDelivery2(src, { taskId, task: taskFile ? readFileSync(taskFile, "utf8") : void 0, hash: hash3, requireMeasuredModel }, chain);
-    if (json) console.log(JSON.stringify({ valid: out.valid, reason: out.reason, chain: out.chain, steps: out.res?.steps ?? [], receiptHash: out.res?.receiptHash }, null, 2));
+    const verdict = out.valid ? "VALID" : out.couldNotCheck ? "COULD NOT CHECK" : "NOT VALID";
+    if (json) console.log(JSON.stringify({ result: verdict, valid: out.valid, reason: out.reason, chain: out.chain, steps: out.res?.steps ?? [], receiptHash: out.res?.receiptHash }, null, 2));
     else {
       console.log(`delivery       ${src.label}`);
       for (const l of out.chain) console.log(l);
@@ -91405,9 +91467,9 @@ async function main() {
         for (const s of out.res.steps) console.log(`${s.info ? "info" : s.ok ? "pass" : "FAIL"}  ${s.id}: ${s.detail}`);
       }
       console.log(`
-${out.valid ? "VALID" : "NOT VALID"}: ${out.reason}`);
+${verdict}: ${out.reason}${out.couldNotCheck ? ". Nothing was decided about the delivery; try again later or pass --rpc URL." : ""}`);
     }
-    process.exit(out.valid ? 0 : out.needTask ? 2 : 1);
+    process.exit(out.valid ? 0 : out.couldNotCheck ? 3 : out.needTask ? 2 : 1);
   } else if (cmd === "deliver") {
     const { deliver: deliver2, writeDelivery: writeDelivery2 } = await Promise.resolve().then(() => (init_worker(), worker_exports));
     const taskId = flag("task-id"), worker = flag("worker"), taskFile = flag("task"), out = flag("out"), model = flag("model"), max = flag("max-tokens"), api = flag("api");

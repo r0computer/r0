@@ -7,7 +7,7 @@ npx -y @r0computer/azzle verify https://github.com/r0computer/r0/tree/main/examp
 ```
 
 The delivery can be a folder or an https link to one (a GitHub folder link works). With `--task-id` the check reads
-from Base itself (chain 8453, through `https://mainnet.base.org` or `--rpc URL`) the task text and the workHash the
+from Base itself (chain 8453, through `--rpc URL` if given, then `https://mainnet.base.org`, then `https://base-rpc.publicnode.com`) the task text and the workHash the
 receipt's worker submitted, then:
 
 1. the submitted workHash is the hash of `receipt.json` (keccak256 of its JSON with keys sorted, `receiptHash` left out);
@@ -16,8 +16,10 @@ receipt's worker submitted, then:
    evidence only, and it signed the encrypted request and reply in the proof;
 4. the opened request is exactly the posted task with this task id and worker, and the reply is exactly `work.md`.
 
-It ends with `VALID` or `NOT VALID` and one plain reason. Exit code 0 for valid, 1 for not valid, 2 when something is
-missing: if the task text is not on Base, it says so and asks for `--task FILE` (the task exactly as posted).
+It ends with `VALID`, `NOT VALID` or `COULD NOT CHECK` and one plain reason. `NOT VALID` means the delivery fails a
+check. `COULD NOT CHECK` means the network, every RPC or a download failed, so nothing was decided about the delivery.
+Exit code 0 for valid, 1 for not valid, 2 when something is missing (if the task text is not on Base, it says so and
+asks for `--task FILE`, the task exactly as posted), 3 for could not check.
 
 Without `--task-id` it runs offline: `verify DIR --task FILE [--hash 0x...]`.
 
