@@ -17,6 +17,30 @@ import { diffLines } from './diff.ts';
 export interface Ask { (q: { kind: 'write' | 'command' | 'secret' | 'mcp'; title: string; detail: string }): Promise<boolean> }
 export interface ToolDef { name: string; description: string; parameters: Record<string, unknown>; readOnly: boolean }
 
+/** NIGHT-3m: replaces a file's content in one step. fs.writeFileSync empties the file first and then writes, so a full
+ *  disk (ENOSPC) or a stop half way left the user's file empty or cut short, with the old text only in r0 code's memory.
+ *  Now the new text goes into a temporary file next to it (same permissions), which is renamed over the file. Where no
+ *  file can be made in that folder (a writable file in a folder that is not), the file is written in place as before;
+ *  so it is on Windows when another program holds the file. A failed write leaves the file as it was and says so. */
+export function replaceFile(f: string, data: string, io: Pick<typeof fs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync' | 'statSync' | 'writeFileSync'> = fs): void {
+  const mode = io.statSync(f, { throwIfNoEntry: false })?.mode;
+  const tmp = path.join(path.dirname(f), `.${path.basename(f)}.r0-${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`);
+  let fd: number;
+  try { fd = io.openSync(tmp, 'wx', mode === undefined ? 0o666 : mode & 0o7777); }
+  catch { io.writeFileSync(f, data); return; } // no new file possible in this folder: in place, as before
+  try {
+    const b = Buffer.from(data, 'utf8');
+    for (let off = 0; off < b.length;) off += io.writeSync(fd, b, off, b.length - off);
+    io.fsyncSync(fd);
+  } catch (e) { try { io.closeSync(fd); } catch { /* closed */ } io.rmSync(tmp, { force: true }); throw e; }
+  io.closeSync(fd);
+  try { io.renameSync(tmp, f); }
+  catch (e: any) {
+    io.rmSync(tmp, { force: true });
+    if (process.platform === 'win32' && ['EPERM', 'EACCES', 'EBUSY'].includes(e?.code)) { io.writeFileSync(f, data); return; }
+    throw e;
+  }
+}
 const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
 export const SEARCH_MS = 8_000;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
@@ -180,7 +204,8 @@ export class Workspace {
     const now = fs.existsSync(f) ? fs.readFileSync(f) : null;
     if (raw === null ? now !== null : now === null || !now.equals(raw)) return `${this.rel(f)} changed on disk while the user was being asked (saved in an editor?), so the change shown was not written. Nothing was written. Read the file again and propose the change on its current text.`;
     fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(f, after);
+    try { replaceFile(f, after); }
+    catch (e: any) { return `${this.rel(f)} could not be written (${e?.code ?? e?.message ?? e}${e?.code === 'ENOSPC' ? ': the disk is full' : ''}). The file is unchanged. Nothing was written.`; }
     this.history.push({ what: `${what} ${this.rel(f)}`, files: [{ file: f, before, after }] });
     return `Done: ${what.toLowerCase()} ${this.rel(f)}.`;
   }
@@ -242,7 +267,7 @@ export class Workspace {
       if (moved.length) return `Not undone: ${moved.map((x) => this.rel(x.file)).join(', ')} changed after r0 code wrote ${moved.length === 1 ? 'it' : 'them'} (by you, a command or /format). Undo would throw those later changes away. Nothing was put back. /undo force puts back the version from before "${h.what}" anyway.`;
     }
     this.history.pop();
-    for (const { file, before } of h.files) { if (before === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, before); }
+    for (const { file, before } of h.files) { if (before === null) fs.rmSync(file, { force: true }); else replaceFile(file, before); }
     return `Undone: ${h.what}.`;
   }
 }
