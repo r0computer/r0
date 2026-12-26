@@ -73,7 +73,10 @@ export class Workspace {
   resolve(p: unknown): string {
     if (p === undefined || p === null || (typeof p === 'string' && !p.trim())) p = '.'; // models often send "" for the project folder
     if (typeof p !== 'string' || p.includes('\0')) throw new Error('a relative path is needed');
-    const abs = path.resolve(this.root, p);
+    // NIGHT-3p: "~/..." means the home folder, as in a shell; taken as a folder named "~" inside the project, a write
+    // there made a stray "~" folder. Expanded, the usual inside-the-project check decides.
+    const q = p === '~' || p.startsWith('~/') || p.startsWith('~\\') ? path.join(os.homedir(), p.slice(1)) : p;
+    const abs = path.resolve(this.root, q);
     let real = abs;
     // The nearest existing parent decides, so a link inside the project cannot point outside it.
     // A link whose target does not exist is refused: writing through it would create the file wherever it points.
