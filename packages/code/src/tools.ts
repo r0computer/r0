@@ -41,6 +41,13 @@ export function replaceFile(f: string, data: string, io: Pick<typeof fs, 'openSy
     throw e;
   }
 }
+/** NIGHT-3o: for text that looks like a regular expression, a note that search took it literally, with the longest
+ *  plain piece to search for instead; '' for ordinary text. */
+export function regexHint(text: string): string {
+  if (!/\\[swdbSWDB.()[\]|*+?{}]|\.\*|\.\+|\|\w|\w\||^\^|\w\$$|\[[^\]]*(?:\w-\w|\\)[^\]]*\]|\(\?/.test(text)) return '';
+  const piece = text.split(/\\[swdbSWDB]|[\\^$.*+?()[\]{}|]+/).map((x) => x.trim()).sort((a, b) => b.length - a.length)[0] ?? '';
+  return `(search takes plain text, not a regular expression: "${text.slice(0, 80)}" was searched letter for letter.${piece.length >= 2 ? ` Search for a plain piece instead, such as "${piece.slice(0, 60)}", or run grep -E with run_command.` : ' Run grep -E with run_command for a pattern.'})`;
+}
 const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
 export const SEARCH_MS = 8_000;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
@@ -155,7 +162,7 @@ export class Workspace {
 
   search(text: string, p: string): string {
     if (!text) throw new Error('text is empty');
-    const hits: string[] = [];
+    const hits: string[] = [], loose: string[] = [], lc = text.toLowerCase(); // NIGHT-3o: lines that match ignoring case
     // NIGHT-3: a very large project (or a slow disk) must not hold the terminal for minutes: the search stops after
     // SEARCH_MS and says how far it got, so the model can search a smaller folder
     const limit = this.opts.searchMs ?? SEARCH_MS, until = Date.now() + limit; let files = 0, late = false, unread = 0, big = 0, ignored = 0;
@@ -181,13 +188,20 @@ export class Workspace {
           t = fs.readFileSync(real, 'utf8');
         } catch { unread++; continue; }
         if (t.includes('\0')) continue;
-        t.split('\n').forEach((l, i) => { if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`); });
+        t.split('\n').forEach((l, i) => {
+          if (hits.length < 100 && l.includes(text)) hits.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`);
+          else if (!hits.length && loose.length < 100 && l.toLowerCase().includes(lc)) loose.push(`${this.rel(full)}:${i + 1}: ${l.slice(0, 200)}`);
+        });
       }
     };
     const start = this.resolve(p);
     fs.statSync(start).isDirectory() ? walk(start) : walk(path.dirname(start));
     const notes = [late ? `(stopped after ${limit / 1000} s and ${files} entries: search a smaller folder for the rest)` : '', unread ? `(${unread} file${unread === 1 ? '' : 's'} or folder${unread === 1 ? '' : 's'} could not be read)` : '', big ? `(${big} file${big === 1 ? '' : 's'} over 2 MB not searched: read_file with a line range reads them)` : '', ignored ? `(${ignored} file${ignored === 1 ? '' : 's'} or folder${ignored === 1 ? '' : 's'} ignored by git not searched)` : ''].filter(Boolean).join('\n');
-    return [hits.join('\n') || (late ? 'no match so far' : 'no match'), notes].filter(Boolean).join('\n');
+    // NIGHT-3o: models send regular expressions (foo|bar, function\s+\w+) although the tool says plain text, and read
+    // "no match" as "not in the project". Say what was searched, and offer lines that differ only in letter case.
+    if (!hits.length && loose.length) return [`no exact match for "${text.slice(0, 80)}"; these lines match when letter case is ignored:`, loose.join('\n'), notes].filter(Boolean).join('\n');
+    const rx = !hits.length ? regexHint(text) : '';
+    return [hits.join('\n') || (late ? 'no match so far' : 'no match'), rx, notes].filter(Boolean).join('\n');
   }
 
   private async change(f: string, after: string, what: string, secretChecked = false): Promise<string> {
