@@ -186,6 +186,28 @@ export async function simulateSend(read: Reader, asset: Asset, from: string, to:
   return moved ? { ok: true } : { ok: false, why: `it would not move ${formatAmount(amount, 6)} USDC to that address` };
 }
 
+/** NIGHT-2y: "All" on the Send form. Typing a balance by hand is where digits get lost (0.04 for 0.4), and an ETH
+ *  balance sent whole leaves nothing for the fee (the send then stops at the balance check). The amount is the whole
+ *  balance, less FEE_RESERVE for ETH, and at most 99 USD's worth (r0's limit is 100 USD a send, and the price moves). */
+export async function wholeAmount(read: Reader, asset: Asset, owner: string): Promise<{ amount: bigint; note: string }> {
+  const A = ASSETS[asset];
+  const bal = await balanceOf(read, asset, owner);
+  if (bal === undefined) throw new Error(`Your ${A.symbol} balance on Base could not be read. Try again in a minute, or type the amount.`);
+  const have = `${formatAmount(bal, A.decimals)} ${A.symbol}`;
+  if (bal === 0n) throw new Error(`This wallet holds no ${A.symbol} on Base.`);
+  let amount = A.native ? bal - FEE_RESERVE : bal;
+  if (amount <= 0n) throw new Error(`This wallet holds ${have} on Base, not more than r0 keeps back for the network fee (${formatAmount(FEE_RESERVE, 18)} ETH).`);
+  const usd = await usdValue(read, asset, amount);
+  const cap = MAX_USD - 1;
+  if (usd !== undefined && usd > cap) {
+    // at most `cap` dollars, rounded down to 2 decimals (USDC) or 6 (ETH)
+    const step = 10n ** BigInt(A.decimals - (A.native ? 6 : 2));
+    amount = (amount * BigInt(Math.floor(cap * 1e6)) / BigInt(Math.round(usd * 1e6))) / step * step;
+    return { amount, note: `Your whole balance is ${have}, about ${Math.round(usd)} USD; r0 sends at most ${MAX_USD} USD at a time, so the amount is set to ${formatAmount(amount, A.decimals)} ${A.symbol} (about ${cap} USD).` };
+  }
+  return { amount, note: A.native ? `Your whole balance, ${have}, less ${formatAmount(FEE_RESERVE, 18)} ETH kept for the network fee.` : `Your whole balance: ${have}.` };
+}
+
 /** NIGHT-2x: gas for one USDC transfer on Base with room to spare (a transfer uses about 40,000 to 65,000). */
 export const USDC_SEND_GAS = 100_000n;
 /** ETH the sender holds on Base and the fee a USDC send needs at today's gas price (1 wei when the price cannot be read,

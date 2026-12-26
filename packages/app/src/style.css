@@ -668,6 +668,7 @@ details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs
 /* W1: wallet insight sheet */
 .wallet-sheet { display: flex; flex-direction: column; gap: 8px; }
 .wallet-sheet .wallet-form, .wallet-sheet .tx-form { display: flex; flex-direction: column; gap: 8px; }
+.send-amount-head { justify-content: space-between; align-items: center; } .send-amount-head .link { min-height: 32px; min-width: 44px; padding: 4px 8px; }
 .wallet-sheet .seg-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .wallet-sheet textarea, .wallet-sheet select { background: var(--surface); color: var(--fg); border: var(--bw) solid var(--line); border-radius: var(--radius); font-family: var(--font-mono); padding: 8px 10px; min-width: 0; width: 100%; box-sizing: border-box; resize: vertical; }
 .wallet-sheet select { font-family: inherit; }

@@ -144,6 +144,15 @@ try {
     await card.waitFor({ timeout: 30000 });
     // NIGHT-2t: ETH shows its dollar value on the card (Chainlink price 3000 on the mock node: 0.01 ETH is about 30 USD)
     await pickOption(p, '#send-asset', 'ETH');
+    // NIGHT-2y: All = the whole balance, here 1 ETH (3000 USD): capped at 99 USD's worth; another asset clears it
+    await sheet.getByRole('button', { name: 'All', exact: true }).click();
+    await sheet.getByRole('status').filter({ hasText: /^Your whole balance is 1 ETH, about 3000 USD; r0 sends at most 100 USD at a time, so the amount is set to 0\.033 ETH \(about 99 USD\)\.$/ }).waitFor({ timeout: 30000 });
+    assert.equal(await p.locator('#send-amount').inputValue(), '0.033');
+    await pickOption(p, '#send-asset', 'USDC');
+    assert.equal(await p.locator('#send-amount').inputValue(), '', 'an All amount kept for another asset');
+    await sheet.getByRole('button', { name: 'All', exact: true }).click();
+    await sheet.getByRole('status').filter({ hasText: /so the amount is set to 99 USDC/ }).waitFor({ timeout: 30000 });
+    await pickOption(p, '#send-asset', 'ETH');
     await p.locator('#send-amount').fill('0,01');
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     await card.getByText(/Send 0\.01 ETH on Base/).waitFor({ timeout: 30000 });

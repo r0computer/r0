@@ -24,6 +24,8 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const [err, setErr] = useState('');
   const [done, setDone] = useState<{ text: string; hash: string; ok: boolean }>();
   const run = useRef(0);
+  /** NIGHT-2y: the amount came from All: another asset clears it (500 USDC must not become 500 ETH) */
+  const fromAll = useRef(false);
   // the Review button goes away with the card: focus moves to the card, so it does not fall out of the sheet
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (rev) cardRef.current?.focus(); }, [rev]);
@@ -51,6 +53,20 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
     finally { if (id === run.current) setBusy(false); }
   }
 
+  // NIGHT-2y: the whole balance (ETH: less what the fee needs; at most 99 USD's worth), read from the wallet's account
+  async function all() {
+    if (!eth || busy) return;
+    changed(); const id = run.current;
+    setBusy(true); setNote('Reading your balance\u2026');
+    try {
+      const S = await import('../lib/sendFunds.ts'), { walletAccount } = await import('../lib/walletAsk.ts');
+      const w = await S.wholeAmount(read(), asset, await walletAccount(eth));
+      if (id !== run.current) return;
+      setAmount(S.formatAmount(w.amount, S.ASSETS[asset].decimals)); fromAll.current = true; setNote(w.note);
+    } catch (x: any) { if (id === run.current) { setErr(x?.message ?? String(x)); setNote(''); } }
+    finally { if (id === run.current) setBusy(false); }
+  }
+
   async function send() {
     if (!rev || !eth || busy) return;
     const id = run.current;
@@ -75,10 +91,12 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
         <input id="send-to" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x\u2026 or name.base.eth" value={to} maxLength={70} disabled={busy}
           onInput={(e) => { setTo((e.target as HTMLInputElement).value); changed(); }} />
       </>}
-      <Select id="send-asset" label="Asset" disabled={busy} value={asset} onChange={(v) => { setAsset(v as Asset); changed(); }} options={[{ value: 'USDC', label: 'USDC' }, { value: 'ETH', label: 'ETH' }]} />
-      <label for="send-amount">Amount</label>
+      <Select id="send-asset" label="Asset" disabled={busy} value={asset} onChange={(v) => { setAsset(v as Asset); if (fromAll.current) { setAmount(''); fromAll.current = false; } changed(); }} options={[{ value: 'USDC', label: 'USDC' }, { value: 'ETH', label: 'ETH' }]} />
+      <div class="row send-amount-head"><label for="send-amount">Amount</label>
+        {eth && <button type="button" class="link small" id="send-all" disabled={busy} onClick={() => void all()}>All</button>}</div>
       <input id="send-amount" inputMode="decimal" autocomplete="off" spellcheck={false} placeholder={asset === 'ETH' ? '0.01' : '10'} value={amount} maxLength={32} disabled={busy}
-        onInput={(e) => { setAmount((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err && !rev} aria-describedby={err ? 'send-err' : undefined} />
+        onInput={(e) => { setAmount((e.target as HTMLInputElement).value); fromAll.current = false; changed(); }} aria-invalid={!!err && !rev} aria-describedby={err ? 'send-err' : undefined} />
+      {!rev && note && <p class="small" role="status">{note}</p>}
       {!rev && <div class="row"><button class="btn" type="submit" disabled={busy || !amount.trim() || (!pick && !to.trim())}><Icon name="shield" size={14} />{busy ? 'Checking\u2026' : 'Review'}</button></div>}
       {rev && S && (
         <div class="tx-result send-card" role="group" aria-label="Review the send" tabIndex={-1} ref={cardRef}>
