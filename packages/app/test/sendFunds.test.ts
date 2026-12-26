@@ -149,7 +149,8 @@ describe('resolveRecipient', () => {
     expect(c.block).toMatch(/looks like your saved address/);
   });
   it('anything else is refused with what to type', async () => {
-    for (const x of ['ada', 'vitalik', '0x1234', 'ada.base.eth/x', 'аda.eth']) await expect(resolveRecipient(node().read, x, BOOK), x).rejects.toThrow(/Type a full address/);
+    for (const x of ['ada', 'vitalik', '0x1234', 'ada.base.eth/x']) await expect(resolveRecipient(node().read, x, BOOK), x).rejects.toThrow(/Type a full address/);
+    await expect(resolveRecipient(node().read, 'аda.eth', BOOK)).rejects.toThrow(/"а" \(U\+0430\).*Nothing was sent/); // NIGHT-2s
     await expect(resolveRecipient(node().read, '0x' + '0'.repeat(40), BOOK)).rejects.toThrow(/zero address/);
   });
 });

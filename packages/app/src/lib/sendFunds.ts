@@ -106,7 +106,13 @@ export async function resolveRecipient(read: Reader, input: string, book: { addr
     const own = book.find((e) => lc(e.address) === lc(a));
     r = { address: a, how: 'name', name, label: own?.label, notes };
     if (!own) notes.push(`The name ${name} points to this address today. Names can be changed by their owner; check the full address too.`);
-  } else throw new Error('Type a full address (0x and 40 characters), a Basename (name.base.eth) or an ENS name (name.eth), or pick one from your address book.');
+  } else {
+    // NIGHT-2s: a name with letters outside a-z, 0-9 and '-' (a Cyrillic "а" in vitаlik.eth, an emoji name) is not
+    // followed: such a letter can look exactly like a Latin one, so the name could belong to someone else. Say which.
+    const odd = /\.eth\s*$/i.test(typed) ? [...new Set([...typed.trim()].filter((c) => !/[a-z0-9.\s-]/i.test(c)))] : [];
+    if (odd.length) throw new Error(`${typed.trim()} has ${odd.length === 1 ? 'a character' : 'characters'} r0 does not send to names with: ${odd.slice(0, 5).map((c) => `"${c}" (U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`).join(', ')}. Letters from other alphabets can look exactly like a-z, so the name may belong to someone else. Nothing was sent. Ask the recipient for their 0x address, or type the name in plain a-z, 0-9 and -.`);
+    throw new Error('Type a full address (0x and 40 characters), a Basename (name.base.eth) or an ENS name (name.eth), or pick one from your address book.');
+  }
   if (lc(r.address) === '0x' + '0'.repeat(40)) throw new Error('That is the zero address: anything sent there is lost. Nothing was sent.');
   if (r.how !== 'book') {
     const hit = imitates(r.address, book);

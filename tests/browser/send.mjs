@@ -110,6 +110,11 @@ try {
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     await sheet.getByText(/do not match its checksum\. Check it with the recipient\. Nothing was sent\./).waitFor({ timeout: 30000 });
     assert.equal(await p.getByRole('button', { name: 'Send from my wallet' }).count(), 0);
+    // NIGHT-2s: a name with a Cyrillic look-alike letter is named, not followed
+    await p.locator('#send-to').fill('vit\u0430lik.eth');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await sheet.getByText(/"\u0430" \(U\+0430\)\. Letters from other alphabets can look exactly like a-z.*Nothing was sent\./).waitFor({ timeout: 30000 });
+    assert.equal(await p.getByRole('button', { name: 'Send from my wallet' }).count(), 0);
     assert.equal((await sends()).length, 0);
 
     // 2. Ada from the address book, 150 USDC: above the limit, stopped before the wallet is asked
