@@ -180,6 +180,24 @@ try {
     assert.equal(await p.getByText('Something outside r0 changed').count(), 0, 'page watch warning');
     await p.screenshot({ path: `${out}/b2-sent-${name}.png`, caret: 'initial' });
     await auditOrThrow(p, `send done ${name}`, { dialog: '[role=dialog]' });
+    assert.equal(await sheet.locator('#send-save-label').count(), 0, 'save offered for a picked entry');
+
+    // NIGHT-2v: 5 USDC to a typed address that arrived: offer to save it; saved, it is in the book
+    const BEA = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+    await p.locator('#send-amount').fill('5');
+    await p.locator('#send-book').click();
+    await p.getByRole('option', { name: /None: type below/ }).click();
+    await p.locator('#send-to').fill(BEA);
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await card.waitFor();
+    await card.getByLabel('I compared the full address with the one the recipient gave me').check();
+    await go.click();
+    await sheet.getByRole('status').filter({ hasText: /Sent: 5 USDC arrived on Base/ }).waitFor({ timeout: 30000 });
+    await sheet.locator('#send-save-label').fill('Bea');
+    await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+    await sheet.getByText('Saved as "Bea" in your address book. Next time, pick it from there.').waitFor();
+    await sheet.getByRole('tab', { name: 'Address book' }).click();
+    await sheet.getByText('Bea', { exact: true }).waitFor();
     r[name] = 'ok';
     await ctx.close();
   }

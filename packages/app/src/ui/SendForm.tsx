@@ -9,6 +9,7 @@ import type { Recipient, Asset } from '../lib/sendFunds.ts';
 import { Icon } from './icons.tsx';
 import { Select } from './Select.tsx';
 import { useBrowserEth } from '../lib/browserWallet.ts';
+import { useTextField } from './useTyping.ts';
 
 export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const [book, setBook] = useState<{ address: string; label: string }[]>([]);
@@ -99,6 +100,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
           </>}
           {note && <p class="small" role="status">{note}</p>}
           {done && <p class={done.ok ? 'small' : 'error small'} role={done.ok ? 'status' : 'alert'}>{done.text} <a href={`https://basescan.org/tx/${done.hash}`} target="_blank" rel="noopener noreferrer">See it on Basescan</a></p>}
+          {done?.ok && S.how !== 'book' && <SaveRecipient address={S.address} suggested={S.name ?? S.knownName ?? ''} onSaved={(b) => setBook(b)} />}
         </div>
       )}
       {err && <p id="send-err" class="error" role="alert">{err}</p>}
@@ -111,3 +113,26 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
 }
 
 export const usdText = (v: number) => (v < 10 ? v.toFixed(2) : Math.round(v).toLocaleString('en-US'));
+
+/** NIGHT-2v: after a send to a typed address or name arrived, offer to keep it in the address book, so the next send is
+ *  picked, not pasted (and look-alikes of it are caught). The book's own rules apply (no look-alike, no second label). */
+function SaveRecipient({ address, suggested, onSaved }: { address: string; suggested: string; onSaved: (b: { address: string; label: string }[]) => void }) {
+  const [label, setLabel] = useState(suggested); const [msg, setMsg] = useState(''); const [saved, setSaved] = useState(false);
+  const tf = useTextField();
+  if (saved) return <p class="small" role="status">{msg}</p>;
+  return (
+    <form class="row send-save" onSubmit={async (e) => {
+      e.preventDefault();
+      try {
+        const b = await import('../lib/addressBook.ts');
+        const en = await b.save({ address, label });
+        setSaved(true); setMsg(`Saved as "${en.label}" in your address book. Next time, pick it from there.`); onSaved(await b.known());
+      } catch (x: any) { setMsg(x?.message ?? String(x)); }
+    }}>
+      <label for="send-save-label" class="small">Save this address as</label>
+      <input id="send-save-label" {...tf} value={label} maxLength={60} onInput={(e) => setLabel((e.target as HTMLInputElement).value)} />
+      <button class="btn ghost" type="submit" disabled={!label.trim()}>Save</button>
+      {msg && <p class="error small" role="alert">{msg}</p>}
+    </form>
+  );
+}
