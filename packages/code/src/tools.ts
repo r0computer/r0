@@ -63,6 +63,26 @@ export const TOOLS: ToolDef[] = [
   { name: 'run_command', readOnly: false, description: 'Run a shell command in the project folder (for example tests or a build). The user sees the exact command and must agree. 120 s limit.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
 ];
 
+/** NIGHT-3z: "old_text appears 3 times" alone left the model guessing which one to widen (it often re-sent the same
+ *  text, or rewrote the whole file). Now the lines are named, so it can read around them and add a line that differs. */
+const WIDEN = 'Add a line above or below it that differs between these places (read_file with start_line and end_line shows them), so it appears once.';
+export function linesText(lines: number[], max = 10): string {
+  const shown = lines.slice(0, max), more = lines.length - shown.length;
+  const list = shown.length === 1 ? `${shown[0]}` : `${shown.slice(0, -1).join(', ')}${more ? ', ' : ' and '}${shown.at(-1)}`;
+  return `at lines ${list}${more ? ` and ${more} more` : ''}`;
+}
+/** The lines where each place of `o` in `t` starts (places do not overlap, as split() counts them). */
+export function hitLines(t: string, o: string): number[] {
+  const out: number[] = [];
+  let line = 1, from = 0;
+  for (let i = t.indexOf(o); i >= 0; i = t.indexOf(o, i + o.length)) {
+    for (let k = t.indexOf('\n', from); k >= 0 && k < i; k = t.indexOf('\n', k + 1)) { line++; from = k + 1; }
+    out.push(line);
+  }
+  return out;
+}
+export const manyText = (t: string, o: string, n: number) => `old_text appears ${n} times, ${linesText(hitLines(t, o))}. Nothing was changed. ${WIDEN}`;
+
 /** NIGHT-3q: old_text that is not in the file exactly, as models often write it: with spaces at line ends that the file
  *  does not have (or without the ones it has), or with other indentation (tabs for spaces, 2 for 4). Whole lines only.
  *  Only line-end spaces differ, in one place: the edit is made there (the user still sees the diff and agrees). Only the
@@ -91,7 +111,7 @@ export function nearMatch(t: string, oldText: string, newText: string): { text?:
     if (eol === '\r\n') nt = nt.replace(/\r?\n/g, '\r\n');
     return { text: t.slice(0, s) + nt + t.slice(e), why: '' };
   }
-  if (trailing.length > 1) return { why: `old_text appears ${trailing.length} times (when spaces at line ends are not counted); give more surrounding text` };
+  if (trailing.length > 1) return { why: `old_text appears ${trailing.length} times (when spaces at line ends are not counted), ${linesText(trailing.map((i) => i + 1))}. Nothing was changed. ${WIDEN}` };
   const indent = find((l) => l.trim());
   if (indent.length === 1) {
     const i = indent[0], quote = lines.slice(i, i + want.length).slice(0, 40).map((l) => l.length > 300 ? l.slice(0, 300) + '...' : l).join('\n');
@@ -341,7 +361,7 @@ export class Workspace {
     const o = crlf ? oldText.replace(/\n/g, '\r\n') : oldText, nt = crlf ? newText.replace(/\r?\n/g, '\r\n') : newText;
     const n = t.split(o).length - 1;
     if (n === 0) { const near = nearMatch(t, oldText, newText); if (near.text !== undefined) return this.change(f, near.text, 'Edit', true); throw new Error(near.why); }
-    if (n !== 1) throw new Error(`old_text appears ${n} times; give more surrounding text`);
+    if (n !== 1) throw new Error(manyText(t, o, n));
     return this.change(f, t.replace(o, () => nt), 'Edit', true);
   }
 
