@@ -1,7 +1,7 @@
 // Shared accessibility + layout audit for browser tests (moved out of a11y.mjs on 2026-12-23, so screens that need
 // their own mock node or stack, such as the wallet checks, the stock chip and the Shielded trial, are audited too).
 // audit(p, where, problems): accessible names, html lang, one h1, labelled modal dialogs, unique ids, no positive
-// tabindex, img alt, no horizontal overflow. focusStaysIn(p, where, sel, problems): Tab 25 times, focus stays inside.
+// tabindex, img alt, no horizontal overflow, controls of 24 px or spaced (WCAG 2.5.8). focusStaysIn(p, where, sel, problems): Tab 25 times, focus stays inside.
 // auditOrThrow: the same, failing at once (for tests that use assert).
 export async function audit(p, where, problems) {
   const r = await p.evaluate(async () => {
@@ -44,6 +44,25 @@ export async function audit(p, where, problems) {
       if (!/IBM Plex/.test(s.fontFamily)) out.push(`field without the r0 font (${s.fontFamily.split(',')[0]}): ${what}`);
     }
     if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`horizontal overflow ${document.documentElement.scrollWidth} > ${innerWidth}`);
+    // NIGHT-1p: WCAG 2.2 target size (2.5.8). Every control on screen is at least 24 x 24 px, or a 24 px circle on its
+    // centre touches no other control (a thumb cannot hit the neighbour). Links inside running text are exempt, as are
+    // check boxes and radio buttons inside a label that is big enough itself.
+    {
+      const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert],[aria-hidden="true"]'); };
+      const all = [...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=tab], [role=option], [role=switch], [role=menuitem], [role=menuitemradio], [role=checkbox]')].filter(onScreen)
+        .filter((el) => !(el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.type) && (el.closest('label')?.getBoundingClientRect().height ?? 0) >= 24));
+      // Only what a finger reaches: the control (or its label) is on top at some point of it (not under an open
+      // sheet), and not a 1 px input that only screen readers use.
+      const onTop = (el, r) => [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5]].some(([fx, fy]) => { const h = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); return !!h && (el.contains(h) || h.contains(el) || (h.closest('label') && h.closest('label') === el.closest('label'))); });
+      const rs = all.map((el) => ({ el, r: el.getBoundingClientRect() })).filter(({ el, r }) => r.width > 2 && r.height > 2 && onTop(el, r));
+      for (const { el, r } of rs) {
+        if (r.width >= 23.5 && r.height >= 23.5) continue;
+        if (el.tagName === 'A' && getComputedStyle(el).display === 'inline' && (el.parentElement?.textContent.trim().length ?? 0) > el.textContent.trim().length + 20) continue;
+        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+        const near = rs.find(({ el: o, r: q }) => o !== el && !o.contains(el) && !el.contains(o) && Math.hypot(Math.max(q.left - cx, 0, cx - q.right), Math.max(q.top - cy, 0, cy - q.bottom)) < 12);
+        if (near) out.push(`control smaller than 24 px and too close to another (${Math.round(r.width)}x${Math.round(r.height)}): <${el.tagName.toLowerCase()} class="${el.className}"> ${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40)} / ${(near.el.getAttribute('aria-label') || near.el.textContent || '').trim().slice(0, 30)}`);
+      }
+    }
     // U-contrast: every visible text (and placeholder) meets WCAG AA against what is really behind it: 4.5:1, or 3:1
     // for large text (24px, or 18.66px bold). Element opacity and see-through backgrounds are blended in; disabled
     // controls are exempt (as in WCAG). Each colour pair is reported once, with the first text that has it.
