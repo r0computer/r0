@@ -78,7 +78,7 @@ async function main(): Promise<number> {
       const warn = res.checks.filter((c) => c.status === 'warn' && c.id !== 'anchor'); // the batch is said on the line itself
       const head = `${e.n}  ${when(e.receipt.core.answeredAt)}  ${e.receipt.core.model}`;
       const base = res.anchor ? baseWords(res.anchor) : 'not checked';
-      if (bad.length) { failed++; console.log(`FAIL  ${head}\n      ${bad.map((c) => `${c.label}${c.detail ? ` (${short(c.detail, 120)})` : ''}`).join('\n      ')}`); continue; }
+      if (bad.length) { failed++; console.log(`FAIL  ${head}\n      ${bad.map((c) => `failed check: ${c.label}${c.detail ? ` (${short(c.detail, 120)})` : ''}`).join('\n      ')}`); continue; }
       const pending = res.anchor?.state === 'pending', unknown = !res.anchor || res.anchor.state === 'unknown' || res.anchor.state === 'before';
       if (pending) waiting++; else if (unknown) unsure++; else if (warn.length) warned++; else ok++;
       console.log(`${pending ? 'wait' : unknown ? '?   ' : warn.length ? 'warn' : 'ok  '}  ${head}  on Base: ${base}${warn.map((c) => `\n      note: ${c.label}: ${short(c.detail ?? '', 120)}`).join('')}`);
