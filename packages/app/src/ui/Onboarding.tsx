@@ -12,6 +12,17 @@ let at = 0;
 export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolean }) {
   const [i, setI] = useState(at);
   const head = useRef<HTMLHeadingElement>(null);
+  // NIGHT-1af: on short phones (iPhone SE, 667 px) step 3's 'cannot see' lines sat under the buttons with nothing saying
+  // there was more; a 'More below' hint shows while the end of the step is hidden under the button row.
+  const end = useRef<HTMLSpanElement>(null), nav = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const look = () => { const e = end.current, n = nav.current; if (e && n) setMore(e.getBoundingClientRect().top > n.getBoundingClientRect().top + 1); };
+    look(); const late = setTimeout(look, 300);
+    addEventListener('scroll', look, { passive: true }); addEventListener('resize', look);
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => requestAnimationFrame(look)) : null; if (ro && end.current?.parentElement) ro.observe(end.current.parentElement);
+    return () => { clearTimeout(late); removeEventListener('scroll', look); removeEventListener('resize', look); ro?.disconnect(); };
+  }, [i]);
   const step = STEPS[i];
   const last = i === STEPS.length - 1;
   const finish = () => { at = 0; markOnboarded(); onDone(); };
@@ -56,8 +67,10 @@ export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolea
       </div>
       {step.note && <p class="small muted intro-note">{step.note}</p>}
       {last && demo && <p class="callout small">r0 is in demo mode right now: the enclave is simulated on r0's server, so demo chats are not private.</p>}
+      <span ref={end} class="intro-end" aria-hidden="true" />
       </div>
-      <div class="intro-nav">
+      <div class="intro-nav" ref={nav}>
+        {more && <button class="intro-more small" aria-hidden="true" tabIndex={-1} onClick={() => scrollTo({ top: document.documentElement.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}>More below<Icon name="down" size={13} /></button>}
         {i > 0 ? <button class="btn ghost" onClick={() => go(i - 1)}><Icon name="back" />Back</button> : <span />}
         <div class="dots" aria-hidden="true">{STEPS.map((_, n) => <span key={n} class={n === i ? 'on' : ''} />)}</div>
         {last ? <button class="btn" onClick={finish}>Set up this device</button> : <button class="btn" onClick={() => go(i + 1)}>Next<Icon name="next" /></button>}

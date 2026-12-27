@@ -190,6 +190,8 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
 /* phones: the buttons stay in one place, at the bottom, whatever the length of the step */
 @media (max-width: 760px) { .intro { min-height: 100dvh; padding-bottom: 0; display: flex; flex-direction: column; } .intro-nav { margin-top: auto; } .intro-main { flex: none; padding-bottom: var(--sp-5); } }
 .dots { display: flex; gap: 6px; justify-content: center; }
+.intro-end { display: block; height: 1px; }
+.intro-more { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + var(--sp-2)); display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 4px 12px; border: var(--bw) solid var(--line-strong); border-radius: 999px; background: var(--bg); color: var(--fg); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 @media (max-width: 379px) { .dots { display: none; } } /* no room beside the buttons; "Step 1 of 3" says the same */
 .dots span { width: 18px; height: 2px; background: var(--line-strong); }
 .dots span.on { background: var(--accent); }
