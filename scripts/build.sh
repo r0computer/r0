@@ -31,6 +31,7 @@ node scripts/app-weight.mjs   # SA-weight: first-load code budget; one-screen co
 step app-again app_again
 step gateway node scripts/bundle-node.mjs packages/gateway/src/server.ts dist/gateway/server.mjs
 step agentdemo node scripts/bundle-node.mjs packages/cli/src/demoAgent.ts dist/agent-demo/r0-demo-agent.mjs   # X7
+step boxagent node scripts/bundle-node.mjs packages/cli/src/boxAgent.ts dist/agent-demo/r0-box-agent.mjs   # BOX-page
 step testnet node scripts/bundle-node.mjs packages/gateway/src/testnetDeployCli.ts dist/gateway/testnet-deploy.mjs
 step relay node scripts/bundle-node.mjs packages/relay/src/relay.ts dist/relay/r0-relay.mjs
 step cli node scripts/bundle-node.mjs packages/cli/src/r0.ts dist/cli/r0.mjs --all

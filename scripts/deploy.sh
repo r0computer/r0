@@ -18,7 +18,7 @@ cp -p dist/gateway/server.mjs.deployed "$REL/gateway/server.mjs" 2>/dev/null || 
   echo "gateway $(cat dist/gateway/server.mjs.deployed.commit 2>/dev/null || echo unknown)"; } > "$REL/contents"
 # The pages of the other hosts (their script files are never deleted, so the old pages still find theirs).
 # Not the proof host's batches*.json: the gateway writes those, a rollback must not take them back.
-for p in r0-proof:index.html r0-proof:check/index.html r0-api-home:index.html r0-agents:index.html r0-agents:agent.md r0-agents:llms.txt; do
+for p in r0-proof:index.html r0-proof:check/index.html r0-api-home:index.html r0-agents:index.html r0-agents:blackbox/index.html r0-agents:agent.md r0-agents:llms.txt; do
   f="/var/www/${p%%:*}/${p#*:}"; if [ -f "$f" ]; then install -D -p -m 644 "$f" "$REL/pages/${p%%:*}/${p#*:}"; fi
 done
 ls -1dt "$HOME"/work/releases/*/ | tail -n +11 | xargs -r rm -rf   # keep the last 10
@@ -35,7 +35,8 @@ if [ -d /var/www/r0-api-home ] && [ -f packages/apihome/dist/index.html ]; then
 fi
 # X7: agents.r0.computer (index.html, /assets/, /agent.md, /llms.txt), the page last.
 if [ -d /var/www/r0-agents ] && [ -f packages/agents/dist/index.html ]; then
-  rsync -a packages/agents/dist/assets/ /var/www/r0-agents/assets/ && for f in agent.md llms.txt index.html; do cp packages/agents/dist/$f /var/www/r0-agents/.page.new && mv -f /var/www/r0-agents/.page.new /var/www/r0-agents/$f; done
+  mkdir -p /var/www/r0-agents/blackbox && cp packages/agents/dist/blackbox/third-party-licenses.txt /var/www/r0-agents/blackbox/
+  rsync -a packages/agents/dist/assets/ /var/www/r0-agents/assets/ && for f in agent.md llms.txt blackbox/index.html index.html; do cp packages/agents/dist/$f /var/www/r0-agents/.page.new && mv -f /var/www/r0-agents/.page.new /var/www/r0-agents/$f; done
 fi
 if pm2 describe r0-gateway >/dev/null 2>&1; then pm2 reload ecosystem.config.cjs --update-env; else pm2 start ecosystem.config.cjs; fi
 pm2 save >/dev/null

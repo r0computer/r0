@@ -74,6 +74,8 @@ import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
 import { SpendGuard, ownerNote, ethText, MAINNET_LOW_BALANCE_WEI } from './spendGuard.ts';
 import { EngineBlocks } from './engineBlocks.ts';
 import { AgentDemo } from './agentDemo.ts';
+import { BoxDemo } from './boxDemo.ts';
+import { ANCHOR_CHAINS } from '../../attest/src/anchorCheck.ts';
 import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { encodeVkey, SIG_ED25519 } from '../../attest/src/note.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
@@ -339,6 +341,14 @@ async function main() {
     progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
   });
+  // BOX-page: agents.r0.computer/blackbox (same wallet as the example agent; its own daily counter in box/).
+  const boxDemo = new BoxDemo({
+    dir: DATA, script: path.join(import.meta.dirname, '../agent-demo/r0-box-agent.mjs'), keyFile: path.join(SECRETS, 'agent-demo.env'),
+    signer: () => receipts.signer, proofOf: (leaf) => receipts.proof(leaf), nextAt: () => receipts.nextAt(),
+    chainOf: (n) => PUBLIC_NETWORKS[n], contractOf: (id) => ANCHOR_CHAINS[id]?.contract,
+    progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
+    api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
+  });
   // X-openapi: describes the network the gateway sells on (mainnet route only while MAIN2 is on)
   const jobs = JOB_DOCS(PRICES);
   const openapi = JSON.stringify(gate.on ? openApiDoc({ network: BASE_MAINNET, prefix: '/credits/base', packs: PACKS, jobs, jobsMain: true }) : openApiDoc({ network: 'eip155:84532', prefix: '/credits', packs: PACKS, jobs }));
@@ -353,7 +363,7 @@ async function main() {
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...reportRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...reportRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...boxDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, checkKey, notaryKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

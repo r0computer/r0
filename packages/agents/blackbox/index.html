@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://api.r0.computer https://mainnet.base.org https://sepolia.base.org; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
+  <title>The black box: what an AI agent was told and what it decided</title>
+  <meta name="description" content="Pick a made-up market moment, watch an AI agent decide, then try to change its record. The check runs on your device." />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/src/box.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="top">
+    <a class="brand" href="https://r0.computer"><svg width="26" height="26" viewBox="337 212 351 344" aria-hidden="true"><path fill="currentColor" d="M424 212.2 H555.8 A131.7 131.7 0 0 1 600 467.9 V300 H424 Z M337 300 H424 V468 H688 V556 H337 Z M424 384 A145.4 145.4 0 0 0 512 300 A145.4 145.4 0 0 0 600 384 A145.4 145.4 0 0 0 512 468 A145.4 145.4 0 0 0 424 384 Z"/></svg>r0 <span>black box</span></a>
+  </header>
+  <main id="main">
+    <div class="hero">
+      <h1>Agents decide while you sleep. The black box keeps the record.</h1>
+      <p class="lead">What the agent was told, what it decided, which model decided it and when, with a receipt nobody can change afterwards. Try it in three steps.</p>
+      <p class="note">Prices here are made up. Nothing is traded. This is not advice.</p>
+    </div>
+
+    <section class="step" aria-labelledby="h-pick">
+      <h2 id="h-pick"><span class="num" aria-hidden="true">1</span>Pick a moment</h2>
+      <p class="about">Each moment gives the agent one rule and a made-up market. In one of them the right move is to do nothing.</p>
+      <div class="moments" id="moments" role="group" aria-labelledby="h-pick"></div>
+      <noscript><p class="about">This page needs JavaScript for the three steps. The developer commands at the bottom work without it.</p></noscript>
+    </section>
+
+    <section class="step" aria-labelledby="h-decide">
+      <h2 id="h-decide"><span class="num" aria-hidden="true">2</span>The agent decides</h2>
+      <p class="about">A real call to an open model that runs in a hardware enclave, which r0 checks before the question is sent. The agent asks only the moment you picked; nothing you type is sent.</p>
+      <p class="state" id="state" role="status" aria-live="polite">Pick a moment above.</p>
+      <p class="quota" id="quota"></p>
+    </section>
+
+    <section class="step" id="open" aria-labelledby="h-open" hidden>
+      <h2 id="h-open" tabindex="-1"><span class="num" aria-hidden="true">3</span>The box opens</h2>
+      <div class="box" id="box">
+        <dl class="record">
+          <div><dt>When</dt><dd id="r-when"></dd></div>
+          <div><dt>Model</dt><dd id="r-model"></dd></div>
+          <div><dt>Told</dt><dd><p class="told" id="r-told"></p><details><summary>Everything it was told</summary><pre class="all" id="r-all"></pre></details></dd></div>
+          <div><dt>Decided</dt><dd>
+            <p class="decided" id="r-decided"></p>
+            <div id="edit" hidden><label for="r-edit">Change the decision, then watch the check</label><textarea id="r-edit" rows="3" spellcheck="false" autocomplete="off"></textarea></div>
+          </dd></div>
+          <div><dt>Receipt</dt><dd><span class="mono" id="r-receipt"></span></dd></div>
+          <div><dt>On Base</dt><dd id="r-base">…</dd></div>
+        </dl>
+        <div class="verdict" id="verdict" role="status" aria-live="polite"></div>
+        <ul class="checks" id="checks" aria-label="Checks run on this device"></ul>
+        <div class="actions">
+          <button type="button" id="tamper">Try to change the record</button>
+          <button type="button" id="restore" hidden>Put it back</button>
+          <a id="proof" href="https://proof.r0.computer/check/">Check it on proof.r0.computer</a>
+        </div>
+      </div>
+      <p class="about small">A receipt proves which model in which checked enclave gave this answer and that the text was not changed afterwards. It does not prove the decision is right.</p>
+    </section>
+
+    <section class="step dev" aria-labelledby="h-dev">
+      <h2 id="h-dev">For developers</h2>
+      <p class="about">Your own agent, your own black box: one file, Node 22. Point the agent at the local endpoint it starts; every answer gets a receipt on your computer.</p>
+      <pre tabindex="0" aria-label="Commands"><code>curl -O https://docs.r0.computer/downloads/blackbox.mjs
+node blackbox.mjs start
+node blackbox.mjs check</code></pre>
+    </section>
+  </main>
+  <footer><p>r0: open models in checked hardware, with a receipt for every answer.</p></footer>
+  <script type="module" src="/src/box.ts"></script>
+</body>
+</html>
