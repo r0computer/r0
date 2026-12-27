@@ -23,7 +23,7 @@ async function main() {
     const { checkDelivery, folderSource, urlSource } = await import('./check.ts');
     const src = /^[a-z]+:\/\//i.test(where) ? urlSource(where) : folderSource(where);
     // AZZLE-err: the given RPC (--rpc or BASE_RPC_URL) first, then each public Base RPC in turn.
-    const chain = taskId ? { read: async (id: string) => { const n = await import('./nano.ts'); return n.readSubmissionsAny(n.rpcList(rpc), await n.loadManifestOrCouldNot(), id); } } : undefined;
+    const chain = taskId ? { read: async (id: string) => { const n = await import('./nano.ts'); return n.readSubmissionsAny(n.rpcList(rpc), await n.loadManifestOrCouldNot(), id, undefined, (l) => console.error(`note: ${l}`)); } } : undefined;
     const out = await checkDelivery(src, { taskId, task: taskFile ? readFileSync(taskFile, 'utf8') : undefined, hash, requireMeasuredModel }, chain);
     const verdict = out.valid ? 'VALID' : out.couldNotCheck ? 'COULD NOT CHECK' : 'NOT VALID';
     if (json) console.log(JSON.stringify({ result: verdict, valid: out.valid, reason: out.reason, chain: out.chain, steps: out.res?.steps ?? [], receiptHash: out.res?.receiptHash }, null, 2));

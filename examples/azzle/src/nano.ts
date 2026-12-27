@@ -54,12 +54,15 @@ export async function loadManifestOrCouldNot(fetchImpl: typeof fetch = fetch): P
 
 /** readSubmissions on each RPC in turn. An answer that fails the check (NotOnBase) ends it at once; when every RPC
  *  fails, CouldNotCheck names each one and why. */
-export async function readSubmissionsAny(rpcs: string[], m: any, id: string, mk: (rpc: string) => ReturnType<typeof client> = client) {
+export async function readSubmissionsAny(rpcs: string[], m: any, id: string, mk: (rpc: string) => ReturnType<typeof client> = client, say: (line: string) => void = () => {}) {
   const why: string[] = [];
-  for (const rpc of rpcs) {
+  for (const [i, rpc] of rpcs.entries()) {
     try { return await readSubmissions(mk(rpc), m, id); } catch (e: any) {
       if (isNotOnBase(e)) throw e;
-      why.push(`${new URL(rpc).host}: ${String(e?.shortMessage ?? e?.message ?? e).split('\n')[0].slice(0, 160)}`);
+      const reason = String(e?.shortMessage ?? e?.message ?? e).split('\n')[0].slice(0, 160);
+      why.push(`${new URL(rpc).host}: ${reason}`);
+      // NIGHT-4aa: say so before another RPC is asked (someone who gave --rpc may not want a public one to see the lookup)
+      if (i + 1 < rpcs.length) say(`${new URL(rpc).host} could not be read (${reason}); asking ${new URL(rpcs[i + 1]).host} instead`);
     }
   }
   throw new CouldNotCheck(`Base could not be read (${why.join('; ')})`);

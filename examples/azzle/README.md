@@ -102,7 +102,8 @@ npx -y @r0computer/azzle verify https://github.com/r0computer/r0/tree/main/examp
 
 The delivery can be a folder or an https link to one. With `--task-id` the check reads from Base (chain 8453,
 `--rpc URL` if given, then `https://mainnet.base.org`, then `https://base-rpc.publicnode.com`) the posted task text and the workHash that the receipt's worker submitted,
-and prints the chain from Base to the files before the checks below:
+(when an RPC fails, a `note:` line on stderr names it before the next one is asked) and prints the chain from Base to the files
+before the checks below:
 
 ```
 workHash       0xe3a0…ae5d on Base (submission 0 to 0x9126…373f, by 0x5083…edb2)

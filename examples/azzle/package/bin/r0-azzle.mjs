@@ -44962,7 +44962,7 @@ async function verifyNearReport(report, o) {
       verifiedAt: (/* @__PURE__ */ new Date()).toISOString(),
       checks,
       identity: identity3,
-      summary: state === "verified" ? "Verified: running in a sealed enclave" : state === "degraded" ? "Partly verified (see details)" : "Verification failed: nothing was sent"
+      summary: state === "verified" ? "Verified: running in a hardware enclave" : state === "degraded" ? "Partly verified (see details)" : "Verification failed: nothing was sent"
     };
   };
   const ohttpStep = (ma2, key2) => {
@@ -69456,14 +69456,17 @@ async function loadManifestOrCouldNot(fetchImpl = fetch) {
   }
   throw new CouldNotCheck(`Azzle's contract manifest could not be loaded from GitHub (${last?.message ?? last})`);
 }
-async function readSubmissionsAny(rpcs, m, id, mk = client) {
+async function readSubmissionsAny(rpcs, m, id, mk = client, say = () => {
+}) {
   const why = [];
-  for (const rpc of rpcs) {
+  for (const [i, rpc] of rpcs.entries()) {
     try {
       return await readSubmissions(mk(rpc), m, id);
     } catch (e) {
       if (isNotOnBase(e)) throw e;
-      why.push(`${new URL(rpc).host}: ${String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 160)}`);
+      const reason = String(e?.shortMessage ?? e?.message ?? e).split("\n")[0].slice(0, 160);
+      why.push(`${new URL(rpc).host}: ${reason}`);
+      if (i + 1 < rpcs.length) say(`${new URL(rpc).host} could not be read (${reason}); asking ${new URL(rpcs[i + 1]).host} instead`);
     }
   }
   throw new CouldNotCheck(`Base could not be read (${why.join("; ")})`);
@@ -70347,7 +70350,7 @@ function verifyMockEhbpReport(r, nonce, model) {
     bound = r.report_data.slice(0, 64) === bytesToHex2(sha256(hexToBytes2(r.hpke_key))) && r.hpke_key.length === 1216 * 2;
   } catch {
   }
-  add("binding", "Messages are sealed to the hybrid post-quantum key in the (simulated) quote", bound);
+  add("binding", "Messages are encrypted to the hybrid post-quantum key in the (simulated) quote", bound);
   add("report", "Report is for the selected model", r.model === model);
   const failed = summarize2(checks) === "failed";
   return {
@@ -91454,7 +91457,7 @@ async function main() {
     const src = /^[a-z]+:\/\//i.test(where) ? urlSource2(where) : folderSource2(where);
     const chain = taskId ? { read: async (id) => {
       const n = await Promise.resolve().then(() => (init_nano(), nano_exports));
-      return n.readSubmissionsAny(n.rpcList(rpc), await n.loadManifestOrCouldNot(), id);
+      return n.readSubmissionsAny(n.rpcList(rpc), await n.loadManifestOrCouldNot(), id, void 0, (l) => console.error(`note: ${l}`));
     } } : void 0;
     const out = await checkDelivery2(src, { taskId, task: taskFile ? readFileSync(taskFile, "utf8") : void 0, hash: hash3, requireMeasuredModel }, chain);
     const verdict = out.valid ? "VALID" : out.couldNotCheck ? "COULD NOT CHECK" : "NOT VALID";

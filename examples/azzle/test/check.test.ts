@@ -126,6 +126,18 @@ describe('AZZLE-verify: one command, workHash and task from Base', () => {
     await expect(readSubmissionsAny(['https://a.example', 'https://b.example'], m, ID, (u) => { used2.push(u); return few as any; })).rejects.toBeInstanceOf(NotOnBase);
     expect(used2).toEqual(['https://a.example']);
   });
+  it('an RPC that fails is named before the next one is asked, so a user who gave --rpc knows a public RPC was used', async () => {
+    const m = { taskRegistry: '0x' + '11'.repeat(20), taskScopeRegistry: '0x' + '22'.repeat(20), modes: { bounty: '0x9126607F88Bb3F08Ed2448DC935D7f3451F6373f' } };
+    const W = '0x50838BCE3e2D75B1226330B7107105bE9A6aEdb2';
+    const good = { getChainId: async () => 8453, readContract: async ({ functionName }: any) => ({ taskCount: 40n, taskMode: m.modes.bounty, submissionCount: 1n, submission: { worker: W, workHash: R.receiptHash }, scopeOf: TASK } as any)[functionName] };
+    const down = { getChainId: async () => { throw new Error('HTTP request failed. Status: 503'); } };
+    const said: string[] = [];
+    await readSubmissionsAny(['https://my.node/x', 'https://b.example'], m, ID, (u) => (u.includes('my.node') ? down : good) as any, (s) => said.push(s));
+    expect(said).toEqual(['my.node could not be read (HTTP request failed. Status: 503); asking b.example instead']);
+    const quiet: string[] = [];
+    await readSubmissionsAny(['https://b.example', 'https://c.example'], m, ID, () => good as any, (s) => quiet.push(s));
+    expect(quiet).toEqual([]);
+  });
   it('a link that cannot be downloaded is COULD NOT CHECK (tried twice); a 404 is NOT VALID', async () => {
     const L = 'https://github.com/r0computer/r0/tree/main/examples/azzle/deliveries/nano-37';
     const ok = (u: string) => { const b = FILES[u.split('/').pop()!]; return { ok: !!b, status: b ? 200 : 404, url: u, headers: new Headers(), arrayBuffer: async () => b.slice().buffer }; };
