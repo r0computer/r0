@@ -25,7 +25,7 @@ export function stateLabel(v?: { state: string; unreached?: boolean; summary?: s
   if (v.unreached && v.summary?.startsWith("Not checked yet: NVIDIA")) return { cls: 'warn', text: 'Not checked: NVIDIA refused the GPU check', short: 'Not checked' };
   if (v.unreached) return { cls: 'warn', text: 'Not checked: r0 could not be reached', short: 'Not checked' }; // U-offline: no check failed
   switch (v.state) {
-    case 'verified': return { cls: 'ok', text: 'Verified: sealed enclave', short: 'Verified' };
+    case 'verified': return { cls: 'ok', text: 'Verified: hardware enclave', short: 'Verified' };
     // U-panel: "Verified, 1 note" when only provider-side notes remain; any check r0 could not complete keeps "Partly".
     case 'degraded': { const t = degradedLabel(v); return { cls: onlyNotes(v) ? 'ok' : 'warn', text: t, short: t }; }
     case 'demo': return { cls: 'demo', text: 'Demo mode: not private', short: 'Demo mode: not private' }; // never shortened
@@ -176,7 +176,7 @@ export function VerifySheet({ v, cfg, onReverify, busy, same = 1, pick }: { v?: 
       <p class={`plain-summary ${v?.state === 'failed' ? 'callout bad' : v?.state === 'demo' || (v?.state === 'degraded' && !onlyNotes(v)) ? 'callout' : ''}`} role="status">{busy && !v ? 'Your device is checking this model now. The result appears here.' : plainSummary(v)}</p>
       {v?.state === 'demo' && <p class="small">r0 has no confidential-inference provider connected yet. A <b>simulated</b> enclave on the r0 server answers. Messages are still encrypted end to end to that simulated enclave, but r0 runs it.</p>}
       {(v?.state === 'verified' || v?.state === 'degraded') && <p class="small muted">Before anything is sent, your device checks that the model runs inside verified hardware and encrypts your message to a key only that enclave holds. r0's servers only pass along ciphertext.</p>}
-      {v?.provider && <p class="small operator"><b>Hardware operator:</b> {providerName(cfg, v.provider)}{v.state === 'demo' ? ' (simulated by r0, not verified hardware).' : '.'} {same > 1 ? 'Several providers run this model; r0 picked this one because it has the best check result here, then the fastest answers on this device. If it cannot answer, the same model at another checked provider answers and the checks say so.' : v.state === 'demo' ? null : 'The company running the sealed server. It cannot read your messages; these checks are how you know.'}</p>}
+      {v?.provider && <p class="small operator"><b>Hardware operator:</b> {providerName(cfg, v.provider)}{v.state === 'demo' ? ' (simulated by r0, not verified hardware).' : '.'} {same > 1 ? 'Several providers run this model; r0 picked this one because it has the best check result here, then the fastest answers on this device. If it cannot answer, the same model at another checked provider answers and the checks say so.' : v.state === 'demo' ? null : 'The company running the verified server. It cannot read your messages; these checks are how you know.'}</p>}
       {v && <PlainChecks checks={v.checks} />}
       {v && v.state !== 'failed' && <SinceLastChat v={v} />}
       {id && (

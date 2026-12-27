@@ -67,9 +67,9 @@ https://app.r0.computer/api/gateway
 
 What changes with plain messages:
 
-- The whole answer is sealed at once. A chat answer arrives in one piece at the end, padded to a size class (powers of two up to 1 MB, then 128 KB steps), so the relay sees no stream of pieces. It still sees the answer's size class (its length to within about a factor of two) and when it arrives, which grows with the answer's length: the steady pace of chunked answers does not apply.
+- The whole answer is encrypted at once. A chat answer arrives in one piece at the end, padded to a size class (powers of two up to 1 MB, then 128 KB steps), so the relay sees no stream of pieces. It still sees the answer's size class (its length to within about a factor of two) and when it arrives, which grows with the answer's length: the steady pace of chunked answers does not apply.
 - There is no forward secrecy for the answer on the relay layer. The extension r0 uses for that works only with chunked messages, so a plain request that asks for it is refused. The message to the model is still encrypted to the enclave either way.
-- Answers are limited to 8 MB; a longer one is replaced by an error inside the sealed answer (its credits are spent). The gateway holds at most 8 plain answers at a time and asks others to retry.
+- Answers are limited to 8 MB; a longer one is replaced by an error inside the encrypted answer (its credits are spent). The gateway holds at most 8 plain answers at a time and asks others to retry.
 
 The command line can use it today: `node r0.mjs chat --relay https://relay.example/path --plain-ohttp "question"` (any command that talks to r0 takes the two options).
 

@@ -22,7 +22,7 @@ export const HOPS: HopInfo[] = [
     cannotSee: ['Your words or the answers', 'Your IP address on chat requests', 'Which payment bought the credits'],
   },
   {
-    id: 'enclave', name: 'Sealed enclave', runBy: 'the model provider, on Intel TDX or AMD SEV-SNP machines with NVIDIA confidential GPUs',
+    id: 'enclave', name: 'Verified enclave', runBy: 'the model provider, on Intel TDX or AMD SEV-SNP machines with NVIDIA confidential GPUs',
     sees: ['Your words, only inside encrypted hardware memory', 'The answer it writes'],
     cannotSee: ['Your IP address', 'Who you are (there is no account)'],
   },
@@ -44,7 +44,7 @@ export const STEPS: Step[] = [
     note: 'Today r0 runs both the relay and the gateway, so you trust r0 not to combine what they see. Neither can read your messages. The app already works with an independent relay; running one is coming soon.',
   },
   {
-    title: 'Only the sealed enclave can open it',
+    title: 'Only the verified enclave can open it',
     body: 'The model runs inside hardware that encrypts its memory and proves what software it started. It reads your message, writes the answer and encrypts it back to you. You get a signed receipt for each answer.',
     focus: ['enclave'],
     note: 'Attestation proves what software started. It does not prove that software has no bugs.',

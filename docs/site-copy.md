@@ -3,7 +3,7 @@
 ## Hero
 
 **Private AI you can verify.**
-Your browser checks the AI's sealed enclave before you type, then encrypts every message to it. We can't read your chats, and you don't have to take our word for it.
+Your browser checks the AI's verified enclave before you type, then encrypts every message to it. We can't read your chats, and you don't have to take our word for it.
 
 [Open the app →](https://app.r0.computer)  ·  No account. History stays on your device.
 
@@ -11,7 +11,7 @@ Small print under the button: _Open models only (Qwen, GLM, DeepSeek). Pay per m
 
 ## How it works
 
-1. **Verify.** Before anything is sent, your browser fetches a fresh hardware attestation from the model's enclave (Intel TDX + NVIDIA confidential GPUs). It checks Intel's and NVIDIA's signatures, checks that the enclave is not in debug mode, replays the boot measurements, and checks that the encryption key belongs to that enclave. The badge turns to **Verified: running in a sealed enclave**. Tap it to see every check.
+1. **Verify.** Before anything is sent, your browser fetches a fresh hardware attestation from the model's enclave (Intel TDX + NVIDIA confidential GPUs). It checks Intel's and NVIDIA's signatures, checks that the enclave is not in debug mode, replays the boot measurements, and checks that the encryption key belongs to that enclave. The badge turns to **Verified enclave**. Tap it to see every check.
 2. **Encrypt.** Your message is encrypted to the enclave's key in your browser. It travels through an IP-hiding relay (Oblivious HTTP), so the part of r0 that handles your request never sees your IP address.
 3. **Answer.** Only the enclave can decrypt. The answer streams back encrypted, chunk by chunk, and each answer is signed by the enclave.
 4. **Keep nothing.** History is encrypted on your device with your passkey or wallet. Disappearing chats delete themselves.
@@ -35,7 +35,7 @@ _Today the relay and gateway are both run by r0. We plan to move the relay to an
 Not in normal mode: messages are encrypted to the enclave's key before they leave your browser. In **demo mode** (shown on every screen) a simulator on our server answers, and it could read them. Don't send private things in demo mode.
 
 **What is an enclave, and why trust it?**
-A section of a server, sealed by the CPU and GPU, whose memory the server's owner can't read. The chip signs a report of exactly what software is running inside. Your browser checks that report. You are still trusting Intel, NVIDIA, and the enclave software itself to have no bugs. In 2026 a bug in enclave AI software was exploited elsewhere, so we show this limit openly.
+A section of a server, encrypted by the CPU and GPU, whose memory the server's owner can't read. The chip signs a report of exactly what software is running inside. Your browser checks that report. You are still trusting Intel, NVIDIA, and the enclave software itself to have no bugs. In 2026 a bug in enclave AI software was exploited elsewhere, so we show this limit openly.
 
 **Do I need an account?**
 No. No email, no password. Optionally protect your history with a passkey or a wallet signature.

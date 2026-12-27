@@ -41,8 +41,8 @@ export function openImageReply(sess: { open(hex: string, kind: number, seq: numb
   let outer: any;
   try { outer = JSON.parse(dec.decode(raw)); } catch { throw new Error('The image reply could not be read.'); }
   const allowed = new Set(['id', 'object', 'created', 'model', 'encrypted_response', 'usage', 'service_tier']);
-  if (!outer || typeof outer !== 'object' || Object.keys(outer).some((k) => !allowed.has(k))) throw new Error('The image reply was not sealed: refused.');
-  if (typeof outer.encrypted_response !== 'string' || !/^[0-9a-f]+$/i.test(outer.encrypted_response)) throw new Error('The image reply was not sealed: refused.');
+  if (!outer || typeof outer !== 'object' || Object.keys(outer).some((k) => !allowed.has(k))) throw new Error('The image reply was not encrypted: refused.');
+  if (typeof outer.encrypted_response !== 'string' || !/^[0-9a-f]+$/i.test(outer.encrypted_response)) throw new Error('The image reply was not encrypted: refused.');
   const inner = JSON.parse(sess.open(outer.encrypted_response, KIND_RESPONSE, 0, true));
   if (outer.id != null && inner.id !== outer.id) throw new Error('The image reply did not match its id: refused.');
   const b64 = inner?.data?.[0]?.b64_json;

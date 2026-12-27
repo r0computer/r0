@@ -209,7 +209,7 @@ describe('panel rows for a sealed-body (EHBP) provider', () => {
   });
   it('a failed provenance check fails the signed-code row; x25519-only says so', () => {
     expect(messageRows(m({}, tchecks({ provenance: 'fail' }))).find((r) => r.id === 'code')!.status).toBe('fail');
-    expect(messageRows(m({ kem: 'x25519' })).find((r) => r.id === 'encryption')!.sentence).toMatch(/sealed with X25519 encryption/);
+    expect(messageRows(m({ kem: 'x25519' })).find((r) => r.id === 'encryption')!.sentence).toMatch(/endorses, with X25519 encryption\./);
   });
   it('Chutes answers name ML-KEM-768; NEAR answers make no post-quantum claim', () => {
     const said = (provider: string, status: 'pass' | 'fail' = 'pass') => messageRows(m({ provider, kem: undefined }, [{ id: 'binding', status, label: 'key' }])).find((r) => r.id === 'encryption')!.sentence;

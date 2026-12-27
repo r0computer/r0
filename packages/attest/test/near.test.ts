@@ -34,7 +34,7 @@ describe('NEAR AI recorded real attestation (2026-12-19)', () => {
     const m = (await verifyNearReport(report, base)).identity!.measurement;
     const r = await verifyNearReport(report, { ...base, verifyGpu: async () => ({ ok: true, detail: 'ok', by: 'test' }), knownMeasurements: new Set([m]) });
     expect(r.state).toBe('verified');
-    expect(r.summary).toMatch(/sealed enclave/);
+    expect(r.summary).toMatch(/hardware enclave/);
   });
   it('fails on a different nonce (replay)', async () => {
     const r = await verifyNearReport(report, { ...base, nonce: 'ab'.repeat(32) });

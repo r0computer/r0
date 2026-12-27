@@ -281,7 +281,8 @@ async function main() {
     mainRoutes = Object.fromEntries(Object.entries(mp.routes).map(([k, v]) => [k.replace(' /credits/', ' /credits/base/'), v]));
     startReconcile(guard, { client: createPublicClient({ chain: base, transport: http(rpc, { timeout: 15_000 }) }), payTo: gate.payTo, stateFile: path.join(DATA, 'main2-reconcile.json'), refundFile: path.join(DATA, 'main2-refunds.txt'), log: (m) => console.log(m),
       alert: (line) => fs.appendFileSync(process.env.R0_SHIELDED_DAILY_FILE || path.join(os.homedir(), 'work', 'OWNER_TODO.md'), line) });
-    console.warn(`r0 gateway: MAIN2 mainnet purchases ON, paying to ${gate.payTo}`);
+    // the log promise (log-audit.mjs) allows no long id in a warning: the start of the payee is enough to tell which one
+    console.warn(`r0 gateway: MAIN2 mainnet purchases ON, paying to ${gate.payTo.slice(0, 6)}… (see /api/config)`);
   } else console.warn(`r0 gateway: MAIN2 mainnet purchases off (${gate.why})`);
 
   const sync = new SyncStore(path.join(DATA, 'sync'));

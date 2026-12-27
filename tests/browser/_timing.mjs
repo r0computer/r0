@@ -10,7 +10,7 @@ for (let i = 0; i < 120; i++) {
   await p.waitForTimeout(500);
   const s = await p.evaluate(() => [...document.querySelectorAll('.model-btn, .badge, [class*=badge]')].map((e) => e.textContent).join(' | '));
   if (s !== last) { console.log(((Date.now() - t1) / 1000).toFixed(1) + 's', s.slice(0, 160)); last = s; }
-  if (/Verified: sealed/.test(s) && i > 6) break;
+  if (/Verified: (hardware|sealed)/.test(s) && i > 6) break;
 }
 await p.locator('.model-btn').click();
 for (let i = 0; i < 120; i++) { const n = await p.locator('.picker-opt .hw.idle').count(); if (!n) { console.log('all checked at', ((Date.now() - t1) / 1000).toFixed(1) + 's'); break; } await p.waitForTimeout(500); }

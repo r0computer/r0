@@ -199,7 +199,7 @@ The list comes from Cert Spotter's open search API (no account; it sees that you
 node r0.mjs keys
 ```
 
-Prints the keys your messages are sealed to on the way through the relay, with the time each one is valid from and
+Prints the keys your messages are encrypted to on the way through the relay, with the time each one is valid from and
 until. r0 replaces them every day and deletes the old one an hour later. The list comes in the standard binary format
 for Oblivious HTTP key lists (an IETF draft), and the command checks that:
 

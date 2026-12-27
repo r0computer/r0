@@ -103,7 +103,7 @@ assert.equal(receipt.core.provider, 'r0-demo-b');
 assert.equal(receipt.core.e2eeKey.length, 2432, 'receipt names the X-Wing key the message was sealed to');
 r.sealed = 'failover answered at provider B, receipt names provider B and the PQ key';
 await last().getByRole('button', { name: /Show checks/ }).click();
-assert.match(await last().locator('.vpanel').innerText(), /sealed with hybrid post-quantum encryption \(X25519 \+ ML-KEM-768\)/i);
+assert.match(await last().locator('.vpanel').innerText(), /, with hybrid post-quantum encryption \(X25519 \+ ML-KEM-768\)/i);
 // survives reload (stored in the vault)
 await p.reload();
 await p.locator('.hist', { hasText: /outage/ }).click({ timeout: 20000 });

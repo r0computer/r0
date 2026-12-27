@@ -210,7 +210,7 @@ export async function checkReply(p: SharePayload, by = 'your device'): Promise<C
     if (!d.done) return fail('the reply ends before the enclave said it was complete');
   } catch { return fail('the reply does not open with the key in this share'); }
   if (text !== p.open.at(-1)!.c) return fail("the enclave's reply says something else than the answer shown");
-  return { id: 'reply', label: REPLY_LABEL, status: 'pass', detail: 'decrypted here from the bytes the enclave signed; the question stays sealed', by };
+  return { id: 'reply', label: REPLY_LABEL, status: 'pass', detail: 'decrypted here from the bytes the enclave signed; the question stays encrypted', by };
 }
 
 export type Verdict = 'verified' | 'partly' | 'demo' | 'failed' | 'unchecked';

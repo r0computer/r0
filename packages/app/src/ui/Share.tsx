@@ -185,7 +185,7 @@ export function SharePage() {
         <h2>What this check shows</h2>
         <p>r0 signed this receipt, the enclave signed the encrypted exchange, and the sender's device recorded which hardware checks passed before the question left it. The {res.p.mode === 'qa' ? 'question and answer' : 'answer'} above {res.p.mode === 'qa' ? 'are' : 'is'} the text the sender's app recorded in that receipt when the answer arrived.</p>
         {res.fromEnclave
-          ? <p>The answer was also decrypted on this device from the reply the enclave signed, so the enclave sent these words, not only the sender's app. What it cannot show: {res.p.mode === 'answer' ? 'what the model was asked (the question was not shared and stays sealed) or ' : ''}whether earlier messages steered the answer.</p>
+          ? <p>The answer was also decrypted on this device from the reply the enclave signed, so the enclave sent these words, not only the sender's app. What it cannot show: {res.p.mode === 'answer' ? 'what the model was asked (the question was not shared and stays encrypted) or ' : ''}whether earlier messages steered the answer.</p>
           : <p>What it cannot show: r0 and the enclave saw only encrypted bytes, so neither can confirm the words themselves; a changed app on the sender's side could have recorded other words.{res.p.mode === 'answer' ? ' The question was not shared, so you cannot see what the model was asked.' : ''}</p>}
       </section>}
       {res && res.checks.length > 0 && <section><h2>Checks on this device</h2><PlainChecks checks={res.checks} /></section>}

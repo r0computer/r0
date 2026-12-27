@@ -77,8 +77,8 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     const pq = v.kem === 'xwing';
     const scheme = pq ? 'hybrid post-quantum encryption (X25519 + ML-KEM-768)' : 'X25519 encryption';
     const bind = worst(checks, ['policy', 'binding']);
-    if (demo) rows.push({ id: 'encryption', title: 'Encryption', status: 'warn', sentence: `Sealed with ${scheme} to the simulated enclave, whose key r0 holds.` });
-    else rows.push({ id: 'encryption', title: 'Encryption', status: bind?.status ?? 'skip', sentence: bind?.status === 'pass' ? `Your message and the answer were sealed with ${scheme} to a key this enclave's attestation endorses.` : 'The encryption key was not proven to belong to this enclave.' });
+    if (demo) rows.push({ id: 'encryption', title: 'Encryption', status: 'warn', sentence: `Encrypted to the simulated enclave, whose key r0 holds, with ${scheme}.` });
+    else rows.push({ id: 'encryption', title: 'Encryption', status: bind?.status ?? 'skip', sentence: bind?.status === 'pass' ? `Your message and the answer were encrypted to a key this enclave's attestation endorses, with ${scheme}.` : 'The encryption key was not proven to belong to this enclave.' });
   } else {
     // 3. CPU vendor: Intel TDX, or AMD SEV-SNP (NEAR models on AMD carry an 'amd' check)
     const isAmd = checks.some((c) => c.id === 'amd');
@@ -116,7 +116,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     // U-chutesorder: the provider's sealed stream has no chunk numbers (NEAR AI and Tinfoil streams do).
     // U-chutesorder2: since 2026-12-23 every piece carries a sealed running count, which catches a moved piece.
     if (v?.provider === 'chutes' && !legacy && m.counted) rows.push({ id: 'order', title: 'Answer order', status: 'pass',
-      sentence: 'Each piece carried a sealed running count, so a piece moved on the way would have been refused. One removed from the middle would still not show.',
+      sentence: 'Each piece carried an encrypted running count, so a piece moved on the way would have been refused. One removed from the middle would still not show.',
       detail: "This provider's format seals each piece on its own and does not number them. Its front servers or r0's gateway could still drop a whole piece; no one on the way can read or change one." });
     else if (v?.provider === 'chutes' && !legacy) rows.push({ id: 'order', title: 'Answer order', status: 'skip',
       sentence: 'The pieces of this answer carry no numbers: a cut shows as incomplete, but a piece removed or moved on the way would not show.',
@@ -135,7 +135,7 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     const es = rc('enclave');
     rows.push({ id: 'signature', title: 'Enclave signature', status: demo && es?.status === 'pass' ? 'warn' : es?.status ?? 'skip',
       sentence: es?.status === 'pass' ? (demo ? 'The simulated enclave signed a hash of this request and answer.' : 'The enclave signed a hash of this exact request and answer, with the key from its attested report.')
-        : es?.status === 'fail' ? 'The enclave signature does not match this answer.' : v?.kem ? 'This provider does not sign single answers; the receipt names the attested key the answer was sealed to.' : 'The provider did not return an enclave signature for this answer.',
+        : es?.status === 'fail' ? 'The enclave signature does not match this answer.' : v?.kem ? 'This provider does not sign single answers; the receipt names the attested key the answer was encrypted to.' : 'The provider did not return an enclave signature for this answer.',
       detail: m.receipt.core.enclaveSig?.signing_key });
     // Item 76: the reasoning shown above the answer is covered by its own salted hash (receipts from before then: not).
     const shown = typeof m.reasoning === 'string' && m.reasoning ? m.reasoning : undefined;

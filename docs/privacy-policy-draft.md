@@ -4,7 +4,7 @@ _Last updated: draft, v1. This is not legal advice. A lawyer must review it befo
 
 ## Short version
 
-- We designed r0 so that **we cannot read your chats**. Your browser encrypts each message to an AI model running in a hardware-sealed enclave, after checking that enclave's attestation. Our servers only pass ciphertext along.
+- We designed r0 so that **we cannot read your chats**. Your browser encrypts each message to an AI model running in a verified hardware enclave, after checking that enclave's attestation. Our servers only pass ciphertext along.
 - **No account.** No email, no name, no phone number.
 - Your **chat history stays on your device**, encrypted. We never receive it in readable form. If you turn on sync, we store only ciphertext that your devices alone can decrypt (deleted when you turn sync off with deletion, or after 90 days without use).
 - **Payments are not linked to your chats** (blind-signed credits).

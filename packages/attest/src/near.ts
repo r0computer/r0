@@ -92,7 +92,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
     const state = summarize(checks);
     return {
       state, provider: 'near-ai', model: o.model, nonce: o.nonce, verifiedAt: new Date().toISOString(), checks, identity,
-      summary: state === 'verified' ? 'Verified: running in a sealed enclave' : state === 'degraded' ? 'Partly verified (see details)' : 'Verification failed: nothing was sent',
+      summary: state === 'verified' ? 'Verified: running in a hardware enclave' : state === 'degraded' ? 'Partly verified (see details)' : 'Verification failed: nothing was sent',
     };
   };
 

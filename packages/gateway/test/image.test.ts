@@ -97,7 +97,7 @@ describe('P6g image generation', () => {
     const png = demoPng('p', 8, 8);
     const good = { id: 'img-1', created: 1, encrypted_response: srv.seal({ id: 'img-1', data: [{ b64_json: Buffer.from(png).toString('base64') }] }, KIND_RESPONSE, 0, true) };
     expect(openImageReply(sess, enc.encode(JSON.stringify(good))).type).toBe('image/png');
-    expect(() => openImageReply(sess, enc.encode(JSON.stringify({ data: [{ b64_json: 'AAAA' }] })))).toThrow(/not sealed/);
+    expect(() => openImageReply(sess, enc.encode(JSON.stringify({ data: [{ b64_json: 'AAAA' }] })))).toThrow(/not encrypted/);
     expect(() => openImageReply(sess, enc.encode(JSON.stringify({ ...good, id: 'img-2' })))).toThrow(/id/);
     const flipped = good.encrypted_response.slice(0, -2) + (good.encrypted_response.endsWith('00') ? '01' : '00');
     expect(() => openImageReply(sess, enc.encode(JSON.stringify({ ...good, encrypted_response: flipped })))).toThrow();

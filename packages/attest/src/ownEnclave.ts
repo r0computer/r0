@@ -35,7 +35,7 @@ export async function verifyOwnEnclave(doc: OwnEnclaveDoc, nonce: string, model:
   const shapeOk = doc?.kind === 'r0-own-enclave' && doc.v === 1 && /^[0-9a-f]+$/.test(doc.ehbpKey ?? '') && /^[0-9a-f]{64}$/.test(doc.build?.compose ?? '');
   if (!shapeOk) return { ...base, state: 'failed', checks: [{ id: 'report', label: 'Enclave returned an attestation document', status: 'fail', by }], summary: 'Verification failed: nothing was sent' };
   add('report', 'Report is for the selected model', doc.model === model ? 'pass' : 'fail', doc.model);
-  add('pq', 'Messages are sealed to a hybrid post-quantum key (X25519 + ML-KEM-768)', doc.kem === KEM_XWING && doc.ehbpKey.length === 1216 * 2 ? 'pass' : 'fail');
+  add('pq', 'Messages are encrypted to a hybrid post-quantum key (X25519 + ML-KEM-768)', doc.kem === KEM_XWING && doc.ehbpKey.length === 1216 * 2 ? 'pass' : 'fail');
   const expect = reportDataFor(nonce, doc.ehbpKey, doc.build.compose);
   add('code', 'The deployed configuration is one r0 published', o.published.compose.includes(doc.build.compose) ? 'pass' : 'fail', `compose ${doc.build.compose.slice(0, 16)}…`);
 
@@ -70,6 +70,6 @@ export async function verifyOwnEnclave(doc: OwnEnclaveDoc, nonce: string, model:
   }
   const state = summarize(checks);
   const measurement = td ? bytesToHex(sha256(hexToBytes(td.mrTd + td.rtmr0 + td.rtmr1 + td.rtmr2 + doc.build.compose))) : '';
-  return { ...base, state, checks, summary: state === 'failed' ? 'Verification failed: nothing was sent' : state === 'verified' ? "Verified: running in r0's sealed enclave" : 'Verified with warnings',
+  return { ...base, state, checks, summary: state === 'failed' ? 'Verification failed: nothing was sent' : state === 'verified' ? "Verified: running in r0's hardware enclave" : 'Verified with warnings',
     identity: state === 'failed' ? undefined : { provider: OWN_PROVIDER, model, teeType: 'Intel TDX', mrTd: td?.mrTd, rtmr: td ? [td.rtmr0, td.rtmr1, td.rtmr2, td.rtmr3] : [], composeHash: doc.build.compose, measurement, e2eeKey: doc.ehbpKey, e2eeKem: 'xwing', quoteHash: bytesToHex(sha256(quote)) } };
 }

@@ -17,7 +17,7 @@ export function relaySeen(r: RelayView | undefined, operator = 'r0'): string | u
     : r.paced === true ? ' The answer came at a steady pace, with padding while the model was quiet, so the relay could not see when words were written.'
     : r.paceCut === true ? ' The answer started at a steady pace, but it was so long that the padding budget ran out before the end, so for the rest the relay could see roughly when words were written.' : '';
   const cls = r.lengthClass === true ? ' The answer\'s total size was rounded up to a size class (at most 1.5 times its length).' : '';
-  const fs = r.pfs === true ? ' The answer was sealed to a key made on this device for this message and erased once the answer was open, so a later theft of r0\'s relay key cannot open a recording of it.' : '';
+  const fs = r.pfs === true ? ' The answer was encrypted to a key made on this device for this message and erased once the answer was open, so a later theft of r0\'s relay key cannot open a recording of it.' : '';
   const who = operator === 'r0' ? 'r0 runs this relay and also the gateway, so keeping your IP address apart from your messages relies on r0. An independent relay: soon'
     : `this relay is run by ${operator}, not r0`;
   return `What the relay saw (it also sees your IP address; ${who}): your request as ${n(r.requestBytes)} bytes, padded to a size class, and the answer as encrypted pieces (${list}; ${n(r.responseBytes)} bytes in all) ${secs}. It could read neither.${cls}${pace}${fs}`;

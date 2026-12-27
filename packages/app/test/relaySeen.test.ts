@@ -40,7 +40,7 @@ describe('length class wording (item 65)', () => {
 describe('forward secrecy wording (item 84)', () => {
   const v = { requestBytes: 4096, responseBytes: 6144, pieces: [{ size: 532, count: 12 }], ms: 900 };
   it('says the answer key was erased only when the answer came forward-secret', () => {
-    expect(relaySeen({ ...v, pfs: true, paced: true })).toMatch(/could not see when words were written\. The answer was sealed to a key made on this device for this message and erased once the answer was open, so a later theft of r0's relay key cannot open a recording of it\.$/);
+    expect(relaySeen({ ...v, pfs: true, paced: true })).toMatch(/could not see when words were written\. The answer was encrypted to a key made on this device for this message and erased once the answer was open, so a later theft of r0's relay key cannot open a recording of it\.$/);
     expect(relaySeen(v)).not.toMatch(/erased/);
     expect(relaySeen({ ...v, pfs: 'yes' as any })).not.toMatch(/erased/);
   });

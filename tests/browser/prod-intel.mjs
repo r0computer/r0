@@ -10,7 +10,7 @@ const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 await p.goto(url);
 await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.getByText('Device key only').click();
-await p.getByText(/Verified: sealed enclave|Partly verified|Not verified/).first().waitFor({ timeout: 90000 });
+await p.getByText(/Verified: hardware enclave|Verified: sealed enclave|Partly verified|Not verified/).first().waitFor({ timeout: 90000 });
 await p.locator('.badge').click();
 const li = p.locator('.sheet ul.checks > li').filter({ hasText: 'Hardware quote is signed by Intel' }).first();
 await li.waitFor({ timeout: 30000 });

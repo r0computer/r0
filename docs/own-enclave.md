@@ -23,14 +23,14 @@ container OS, `r0-dstack`; it must be forked before first use).
 |---|---|
 | `model` | An OpenAI-compatible server for GGUF models (`r0-llama.cpp`, MIT; must be forked first). It listens on 127.0.0.1 only. |
 | `fetch-model` | Downloads Qwen3-4B Q4_K_M (Apache-2.0 weights) once. It refuses the file unless its SHA-256 matches the pinned hash. |
-| `enclave` | `packages/enclave` (`r0-enclave`). It serves `/attestation` and the sealed `/v1/chat/completions`. |
+| `enclave` | `packages/enclave` (`r0-enclave`). It serves `/attestation` and the encrypted `/v1/chat/completions`. |
 
 How the `enclave` service works:
 
 - **Key.** At start it makes an X-Wing (X25519 + ML-KEM-768) key in memory. The key never leaves the VM.
 - **Quote.** For each `/attestation?nonce=` it asks the CPU for a TDX quote through configfs-tsm. The quote's report data is:
   `SHA-512("r0-own-enclave-v1" || nonce || SHA-256(ehbpKey) || composeHash)`.
-- **Requests.** Request bodies are sealed to that key with the same EHBP framing the app already uses for Tinfoil. Responses are sealed back per chunk.
+- **Requests.** Request bodies are encrypted to that key with the same EHBP framing the app already uses for Tinfoil. Responses are encrypted back per chunk.
 - **Refusals.** It refuses to start without TDX unless `R0_ENCLAVE_SIMULATED=1` is set. In that mode every attestation says `tee: simulated`, and the browser shows "Simulated enclave: not private" and never treats it as verified.
 
 ## How the browser verifies it
@@ -45,7 +45,7 @@ How the `enclave` service works:
 6. **eventlog + compose**: replaying the event log gives RTMR3. The compose hash measured there must equal the claimed one and be on r0's published list. Without an event log this is a warning, never a pass.
 7. **measurement**: MRTD and RTMR0-2 match the published OS image values, once they are published.
 
-Tests: `packages/enclave/test/enclave.test.ts` covers the sealed round trip, the refusals, the
+Tests: `packages/enclave/test/enclave.test.ts` covers the encrypted round trip, the refusals, the
 simulation labelling, a real NEAR TDX quote (Intel chain passes, binding fails as expected) and the
 event-log replay against a real dstack-style log.
 
@@ -101,7 +101,7 @@ What a verifier gets, from Google's documentation:
   exported keying material with the value in the quote. A browser cannot read that value for its own
   TLS connection, and r0's messages travel through the relay as Oblivious HTTP, so the TLS session
   does not reach the enclave anyway. r0 would keep its own binding (an X-Wing key and nonce hashed into
-  the token's nonce claim, sealed bodies as today).
+  the token's nonce claim, encrypted bodies as today).
 
 Cost: the CPU option equals Option A's GCP row (C3 with TDX); Google gives no separate price for
 Confidential Space.

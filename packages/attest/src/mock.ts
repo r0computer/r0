@@ -104,7 +104,7 @@ export function verifyMockEhbpReport(r: MockEhbpReport, nonce: string, model: st
   add('fresh', 'Quote was generated just now for this request (our random nonce)', r.report_data.slice(64) === nonce);
   let bound = false;
   try { bound = r.report_data.slice(0, 64) === bytesToHex(sha256(hexToBytes(r.hpke_key))) && r.hpke_key.length === 1216 * 2; } catch { /* */ }
-  add('binding', 'Messages are sealed to the hybrid post-quantum key in the (simulated) quote', bound);
+  add('binding', 'Messages are encrypted to the hybrid post-quantum key in the (simulated) quote', bound);
   add('report', 'Report is for the selected model', r.model === model);
   const failed = summarize(checks) === 'failed';
   return {
