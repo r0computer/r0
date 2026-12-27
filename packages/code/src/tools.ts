@@ -443,7 +443,8 @@ export function stripTerminal(t: string): string {
   return t
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g, '') // OSC: title, hyperlink
     .replace(/(?:\x1b\[|\x9b)[0-?]*[ -\/]*[@-~]/g, '') // CSI: colour, cursor, erase
-    .replace(/\x1b[@-Z\\-_]/g, '') // other escapes
+    .replace(/\x1b[()*+][0-9A-Za-z]/g, '') // character set (tput sgr0 sends ESC(B)
+    .replace(/\x1b[0-9=>@-Z\\-_]/g, '') // other escapes (ESC7/ESC8 save and restore the cursor)
     .replace(/\x1b/g, '')
     .split('\n').map((l) => { const i = l.replace(/\r+$/, '').lastIndexOf('\r'); return i < 0 ? l.replace(/\r+$/, '') : l.slice(i + 1); }).join('\n');
 }
@@ -452,6 +453,29 @@ export function stripTerminal(t: string): string {
  *  `vitest`, `tsc -w`, which never end, and the call took the whole time limit). Only waiting-for-you signals: a plain
  *  "listening on" is left out, as test runs start servers and go on quietly. */
 export const WAITING_LINE = /(waiting for file changes|watching for file changes|watch usage|press h(?: \+ enter)? to show help|press ctrl\s*\+?\s*-?c to (?:quit|stop|exit)|hit ctrl-c to stop|\blocal:\s+https?:\/\/|\bready in \d+(?:\.\d+)?\s*m?s\b|uvicorn running on|running on https?:\/\/|starting development server at|serving http on \S+ port \d+)/i;
+/** NIGHT-3ac: a command that asks the user something. Commands get no keyboard, so a scaffolding tool asks, reads
+ *  nothing and ends, often with exit code 0 and no files made (npx create-next-app, npx shadcn init, npm create astro),
+ *  or stops at "package name: (app)" (npm init), and the model took "exit code 0" for done. Looked for in the last lines
+ *  only: menus (arrow keys, "? ... ›"), yes/no questions, tools that say there is no terminal, and output that ends
+ *  without a line end on a question or a "name:" field. Returns the line that shows it. */
+const ASK_MENU = /(use arrow[- ]keys|\(use arrow keys\)|return to submit|press <?space>? to select|^\s*\?\s+\S.*(?:›|[?…:]\s*(?:\(.*\)\s*)?(?:- .*)?$)|[(\[](?:y\/n|yes\/no)[)\]]\s*[?:]?\s*(?:abort\.?)?$)/i;
+const NO_TTY = /(no terminal is attached|not a tty|stdin is not a terminal|err_tty_init_failed|inappropriate ioctl for device)/i;
+/** `failed`: the command ended with an exit code other than 0 (then a tool saying it has no terminal counts too, in
+ *  the last 3 lines: a warning before work that went on is not it); `loose`: also output that ends without a line end
+ *  on a question or a "name: (default)" field (only when it failed or the output draws on the terminal, so `cat` of a
+ *  file ending in "?" is not taken for a question). */
+export function askedQuestion(output: string, failed = false, loose = false): string | undefined {
+  const text = stripTerminal(output).replace(/[ \t]+$/gm, '');
+  const lines = text.split('\n').filter((l) => l.trim());
+  const last = lines.slice(-12);
+  for (let i = last.length - 1; i >= 0; i--) if (ASK_MENU.test(last[i]) || (failed && i >= last.length - 3 && NO_TTY.test(last[i]))) return last[i].trim();
+  if (!loose || text.endsWith('\n') || !lines.length) return undefined;
+  const end = lines[lines.length - 1], before = lines[lines.length - 2] ?? '';
+  if (/[?:›]\s*(?:\([^)]*\))?$/.test(end)) return end.trim();
+  if (/\?$/.test(before) && end.length < 120) return before.trim();
+  return undefined;
+}
+const ASKED_NOTE = (line: string) => `the command asked "${line.length > 100 ? line.slice(0, 100) + '…' : line}" and could not get an answer: commands here have no keyboard. Whatever its exit code says, it most likely stopped there and did nothing (check before going on). Run it again with the options that answer its questions, often --yes or -y; its --help lists them`;
 /** NIGHT-3u: how long output must stay quiet after such a line before the command is stopped. */
 export let WAITING_QUIET_MS = 10_000;
 export function setWaitingQuiet(ms: number) { WAITING_QUIET_MS = ms; }
@@ -476,13 +500,16 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
       if (!tail) { const room = HEAD - out.length; out += t.slice(0, room); tail = t.slice(room); } else tail += t;
       if (tail.length > TAIL) { dropped += tail.length - TAIL; tail = tail.slice(-TAIL); }
     };
-    let waiting: ReturnType<typeof setTimeout> | undefined, seen = '', recent = '';
+    let waiting: ReturnType<typeof setTimeout> | undefined, seen = '', recent = '', askedSaid = false;
     const heard = (t: string) => {
       add(t);
       recent = (recent + t).slice(-2000);
       const m = stripTerminal(recent).match(WAITING_LINE);
       if (m) seen = m[0];
       clearTimeout(waiting);
+      // NIGHT-3ac: a question that waits for an answer instead of ending (stdin is empty) is stopped the same way
+      const asked = !seen && askedQuestion(recent, false);
+      if (asked) { waiting = setTimeout(() => { askedSaid = true; kill(ASKED_NOTE(asked)); }, WAITING_QUIET_MS); return; }
       if (seen) waiting = setTimeout(() => kill(`it printed "${seen.trim()}" and then nothing for ${WAITING_QUIET_MS / 1000} s: a server or a watch mode, which does not end by itself, so r0 code stopped it. Run tests once (vitest run, jest without --watch, tsc without -w); to try a server, start it in the background, use it and stop it in one command`), WAITING_QUIET_MS);
     };
     c.stdout!.on('data', (b: Buffer) => heard(dec.out.write(b))); c.stderr!.on('data', (b: Buffer) => heard(dec.err.write(b)));
@@ -497,7 +524,13 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     let grace: ReturnType<typeof setTimeout> | undefined;
     const done = (s: string) => { if (ended) return; ended = true; clearTimeout(t); clearTimeout(grace); clearTimeout(waiting); signal?.removeEventListener('abort', onStop); ok(s); };
     // FIX-redci: Windows line ends (\r\n) become \n, so the model sees the same output on every system
-    const result = (code: number | string | null) => { add(dec.out.end()); add(dec.err.end()); return stripTerminal(`exit code ${code}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n')); };
+    const result = (code: number | string | null) => {
+      add(dec.out.end()); add(dec.err.end());
+      // NIGHT-3ac: it ended at a question (the usual case: the prompt reads an empty input and gives up)
+      const raw = out + tail;
+      const asked = !askedSaid && askedQuestion(raw, code !== 0, code !== 0 || /[\x1b\x9b]/.test(raw.slice(-600)));
+      if (asked) tail += `\n(${ASKED_NOTE(asked)})`;
+      return stripTerminal(`exit code ${code}\n${out}${dropped ? `\n(... ${dropped} characters of output left out here ...)\n` : ''}${tail}`.replace(/\r\n/g, '\n')); };
     c.on('close', (code, sig) => done(result(code ?? sig)));
     // NIGHT-3j: `npm run dev &` or `server & echo started`: the command ends, but what it left running keeps its output
     // open, so 'close' came only at the time limit (two minutes, then a wrong "stopped after 120 s"). Now: when the
