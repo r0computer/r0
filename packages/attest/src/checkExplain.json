@@ -31,7 +31,7 @@
     {
      "id": "intel",
      "title": "Signed by the Intel chip",
-     "why": "The hardware report carries a signature that chains up to Intel's root key, checked on your device. Only a genuine Intel processor in a sealed mode can make it, so software cannot fake it.",
+     "why": "The hardware report carries a signature that chains up to Intel's root key, checked on your device. Only a genuine Intel processor in its protected TDX mode can make it, so software cannot fake it.",
      "anchor": "check-intel-signature"
     },
     {
@@ -42,7 +42,7 @@
     },
     {
      "id": "debug",
-     "title": "Enclave is sealed (no debug mode)",
+     "title": "Enclave runs without debug mode",
      "why": "In debug mode the operator could read the enclave's memory. The report proves debug mode is off, so the machine's owner cannot look inside while your message is processed.",
      "anchor": "check-debug-mode"
     },
@@ -156,8 +156,8 @@
     },
     {
      "id": "gpu",
-     "title": "NVIDIA GPUs are genuine and sealed",
-     "why": "NVIDIA's attestation confirms the GPUs are genuine and running in confidential-computing mode. Your message is processed on the GPU too, so it must be sealed as well.",
+     "title": "NVIDIA GPUs are genuine and in confidential mode",
+     "why": "NVIDIA's attestation confirms the GPUs are genuine and running in confidential-computing mode. Your message is processed on the GPU too, so it must be protected as well.",
      "anchor": "check-nvidia-gpus"
     },
     {
@@ -169,7 +169,7 @@
     {
      "id": "nvswitch",
      "title": "NVSwitch evidence",
-     "why": "Machines with many GPUs connect them through NVSwitch chips. Their evidence shows the links between GPUs are part of the sealed setup.",
+     "why": "Machines with many GPUs connect them through NVSwitch chips. Their evidence shows the links between GPUs are part of the verified setup.",
      "anchor": "check-nvswitch"
     },
     {

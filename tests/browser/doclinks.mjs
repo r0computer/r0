@@ -40,10 +40,12 @@ await p.locator('.vpanel').scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${out}/doclinks-answer.png` });
 }
 await p.goto(url + '#/integrity');
-await p.locator('ul.checks').first().waitFor({ timeout: 30000 });
+// the chat stays mounted (hidden) after a hash change: only the integrity page's own lists count
+const shown = p.locator('ul.checks:visible');
+await shown.first().waitFor({ timeout: 30000 });
 await new Promise((r) => setTimeout(r, 3000));
 let integrity = 0;
-for (let i = 0; i < await p.locator('ul.checks').count(); i++) integrity += await p.locator('ul.checks').nth(i).locator('> li a.doclink').count();
+for (let i = 0; i < await shown.count(); i++) integrity += await shown.nth(i).locator('> li a.doclink').count();
 if (integrity < 3) fail('integrity links ' + integrity);
 if (errors.length) fail('page errors');
 console.log(JSON.stringify({ ok: true, sheet, panel, integrity }));
