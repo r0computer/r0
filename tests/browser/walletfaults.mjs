@@ -1,7 +1,8 @@
 // E2E (demo stack), NIGHT-2: the test-network swap with a browser wallet that misbehaves, on a 390 px phone. Every
 // stop must say what was sent and what to do next, and the Buy button must come back:
 //   switch to Base Sepolia refused, a wallet that never answers, an account switched between the approval and the trade,
-//   a declined first step, a wallet that does not know Base Sepolia (asked to add it), a slow transaction prompt.
+//   a declined first step, a wallet that does not know Base Sepolia (asked to add it), a slow transaction prompt,
+//   NIGHT-2aa: a wallet that closes with null / '0x' instead of a hash, or with no id for a batch.
 //   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/walletfaults.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
@@ -67,11 +68,14 @@ try {
         W.chain = params[0].chainId; return null;
       }
       if (method === 'wallet_addEthereumChain') { W.added = params[0]; return null; }
+      if (method === 'wallet_getCapabilities' && f.batchNoId) return { [params[1][0]]: { atomic: { status: 'supported' } } };
+      if (method === 'wallet_sendCalls' && f.batchNoId) return null;
       if (method === 'eth_sendTransaction') {
         const n = W.calls.filter((c) => c.method === 'eth_sendTransaction').length;
         if (f.declineAt === n) throw code(4001, 'User denied transaction signature.');
         if (f.slow) await new Promise((ok) => setTimeout(ok, f.slow));
         if (f.switchAfter === n) setTimeout(() => { W.acct = other; }, 0);
+        if (f.noHashAt === n) return f.noHash;
         return '0x' + String(W.calls.length).padStart(64, '0');
       }
       throw code(4200, 'unsupported ' + method);
@@ -147,6 +151,29 @@ try {
   await tap();
   await alert(/^You declined in the wallet\. Step 2 of 2 and after were not sent; the steps marked done above were\./, '5-declined-step2');
   assert.equal(await sends(), 4);
+
+  // 5b. NIGHT-2aa: the wallet closes the first step with null instead of a hash: said at once, not 15 minutes of
+  // "Waiting for the network" with a link to /tx/null; the trade is not asked for
+  const NOHASH = /^The wallet closed without giving a transaction hash, so r0 cannot follow it\. If you did not confirm, nothing was sent; if you did, check the wallet's activity list before you try again\./;
+  await set({ noHashAt: 5, noHash: null });
+  await tap();
+  await alert(new RegExp(NOHASH.source + ' Step 2 of 2 was not sent\\.$'), '5b-null-hash');
+  assert.equal(await sends(), 5);
+  await sheet.getByText('No transaction hash from the wallet.').waitFor();
+  assert.equal(await sheet.locator('a[href*="/tx/null"], a[href$="/tx/"], a[href*="/tx/undefined"]').count(), 0);
+  // 5c. the trade step answered with '0x': the approval stays done, the trade is marked, nothing is watched
+  await set({ noHashAt: 7, noHash: '0x' });
+  await tap();
+  await alert(new RegExp(NOHASH.source + '$'), '5c-0x-hash');
+  assert.equal(await sends(), 7);
+  assert.equal(await sheet.locator('.swap-steps li.st-done').count(), 1);
+  // 5d. a wallet that runs both steps together but gives no id back
+  await set({ batchNoId: true });
+  await tap();
+  await alert(/^The wallet closed without giving an id for the transactions, so r0 cannot follow it\./, '5d-batch-no-id');
+  assert.equal(await sends(), 7);
+  await buy.and(p.locator(':enabled')).waitFor({ timeout: 5000 });
+  await set({});
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
 
   // 6. a wallet that does not know Base Sepolia is asked to add it; a slow prompt shows where to look; then it goes through

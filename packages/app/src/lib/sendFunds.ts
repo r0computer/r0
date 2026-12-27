@@ -14,7 +14,7 @@ import { pastedAddress } from './pastedAddress.ts';
 import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
 import { imitates } from './addressBook.ts';
 import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
-import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError } from './walletAsk.ts';
+import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError, txHashOf, NO_HASH } from './walletAsk.ts';
 
 export const CHAIN_ID = 8453;
 export const ASSETS = {
@@ -283,8 +283,9 @@ export async function sendFunds(eth: Eth, read: Reader, p: { asset: Asset; amoun
     // NIGHT-2e: the recipient's balance before, so a sped-up send (new hash) can still be seen arriving
     const before = await balanceOf(read, p.asset, p.to.address).catch(() => undefined);
     const quiet = stillWaiting(() => step('sign', TX_WAIT_NOTE));
-    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: tx.to, data: tx.data, value: '0x' + tx.value.toString(16), chainId: '0x' + CHAIN_ID.toString(16) }] }).finally(quiet);
-    if (typeof hash !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new WalletError('The wallet gave no transaction hash. Check its activity list before trying again.');
+    const answer = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: tx.to, data: tx.data, value: '0x' + tx.value.toString(16), chainId: '0x' + CHAIN_ID.toString(16) }] }).finally(quiet);
+    const hash = txHashOf(answer);
+    if (!hash) throw new WalletError(NO_HASH);
     sent = true;
     step('mining', 'Sent. Waiting for the network.');
     const w = await watchTx(onBase(read), hash, from, { pollMs: o.pollMs, waitMs: o.waitMs ?? 600_000, slowMs: 180_000, open: o.open,

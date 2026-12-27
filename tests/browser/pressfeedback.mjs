@@ -23,6 +23,14 @@ async function run(reduced) {
     assert.match(pressed.filter, /brightness\(0\.85\)/, `no press feedback on ${pressed.text}`);
     if (reduced) assert.equal(pressed.transform, 'none', 'shrinks under reduced motion'); else assert.notEqual(pressed.transform, 'none', 'no shrink');
     assert.equal(before.filter, 'none');
+    // NIGHT-2aa: a box with the chip class (a form or div holding controls) never shrinks: the transform made it the
+    // frame of a fixed sheet inside it, which jumped away under the finger
+    await p.evaluate(() => { for (const t of ['div', 'form']) { const e = document.createElement(t); e.className = 'chip pf-box'; e.textContent = 'box'; document.body.append(e); } });
+    const { root: r2 } = await cdp.send('DOM.getDocument');
+    for (const { nodeId } of (await cdp.send('DOM.querySelectorAll', { nodeId: r2.nodeId, selector: '.pf-box' })).nodeIds.map((nodeId) => ({ nodeId }))) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['active'] });
+    const boxes = await p.evaluate(() => [...document.querySelectorAll('.pf-box')].map((e) => getComputedStyle(e).transform));
+    assert.deepEqual(boxes, ['none', 'none'], 'a pressed chip box shrinks');
+    await p.evaluate(() => document.querySelectorAll('.pf-box').forEach((e) => e.remove()));
   }
   assert.equal(before.tap, 'rgba(0, 0, 0, 0)', 'browser tap flash still on');
   await skip.waitFor();

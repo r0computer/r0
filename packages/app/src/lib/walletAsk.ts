@@ -54,6 +54,15 @@ async function ask(eth: Eth, method: string, params?: unknown[], waitMs = wallet
   finally { clearTimeout(t); }
 }
 
+/** NIGHT-2aa: the hash a wallet answered eth_sendTransaction with, or undefined. Some in-app wallets resolve a closed
+ *  sheet with null, '' or '0x' instead of a 4001 error, and a few return the hash in capitals; r0 follows only a real
+ *  32-byte hash (lowercased) and never watches "null" for 15 minutes. */
+export function txHashOf(v: unknown): string | undefined {
+  return typeof v === 'string' && /^0x[0-9a-fA-F]{64}$/.test(v.trim()) ? v.trim().toLowerCase() : undefined;
+}
+/** The sentence for a wallet that answered a transaction without a hash: it may or may not have sent it. */
+export const NO_HASH = 'The wallet closed without giving a transaction hash, so r0 cannot follow it. If you did not confirm, nothing was sent; if you did, check the wallet\'s activity list before you try again.';
+
 /** For a transaction (never given up on, a late answer may still send it): calls `note` once the wallet has been
  *  quiet for half the wait, so the screen can say where to look. Returns a function that cancels the note. */
 export function stillWaiting(note: () => void, ms = walletWaitMs() / 2): () => void {

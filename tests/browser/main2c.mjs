@@ -41,6 +41,14 @@ async function run(viewport, touch, tag) {
   await p.getByText('Device key only').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const credits = p.getByRole('dialog', { name: 'Credits' });
+  // a sheet closed with Escape takes its history entry back (history.go) a moment later: reload only after that,
+  // else the reload is aborted by the app's own step back
+  const settled = () => p.waitForFunction(() => !(history.state && history.state.r0layer));
+  // The main2 block is made up in this browser, so its key is not in the demo stack's public key log: the key log check
+  // then blocks sending, as it must for an unlogged key. Whether the badge says Demo mode first or Blocked first is only
+  // timing, so after such a reload either one counts as "the app has started".
+  const started = () => p.locator('.badge').filter({ hasText: main2 ? /Demo mode|Verified|Blocked/ : /Demo mode|Verified/ }).first().waitFor({ timeout: 30000 });
+  const reload = async () => { await credits.waitFor({ state: 'detached' }).catch(() => {}); await settled(); await p.reload(); };
   const section = credits.getByRole('region', { name: 'Buy with real USDC on Base' });
 
   // 1. off (as in production today): no section
@@ -51,8 +59,8 @@ async function run(viewport, touch, tag) {
 
   // 2. on, with a wallet kept in this browser: why it cannot pay, buttons off
   main2 = true;
-  await p.reload();
-  await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+  await reload();
+  await started();
   await acctItem(p, 'Account');
   await p.getByRole('button', { name: 'Create a wallet on this device' }).click();
   const skip = p.getByRole('button', { name: 'Skip for now' });

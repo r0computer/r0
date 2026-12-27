@@ -62,7 +62,7 @@ function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: an
   });
   return { read, asked };
 }
-function wallet(o: { acct?: string; chain?: string; decline?: boolean } = {}) {
+function wallet(o: { acct?: string; chain?: string; decline?: boolean; hash?: unknown } = {}) {
   const calls: { method: string; params?: any[] }[] = []; let chain = o.chain ?? '0x2105';
   const err = (code: number, m: string) => Object.assign(new Error(m), { code });
   return { calls, eth: { request: async ({ method, params }: { method: string; params?: any[] }) => {
@@ -70,7 +70,7 @@ function wallet(o: { acct?: string; chain?: string; decline?: boolean } = {}) {
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [o.acct ?? ME];
     if (method === 'eth_chainId') return chain;
     if (method === 'wallet_switchEthereumChain') { chain = params![0].chainId; return null; }
-    if (method === 'eth_sendTransaction') { if (o.decline) throw err(4001, 'User denied'); return '0x' + '34'.repeat(32); }
+    if (method === 'eth_sendTransaction') { if (o.decline) throw err(4001, 'User denied'); return 'hash' in o ? o.hash : '0x' + '34'.repeat(32); }
     throw err(4200, 'unsupported');
   } } };
 }
@@ -197,6 +197,13 @@ describe('sendFunds', () => {
     const w = wallet();
     await expect(sendFunds(w.eth, node().read, { asset: 'USDC', amount: 1n, to: to() }, { open: () => false })).rejects.toThrow(/Nothing was sent/);
     expect(sent(w)).toHaveLength(0);
+  });
+  it('NIGHT-2aa: a wallet that closes with null or 0x instead of a hash is said at once, not watched', async () => {
+    for (const hash of [null, '0x', '']) {
+      const n = node();
+      await expect(sendFunds(wallet({ hash }).eth, n.read, { asset: 'USDC', amount: 1n, to: to() }, { pollMs: 1 }))
+        .rejects.toThrow(/^The wallet closed without giving a transaction hash, so r0 cannot follow it\. If you did not confirm, nothing was sent; if you did, check the wallet's activity list/);
+    }
   });
   it('reverted and unseen are said plainly', async () => {
     const r = await sendFunds(wallet().eth, node({ receipt: '0x0' }).read, { asset: 'USDC', amount: 1n, to: to() }, { pollMs: 1 });

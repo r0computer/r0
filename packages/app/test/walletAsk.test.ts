@@ -1,7 +1,7 @@
 // FIX-wallet4100: the shared wallet helper with a fake EIP-1193 wallet: 4100 once then ok, 4100 twice, 4001, no
 // accounts, account changed in between, nested codes, and transactions never retried by themselves.
 import { describe, it, expect } from 'vitest';
-import { walletAccount, walletPersonalSign, walletCode, plainWalletError, afterTxError } from '../src/lib/walletAsk.ts';
+import { walletAccount, walletPersonalSign, walletCode, plainWalletError, afterTxError, txHashOf } from '../src/lib/walletAsk.ts';
 
 const A = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266', B = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
 const err = (code: number, message = 'raw wallet text') => Object.assign(new Error(message), { code });
@@ -191,5 +191,17 @@ describe('NIGHT-2 wallet faults', () => {
     expect(netName(8453)).toBe('Base'); expect(netName(999)).toBe('network 999'); expect(netName(NaN)).toBe('an unknown network');
     let hit = 0; stillWaiting(() => hit++, 5); const stop = stillWaiting(() => hit += 10, 5); stop();
     await new Promise((ok) => setTimeout(ok, 20)); expect(hit).toBe(1);
+  });
+});
+
+describe('txHashOf (NIGHT-2aa)', () => {
+  const H = '0x' + 'ab'.repeat(32);
+  it('keeps a real hash, lowercased and trimmed', () => {
+    expect(txHashOf(H)).toBe(H);
+    expect(txHashOf(H.toUpperCase().replace('0X', '0x'))).toBe(H);
+    expect(txHashOf(' ' + H + '\n')).toBe(H);
+  });
+  it('refuses what closed wallets answer', () => {
+    for (const v of [null, undefined, '', '0x', '0x0', 'null', H.slice(0, 65), H + '0', { hash: H }, 1, true]) expect(txHashOf(v)).toBeUndefined();
   });
 });
