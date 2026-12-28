@@ -67,9 +67,11 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
       <div class="sh-text" aria-label="Your message as the provider will see it">
         {parts.map((x, i) => typeof x === 'string' ? <span key={i}>{x}</span> : (() => {
           const hidden = !shownSet.has(norm(x.text));
-          return <button key={i} type="button" class={`sh-item ${hidden ? 'hid' : 'shown'}`} aria-pressed={hidden}
-            aria-label={hidden ? `${KIND_WORD[x.kind]} "${x.text}" is hidden as ${p.token(x)}. Show it to the provider` : `${KIND_WORD[x.kind]} "${x.text}" will be shown. Hide it`}
-            title={hidden ? `${x.text}: hidden. Tap to show` : 'Shown to the provider. Tap to hide'} onClick={() => toggle(x)}>{hidden ? p.token(x) : x.text}</button>;
+          // REVIEW-B: a capitalised word that may be a name is hidden too, marked "maybe a name": one tap leaves it in
+          const what = x.maybe ? 'maybe a name' : KIND_WORD[x.kind];
+          return <button key={i} type="button" class={`sh-item ${hidden ? 'hid' : 'shown'}${x.maybe ? ' maybe' : ''}`} aria-pressed={hidden}
+            aria-label={hidden ? `${what} "${x.text}" is hidden as ${p.token(x)}. ${x.maybe ? 'Leave it in' : 'Show it to the provider'}` : `${what} "${x.text}" will be shown. Hide it`}
+            title={hidden ? `${x.text}: hidden${x.maybe ? ' (maybe a name)' : ''}. Tap to ${x.maybe ? 'leave it in' : 'show'}` : 'Shown to the provider. Tap to hide'} onClick={() => toggle(x)}>{hidden ? p.token(x) : x.text}{hidden && x.maybe && <span class="sh-maybe" aria-hidden="true"> maybe a name</span>}</button>;
         })())}
       </div>
       {persona && <p class="small sh-persona">Your instructions for this chat go too: <span class="muted">{preview(persona, map, always).text}</span></p>}

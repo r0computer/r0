@@ -6,12 +6,15 @@
 // addresses, public IPs), plus names after a cue ("my name is", "Dear", "Dr.", "To:", "our CEO", "meeting with"),
 // companies with a legal suffix ("Acme GmbH") or after "I work at", street addresses, postcodes next to a city, a date
 // of birth after a cue, account names (profile links, @names, "my username is"), and every term the user asked to hide.
-// It does NOT catch everything: a name without a cue, a rare address format, a detail that identifies someone in
+// REVIEW-B: once the word lists are loaded (loadShieldWords), also a capitalised word in the middle of a sentence that
+// is not an ordinary word, place, month, language, nationality, brand, product or token ("owes her supplier Tunde
+// money"): hidden as "maybe a name". Not in German text, text written all in capitals, or code.
+// It does NOT catch everything: a name in small letters, a rare address format, a detail that identifies someone in
 // context. The preview lets the user hide more or unhide a word before sending.
 import { scan, type GuardKind } from './promptGuard';
 
 export type ShieldKind = GuardKind | 'name' | 'company' | 'address' | 'birthdate' | 'handle' | 'custom';
-export interface Span { kind: ShieldKind; start: number; end: number; text: string }
+export interface Span { kind: ShieldKind; start: number; end: number; text: string; /** REVIEW-B: a capitalised word that may be a name (hidden; the preview says so) */ maybe?: true }
 
 const TAG: Record<ShieldKind, string> = {
   seed: 'SECRET', privateKey: 'SECRET', apiKey: 'SECRET', password: 'SECRET', card: 'CARD', email: 'EMAIL', phone: 'PHONE',
@@ -182,7 +185,7 @@ function moreNames(text: string, folded: string): Span[] {
         push(words[i].index, [w, next[0]]); i++; continue;
       }
       const start = !/[^\s]/.test(folded.slice(Math.max(0, words[i].index - 3), words[i].index)) && /(?:^|[.!?:;\n"(\u201c]\s*)$/.test(folded.slice(0, words[i].index));
-      if (SURNAMES.has(low) && !start && !SURNAME_WORDS.has(low)) { // "Kurt Vonnegut": a capitalised word after it belongs to it
+      if (SURNAMES.has(low) && !start && !SURNAME_WORDS.has(low) && !W?.known.has(low)) { // REVIEW-B: not a known place ("Colombo") // "Kurt Vonnegut": a capitalised word after it belongs to it
         const take2 = joined && /^\p{Lu}/u.test(nb!) && !STOP.has(nb!.toLowerCase()) && !NOT_NAMES.has(nb!) ? [w, next[0]] : [w];
         push(words[i].index, take2); i += take2.length - 1;
       }
@@ -198,6 +201,116 @@ function moreNames(text: string, folded: string): Span[] {
     if (take.length === 1 && ALONE_NO.has(low)) continue;
     push(words[i].index, take);
     i += take.length - 1;
+  }
+  return out;
+}
+
+// ---- REVIEW-B: capitalised words that may be names ----
+let W: import('./shieldWords.ts').ShieldWords | undefined;
+let loading: Promise<boolean> | undefined;
+/** Loads the word lists (once). Until they are loaded only the cues and the short lists above are used. */
+export function loadShieldWords(): Promise<boolean> {
+  if (W) return Promise.resolve(true);
+  return (loading ??= import('./shieldWords.ts').then((m) => { W = m.build(); return true; }, () => { loading = undefined; return false; }));
+}
+export function shieldWordsReady(): boolean { return !!W; }
+
+/** Lower case, no accents, Turkish dotless i folded: the form the lists use. */
+const key = (w: string) => w.replace(/\u0131/g, 'i').replace(/\u0130/g, 'I').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\u2019/g, "'");
+/** An ordinary English word, also inflected ("Notes", "Running", "Applied"). */
+function ordinary(k: string): boolean {
+  const d = W!.words;
+  if (d.has(k)) return true;
+  const tries = [k.replace(/'s$/, ''), k.replace(/s$/, ''), k.replace(/es$/, ''), k.replace(/ies$/, 'y'), k.replace(/ed$/, ''), k.replace(/ed$/, 'e'), k.replace(/ing$/, ''), k.replace(/ing$/, 'e'), k.replace(/ly$/, ''), k.replace(/er$/, ''), k.replace(/est$/, '')];
+  return tries.some((t) => t.length >= 3 && t !== k && d.has(t));
+}
+const NAME_WORD = /^(?:\p{Lu}\p{Ll}+(?:[-'’]\p{Lu}?\p{Ll}+)*|(?:Mc|Mac|De|Da|Di|La|Le|O['’])\p{Lu}\p{Ll}+)$/u;
+const PARTICLE = new Set(['de', 'da', 'do', 'dos', 'das', 'del', 'della', 'di', 'du', 'van', 'von', 'der', 'den', 'ter', 'bin', 'binti', 'ibn', 'al', 'el', 'le', 'la', 'y']);
+const DETERMINER = new Set(['the', 'a', 'an', 'this', 'that', 'these', 'those', 'every', 'each', 'no', 'any', 'some', 'our', 'its']);
+// a single word that is both an ordinary word and a common name ("Mark", "Grace") counts after these
+const BEFORE_ONE = new Set(['to', 'from', 'for', 'by', 'with', 'and', 'or', 'tell', 'ask', 'told', 'asked', 'paid', 'pay', 'owe', 'owes', 'owed', 'thank', 'thanks', 'met', 'meet', 'called', 'call', 'emailed', 'texted', 'cc', 'invite', 'invited', 'hired', 'fired', 'let', 'help', 'helped']);
+const GERMAN = /\b(?:der|die|das|und|ist|nicht|ich|sie|wir|mit|f\u00fcr|fuer|auf|ein|eine|einen|zu|von|dem|den|des|im|sich|auch|wird|werden|bitte|wurde|haben|hat)\b/gi;
+type Cls = 'N' | 'U' | 'D' | 'DN' | 'K' | 'KN';
+const TITLES = new Set(['mr', 'mrs', 'ms', 'mx', 'dr', 'prof', 'st', 'jr', 'sr', 'sra', 'herr', 'frau', 'mme', 'mlle', 'sir', 'dame', 'lord', 'lady', 'rev', 'hon', 'gen', 'col', 'capt', 'lt', 'sgt', 'bey', 'hanim', 'hoca']);
+const GREETING = new Set(['dear', 'hi', 'hello', 'hey', 'thanks', 'cheers', 'regards', 'best', 'sincerely', 'yours', 'love', 'please', 'ok', 'okay', 'yes', 'no', 'merhaba', 'selam', 'hola', 'bonjour', 'hallo', 'ciao']);
+const VERB_AFTER = /^(?:is|was|has|had|will|would|can|could|should|may|might|must|did|does|paid|pays|sent|sends|said|says|told|tells|asked|asks|called|calls|wants|wanted|needs|needed|owes|owed|got|gets|lives|lived|works|worked|moved|bought|sold|signed|confirmed|agreed|replied|wrote|writes|emailed|texted|came|comes|went|goes|left|took|takes|gave|gives|made|makes|just|also|still|never|already|and|thinks|thought|knows|knew|likes|liked|loves|loved|lost|found|won|joined|started|finished|missed|forgot|promised|refused|sent|brought|keeps|kept|holds|held)$/;
+
+/** Parts of the text the heuristic does not read: code blocks, inline code, links, @names and #tags. */
+function codeRanges(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of text.matchAll(/```[\s\S]*?(?:```|$)|`[^`\n]*`|\bhttps?:\/\/\S+|[@#][\w.-]+|\b[\w.+-]+@[\w-]+\.[\w.]+/g)) out.push([m.index, m.index + m[0].length]);
+  return out;
+}
+
+function capNames(text: string): Span[] {
+  if (!W) return [];
+  const letters = text.replace(/[^\p{L}]/gu, '');
+  if (letters.length >= 8 && !/\p{Ll}/u.test(letters.replace(/(?:^|\s)\p{Lu}\p{Ll}+/gu, '')) && (letters.match(/\p{Lu}/gu)?.length ?? 0) > letters.length * 0.7) return []; // all in capitals
+  const lines = text.split('\n');
+  if (lines.filter((l) => /[{};]\s*$|^\s*(?:import|export|const|let|var|function|def|class|return|if|for|while|public|private|#include)\b|=>|\(\)\s*[{:]/.test(l)).length >= Math.max(2, lines.length * 0.3)) return []; // code
+  const de = (text.match(GERMAN) ?? []).length;
+  const german = de >= 3 && de >= (text.match(/\p{L}+/gu)?.length ?? 1) * 0.08;
+  const skip = codeRanges(text);
+  const words = [...text.matchAll(WORD)].filter((m) => !skip.some(([a, b]) => m.index >= a && m.index < b));
+  const cls = (w: string): Cls | undefined => {
+    if (!NAME_WORD.test(w)) return undefined;
+    const k = key(baseWord(w));
+    const named = W!.first.has(k) || W!.last.has(k) || FIRST.has(k) || SURNAMES.has(k);
+    if (W!.known.has(k) || ORG_WORDS.has(k)) return named ? 'KN' : 'K';
+    if (STOP.has(k) || TITLES.has(k) || BEFORE_NAME.has(k) || GREETING.has(k)) return 'D'; // "Dear Anna": never part of the name
+    if (NOT_NAMES.has(baseWord(w)) || ordinary(k)) return named ? 'DN' : 'D';
+    return named ? 'N' : 'U';
+  };
+  const out: Span[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const c0 = cls(words[i][0]);
+    if (!c0) continue;
+    // a run of capitalised words, one space apart, with name particles between them ("Daan de Vries")
+    const run: { m: RegExpMatchArray; c: Cls }[] = [{ m: words[i], c: c0 }];
+    let j = i + 1, lastEnd = words[i].index! + words[i][0].length;
+    for (; j < words.length; j++) {
+      const prev = run[run.length - 1].m, gap = text.slice(lastEnd, words[j].index);
+      if (gap !== ' ' || baseWord(prev[0]) !== prev[0]) break;
+      const c = cls(words[j][0]);
+      if (c) { run.push({ m: words[j], c }); lastEnd = words[j].index! + words[j][0].length; continue; }
+      if (PARTICLE.has(words[j][0]) && j + 1 < words.length && text.slice(words[j].index! + words[j][0].length, words[j + 1].index) === ' ' && cls(words[j + 1][0])) { lastEnd = words[j].index! + words[j][0].length; continue; }
+      break;
+    }
+    i = j - 1;
+    const first = run[0].m, before = text.slice(0, first.index);
+    const start = /(?:^|[.!?:;\n\u2022*>"\u201c(\[]|^\s*[-\d.)]+)\s*$/.test(before) || /\n\s*[-*\d.)]*\s*$/.test(before);
+    const prevWord = before.match(/(\p{L}+)\W*$/u)?.[1]?.toLowerCase() ?? '';
+    // trim ordinary and known words at the edges ("Sales Director Tunde Bakare", "Tunde Bakare Foundation")
+    let a = 0, b = run.length - 1;
+    while (a <= b && (run[a].c === 'D' || run[a].c === 'K')) a++;
+    while (b >= a && (run[b].c === 'D' || run[b].c === 'K')) b--;
+    if (a > b) continue;
+    const core = run.slice(a, b + 1), cs = core.map((x) => x.c);
+    const strong = cs.some((c) => c === 'N' || c === 'U');
+    const allNamed = cs.every((c) => c === 'N' || c === 'DN' || c === 'KN');
+    const atStart = start && a === 0;
+    let hide = false, maybe = !cs.every((c) => c !== 'U');
+    const nextWord = text.slice(core[core.length - 1].m.index! + core[core.length - 1].m[0].length).match(/^ (\p{Ll}+)/u)?.[1] ?? '';
+    if (german) hide = core.length >= 2 && cs.every((c) => c === 'N');
+    else if (strong) {
+      // a single word starting a sentence: a first name before a word that is not ordinary English is not enough
+      // ("Kara bulutlar geldi"), a verb after it is
+      if (atStart) hide = core.length === 1 ? VERB_AFTER.test(nextWord) : !cs.includes('K'); // strong: there is an N or a U
+      else hide = !(DETERMINER.has(prevWord) && a === 0 && !cs.includes('N'));
+    } else if (allNamed && core.length >= 2 && a === 0 && !DETERMINER.has(prevWord)) {
+      // two words that are both ordinary words and names ("Mark Bell"): only when the first is a first name ("North Wing" is not)
+      const k0 = key(core[0].m[0]);
+      hide = W!.first.has(k0) || FIRST.has(k0);
+    }
+    else if (core.length === 1 && cs[0] === 'DN' && !atStart && a === 0 && !DETERMINER.has(prevWord)) {
+      // one word that is both an ordinary word and a name, in mid-sentence: after "to", "paid" and the like, or when it
+      // is a first name ("owes her supplier Mark money"); not "the Will"
+      const k0 = key(baseWord(core[0].m[0]));
+      if (BEFORE_ONE.has(prevWord) || W!.first.has(k0) || FIRST.has(k0)) { hide = true; maybe = true; }
+    }
+    if (!hide) continue;
+    const s0 = core[0].m.index!, lastW = core[core.length - 1].m, e0 = lastW.index! + baseWord(lastW[0]).length;
+    out.push({ kind: 'name', start: s0, end: e0, text: text.slice(s0, e0), ...(maybe ? { maybe: true as const } : {}) });
   }
   return out;
 }
@@ -255,17 +368,17 @@ export interface FindOptions {
 export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   const found: Span[] = scan(text).map((f) => ({ kind: f.kind, start: f.start, end: f.end, text: text.slice(f.start, f.end) }));
   const folded = foldText(text);
-  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH], 'birthdate'), ...handles(text), ...moreNames(text, folded));
-  const literal = (list: { kind: ShieldKind; value: string }[]) => {
-    for (const { kind, value: term } of list) {
+  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH], 'birthdate'), ...handles(text), ...moreNames(text, folded), ...capNames(text));
+  const literal = (list: { kind: ShieldKind; value: string; maybe?: true }[]) => {
+    for (const { kind, value: term, maybe } of list) {
       const t = term.trim();
       if (t.length < 2) continue;
       const re = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(t)}(?![\\p{L}\\p{N}_])`, 'giu');
-      for (const m of text.matchAll(re)) found.push({ kind, start: m.index, end: m.index + m[0].length, text: m[0] });
+      for (const m of text.matchAll(re)) found.push({ kind, start: m.index, end: m.index + m[0].length, text: m[0], ...(maybe ? { maybe } : {}) });
     }
   };
   // a name or company found once is hidden wherever else it appears in the message ("Maria Lopez ... Maria Lopez")
-  const cued = found.filter((f) => f.kind === 'name' || f.kind === 'company').map((f) => ({ kind: f.kind, value: f.text }));
+  const cued = found.filter((f) => f.kind === 'name' || f.kind === 'company').map((f) => ({ kind: f.kind, value: f.text, maybe: f.maybe }));
   literal([...(opts.known ?? []).filter((k) => k.kind !== 'seed' && k.kind !== 'privateKey'), ...cued]);
   literal((opts.hide ?? []).map((t) => ({ kind: 'custom' as const, value: t })));
   const show = new Set((opts.show ?? []).map((s) => s.trim().toLowerCase()));
@@ -280,10 +393,18 @@ export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
       // a placeholder already in the text: the longer one wins, as before. Two finds: merge them, so no part of
       // either stays in the clear ("Ann Lee" + "Lee Park" hides "Ann Lee Park", not "Ann " + a placeholder)
       if (f.text === '\u0000' || prev.text === '\u0000') out[out.length - 1] = longer;
-      else if (f.end > prev.end) out[out.length - 1] = { kind: longer.kind, start: prev.start, end: f.end, text: text.slice(prev.start, f.end) };
+      else if (f.start === prev.start && f.end === prev.end && f.kind === 'custom') out[out.length - 1] = f; // the user's own word list names it
+      else if (!!f.maybe !== !!prev.maybe && f.kind !== prev.kind) { if (prev.maybe) out[out.length - 1] = f; } // a sure find of another kind wins over a "maybe a name" ("Adresim Ataturk Mahallesi")
+      else if (f.end > prev.end) out[out.length - 1] = { kind: longer.kind, start: prev.start, end: f.end, text: text.slice(prev.start, f.end), ...(f.maybe && prev.maybe ? { maybe: true as const } : {}) };
+      else if (!f.maybe && prev.maybe) { const { maybe: _m, ...sure } = prev; out[out.length - 1] = sure; } // a sure find inside a maybe one makes it sure
       continue;
     }
     out.push(f);
+  }
+  // REVIEW-B: a "maybe a name" right after an address is the rest of the address ("Gul Sokak No: 5/3, Kadikoy")
+  for (let i = 1; i < out.length; i++) {
+    const s = out[i], p = out[i - 1];
+    if (s.maybe && p.kind === 'address' && /^,\s?$/.test(text.slice(p.end, s.start))) out[i] = { kind: 'address', start: s.start, end: s.end, text: s.text };
   }
   return out.filter((s) => s.text !== '\u0000' && !show.has(s.text.toLowerCase()));
 }

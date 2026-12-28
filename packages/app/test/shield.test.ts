@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { findPersonal, shield, unshield, unshieldStream, emptyMap, looksSensitive, summary } from '../src/lib/shield';
+import { loadShieldWords } from '../src/lib/shield.ts';
+
+// REVIEW-B: as in the app, the word lists are loaded before anything is checked
+beforeAll(async () => { await loadShieldWords(); });
 
 const kinds = (t: string, o = {}) => findPersonal(t, o).map((s) => `${s.kind}:${s.text}`);
 
@@ -28,7 +32,7 @@ describe('shield: finding personal data', () => {
     expect(kinds('\u00c7a\u011flar \u00d6zt\u00fcrk and \u015eule \u0130nce asked me to write to G\u00fcl\u015fen.')).toEqual(['name:\u00c7a\u011flar \u00d6zt\u00fcrk', 'name:\u015eule \u0130nce', 'name:G\u00fcl\u015fen']);
     expect(kinds('Ahmet Bey and Fatma Han\u0131m will come. Kadir Bey too.')).toEqual(['name:Ahmet', 'name:Fatma', 'name:Kadir']);
     expect(kinds('je m\'appelle claire dubois et ich hei\u00dfe Jonas Weber')).toEqual(['name:claire dubois', 'name:Jonas Weber']);
-    expect(kinds('Adresim Atat\u00fcrk Mahallesi, G\u00fcl Sokak No: 5/3, Kad\u0131k\u00f6y.')).toEqual(['address:Atat\u00fcrk Mahallesi', 'address:G\u00fcl Sokak No: 5/3']);
+    expect(kinds('Adresim Atat\u00fcrk Mahallesi, G\u00fcl Sokak No: 5/3, Kad\u0131k\u00f6y.')).toEqual(['address:Atat\u00fcrk Mahallesi', 'address:G\u00fcl Sokak No: 5/3', 'address:Kad\u0131k\u00f6y']); // REVIEW-B: the district after the address is hidden too
     // ordinary text stays as it is
     for (const t of ['Can you help me write a cover letter?', 'Call me tomorrow if the code fails.', 'my name is not important here', 'My boss wants the report today.',
       'Will this work on Linux?', 'Bug\u00fcn hava \u00e7ok g\u00fczel, deniz kenar\u0131na gidelim.', 'Order 0532 units by 2024.', 'Meeting on 01.02.2024']) expect(kinds(t), t).toEqual([]);

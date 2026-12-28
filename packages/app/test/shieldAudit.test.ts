@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { findPersonal, shield, unshield, emptyMap } from '../src/lib/shield';
+import { loadShieldWords } from '../src/lib/shield.ts';
+
+// REVIEW-B: as in the app, the word lists are loaded before anything is checked
+beforeAll(async () => { await loadShieldWords(); });
 
 describe('shield: self-audit 2026-12-22', () => {
   it('never hands one placeholder to two values (a skipped number is not reused later)', () => {

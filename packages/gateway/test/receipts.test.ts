@@ -43,7 +43,9 @@ it('X2: the public list holds anchored batches only, with their place on the cha
   const a = await book.sign(core('a'));
   expect(book.list()).toMatchObject({ v: 1, upTo: 0, batches: [] });
   const t = Date.now(); await book.anchor();
-  expect(book.list().batches).toEqual([{ leaves: [a.leaf], tx: '0x' + 'ab'.repeat(32), block: 123, batch: 4, own: 0 }]);
+  const [one] = book.list().batches;
+  expect(one).toEqual({ leaves: [a.leaf], tx: '0x' + 'ab'.repeat(32), block: 123, batch: 4, own: 0, at: one.at });
+  expect(one.at! * 1000).toBeGreaterThanOrEqual(Math.floor(t / 1000) * 1000); // REVIEW-B: when r0 saw it mined (unix s)
   const upTo = book.list().upTo; expect(upTo).toBeGreaterThanOrEqual(t);
   c.fail = true; const b = await book.sign(core('b')); await book.anchor();
   expect(JSON.stringify(book.list())).not.toContain(b.leaf); expect(book.list().upTo).toBe(upTo); // still open, not promised

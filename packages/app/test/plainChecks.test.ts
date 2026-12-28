@@ -17,10 +17,10 @@ describe('plain verification sheet (U-panel)', () => {
     const v = { state: 'verified', checks: [c('intel', 'pass'), c('containers', 'skip')] };
     expect(plainSummary(v)).toBe('Hardware verified. 1 note: the provider can update helper software after boot.');
   });
-  it('a provider-side warning gives "Verified, 1 note" instead of "Partly verified"', () => {
+  it('a provider-side warning gives "Verified" instead of "Partly verified"', () => {
     const v = { state: 'degraded', checks: [c('intel', 'warn', 'TCB status OutOfDate; advisories INTEL-SA-01234'), c('fresh', 'pass'), c('binding', 'pass'), c('gpu', 'pass')] };
     expect(onlyNotes(v)).toBe(true);
-    expect(degradedLabel(v)).toBe('Verified, 1 note');
+    expect(degradedLabel(v)).toBe('Verified');
     expect(plainSummary(v)).toBe("Hardware verified. 1 note: the provider's Intel platform is missing security updates.");
   });
   it('a check r0 could not complete keeps "Partly verified" and says what is missing', () => {
@@ -64,5 +64,21 @@ describe('plain verification sheet: the core must pass', () => {
     expect(onlyNotes(v)).toBe(false);
     expect(degradedLabel(v)).toBe('Partly verified');
     expect(plainSummary(v)).toMatch(/the encryption key is checked once r0 can reach this provider/);
+  });
+});
+
+describe('REVIEW-B: the heading counts every row', () => {
+  it('passed, with a note, not done and failed, the standing rows included', async () => {
+    const { countLine, tally } = await import('../src/lib/plainChecks.ts');
+    const v = { state: 'verified', checks: [c('intel', 'pass'), c('fresh', 'pass'), c('binding', 'pass'), c('containers', 'warn'), c('witness', 'skip'), c('devices', 'skip'), c('operator', 'skip'), c('registry', 'skip')] };
+    expect(tally(v)).toEqual({ passed: 3, noted: 1, notDone: 4, failed: 0 });
+    expect(countLine(v)).toBe('3 checks passed, 1 with a note, 4 not done');
+    expect(countLine({ state: 'verified', checks: [c('intel', 'pass')] })).toBe('1 check passed');
+  });
+  it('the bug sentence names no provider', async () => {
+    const { BUG_LIMIT, BUG_LIMIT_DOC } = await import('../src/lib/plainChecks.ts');
+    expect(BUG_LIMIT).toMatch(/^This checks the machine and the software it started\. It cannot see a bug in that software\. In November 2026/);
+    expect(BUG_LIMIT).not.toMatch(/NEAR|Chutes|Tinfoil|Phala|SGLang/i);
+    expect(BUG_LIMIT_DOC).toBe('https://docs.r0.computer/security.html#what-tees-do-not-guarantee');
   });
 });

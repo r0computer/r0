@@ -7,7 +7,7 @@ import { builtins, setLiveModels } from '../src/lib/personas.ts';
 
 const FACTS = fs.readFileSync(path.join(__dirname, '../src/r0facts.json'), 'utf8');
 // U-r0guide-2: the owner's four lines for every launch, date, contract or "wen" question, in this order.
-const LINES = ['**$R0 is coming to Base, but no date is set yet.**', '- The date will be posted first by @r0computer.', '- No contract address exists yet, so any token using the name today is not from r0.', '- The app is already live: open-weight models in verified hardware, a receipt for every answer.'];
+const LINES = ['**$R0 is coming to Base, but no date is set yet.**', '- The date will be posted first by @r0computer.', '- No contract address exists yet, so any token using the name today is not from r0.', '- The app is already live: open-weight models in verified hardware, a receipt for every text answer from a Verified model.'];
 const OWNER = [
   "Always write in the language of the user's message; never answer a question in another language with English.",
   'For any question about a launch, a date, a contract address or "wen", reply with four lines and nothing else. If the user wrote in English, use exactly these lines, in this order. If the user wrote in any other language (Turkish, Spanish, ...), first decide which language it is, then write these same four lines translated into that language; do not write them in English:',

@@ -120,10 +120,32 @@ const count = (n: number) => `${n} note${n === 1 ? '' : 's'}`;
 /** Sentence case, but never "R0": r0 is always written lower case. */
 export const cap = (s: string) => (/^r0\b/.test(s) ? s : s.replace(/^./, (x) => x.toUpperCase()));
 
-/** Label for "degraded": "Verified, 1 note" when only provider-side notes remain, else "Partly verified". */
+/** Label for "degraded": "Verified" when only provider-side notes remain, else "Partly verified". REVIEW-B: the
+ *  chip no longer carries a count (it left the not-done rows out); the sheet's heading gives every number. */
 export function degradedLabel(v: V): string {
-  return onlyNotes(v) ? `Verified, ${count(notes(v).length)}` : 'Partly verified';
+  return onlyNotes(v) ? 'Verified' : 'Partly verified';
 }
+
+/** REVIEW-B: every row of the sheet counted once: passed, passed with a note (warn), not done (skip), failed. */
+export function tally(v: V): { passed: number; noted: number; notDone: number; failed: number } {
+  const cs = v.checks ?? [];
+  const n = (st: string) => cs.filter((c) => c.status === st).length;
+  return { passed: n('pass'), noted: n('warn'), notDone: n('skip'), failed: n('fail') };
+}
+
+/** "11 checks passed, 1 with a note, 4 not done": the numbers for the sheet's heading (none left out). */
+export function countLine(v: V): string {
+  const t = tally(v);
+  const parts = [`${t.passed} check${t.passed === 1 ? '' : 's'} passed`];
+  if (t.noted) parts.push(`${t.noted} with a note`);
+  if (t.notDone) parts.push(`${t.notDone} not done`);
+  if (t.failed) parts.push(`${t.failed} failed`);
+  return parts.join(', ');
+}
+
+/** REVIEW-B: shown right under the heading of every check result, never folded away. No provider name in it. */
+export const BUG_LIMIT = 'This checks the machine and the software it started. It cannot see a bug in that software. In November 2026 an attacker used such a bug in a checked enclave, and this badge would have stayed green.';
+export const BUG_LIMIT_DOC = 'https://docs.r0.computer/security.html#what-tees-do-not-guarantee';
 
 /** The one plain sentence at the top of the sheet. Never hides a failure. */
 export function plainSummary(v?: V): string {

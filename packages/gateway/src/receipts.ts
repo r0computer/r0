@@ -13,7 +13,7 @@ import { log } from './log.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import type { OwnTests } from './ownTests.ts';
 
-export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number; /** REVIEW-B: unix s when r0 saw the transaction mined (absent before 2026-12-28) */ at?: number } }
 
 export { buildTree };
 
@@ -111,7 +111,7 @@ export class ReceiptBook {
       if (!tx) { if (changed) this.save(); return changed; } // still on its way: looked at again next round
       const lost = (b.sentAll ?? []).filter((h) => h !== tx);
       delete b.sent; delete b.sentAll; delete b.sentAt; delete b.sentWith;
-      b.anchored = { network: c.info.network, txHash: tx, chainId: c.info.chainId, contract: c.info.anchor! };
+      b.anchored = { network: c.info.network, txHash: tx, chainId: c.info.chainId, contract: c.info.anchor!, at: Math.floor(Date.now() / 1000) };
       c.forget?.(lost);
       if (PUBLIC_NETWORKS[c.info.network] && !open()) this.upTo[c.info.network] = b.closedAt ?? Date.parse(b.createdAt + ':00:00Z');
       this.save();
@@ -176,7 +176,7 @@ export class ReceiptBook {
     const network = networkOf(chainId) ?? 'base-sepolia';
     const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
     return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.dueAt(), every: this.every(),
-      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}) })) };
+      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}), ...(b.anchored!.at ? { at: b.anchored!.at } : {}) })) };
   }
 
   proof(leaf: string) {

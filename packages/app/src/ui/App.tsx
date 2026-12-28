@@ -116,6 +116,7 @@ import { draftIsPrivate, draftToKeep, keepDraft, loadDraft } from '../lib/draft.
 import { setLinkTexts, conversationTexts } from '../lib/linkCheck.ts';
 import { Select } from './Select.tsx';
 import { ShieldPanel, ShieldHide, ShieldInvite, preview as shieldPreview } from './ShieldPanel.tsx';
+import { loadShieldWords } from '../lib/shield.ts';
 import { policyAccepted, acceptPolicy } from '../lib/shieldPolicy.ts';
 import { trialOpen, claimTrial, inTrial, trialCount } from '../lib/shieldTrial.ts';
 /** SA-sharedip: localStorage key prefix (+ UTC day) for a free-credit claim refused at start. */
@@ -232,7 +233,7 @@ function infoPage(hash: string, cfg?: Config) {
   if (hash.startsWith('#/how')) return <HowPage />;
   if (hash.startsWith('#/integrity')) return <IntegrityPage cfg={cfg} />;
   if (hash.startsWith('#/status')) return <StatusPage />;
-  if (hash.startsWith('#/intro')) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => { location.hash = '#/'; }} />;
+  if (hash.startsWith('#/intro')) return <Onboarding demo={cfg?.mode === 'demo'} providers={cfg?.providers} onDone={() => { location.hash = '#/'; }} />;
   return undefined;
 }
 
@@ -304,7 +305,7 @@ export function App() {
   function screen() {
   if (phase === 'wiped') return <Wiped w={wipe} />;
   if (phase === 'loading' && !(intro && introRoute(hash))) return <div class="center"><Brand size={28} /></div>;
-  if (phase === 'loading' || (phase === 'setup' && intro)) return <Onboarding demo={cfg?.mode === 'demo'} onDone={() => setIntro(false)} />;
+  if (phase === 'loading' || (phase === 'setup' && intro)) return <Onboarding demo={cfg?.mode === 'demo'} providers={cfg?.providers} onDone={() => setIntro(false)} />;
   if (phase === 'setup') return <Setup cfg={cfg} onDone={() => setPhase('ready')} />;
   if (phase === 'locked') return <Unlock why={why} onDone={() => { setWhy(''); setPhase('ready'); }} onReset={() => setPhase('setup')} />;
   if (!cfg) return <div class="center col"><Brand size={28} as="b" /><p role="status">{err || 'Connecting…'}</p>{err && <button class="btn ghost" onClick={() => { setErr(''); void loadConfig().then(setCfg).catch((e) => setErr(navigator.onLine ? e.message : OFFLINE)); }}>Try again</button>}</div>;
@@ -586,6 +587,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const shOn = shModels.some((m) => m.id === chat.model); // S1c: a Shielded model is picked (no enclave to check)
   // APP-words: the new-chat line shows what pays for the picked model: Verified credits do not pay for Shielded messages
   const [trialN, setTrialN] = useState<number>();
+  useEffect(() => { if (shOn) void loadShieldWords(); }, [shOn]); // REVIEW-B: the name lists, before the first preview
   useEffect(() => { setTrialN(undefined); if (shOn && cfg && inTrial(cfg, chat.model)) void trialCount(cfg).then(setTrialN).catch(() => {}); }, [shOn, chat.model, chat.messages.length, sheet]);
   const model = models.find((m) => m.id === chat.model) ?? shModels.find((m) => m.id === chat.model) ?? models[0];
 
@@ -903,10 +905,12 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       // S1c, S1-ux: the preview opens for the first Shielded message of a chat, for anything new or sensitive, and
       // always with the setting on; otherwise the message goes at once and one line says what was hidden
       setShSent(undefined);
+      // REVIEW-B: the name lists (loaded once, when a Shielded model is picked); without them the preview always opens
+      const lists = await loadShieldWords();
       if (!force) {
         const hide = await hideList().catch(() => [] as string[]); setAlways(hide);
         const n = needsPreview(chat.shield, [text, ...docs.filter((d) => !d.wallet).map((d) => d.text), chat.persona?.prompt ?? ''], hide, alwaysPreview());
-        if (n.show || !policyAccepted()) { setGuard(undefined); setShPrev(true); setAnnounce('Check what the provider will see, then send.'); return; }
+        if (n.show || !lists || !policyAccepted()) { setGuard(undefined); setShPrev(true); setAnnounce('Check what the provider will see, then send.'); return; }
         setShSent({ line: n.line, text: shieldPreview(text, chat.shield ?? { entries: [] }, hide).text });
       }
       setShPrev(false);
@@ -1788,6 +1792,28 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
 
 function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
   const [base, setBase] = useState<AnchorOutcome | 'busy'>();
+  // REVIEW-B: where the receipt is, without a tap: from r0's public lists only. While it waits, looked at again every
+  // 10 s for at most 10 minutes, only while the tab is visible.
+  const [listed, setListed] = useState<import('../lib/receiptBase.ts').ListState>();
+  const [listLine, setListLine] = useState<string>();
+  useEffect(() => {
+    let stop: (() => void) | undefined, gone = false;
+    void (async () => {
+      const [{ receiptListState }, { listWords }, { watchUntil }] = await Promise.all([import('../lib/receiptVerify.ts'), import('../lib/receiptBase.ts'), import('../../../attest/src/anchorWatch.ts')]);
+      if (gone) return;
+      const show = (s: import('../lib/receiptBase.ts').ListState) => { setListed(s); setListLine(listWords(s)); };
+      const w = watchUntil({
+        poll: () => receiptListState(r).catch(() => ({ state: 'unknown' as const })),
+        done: (s) => s.state !== 'pending',
+        onResult: show,
+        onExpire: () => setListLine(undefined),
+        visible: () => document.visibilityState !== 'hidden',
+        onVisibility: (cb) => { document.addEventListener('visibilitychange', cb); return () => document.removeEventListener('visibilitychange', cb); },
+      });
+      stop = w.stop;
+    })();
+    return () => { gone = true; stop?.(); };
+  }, [r.receiptHash]);
   const ask = async (): Promise<AnchorOutcome> => {
     const { checkOnBase } = await import('../lib/receiptVerify.ts');
     try { return await checkOnBase(r); } catch (e: any) { return { state: 'unknown', why: String(e?.message ?? e).slice(0, 80) }; }
@@ -1822,6 +1848,9 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
       <div class="on-base" role="status">
         {words && base !== 'busy' && base && <p class={`callout ${base.state === 'anchored' ? 'ok' : base.state === 'mismatch' ? 'bad' : ''}`}><b>{words.title}</b><br />{words.text}{base.state === 'anchored' && base.proof.tx && <> <a href={explorerTx(base.chainId, base.proof.tx)} target="_blank" rel="noopener noreferrer">Open on Basescan</a></>}</p>}
         {base === 'busy' && <p class="small muted">Checking Base…</p>}
+        {!base && listLine && listed && <p class={`callout list-state ${listed.state === 'listed' ? 'ok' : ''}`}><b>{listLine}</b>
+          {listed.state === 'listed' && explorerTx(listed.chainId, listed.tx) && <> <a href={explorerTx(listed.chainId, listed.tx)} target="_blank" rel="noopener noreferrer">Transaction on Basescan</a></>}
+          <br /><span class="small muted">From r0's public list of all batches, the same for everyone, so r0 is not told which receipt you opened. {listed.state === 'listed' ? 'Check on Base reads it from the contract itself.' : 'This line changes by itself once it is there.'}</span></p>}
       </div>
       {(!base || (base !== 'busy' && base.state !== 'anchored')) && <button class="btn ghost" onClick={onBase}>{base ? 'Check again' : 'Check on Base'}</button>}
       <a class="btn ghost" href={receiptLink(base && base !== 'busy' && base.state === 'anchored' && !r.anchor ? { ...r, anchor: base.proof } : r)} target="_blank" rel="noopener noreferrer">Check on proof.r0.computer</a>

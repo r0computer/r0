@@ -10,7 +10,7 @@
   "guide": {
     "id": "b-r0guide",
     "name": "r0 guide",
-    "appNoCount": "The app is already live: open-weight models in verified hardware, a receipt for every answer.",
+    "appNoCount": "The app is already live: open-weight models in verified hardware, a receipt for every text answer from a Verified model.",
     "launchRule": "For any question about a launch, a date, a contract address or \"wen\", reply with four lines and nothing else. If the user wrote in English, use exactly these lines, in this order. If the user wrote in any other language (Turkish, Spanish, ...), first decide which language it is, then write these same four lines translated into that language; do not write them in English:",
     "language": "Keep the bold and the bullets. \"$R0\", \"Base\" (the name of a blockchain) and \"@r0computer\" are names: never translate them. Never say \"soon\" or anything like it, never give a date, a time or an address, and never repeat a point. If the user did not write in English, every line must be in their language.",
     "other": "For other questions about r0: one bold line, then three bullets, each a full sentence under 14 words.",

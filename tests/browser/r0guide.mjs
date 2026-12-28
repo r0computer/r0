@@ -48,7 +48,7 @@ try {
   assert.match(await p.locator('.msg.assistant').last().innerText(), /persona instructions/);
   const sys = await p.evaluate(() => window.__sys.join('\n---\n'));
   // U-r0guide-2: the owner's four lines, in order (the demo lists no live count)
-  assert.match(sys, /\*\*\$R0 is coming to Base, but no date is set yet\.\*\*\n- The date will be posted first by @r0computer\.\n- No contract address exists yet, so any token using the name today is not from r0\.\n- The app is already live: open-weight models in verified hardware, a receipt for every answer\./);
+  assert.match(sys, /\*\*\$R0 is coming to Base, but no date is set yet\.\*\*\n- The date will be posted first by @r0computer\.\n- No contract address exists yet, so any token using the name today is not from r0\.\n- The app is already live: open-weight models in verified hardware, a receipt for every text answer from a Verified model\./);
   await p.screenshot({ path: `${out}/r0guide-on-390.png`, caret: 'initial' });
   await auditOrThrow(p, 'r0 guide 390');
   // 3. one tap turns it off; the next message goes without

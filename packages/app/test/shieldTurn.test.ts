@@ -1,10 +1,14 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { beforeAll, describe, it, expect, afterEach } from 'vitest';
 import { shieldWire, shieldedRequest, runShielded, setShieldedTransport, isShielded, NOT_YET, THOUGHT_TOO_LONG, type ChatShield } from '../src/lib/shieldTurn';
 import { runTurn } from '../src/lib/send';
 import { mergeShield, type Chat } from '../src/lib/chats';
 import { cleanChat } from '../src/lib/chatSchema';
 import { preview } from '../src/ui/ShieldPanel';
 import type { Config, Model } from '../src/lib/api';
+import { loadShieldWords } from '../src/lib/shield.ts';
+
+// REVIEW-B: as in the app, the word lists are loaded before anything is checked
+beforeAll(async () => { await loadShieldWords(); });
 
 const model: Model = { id: 'shielded/x', name: 'X', provider: 'p', credits: 3, context: 1000, maxOutput: 100 };
 const cfg = { models: [], shielded: { models: [model] } } as unknown as Config;

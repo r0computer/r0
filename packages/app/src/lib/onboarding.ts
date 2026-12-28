@@ -31,6 +31,16 @@ export const HOPS: HopInfo[] = [
   },
 ];
 
+/** REVIEW-B: who runs the enclave, with the providers named from the live config ("today NEAR AI, Tinfoil and
+ *  Chutes"). Without a config (first paint, offline) it says "the model provider". */
+export function enclaveRunBy(providers?: { id: string; name: string; status?: string }[]): string {
+  const names = (providers ?? []).filter((p) => p.status === 'live' && !p.id.startsWith('r0-demo')).map((p) => p.name);
+  const base = HOPS.find((h) => h.id === 'enclave')!.runBy;
+  if (!names.length) return base;
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return base.replace('the model provider', names.length === 1 ? `the model provider (today ${list})` : `the model providers (today ${list})`);
+}
+
 export interface Step { title: string; body: string; focus: Hop[]; note?: string }
 
 export const STEPS: Step[] = [
@@ -48,7 +58,7 @@ export const STEPS: Step[] = [
   },
   {
     title: 'Only the verified enclave can open it',
-    body: 'The model runs inside hardware that encrypts its memory and proves what software it started. It reads your message, writes the answer and encrypts it back to you. You get a signed receipt for each answer.',
+    body: 'The model runs inside hardware that encrypts its memory and proves what software it started. It reads your message, writes the answer and encrypts it back to you. You get a signed receipt for each text answer.',
     focus: ['enclave'],
     note: 'Attestation proves what software started. It does not prove that software has no bugs.',
   },

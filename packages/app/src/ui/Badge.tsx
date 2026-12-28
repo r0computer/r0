@@ -8,7 +8,7 @@ import { Icon, type IconName } from './icons.tsx';
 import { checkDoc, checkWhy } from '../../../attest/src/checkDocs.ts';
 import { freshness } from '../lib/freshness.ts';
 import { strictMode } from '../lib/strict.ts';
-import { plainTitle, plainNote, plainSummary, degradedLabel, onlyNotes, notes, cap } from '../lib/plainChecks.ts';
+import { plainTitle, plainNote, plainSummary, degradedLabel, onlyNotes, cap, countLine, BUG_LIMIT, BUG_LIMIT_DOC } from '../lib/plainChecks.ts';
 
 /** Link from a check line to the docs section that explains it. */
 /** Only https links from a check are shown (today they all come from local checks; this keeps it so). */
@@ -26,7 +26,7 @@ export function stateLabel(v?: { state: string; unreached?: boolean; summary?: s
   if (v.unreached) return { cls: 'warn', text: 'Not checked: r0 could not be reached', short: 'Not checked' }; // U-offline: no check failed
   switch (v.state) {
     case 'verified': return { cls: 'ok', text: 'Verified: hardware enclave', short: 'Verified' };
-    // U-panel: "Verified, 1 note" when only provider-side notes remain; any check r0 could not complete keeps "Partly".
+    // U-panel: "Verified" when only provider-side notes remain; any check r0 could not complete keeps "Partly".
     case 'degraded': { const t = degradedLabel(v); return { cls: onlyNotes(v) ? 'ok' : 'warn', text: t, short: t }; }
     case 'demo': return { cls: 'demo', text: 'Demo mode: not private', short: 'Demo mode: not private' }; // never shortened
     default: return { cls: 'bad', text: 'Not verified: blocked', short: 'Blocked' };
@@ -83,30 +83,39 @@ const STATUS_WORD: Record<string, string> = { pass: 'OK', fail: 'Failed', warn: 
 const why = (c: { id: string; label: string }) => (/simulated/i.test(c.label) && c.id !== 'demo' && c.id !== 'simulated' ? undefined : checkWhy(c.id));
 
 export function PlainChecks({ checks }: { checks: { id: string; label: string; status: string; detail?: string; by: string; links?: { text: string; href: string }[] }[] }) {
+  // REVIEW-B: the rows not done stand together under one title, each with its plain reason.
+  const done = checks.filter((c) => c.status !== 'skip'), notDone = checks.filter((c) => c.status === 'skip');
   return (
-    <ul class="checks plain">
-      {checks.map((c) => {
-        const note = plainNote(c as any);
-        return (
-          <li key={c.id + c.label} class={c.status}>
-            <span class="ic"><Icon name={ICON[c.status] ?? 'dash'} size={12} label={c.status} /></span>
-            <div class="pc">
-              <div class="pc-head"><span>{plainTitle(c as any)}</span><span class={`pill ${c.status}`}>{STATUS_WORD[c.status] ?? c.status}</span></div>
-              {note && c.status !== 'fail' && <div class="small">{cap(note)}.</div>}
-              {c.status === 'fail' && c.detail && <div class="small fail-why">{c.detail}</div>}
-              <details class="small pc-more">
-                <summary>Details</summary>
-                {why(c) && <p class="why">{why(c)}</p>}
-                <div>{c.label}</div>
-                {c.detail && <div class="mono small">{c.detail}</div>}
-                {c.links?.some(safeLink) ? <div class="small">{c.links.filter(safeLink).map((l, i) => <>{i > 0 && ', '}<a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.text}</a></>)}</div> : null}
-                <div class="muted">checked by {c.by} <DocLink href={checkDoc(c.id)} what={c.label} /></div>
-              </details>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {done.length > 0 && <ul class="checks plain">{done.map(row)}</ul>}
+      {notDone.length > 0 && <>
+        <h3 class="not-done-title">Not done ({notDone.length})</h3>
+        <ul class="checks plain not-done">{notDone.map(row)}</ul>
+      </>}
+    </>
+  );
+}
+
+type Row = { id: string; label: string; status: string; detail?: string; by: string; links?: { text: string; href: string }[] };
+function row(c: Row) {
+  const note = plainNote(c as any);
+  return (
+    <li key={c.id + c.label} class={c.status}>
+      <span class="ic"><Icon name={ICON[c.status] ?? 'dash'} size={12} label={c.status} /></span>
+      <div class="pc">
+        <div class="pc-head"><span>{plainTitle(c as any)}</span><span class={`pill ${c.status}`}>{STATUS_WORD[c.status] ?? c.status}</span></div>
+        {note && c.status !== 'fail' && <div class="small">{cap(note)}.</div>}
+        {c.status === 'fail' && c.detail && <div class="small fail-why">{c.detail}</div>}
+        <details class="small pc-more">
+          <summary>Details</summary>
+          {why(c) && <p class="why">{why(c)}</p>}
+          <div>{c.label}</div>
+          {c.detail && <div class="mono small">{c.detail}</div>}
+          {c.links?.some(safeLink) ? <div class="small">{c.links.filter(safeLink).map((l, i) => <>{i > 0 && ', '}<a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer">{l.text}</a></>)}</div> : null}
+          <div class="muted">checked by {c.by} <DocLink href={checkDoc(c.id)} what={c.label} /></div>
+        </details>
+      </div>
+    </li>
   );
 }
 
@@ -160,10 +169,16 @@ function DeployLogNote({ d, earlier }: { d: LogDiff; earlier?: string }) {
   );
 }
 
-/** The sheet's heading gives the same count of notes as the chip in the model list, for a full pass too. */
+/** REVIEW-B: the sheet's heading gives both numbers, "Verified: 11 checks passed, 4 not done", and starts with the
+ *  same word as the chip in the model list. */
 export function sheetTitle(v?: Verified): string {
-  const n = v?.state === 'verified' ? notes(v).length : 0;
-  return n ? `Verified, ${n} note${n === 1 ? '' : 's'}` : stateLabel(v).text;
+  if (v && (v.state === 'verified' || v.state === 'degraded') && !v.unreached && v.checks?.length) return `${stateLabel(v).text.replace(/:.*$/, '')}: ${countLine(v)}`;
+  return stateLabel(v).text;
+}
+
+/** REVIEW-B: what the badge cannot see, right under the heading, never behind a link. */
+export function BugLimit() {
+  return <p class="small bug-limit">{BUG_LIMIT} <a href={BUG_LIMIT_DOC} target="_blank" rel="noopener noreferrer">What happened</a></p>;
 }
 
 /** `same`: how many providers r0 lists for this model (U-picker: one row per model, the sheet names the provider). */
@@ -173,6 +188,7 @@ export function VerifySheet({ v, cfg, onReverify, busy, same = 1, pick }: { v?: 
   return (
     <div>
       <h2>{busy && !v ? 'Checking…' : sheetTitle(v)}</h2>
+      {v?.state !== 'demo' && <BugLimit />}
       <p class={`plain-summary ${v?.state === 'failed' ? 'callout bad' : v?.state === 'demo' || (v?.state === 'degraded' && !onlyNotes(v)) ? 'callout' : ''}`} role="status">{busy && !v ? 'Your device is checking this model now. The result appears here.' : plainSummary(v)}</p>
       {v?.state === 'demo' && <p class="small">r0 has no confidential-inference provider connected yet. A <b>simulated</b> enclave on the r0 server answers. Messages are still encrypted end to end to that simulated enclave, but r0 runs it.</p>}
       {(v?.state === 'verified' || v?.state === 'degraded') && <p class="small muted">Before anything is sent, your device checks that the model runs inside verified hardware and encrypts your message to a key only that enclave holds. r0's servers only pass along ciphertext.</p>}

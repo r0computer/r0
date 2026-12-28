@@ -1,6 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
 import { findPersonal, shield, unshieldStream, emptyMap, summary } from '../src/lib/shield';
 import { scan, nhsValid } from '../src/lib/promptGuard';
+import { loadShieldWords } from '../src/lib/shield.ts';
+
+// REVIEW-B: as in the app, the word lists are loaded before anything is checked
+beforeAll(async () => { await loadShieldWords(); });
 
 const out = (t: string) => shield(t, findPersonal(t), emptyMap()).text;
 

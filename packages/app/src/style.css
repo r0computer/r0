@@ -663,6 +663,8 @@ html, body { overflow-x: hidden; overflow-x: clip; max-width: 100%; }
 .checks.plain .pc-more { margin-top: 4px; }
 .checks.plain .pc-more summary { cursor: pointer; color: var(--mut); }
 .checks.plain .pc-more .mono { overflow-wrap: anywhere; }
+.not-done-title { font-size: var(--fs-sm, 0.875rem); margin: 14px 0 4px; color: var(--mut); font-weight: 600; }
+.bug-limit { border-left: 3px solid var(--warn); padding: 4px 0 4px 10px; margin: 6px 0 10px; }
 .plain-summary { font-size: var(--fs-md); }
 details.tech { margin: 12px 0; }
 details.tech > summary { cursor: pointer; color: var(--mut); font-size: var(--fs-sm); }
@@ -891,6 +893,8 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .sh-item { font: inherit; font-family: var(--font-mono); font-size: var(--fs-xs); border-radius: 4px; padding: 1px 5px; margin: 0 1px; cursor: pointer; border: var(--bw) solid var(--line-strong); background: var(--surface-2); color: var(--fg-strong); }
 .sh-item.shown { font-family: var(--font-sans); font-size: inherit; background: none; border-style: dashed; border-color: var(--warn); color: var(--fg); }
 .sh-item:focus-visible { outline: 2px solid var(--fg-strong); outline-offset: 1px; }
+.sh-item.maybe { border-style: dashed; }
+.sh-item .sh-maybe { font-family: var(--font-sans); color: var(--mut); font-size: 0.85em; }
 .sh-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: var(--sp-2) 0; }
 .sh-add input[type=text] { flex: 1 1 160px; min-width: 0; min-height: 40px; background: var(--bg); color: var(--fg); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 8px 10px; font: inherit; }
 .sh-add input[type=text]::placeholder { color: var(--mut); }

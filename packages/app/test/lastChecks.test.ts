@@ -143,9 +143,11 @@ describe('U-badge: the chip and the sheet it opens say the same', () => {
   it('for a full pass, one with notes, a partial pass and a failure', () => {
     for (const x of [v('verified', core), v('verified', [...core, c('some-note', 'skip')]), v('verified', [...core, c('a', 'skip'), c('b', 'skip')]), v('degraded', [...core, c('gap', 'warn')])]) {
       const chip = hwBadge(x).text, head = sheetTitle(x);
-      expect(head.split(':')[0]).toBe(chip.replace(' · ', ', '));
+      expect(head.split(':')[0]).toBe(chip);
     }
-    expect(sheetTitle(v('verified', [...core, c('some-note', 'skip')]))).toBe('Verified, 1 note');
+    // REVIEW-B: both numbers, the rows not done included
+    expect(sheetTitle(v('verified', [...core, c('some-note', 'skip')]))).toBe('Verified: 2 checks passed, 1 not done');
+    expect(sheetTitle(v('degraded', [...core, c('gap', 'warn')]))).toBe('Partly verified: 2 checks passed, 1 with a note');
     expect(sheetTitle(v('failed', []))).toMatch(/^Not verified/);
   });
 });

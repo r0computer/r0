@@ -12,9 +12,15 @@ const sepolia = relayRpc(() => loadConfig(), 'base-sepolia'), mainnet = relayRpc
 const read = (method: string, params: unknown[], chainId: number) => (chainId === BASE_MAINNET ? mainnet : sepolia)(method, params);
 export const verifyReceipt = (r: Receipt) => check(r, { api: API, read });
 
-/** X2 "Check on Base": only the anchor. r0 is asked for the public lists of all batches, never for this receipt. */
-export const checkOnBase = (r: Receipt) => checkAnchor(r, { rpc: read, list: async (id) => {
+/** One of r0's public lists of all batches (the same for everyone). */
+export async function batchList(id: number): Promise<unknown> {
   const res = await fetch(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit', cache: 'no-cache' }); // ANCHOR-1min: never an old copy
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
-} });
+}
+
+/** X2 "Check on Base": only the anchor. r0 is asked for the public lists of all batches, never for this receipt. */
+export const checkOnBase = (r: Receipt) => checkAnchor(r, { rpc: read, list: batchList });
+
+/** REVIEW-B: the sheet's line without a tap, from the lists only (no request names the receipt or its batch). */
+export const receiptListState = async (r: Receipt) => (await import('./receiptBase.ts')).listState(r, batchList);

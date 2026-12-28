@@ -1,0 +1,12 @@
+r0 includes word lists built from the following public-domain and CC0 sources (scripts/shield-words.py builds
+packages/app/src/lib/shieldWords.data.ts from them). Shielded uses them on the device to tell names from other words.
+
+- 12dicts 6.0.2 by Alan Beale (public domain; acknowledgment requested and given here):
+  https://sourceforge.net/projects/wordlist/files/12Dicts/
+- US Social Security Administration, "Beyond the Top 1000 Names" national baby-name data (a work of the US
+  government, public domain): https://www.ssa.gov/oact/babynames/limits.html
+- US Census Bureau, "Frequently Occurring Surnames from the 2010 Census" (a work of the US government, public
+  domain): https://www.census.gov/topics/population/genealogy/data/2010_surnames.html
+
+The list of places, languages, nationalities, brands, products and tokens in packages/app/src/lib/shieldKnown.ts was
+written for r0.

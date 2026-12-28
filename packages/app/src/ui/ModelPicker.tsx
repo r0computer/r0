@@ -1,7 +1,7 @@
 // Model picker: lists only open models whose enclave attestation verified in this browser, each with a hardware badge.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { onlyNotes, notes } from '../lib/plainChecks.ts';
+import { onlyNotes } from '../lib/plainChecks.ts';
 import type { Model } from '../lib/api.ts';
 import { bestOf, oneRowPerModel, sameModelKey } from '../lib/sameModel.ts';
 import { pickable, pickerModels, groupByFamily, contextLabel, notCheckedWhy, type Verified } from '../lib/verify.ts';
@@ -27,7 +27,7 @@ export function hwBadge(v?: Verified, last?: LastCheck, serverAt?: string, partl
   if (!v && serverAt) return { cls: 'idle', text: 'Checking…', why: partly ? "Partly passed r0's server check, now checking on your device" : "Passed r0's server check, now checking on your device" };
   if (!v) return { cls: 'idle', text: 'Checking…', why: 'Your device is checking the hardware' };
   // U-notecount: the count is the one the sheet gives, on every verified row, so rows can be compared.
-  if (v.state === 'verified' || (v.state === 'degraded' && onlyNotes(v))) { const n = notes(v).length; return { cls: 'ok', text: n ? `Verified · ${n} note${n === 1 ? '' : 's'}` : 'Verified' }; }
+  if (v.state === 'verified' || (v.state === 'degraded' && onlyNotes(v))) return { cls: 'ok', text: 'Verified' };
   if (v.state === 'degraded') return { cls: 'warn', text: 'Partly verified' };
   if (v.unreached) return { cls: 'idle', text: 'Not checked yet', why: notCheckedWhy(v) ? `${notCheckedWhy(v)}. It is tried again before anything is sent` : 'The check could not run just now (busy or offline). It is tried again before anything is sent' };
   if (v.state === 'demo') return { cls: 'demo', text: 'Demo: not in hardware' };

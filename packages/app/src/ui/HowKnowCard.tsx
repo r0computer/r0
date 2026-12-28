@@ -29,7 +29,7 @@ export function HowKnowCard({ v, modelName, shielded, incognito, onVerify, onRec
         <li>Before anything is sent, your device asks the enclave serving <b>{modelName}</b> for a hardware report that includes a fresh random number from your device, so the report cannot be an old copy.</li>
         <li>The chip maker (Intel or AMD) signs that report, and NVIDIA signs the report of the GPUs. Your device checks those signatures, the enclave's measurements, and that the encryption key in the report belongs to that enclave.</li>
         <li>Your message is encrypted on this device to that key, so only that enclave can read it. If a check fails, nothing is sent.</li>
-        <li>Each answer comes with a receipt signed by r0 and by the enclave. Its hash is anchored on Base, so anyone can check it later.</li>
+        <li>Each text answer comes with a receipt signed by r0 and by the enclave. Its hash is anchored on Base, so anyone can check it later.</li>
       </ol>
       {v?.state === 'demo' && <p class="small warn-text">Demo mode: a simulator on r0's server answers, so none of this hardware protection applies.</p>}
       <p class="small">This model right now: <span class={`pill ${s.cls}`}>{s.text}</span></p>

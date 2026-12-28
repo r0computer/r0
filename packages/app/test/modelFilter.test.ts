@@ -34,10 +34,10 @@ describe('model list search and filters', () => {
     expect(ids(narrow(M, '', ['verified'], vm))).toBe('a');
     expect(ids(narrow(M, '', ['verified'], { a: v('failed') }))).toBe('');
   });
-  it('the row counts notes as the sheet does, also when the state is "verified"', () => {
+  it('REVIEW-B: the row says Verified without a count; the sheet heading gives the numbers', () => {
     const core = [c('fresh', 'pass'), c('binding', 'pass')];
     expect(hwBadge(v('verified', core)).text).toBe('Verified');
-    expect(hwBadge(v('verified', [...core, c('containers', 'skip')])).text).toBe('Verified · 1 note');
+    expect(hwBadge(v('verified', [...core, c('containers', 'skip')])).text).toBe('Verified');
     expect(hwBadge(v('degraded', [...core, c('gpu', 'warn')])).text).toBe('Partly verified');
   });
 });

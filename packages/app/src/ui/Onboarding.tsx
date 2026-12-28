@@ -1,7 +1,7 @@
 import { Brand } from './Brand.tsx';
 // Three short screens: the path of one message (device, relay, gateway, sealed enclave) and what each hop sees.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { HOPS, STEPS, SEES_LABEL, markOnboarded, type Hop } from '../lib/onboarding.ts';
+import { HOPS, STEPS, SEES_LABEL, markOnboarded, enclaveRunBy, type Hop } from '../lib/onboarding.ts';
 import { Icon, type IconName } from './icons.tsx';
 
 const HOP_ICON: Record<Hop, IconName> = { device: 'device', relay: 'relay', gateway: 'gateway', enclave: 'lock' };
@@ -9,7 +9,7 @@ const HOP_ICON: Record<Hop, IconName> = { device: 'device', relay: 'relay', gate
 /** U-firstpaint: the step survives the change from the start screen's copy of the intro to the app's. */
 let at = 0;
 
-export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolean }) {
+export function Onboarding({ onDone, demo, providers }: { onDone: () => void; demo?: boolean; /** REVIEW-B: from the live config, to name who runs the enclaves */ providers?: { id: string; name: string; status?: string }[] }) {
   const [i, setI] = useState(at);
   const head = useRef<HTMLHeadingElement>(null);
   // NIGHT-1af: on short phones (iPhone SE, 667 px) step 3's 'cannot see' lines sat under the buttons with nothing saying
@@ -57,7 +57,7 @@ export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolea
       <div class="sees-grid">
         {focus.map((h) => (
           <section key={h.id} class="sees-card" aria-label={SEES_LABEL[h.id]}>
-            <h3>{h.name} <span class="small muted">run by {h.runBy}</span></h3>
+            <h3>{h.name} <span class="small muted">run by {h.id === 'enclave' && !demo ? enclaveRunBy(providers) : h.runBy}</span></h3>
             <ul class="sees">
               {h.sees.map((t) => <li key={t} class="yes"><Icon name="check" size={13} /><span><span class="sr-only">Sees: </span>{t}</span></li>)}
               {h.cannotSee.map((t) => <li key={t} class="no"><Icon name="cross" size={13} /><span><span class="sr-only">Cannot see: </span>{t}</span></li>)}

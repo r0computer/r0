@@ -76,3 +76,13 @@ describe('U-notlocal', () => {
     expect(STEPS[0].note).toMatch(/Only your chat history stays on your device/);
   });
 });
+
+describe('REVIEW-B: the intro names the providers from the live config', async () => {
+  const { enclaveRunBy } = await import('../src/lib/onboarding.ts');
+  it('lists the live ones, never a demo provider, and falls back to "the model provider"', () => {
+    expect(enclaveRunBy([{ id: 'near-ai', name: 'NEAR AI', status: 'live' }, { id: 'tinfoil', name: 'Tinfoil', status: 'live' }, { id: 'chutes', name: 'Chutes', status: 'live' }, { id: 'r0-demo', name: 'Demo provider', status: 'live' }, { id: 'x', name: 'X', status: 'attest-only' }]))
+      .toBe('the model providers (today NEAR AI, Tinfoil and Chutes), on Intel TDX or AMD SEV-SNP machines with NVIDIA confidential GPUs');
+    expect(enclaveRunBy([{ id: 'near-ai', name: 'NEAR AI', status: 'live' }])).toMatch(/^the model provider \(today NEAR AI\), on/);
+    expect(enclaveRunBy(undefined)).toMatch(/^the model provider, on Intel TDX/);
+  });
+});

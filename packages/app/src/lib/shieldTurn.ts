@@ -14,7 +14,7 @@ import type { TurnHooks } from './send.ts';
 import { toWire } from './send.ts';
 import { dateLine } from '../../../attest/src/dateLine.ts';
 import type { ChatMessage, ContentPart } from '../../../attest/src/client.ts';
-import { findPersonal, shield, unshieldStream, emptyMap, looksSensitive, summary as summaryOf, type ShieldMap } from './shield.ts';
+import { findPersonal, shield, unshieldStream, emptyMap, looksSensitive, summary as summaryOf, loadShieldWords, type ShieldMap } from './shield.ts';
 import { ohttp } from './api.ts';
 import * as credits from './credits.ts';
 import { creditsFor } from '../../../attest/src/client.ts';
@@ -37,7 +37,7 @@ export const SHIELDED_EMPTY = "Shielded: this model runs at an outside provider,
 export const VERIFIED_EMPTY = "The model runs on a remote server inside a verified hardware enclave, not on this device. Messages are encrypted on your device to that enclave, so r0 can't read them. Only your chat history stays here.";
 /** APP-words: how a message or file travels to a Shielded model, for the prompt guard and the attachment chips. */
 export const SHIELDED_TRAVEL = "The provider reads it after the details we detect are swapped on this device (some can be missed), and r0's gateway passes the swapped text on";
-export const MISSES_LINE = 'Removal runs on this device and does not catch everything: a name without a cue, an unusual address, or a detail that identifies someone in context can still reach the provider.';
+export const MISSES_LINE = 'Removal runs on this device and does not catch everything: a name written in small letters, an unusual address, or a detail that identifies someone in context can still reach the provider.';
 export const THOUGHT_TOO_LONG = 'The model used its whole length limit thinking and wrote no answer. Try a shorter question, or another model.';
 export const NOT_YET = 'Shielded models are not switched on, so nothing was sent. Pick a Verified model.';
 
@@ -95,6 +95,7 @@ export function setShieldedTransport(t: ShieldedTransport | undefined) { transpo
 /** One Shielded turn. The map is handed to `onShield` before anything is sent, so it is stored with the chat. */
 export async function runShielded(c: Config, chat: Chat, model: Model, hooks: TurnHooks & { onShield?: (m: ChatShield) => void }, signal?: AbortSignal): Promise<Msg> {
   const base: Msg = { role: 'assistant', content: '', at: new Date().toISOString(), model: model.id, shielded: true };
+  await loadShieldWords(); // REVIEW-B: names without a cue need the word lists (loaded once)
   const { wire, map } = shieldedRequest(chat, await hideList().catch(() => []));
   hooks.onShield?.(map);
   const back = unshieldStream(map), backR = unshieldStream(map); // U-shieldthink: the reasoning gets the values back too
