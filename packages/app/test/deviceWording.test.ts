@@ -18,6 +18,8 @@ const BAD: RegExp[] = [
 ];
 /** Exact texts that keep the word on purpose. */
 const KEEP: string[] = [
+  // NIGHT-1al: the literal name of the menu item in social apps' own browsers
+  'choose Open in browser',
   // signed to derive the vault key: changing a byte would lock every wallet-locked history out
   'This signature never leaves your browser and costs nothing.',
   // the browser itself: what it can open or read, its own settings, its offline copy, its wallet extension

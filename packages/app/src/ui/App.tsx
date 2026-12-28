@@ -42,6 +42,7 @@ import { useTtlPicker } from './TtlPicker.tsx';
 import { betterSibling, imageTarget, sameModelKey, webTarget } from '../lib/sameModel.ts';
 import { Account } from './Account.tsx';
 import { getWallet, inCoinbaseWallet, mainnetPayRefusal, type PayWallet } from '../lib/wallet.ts';
+import { browserEth } from '../lib/browserWallet.ts';
 import { lastChecks } from '../lib/lastChecks.ts';
 import { loadSpeeds, type SpeedLog } from '../lib/speed.ts';
 import { History } from './History.tsx';
@@ -76,7 +77,7 @@ import { ImportChats } from './ImportChats.tsx';
 import { SOURCE_NAME } from '../lib/importChats.ts';
 import { copyChat } from './md.tsx';
 import { COPY_NOTE } from '../lib/clipboard.ts';
-import { clipClearOn, setClipClearOn, disposeClip, onClipResult, onCopyFailed, COPY_BLOCKED } from '../lib/clipboard.ts';
+import { clipClearOn, setClipClearOn, disposeClip, onClipResult, onCopyFailed, COPY_BLOCKED, writeClip } from '../lib/clipboard.ts';
 import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compareOptions, compareTarget, keepEarlier, replacementFor, waitsForShielded } from '../lib/turns.ts';
 /** SA-shieldrefresh: how often a tab without a Shielded list asks for it again while a Shielded chat is open. */
 const SHIELDED_RETRY_MS = Number(localStorage.getItem('r0-shielded-retry-ms')) || 20_000; // shorter only in tests
@@ -189,6 +190,16 @@ export function useFocusTrap(el: { current: HTMLElement | null }, active = true)
 
 /** U4: the info pages load when opened, so the first screen needs less code. */
 /** While loading, the page already has its real heading (one h1 per page, as the a11y test requires). */
+// NIGHT-1al: the in-app browser note (detection, words, buttons) loads after the first screen; the first-load budget
+// (scripts/app-weight.mjs) has no room for it. Until it has loaded nothing is shown, and a failed load shows nothing.
+type InAppMod = typeof import('./InAppNote.tsx');
+let inAppMod: InAppMod | undefined;
+function useInApp(): { m?: InAppMod; x?: ReturnType<InAppMod['here']> } {
+  const [m, setM] = useState(() => inAppMod);
+  useEffect(() => { if (!m) import('./InAppNote.tsx').then((x) => { inAppMod = x; setM(() => x); }).catch(() => {}); }, []);
+  return useMemo(() => ({ m, x: m?.here(!!browserEth()) }), [m]);
+}
+
 function lazyPage<P>(title: string, load: () => Promise<(p: P) => any>) {
   let loaded: ((p: P) => any) | undefined;
   return function Lazy(props: P & {}) {
@@ -338,6 +349,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
         : m === 'wallet' ? `${x?.message ?? String(x)}${isDeclined(x) ? '' : ' "Device key only" works right away, no wallet needed.'}` : x.message ?? String(x));
     } finally { setBusy(''); }
   };
+  const { m: ia, x: inApp } = useInApp(); // NIGHT-1al
   const live = cfg && cfg.mode !== 'demo' ? new Set(openModelsOnly(cfg.models).map((m) => sameModelKey(m))).size : 0; // one per model, not per provider
   // SA-keyboard: after the intro's last button the screen changes under the focus, which falls to <body>; start at the
   // heading, as each intro step does, so a screen reader reads this screen and Tab goes on to its choices.
@@ -349,6 +361,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
       <Brand as="h1" size={28} tabIndex={-1} />
       <p class="lead">Verifiable privacy for AI. No account. Messages to Verified models are encrypted to a verified hardware enclave, and your history stays encrypted on this device.</p>
       {live > 0 && <p class="live-count"><span class="hwdot ok" aria-hidden="true" />{live} open model{live === 1 ? '' : 's'} in verified hardware right now. Your device checks each one again before it sends anything.</p>}
+      {ia && inApp && <div class="inapp-box small" role="note"><ia.InAppNote x={inApp} copy={writeClip} /></div>}
       {inCoinbaseWallet() && <p class="small muted">You are in Coinbase Wallet's browser. History saved here stays here: Safari or Chrome on this phone will not show it. To move it later, use a backup or sync in Settings.</p>}
       <h3>Lock your history on this device</h3>
       {pk !== false && (
@@ -410,6 +423,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
   const [relayNote, setRelayNote] = useState(''); // PHALA-relay: after "Use r0's relay for this session"
   // NIGHT-1s: iPhone / iPad Safari outside the Home Screen deletes unvisited sites' storage: say so once, with how.
+  // NIGHT-1al: inside a social app's own browser the Home Screen tip cannot be followed; that note comes instead.
+  const { m: ia, x: inApp } = useInApp();
   const homeTipDevice = useMemo(() => homeTipFor(navigator.userAgent, matchMedia('(display-mode: standalone)').matches || !!(navigator as any).standalone, navigator.maxTouchPoints ?? 0), []);
   const [homeTip, setHomeTip] = useState(false);
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
@@ -1034,7 +1049,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
         if (s) {
           if (unsavedRef.current.some((u) => u.chat.id === c.id)) setUnsaved((l) => l.filter((u) => u.chat.id !== c.id)); // this copy has the earlier messages too
           void keepQuietly();
-          if (homeTipDevice && !homeTipDismissed()) setHomeTip(true); // NIGHT-1s
+          setHomeTip(true); // NIGHT-1s, NIGHT-1al: whether a tip shows (and which) is decided where it is drawn
           setChat((x) => (x.id === c.id ? { ...x, title: s.title, updatedAt: s.updatedAt, ...(x.ttl === s.ttl ? { expiresAt: s.expiresAt } : {}) } : x));
           if (chatRef.current.id !== c.id) setNote(`${ans.error ? 'No answer' : ans.stopped ? 'Answer stopped' : 'Answer ready'} in "${s.title}".`);
         }
@@ -1502,7 +1517,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           {moved?.chat === chat.id && !streaming && <div class="chip notice moved-chip" role="status"><span>{moved.from.split('/').pop()} is not offered right now, so this chat continues with {modelName(moved.to)} ({curModel?.credits} credit{curModel?.credits === 1 ? '' : 's'} per message). You can pick another model at the top.</span><button class="x" onClick={() => setMoved(undefined)} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
           {!streaming && tooLong && <div class="chip notice long-chip" role="status"><span>This is about {Math.round(tokens / 1000)}k tokens. {curModel!.name} reads {contextLabel(curModel!.context)} at once, so it will probably refuse. Pick a model with a larger context, or start a new chat.</span></div>}
           {editing !== undefined && <div class="chip editing-chip"><span><Icon name="edit" size={14} />Editing your last message. Sending replaces it and its answer.</span><button class="x" onClick={cancelEdit} aria-label="Cancel editing"><Icon name="close" size={14} /></button></div>}
-          {homeTip && homeTipDevice && !streaming && <div class="chip notice home-tip" role="status"><span>{homeTipText(homeTipDevice)}</span><button class="x" onClick={() => { dismissHomeTip(); setHomeTip(false); }} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
+          {homeTip && ia && inApp && !ia.dismissed() && !streaming && <div class="chip notice inapp-tip" role="status"><ia.InAppNote x={inApp} copy={writeClip} /><button class="x" onClick={() => { ia.dismiss(); setHomeTip(false); }} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
+          {homeTip && homeTipDevice && !inApp && !homeTipDismissed() && !streaming && <div class="chip notice home-tip" role="status"><span>{homeTipText(homeTipDevice)}</span><button class="x" onClick={() => { dismissHomeTip(); setHomeTip(false); }} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
           <VoicePanel v={voice} />
           {!streaming && <StockChips cfg={cfg} draft={draft} attached={docs.filter((d) => d.wallet && d.name.startsWith('stock ')).map((d) => d.name.slice(6))} disabled={isShielded(cfg, chat.model)}
             onAttach={(r) => { const ok = attachReport(r); if (ok) setAnnounce(`keldrin's record for ${r.name.slice(6)} is attached to your message.`); return ok; }} onNote={setNote} />}
