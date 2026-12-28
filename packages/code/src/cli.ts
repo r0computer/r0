@@ -74,6 +74,7 @@ export interface CliOptions { root: string; client: ModelClient; model?: string;
   /** C-launch: where credits come from. 'free': the public free tier (perDay a day per address), left() once known. */
   credits?: { kind: 'free' | 'code' | 'saved'; perDay?: number; left?: () => number | undefined };
   /** C-launch: check the enclave once before the first prompt (sends no text) */ verify?: (model: string) => Promise<VerifyResult>;
+  /** NIGHT-4ah: the Verified model ids r0 lists now (undefined when r0 cannot be asked), so /model shows only what works */ listed?: () => Promise<string[] | undefined>;
   /** NIGHT-3g: a person types at a terminal (pastes are one message, answers only after their question); default: stdin is a TTY */ live?: boolean }
 
 /** C-launch: hours and minutes until the free credits come back (00:00 UTC). */
@@ -272,7 +273,11 @@ export async function runCli(o: CliOptions): Promise<void> {
         else if (cmd === '/proof') await proof(rest);
         else if (cmd === '/clear') { agent.messages = []; say('New conversation.'); }
         else if (cmd === '/model') {
-          if (!rest[0]) { say(`Model: ${agent.model}\nVerified (checked in hardware, encrypted on this computer):\n` + CODING_MODELS.map((m) => '  ' + m).join('\n') + (shieldedOk.length ? `\nShielded (the model's provider reads what is sent; your invite):\n` + shieldedOk.map((m) => '  ' + m).join('\n') : '')); continue; }
+          // NIGHT-4ah: a model leaves r0's list when its provider takes it down or its check stops passing (GLM 5.3 Flash on
+          // 2026-12-28); the fixed list kept offering it and every request then failed
+          const now = await o.listed?.().catch(() => undefined), offered = now ? CODING_MODELS.filter((m) => now.includes(m)) : CODING_MODELS;
+          if (!rest[0]) { const gone = CODING_MODELS.filter((m) => !offered.includes(m)); say(`Model: ${agent.model}\nVerified (checked in hardware, encrypted on this computer):\n` + offered.map((m) => '  ' + m).join('\n') + (gone.length ? '\n' + dim(`Not listed by r0 right now: ${gone.join(', ')}`) : '') + (shieldedOk.length ? `\nShielded (the model's provider reads what is sent; your invite):\n` + shieldedOk.map((m) => '  ' + m).join('\n') : '')); continue; }
+          if (CODING_MODELS.includes(rest[0]) && !offered.includes(rest[0])) { say(`r0 does not list ${rest[0]} right now: its provider took it down or its enclave check stopped passing. /model lists the models that work now.`); continue; }
           if (!CODING_MODELS.includes(rest[0]) && !shieldedOk.includes(rest[0])) { say(`Not offered: ${rest[0]}. ${isShielded(rest[0]) ? 'Shielded models need an invite code in R0_SHIELDED_INVITE and must take tools' : 'r0 code offers only Verified models that passed a live tool test'} (/model lists them).`); continue; }
           agent.model = rest[0]; say(`Model: ${agent.model}`);
           if (isShielded(agent.model)) say(yellow("Shielded: the model's provider reads this. You are asked before the first request."));

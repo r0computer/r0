@@ -359,7 +359,7 @@ type Json = Record<string, unknown>;
 const NOT_LISTED = 'r0 does not list that model now: r0 lists only models whose enclave passed its attestation check. See GET /v1/models (r0.models.list() in the SDK).';
 const notListed = (e: unknown) => /^model not offered: /.test(String((e as Error)?.message ?? ''));
 /** NIGHT-4w: the not-listed answer with the closest listed ids, when there are any. */
-const notListedText = (e: unknown) => { const near = /; closest: (.+)$/.exec(String((e as Error)?.message ?? ''))?.[1]; return near ? `${NOT_LISTED} Did you mean ${near.split(', ').join(' or ')}?` : NOT_LISTED; };
+export const notListedText = (e: unknown) => { const near = /; closest: (.+)$/.exec(String((e as Error)?.message ?? ''))?.[1]; return near ? `${NOT_LISTED} Did you mean ${near.split(', ').join(' or ')}?` : NOT_LISTED; };
 const err = (status: number, message: string, type = 'invalid_request_error', code?: string) => new Response(JSON.stringify({ error: { message, type, ...(code ? { code } : {}) } }), { status, headers: { 'content-type': 'application/json' } });
 /** NIGHT-4n: no credits left is its own case: status 402 with code 'insufficient_credits'. It used to be 502 r0_error,
  *  like a provider that is down, so callers could not tell "buy credits" from "try later", and OpenAI's own clients

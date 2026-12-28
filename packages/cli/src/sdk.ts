@@ -186,7 +186,12 @@ export async function verifyEnclave(p: Options & { model?: string; provider?: st
       data = await r.json();
     }
   } else {
-    if (!p.provider) data = await fetchReport(o!, model, nonce);
+    // NIGHT-4ah: a model id r0 does not list got the gateway's bare 'unknown model'; now the closest listed ids, as in chat
+    if (!p.provider) data = await fetchReport(o!, model, nonce).catch((e) => {
+      if (String(e?.message) !== 'unknown model') throw e;
+      const near = nearModels(model, (c?.models ?? []).map((m: any) => m.id));
+      throw new Error(`model not offered: ${model}${near.length ? `; closest: ${near.join(', ')}` : ''}`);
+    });
     else {
       const rep = await ohttpJson(o!, 'GET', `/attest/provider?provider=${encodeURIComponent(p.provider)}&nonce=${nonce}`);
       if (rep.status !== 200) throw new Error(rep.data?.error ?? `attestation unavailable (status ${rep.status})`);

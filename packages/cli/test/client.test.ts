@@ -72,6 +72,17 @@ describe('X3 client', () => {
     await new R0({ privateKey: key, api: API, fetchImpl: f, creditsFile: file }).chat.completions.create({ messages: ask });
     expect(payHeaders).toHaveLength(1);
   });
+  it('NIGHT-4ah: a model r0 does not list is model_not_found with the closest ids, in models.verify and in chat', async () => {
+    const r0 = new R0({ free: true, api: API, fetchImpl: f });
+    const id = (await r0.models.list()).data[0].id;
+    for (const p of [r0.models.verify(id.toUpperCase()), r0.chat.completions.create({ model: id.toUpperCase(), messages: ask })]) {
+      const e: any = await p.catch((x) => x);
+      expect(e).toBeInstanceOf(R0Error);
+      expect(e).toMatchObject({ code: 'model_not_found', status: 404, type: 'invalid_request_error' });
+      expect(e.message).toMatch(/^r0 does not list that model now: .* Did you mean /); expect(e.message).toContain(`Did you mean ${id}?`);
+    }
+  });
+
   it('streams chunks; the last one holds the receipt', async () => {
     const r0 = new R0({ free: true, api: API, fetchImpl: f });
     let text = '', last: any, n = 0;

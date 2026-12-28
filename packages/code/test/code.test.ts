@@ -9,7 +9,8 @@ import { Workspace, SECRETISH, type Ask } from '../src/tools.ts';
 import { diffLines } from '../src/diff.ts';
 import { Agent, type ModelClient, type Reply } from '../src/agent.ts';
 import { McpHub, mcpNotice, parseAdd } from '../src/mcp.ts';
-import { runCli, findFormatter, shown, untilReset, FREE_USED_UP, homeShort, allowAnswer } from '../src/cli.ts';
+import { runCli, type CliOptions, findFormatter, shown, untilReset, FREE_USED_UP, homeShort, allowAnswer } from '../src/cli.ts';
+import { CODING_MODELS } from '../src/r0client.ts';
 import { savedCount } from '../src/r0client.ts';
 
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r0code-')); fs.writeFileSync(path.join(d, 'a.txt'), 'one\ntwo\nthree\n'); return d; };
@@ -356,6 +357,25 @@ describe('cli', () => {
     expect(text).toMatch(/Shielded: the model's provider reads this · shielded\/anthropic\/claude-haiku-5\.5 · 2 requests/);
     expect(text).toMatch(/Shielded \(the model's provider reads what is sent; your invite\):\n  shielded\/anthropic\/claude-haiku-5\.5/);
     expect(text).not.toMatch(/enclave verified/);
+  });
+  it('NIGHT-4ah: /model shows only the coding models r0 lists now and refuses one it took down; without an answer nothing is hidden', async () => {
+    const talk = async (listed: CliOptions['listed'], lines: string) => {
+      const input = new PassThrough(), output = new PassThrough(); let text = '';
+      output.on('data', (b) => (text += b));
+      const run = runCli({ root: tmp(), client: { complete: async () => ({ content: 'x' }) } as any, input, output, listed });
+      input.write(lines); await run; return text;
+    };
+    const now = CODING_MODELS.filter((m) => m !== 'z-ai/glm-5.3-flash');
+    const t = await talk(async () => [...now, 'some/other-model'], '/model\n/model z-ai/glm-5.3-flash\n/model Qwen/Qwen3.8-27B\n/quit\n');
+    expect(t).not.toMatch(/^ {2}z-ai\/glm-5\.3-flash$/m);
+    expect(t).toMatch(/^ {2}Qwen\/Qwen3\.8-27B$/m);
+    expect(t).toContain('Not listed by r0 right now: z-ai/glm-5.3-flash');
+    expect(t).toContain('r0 does not list z-ai/glm-5.3-flash right now');
+    expect(t).not.toContain('Model: z-ai/glm-5.3-flash');
+    expect(t).toContain('Model: Qwen/Qwen3.8-27B');
+    const off = await talk(async () => undefined, '/model\n/quit\n');
+    for (const m of CODING_MODELS) expect(off).toContain('  ' + m);
+    expect(off).not.toContain('Not listed');
   });
   it('control characters cannot hide what a prompt asks', async () => {
     expect(shown('rm -rf ~\x1b[2K\recho hi')).toBe('rm -rf ~\\x1b[2K\\x0decho hi');

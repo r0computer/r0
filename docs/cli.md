@@ -71,10 +71,12 @@ way and prints one line per answer.
 ## Check an enclave now
 
 ```
-node r0.mjs verify-enclave --model z-ai/glm-5.3-flash
+node r0.mjs verify-enclave --model Qwen/Qwen3.6-35B-A3B-FP8
 node r0.mjs verify-enclave --provider tinfoil
-node r0.mjs verify-enclave --model z-ai/glm-5.3-flash --direct
+node r0.mjs verify-enclave --model Qwen/Qwen3.6-35B-A3B-FP8 --direct
 ```
+
+The model id may also come without `--model`: `node r0.mjs verify-enclave Qwen/Qwen3.6-35B-A3B-FP8`. `node r0.mjs models` lists the ids r0 offers now; models come and go as providers change them, and an id r0 does not list stops with the closest listed ids.
 
 This asks for a fresh attestation with a random nonce made on your computer, then checks it on your computer:
 the Intel TDX quote and its chain to Intel's root, debug mode off, the nonce, the encryption key bound into the
@@ -93,7 +95,7 @@ advisory floor (see Hardware advisories).
 
 ```
 node r0.mjs chat "What is a TEE?"
-node r0.mjs chat --model z-ai/glm-5.3-flash --receipt answer.json --state r0-head.json "Summarise RFC 9458 in two lines"
+node r0.mjs chat --model Qwen/Qwen3.6-35B-A3B-FP8 --receipt answer.json --state r0-head.json "Summarise RFC 9458 in two lines"
 ```
 
 Before anything is sent, this runs the same checks as the app, on your computer: a fresh attestation of the model's
@@ -264,8 +266,8 @@ builds is applied, so revocations published since then count. Exit code 1 means 
 
 ```
 node r0.mjs ear
-node r0.mjs verify-enclave --model z-ai/glm-5.3-flash --ear
-node r0.mjs verify-enclave --model z-ai/glm-5.3-flash --ear --ear-key my-ear.key
+node r0.mjs verify-enclave --model Qwen/Qwen3.6-35B-A3B-FP8 --ear
+node r0.mjs verify-enclave --model Qwen/Qwen3.6-35B-A3B-FP8 --ear --ear-key my-ear.key
 ```
 
 `r0 ear` downloads r0's signed results from its status watcher (one per enclave, IETF RATS EAR format, JWT signed
@@ -333,7 +335,7 @@ The same file is an ES module:
 ```js
 import { verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, status, chat } from './r0.mjs';
 
-const v = await verifyEnclave({ model: 'z-ai/glm-5.3-flash' });
+const v = await verifyEnclave({ model: 'Qwen/Qwen3.6-35B-A3B-FP8' });
 console.log(v.state, v.identity?.measurement);
 ```
 

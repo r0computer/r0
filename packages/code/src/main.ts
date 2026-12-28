@@ -56,7 +56,7 @@ try {
   if (isShielded(model) && !shielded.includes(model)) throw new Error(`${model} is not offered to r0 code. Shielded models that take tools:\n  ${shielded.join('\n  ') || '(none right now)'}`);
   let perDay = 20;
   try { const c: any = await (await fetch(`${api}/config`, { signal: AbortSignal.timeout(3000) })).json(); if (Number.isInteger(c?.freeCreditsPerDay)) perDay = c.freeCreditsPerDay; } catch { /* the banner says 20 */ }
-  await runCli({ root, client, model, plan: a.plan, shielded, credits: { kind, perDay, left: () => freeLeft }, verify: client.verify });
+  await runCli({ root, client, model, plan: a.plan, shielded, credits: { kind, perDay, left: () => freeLeft }, verify: client.verify, listed: client.listed });
   process.exit(0);
 } catch (e) {
   console.error(`r0 code: ${(e as Error).message}\n\n${USAGE}`);

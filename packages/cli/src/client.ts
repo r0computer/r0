@@ -4,7 +4,7 @@
 // Everything happens in this process, by the same code as `r0 serve` (agent.ts) and the app: the enclave and r0's key
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
-import { agentHandler, plainError, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
+import { agentHandler, plainError, notListedText, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
 import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, verifyShieldRecord, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
@@ -60,7 +60,12 @@ export class R0Error extends Error {
 /** Whatever goes wrong inside a check reaches the caller as an R0Error. */
 /** NIGHT-4a: the free tier says "use a code or buy credits"; this says where that goes in the SDK (and the packages built on it). */
 const FREE_SDK_HINT = ' To go on now, pass the `code` option (a credit code, r0c-...) or a wallet `privateKey` instead of `free: true` (test USDC on Base Sepolia; add `network: \'base\'` to pay real USDC on Base): https://docs.r0.computer/build.html#options';
-const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instanceof R0Error ? e : new R0Error(plainError(e), 'r0_error'); });
+// NIGHT-4ah: a model r0 does not list carries code 'model_not_found' (as documented above), from chat and models.verify alike
+const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => {
+  if (e instanceof R0Error) throw e;
+  const m = plainError(e);
+  throw /^model not offered: /.test(m) ? new R0Error(notListedText(e), 'invalid_request_error', 404, 'model_not_found') : new R0Error(m, 'r0_error');
+});
 
 /** A web page (or its worker), where requests carry the website's name. */
 const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.protocol ?? '');

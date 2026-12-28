@@ -5,7 +5,7 @@
 //                                                  record file (--question FILE.json --answer FILE: its hashes too)
 //   r0 verify-share <link | file>                   a shared answer, checked as the app's share page does (r0 verify
 //                                                  also takes a shared file); the text is printed only if it passes
-//   r0 verify-enclave [--model ID | --provider ID] [--direct]
+//   r0 verify-enclave [ID | --model ID | --provider ID] [--direct]
 //                                                  fresh attestation of an enclave, checked here (--direct: straight
 //                                                  from the provider, no r0 server involved)
 //   r0 verify-app [--root HASH] [--origin URL]     every file of the web app against its build manifest
@@ -62,7 +62,7 @@ const USAGE = `usage:
   r0 chat [--model ID] [--key-file FILE | --pool FILE] [--receipt FILE] [--state FILE] [--no-pace] [--no-cache-salt] [--reasoning] [--strict] "question" | -   (- reads the question from standard input)
   r0 verify <receipt.json | shielded-record.json [--question MESSAGES.json --answer FILE]>
   r0 verify-share <app.r0.computer/#/s/... link | shared file>
-  r0 verify-enclave [--model ID | --provider ID] [--direct] [--strict] [--ear [--ear-key FILE]]
+  r0 verify-enclave [ID | --model ID | --provider ID] [--direct] [--strict] [--ear [--ear-key FILE]]
   r0 certs [--domain NAME] [--from FILE] [--state FILE]   (certificates in CT logs vs r0's key log)
   r0 ear
   r0 verify-app [--root HASH] [--origin URL]
@@ -156,7 +156,7 @@ export function openCodeConfig(port = 8790) {
   const m = (name: string) => ({ name, tool_call: true });
   return { $schema: 'https://opencode.ai/config.json',
     provider: { r0: { npm: '@ai-sdk/openai-compatible', name: 'r0 (verified)', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: '{file:~/.r0/local-key}' },
-      models: { 'Qwen/Qwen3.6-35B-A3B-FP8': m('Qwen3.6 35B A3B (r0)'), 'tinfoil/gpt-oss-120b': m('gpt-oss 120B (r0)'), 'z-ai/glm-5.3-flash': m('GLM 5.3 Flash (r0)') } } },
+      models: { 'Qwen/Qwen3.6-35B-A3B-FP8': m('Qwen3.6 35B A3B (r0)'), 'tinfoil/gpt-oss-120b': m('gpt-oss 120B (r0)'), 'Qwen/Qwen3.8-27B': m('Qwen3.8 27B (r0)') } } },
     model: 'r0/Qwen/Qwen3.6-35B-A3B-FP8', share: 'disabled' };
 }
 
@@ -253,6 +253,9 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       return fail(res.checks);
     }
     if (cmd === 'verify-enclave') {
+      // NIGHT-4ah: `r0 verify-enclave <id>` (no --model) checked the first listed model and said Verified: the id was ignored
+      if (pos.length > 1 || (pos.length && (typeof flags.model === 'string' || typeof flags.provider === 'string'))) throw new Error('give one model, as r0 verify-enclave <model> or --model <model>');
+      if (pos.length) flags.model = pos[0];
       const v = await verifyEnclave({ ...net, model: typeof flags.model === 'string' ? flags.model : undefined, provider: typeof flags.provider === 'string' ? flags.provider : undefined, direct: !!flags.direct });
       if (flags.ear) {
         const claims = earFromVerification(v, { build: 'r0 command line', developer: 'this computer' });

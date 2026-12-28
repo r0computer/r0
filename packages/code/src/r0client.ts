@@ -52,7 +52,7 @@ export interface R0Like {
   models: { list(p?: { shielded?: boolean }): Promise<{ data: { id: string; r0: { credits?: number; context: number; tools?: boolean } }[] }>; verify?(model: string): Promise<{ state: string; provider?: string; model?: string; verifiedAt?: string; checks?: { status: string; label?: string; id?: string; detail?: string; by?: string }[]; identity?: { measurement?: string; teeType?: string } }> };
 }
 
-export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelClient & { context(model: string): Promise<{ context?: number; maxOutput: number }>; prices(): Promise<Record<string, number>>; shielded(): Promise<string[]>; verify(model: string): Promise<VerifyResult> } {
+export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelClient & { context(model: string): Promise<{ context?: number; maxOutput: number }>; prices(): Promise<Record<string, number>>; shielded(): Promise<string[]>; listed(): Promise<string[] | undefined>; verify(model: string): Promise<VerifyResult> } {
   let prices: Promise<Record<string, number>> | undefined;
   const price = () => (prices ??= r0.models.list().then((l) => Object.fromEntries(l.data.map((m) => [m.id, m.r0.credits ?? 0]))).catch(() => ({} as Record<string, number>)));
   // NIGHT-3h: each model's context, for fitting a long conversation (Verified list, and Shielded when it is offered)
@@ -75,6 +75,8 @@ export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelCl
       // NIGHT-3: r0 not reachable (no network) is not a failed check: said as 'not checked'
       catch (e) { const m = (e as Error).message; return { state: /could not be reached|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m) ? 'unreachable' : 'failed', provider: '', reason: m }; }
     },
+    /** NIGHT-4ah: the Verified model ids r0 lists now; undefined when r0 cannot be asked (then nothing is hidden) */
+    async listed() { try { return (await r0.models.list()).data.map((m) => m.id); } catch { return undefined; } },
     /** S1-dev: Shielded models that take tools (r0 code needs them), when an invite is set */
     async shielded(): Promise<string[]> { try { return (await r0.models.list({ shielded: true })).data.filter((m) => m.r0.tools).map((m) => m.id); } catch { return []; } },
     async complete(p, signal): Promise<Reply> {

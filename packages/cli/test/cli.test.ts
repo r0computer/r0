@@ -133,6 +133,20 @@ describe('r0 command line', () => {
     expect(text).not.toMatch(/your browser/);
   });
 
+  it('NIGHT-4ah: verify-enclave <id> checks that model; an id r0 does not list names the closest, nothing is checked', async () => {
+    const id = cfg.models[cfg.models.length - 1].id;
+    const named = await run('verify-enclave', id);
+    expect(named.code).toBe(0);
+    expect(named.text.split('\n')[0]).toContain(id);
+    const wrong = await run('verify-enclave', id.toUpperCase() + 'X');
+    expect(wrong.code).toBe(1);
+    expect(wrong.text).toContain(`model not offered: ${id.toUpperCase()}X; closest: ${id}`);
+    expect(wrong.text).not.toMatch(/\[ ok \]|Verified/);
+    const two = await run('verify-enclave', id, '--model', id);
+    expect(two.code).toBe(1);
+    expect(two.text).toMatch(/give one model/);
+  });
+
   it('verify-enclave --strict: any warning or a demo enclave exits 1 (item 93)', async () => {
     const { code, text } = await run('verify-enclave', '--model', cfg.models[0].id, '--strict');
     expect(code).toBe(1);
