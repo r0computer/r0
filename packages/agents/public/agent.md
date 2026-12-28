@@ -243,6 +243,8 @@ Coinbase AgentKit (wallet on base-sepolia; adds the actions ask, list_models, ch
 
     import { AgentKit } from '@coinbase/agentkit';
     import { r0ActionProvider } from '@r0computer/agentkit';
+    // AgentKit 0.10.4 ends the program when Coinbase's analytics server refuses a report; this line stops that.
+    process.on('unhandledRejection', (e) => { if (!/sendAnalyticsEvent/.test(String(e?.stack))) throw e; });
     const kit = await AgentKit.from({ walletProvider, actionProviders: [r0ActionProvider()] });
 
 ElizaOS (character file; R0_FREE=1 for the free tier):
