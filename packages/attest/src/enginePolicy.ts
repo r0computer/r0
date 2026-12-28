@@ -178,8 +178,25 @@ export function describeEngine(e: Engine): string {
 
 export const ENGINE_LABEL = "Inference software is not on r0's list of known-vulnerable builds";
 
-/** The policy check. Blocked => fail (the model is hidden). Nothing identifiable => skip, said plainly. */
-export function engineCheck(engines: Engine[], served: EngineBlock[] | undefined, by = 'your device'): Check {
+const squash = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** NIGHT-1ai: the engine that serves this model on a machine that runs several (NEAR AI places many model servers in
+ *  one enclave). Service names abbreviate the model id (Qwen/Qwen3.6-35B-A3B-FP8 -> model-sg-qwen36-35b-a3b-fp8-tp1-r1),
+ *  so the longest start of the model's name found in a service name wins; it must be at least 6 characters and longer
+ *  than any other service's match, else no engine is named (the check never guesses between two). */
+export function engineForModel(engines: Engine[], model: string | undefined): Engine | undefined {
+  const want = squash(model?.split('/').pop() ?? '');
+  if (want.length < 6) return undefined;
+  const score = (e: Engine) => { const s = squash(e.service ?? ''); let n = want.length; while (n > 0 && !s.includes(want.slice(0, n))) n--; return n; };
+  const best = new Map<string, number>(); // per described engine (one engine can appear in the compose and the deploy log)
+  for (const e of engines) { const k = describeEngine(e); best.set(k, Math.max(best.get(k) ?? 0, score(e))); }
+  const ranked = [...best.entries()].sort((a, b) => b[1] - a[1]);
+  if (!ranked.length || ranked[0][1] < 6 || (ranked[1] && ranked[1][1] >= ranked[0][1])) return undefined;
+  return engines.find((e) => describeEngine(e) === ranked[0][0]);
+}
+
+/** The policy check. Blocked => fail (the model is hidden). Nothing identifiable => skip, said plainly.
+ *  With the model's id, the engine that serves it is named first and the others are counted (NIGHT-1ai). */
+export function engineCheck(engines: Engine[], served: EngineBlock[] | undefined, by = 'your device', model?: string): Check {
   const blocks = [...BUILTIN_BLOCKS, ...(served ?? [])];
   const hits = engines.flatMap((e) => blocks.filter((b) => blockMatches(b, e)).map((b) => ({ e, b })));
   if (hits.length) {
@@ -190,6 +207,11 @@ export function engineCheck(engines: Engine[], served: EngineBlock[] | undefined
   const note = (served as BlockList | undefined)?.note;
   const listNote = note ? `; ${note}` : served === undefined ? "; r0's emergency list could not be loaded, built-in list used" : '';
   const kinds = [...new Set(engines.map(describeEngine))];
+  const mine = engineForModel(engines, model);
+  if (mine) {
+    const others = kinds.length - 1;
+    return { id: 'engine', label: ENGINE_LABEL, status: 'pass', detail: `${describeEngine(mine)} for this model${others ? `, next to ${others} other model server${others === 1 ? '' : 's'} on the same machine` : ''}${listNote}`, by };
+  }
   return { id: 'engine', label: ENGINE_LABEL, status: 'pass', detail: `${kinds.slice(0, 3).join(', ')}${kinds.length > 3 ? ` +${kinds.length - 3}` : ''}${listNote}`, by };
 }
 

@@ -107,7 +107,7 @@ export async function verifyNearReport(report: any, o: NearVerifyOptions): Promi
     return ok ? oa.key_config : undefined;
   };
   const policySteps = (engines: Engine[], containers: ReturnType<typeof auditAppConfig>) => {
-    checks.push(engineCheck(engines, o.engineBlocks, BY));
+    checks.push(engineCheck(engines, o.engineBlocks, BY, o.model));
     checks.push(engineAdvisoryCheck(engines, BY));
     checks.push(composeAuditCheck(containers, BY));
     checks.push(operatorCheck('NEAR AI', BY));

@@ -231,6 +231,14 @@ describe('inference software line', () => {
     expect(r.sentence).toBe("The enclave runs SGLang (model-sg-x, deploy 4995487837). It is not on r0's list of known-vulnerable builds.");
     expect(r.detail).toMatch(/emergency list/);
   });
+  it('NIGHT-1ai: on a shared machine names the engine for this model first and counts the others; the list is not repeated', () => {
+    const r = row(messageRows(msg(withEngine('pass', "SGLang (model-sg-qwen36-35b-a3b-fp8-tp1-r1, deploy cfe77767eb) for this model, next to 10 other model servers on the same machine; block list matches r0's public key log (3)"))), 'engine');
+    expect(r.sentence).toBe("The enclave runs SGLang (model-sg-qwen36-35b-a3b-fp8-tp1-r1, deploy cfe77767eb) for this model, next to 10 other model servers on the same machine. None of them is on r0's list of known-vulnerable builds.");
+    expect(r.detail).toBe("Block list matches r0's public key log (3).");
+    const many = row(messageRows(msg(withEngine('pass', 'vLLM (model-vllm-dsv41-p0, deploy 1), vLLM (model-vllm-dsv41-p1, deploy 1), vLLM (model-vllm-dsv41-p2, deploy 1) +5'))), 'engine');
+    expect(many.sentence).toMatch(/\+5\. None of them is on r0's list/);
+    expect(many.detail).toBeUndefined();
+  });
   it('says plainly when the engine is not named, and is absent for older answers', () => {
     expect(row(messageRows(msg(withEngine('skip', 'not named'))), 'engine').sentence).toMatch(/does not name the inference software/);
     expect(messageRows(msg(snap())).find((r) => r.id === 'engine')).toBeUndefined();

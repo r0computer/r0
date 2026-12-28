@@ -101,11 +101,14 @@ export function messageRows(m: Msg, receiptChecks?: Check[], anchorNote?: string
     const eng = checks.find((c) => c.id === 'engine');
     if (eng && !demo) {
       const what = eng.detail?.replace(/;.*$/, '').replace(/ is blocked:.*$/, '');
+      // NIGHT-1ai: a shared machine runs several model servers; the list itself is the sentence, so the detail line keeps
+      // only where the block list came from (it repeated the whole list before).
+      const several = /[)…], | \+\d|next to \d/.test(what ?? ''), note = eng.detail?.includes(';') ? eng.detail.replace(/^[^;]*;\s*/, '') : '';
       rows.push({ id: 'engine', title: 'Inference software', status: eng.status,
-        sentence: eng.status === 'pass' ? `The enclave runs ${what}. It is not on r0's list of known-vulnerable builds.`
+        sentence: eng.status === 'pass' ? `The enclave runs ${what}. ${several ? 'None of them is' : 'It is not'} on r0's list of known-vulnerable builds.`
           : eng.status === 'fail' ? `Blocked: ${eng.detail}.`
           : 'The attested data does not name the inference software, so r0 could not check it against known-vulnerable builds.',
-        detail: eng.status === 'pass' ? eng.detail : undefined });
+        detail: eng.status === 'pass' && note ? (note.startsWith('r0') ? note : note[0].toUpperCase() + note.slice(1)) + '.' : undefined });
     }
 
     // 5. Encryption to the enclave key

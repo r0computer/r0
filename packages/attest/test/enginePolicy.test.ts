@@ -4,7 +4,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { verifyNearReport } from '../src/near.ts';
 import { bytesToHex } from '../src/bytes.ts';
 import { blockValue, loggedBlocks, mergeBlocks } from '../src/enginePolicy.ts';
-import { enginesInCompose, enginesInDeployLog, engineCheck, parseBlocks, kindOfImage, kindOfService, BUILTIN_BLOCKS, type EngineBlock, type Engine } from '../src/enginePolicy.ts';
+import { enginesInCompose, enginesInDeployLog, engineCheck, engineForModel, parseBlocks, kindOfImage, kindOfService, BUILTIN_BLOCKS, type EngineBlock, type Engine } from '../src/enginePolicy.ts';
 
 const dir = new URL('./fixtures/', import.meta.url);
 const report = JSON.parse(fs.readFileSync(new URL('near-qwen3.8-27b-ed25519.json', dir), 'utf8'));
@@ -122,5 +122,27 @@ describe('inference software policy', () => {
     expect(unchecked.note).toMatch(/key log could not be checked/);
     expect(mergeBlocks(undefined, undefined)).toBeUndefined();
     expect(mergeBlocks([b], [a], true)!.note).toMatch(/as last checked on this device/);
+  });
+
+  // NIGHT-1ai: the service list of NEAR AI's shared machine on 2026-12-28 (one enclave, eleven model servers).
+  const shared: Engine[] = ['model-vllm-whisper-large-v3-tp1', 'model-vllm-qwen3vl-30b-a3b-fp8-tp1', 'model-vllm-qwen3-reranker-0', 'model-vllm-qwen3-embedding-0',
+    'model-vllm-glm53-a-prefill0', 'model-vllm-glm53-a-decode0', 'model-sg-qwen38-27b-fp8-tp1-coloc', 'model-sg-qwen36-35b-a3b-fp8-tp1-r1',
+    'model-sg-glm53-w4afp8-tp2-r2', 'model-sg-glm53-w4afp8-tp2-r1', 'model-sg-flux2-klein-4b-tp1']
+    .map((service) => ({ kind: service.includes('-sg-') ? 'SGLang' : 'vLLM', source: 'deploy-log', service, commit: 'cfe77767eb'.padEnd(40, '0') } as Engine));
+  it('NIGHT-1ai: names the engine that serves the model on a shared machine, and never guesses', () => {
+    expect(engineForModel(shared, 'Qwen/Qwen3.6-35B-A3B-FP8')?.service).toBe('model-sg-qwen36-35b-a3b-fp8-tp1-r1');
+    expect(engineForModel(shared, 'Qwen/Qwen3.8-27B')?.service).toBe('model-sg-qwen38-27b-fp8-tp1-coloc');
+    expect(engineForModel(shared, 'Qwen/Qwen3-VL-30B-A3B-Instruct')?.service).toBe('model-vllm-qwen3vl-30b-a3b-fp8-tp1');
+    expect(engineForModel([{ kind: 'vLLM', source: 'deploy-log', service: 'model-vllm-kimi-k3' } as Engine], 'moonshotai/kimi-k3.1-pro')?.service).toBe('model-vllm-kimi-k3');
+    expect(engineForModel(shared, 'deepseek-ai/DeepSeek-V4.1-Flash-1214')).toBeUndefined(); // dsv41: no clear match, nothing named
+    expect(engineForModel(shared.filter((e) => /glm53-w4/.test(e.service!)), 'zai-org/GLM-5.3-FP8')).toBeUndefined(); // two equal matches
+    expect(engineForModel(shared, undefined)).toBeUndefined();
+    const c = engineCheck(shared, [], 'x', 'Qwen/Qwen3.6-35B-A3B-FP8');
+    expect(c.status).toBe('pass');
+    expect(c.detail).toBe('SGLang (model-sg-qwen36-35b-a3b-fp8-tp1-r1, deploy cfe77767eb) for this model, next to 10 other model servers on the same machine');
+    expect(engineCheck(shared.slice(7, 8), [], 'x', 'Qwen/Qwen3.6-35B-A3B-FP8').detail).toBe('SGLang (model-sg-qwen36-35b-a3b-fp8-tp1-r1, deploy cfe77767eb) for this model');
+    expect(engineCheck(shared, [], 'x').detail).toMatch(/ \+8$/); // no model: the list as before
+    // a block still fails whichever engine serves the model
+    expect(engineCheck(shared, [{ commit: 'cfe77767eb'.padEnd(40, '0'), reason: 't', since: '2026-12-28' }], 'x', 'Qwen/Qwen3.6-35B-A3B-FP8').status).toBe('fail');
   });
 });
