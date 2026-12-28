@@ -88,7 +88,7 @@ Base are in "Real USDC on Base" below.
 
 1. Credits for verified models, 0.10 for 100. You send one payment; your questions go encrypted to a checked
    enclave, not with the payment. You get 100 blind credits (1 to about 40 per message) and a signed receipt with
-   each answer. This is what the "Pay" section above does.
+   each text answer. This is what the "Pay" section above does.
 2. Machine check of an AI enclave, 0.01. You send a model id r0 lists (optionally your own nonce or the provider's
    report), nothing else. You get every hardware check as passed, warning, not checked or failed, with the raw
    evidence from Intel, AMD and NVIDIA, signed by r0.

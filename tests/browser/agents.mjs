@@ -69,9 +69,9 @@ for (const width of [320, 390, 1280]) {
   const p = await open({ viewport: { width, height: 844 }, permissions: ['clipboard-read', 'clipboard-write'] });
   const shelf = p.locator('section.shelf');
   await shelf.getByRole('heading', { level: 2, name: 'What an agent can buy' }).waitFor();
-  assert.equal((await shelf.locator('.tag').textContent()).trim(), 'Test network');
+  assert.equal((await shelf.locator('.tag').textContent()).trim(), 'Base mainnet and test network'); // X402-open (26 Dec): real USDC on Base too
   const items = await shelf.locator('.items > li').evaluateAll((l) => l.map((x) => [x.id, x.querySelector('.price').textContent, x.querySelectorAll('dt').length, x.querySelector('code[id^="ex-"]').textContent, !!x.querySelector('.check code')]));
-  assert.deepEqual(items.map((i) => [i[0], i[1]]), [['buy-credits', '0.10 test USDC'], ['buy-check', '0.01 test USDC'], ['buy-notary', '0.01 test USDC'], ['buy-report', '0.05 test USDC']]);
+  assert.deepEqual(items.map((i) => [i[0], i[1]]), [['buy-credits', '0.10 USDC'], ['buy-check', '0.01 USDC'], ['buy-notary', '0.01 USDC'], ['buy-report', '0.05 USDC']]);
   for (const i of items) { assert.equal(i[2], 2, `${i[0]}: what goes in, what comes out`); assert.match(i[3], /^node r0\.mjs /); assert.ok(i[4], `${i[0]}: how to check the result`); }
   assert.equal(await p.locator('#payee').innerText(), '0xd3a062b3753Cda79375A11cb62444FE7aC0890a3');
   const copies = shelf.locator('button[data-copy]');

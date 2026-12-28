@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://api.r0.computer; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'" />
   <title>r0 for agents: open models in verified hardware, paid by the agent</title>
-  <meta name="description" content="Agents ask open models that run in hardware enclaves and keep a signed receipt for every answer. With x402 (real USDC on Base) they can also buy a machine check of an enclave, a timestamp or a report on a Base address. Test network." />
-  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="r0 for agents" /><meta property="og:description" content="Agents ask open models that run in hardware enclaves, pay with x402, and keep a signed receipt for every answer." /><meta property="og:url" content="https://agents.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
+  <meta name="description" content="Agents ask open models that run in hardware enclaves; text answers from Verified models come with a signed receipt. With x402 (real USDC on Base) they can also buy a machine check of an enclave, a timestamp or a report on a Base address. Test network." />
+  <meta property="og:type" content="website" /><meta property="og:site_name" content="r0" /><meta property="og:title" content="r0 for agents" /><meta property="og:description" content="Agents ask open models that run in hardware enclaves and pay with x402. Text answers from Verified models come with a receipt." /><meta property="og:url" content="https://agents.r0.computer/" /><meta property="og:image" content="https://r0.computer/og.png" />
   <meta name="twitter:card" content="summary_large_image" /><meta name="twitter:site" content="@r0computer" />
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
   <link rel="alternate" type="text/markdown" href="/agent.md" title="r0 for agents (plain text)" />
@@ -68,7 +68,7 @@
             <div class="item-head"><h3>Credits for verified models</h3><span class="price">0.10 USDC</span></div>
             <dl>
               <dt>You send</dt><dd>One payment for a pack of 100 blind credits. Your questions go encrypted to a checked enclave, not with the payment.</dd>
-              <dt>You get</dt><dd>100 credits; a message costs 1 to about 40, by model. Each answer comes with a signed receipt. r0 cannot link the credits to the wallet that paid.</dd>
+              <dt>You get</dt><dd>100 credits; a message costs 1 to about 40, by model. Text answers come with a signed receipt. r0 cannot link the credits to the wallet that paid.</dd>
             </dl>
             <div class="box"><code id="ex-credits">node r0.mjs chat --key-file wallet.key --receipt answer.json "What is a Merkle tree?"</code><button type="button" data-copy="ex-credits" aria-label="Copy the credits example" hidden>Copy</button></div>
             <p class="check">Check the result: <code>node r0.mjs verify answer.json</code>, or open the file at <a href="https://proof.r0.computer/check">proof.r0.computer/check</a>.</p>
@@ -130,7 +130,7 @@
         <h2 id="h-uses">What agents use it for</h2>
         <ul class="uses">
           <li><h3>Trading agent</h3><p>Its strategy and positions stay out of the model provider's logs: the question is encrypted to checked hardware. The agent pays per pack from its own wallet. r0 only answers: it never signs or trades for anyone.</p></li>
-          <li><h3>Wallet agent</h3><p>Balances, addresses and plans are read by a model in an enclave, not by a company's servers. Each answer has a receipt you can check against the chain later.</p></li>
+          <li><h3>Wallet agent</h3><p>Balances, addresses and plans are read by a model in an enclave, not by a company's servers. Each text answer has a receipt you can check against the chain later.</p></li>
           <li><h3>Agent with customer data</h3><p>Support mail and records go only to a model whose hardware passed the check. The receipt shows which model and which enclave answered.</p></li>
         </ul>
       </section>
