@@ -33,7 +33,8 @@ describe('NIGHT-3ao', () => {
 
   it('the project-folder rule still holds, and a name that really has the characters wins', async () => {
     const { d, w } = ws();
-    await expect(w.call('read_file', { path: "'/etc/hostname'" })).rejects.toThrow(/is outside the project folder/);
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'r0ao-out-')); fs.writeFileSync(path.join(other, 'x.txt'), 'z\n');
+    await expect(w.call('read_file', { path: `'${path.join(other, 'x.txt')}'` })).rejects.toThrow(/is outside the project folder/);
     fs.writeFileSync(path.join(d, "'q'"), 'real\n');
     expect(await w.call('read_file', { path: "'q'" })).toBe('real\n');
   });
