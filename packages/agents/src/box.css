@@ -85,3 +85,4 @@ footer { padding-top: 16px; padding-bottom: 40px; font-size: .875rem; color: var
   .record > div { grid-template-columns: 110px minmax(0, 1fr); gap: 16px; }
   .box { padding: 22px; }
 }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

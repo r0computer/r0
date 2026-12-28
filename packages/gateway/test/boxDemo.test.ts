@@ -48,7 +48,12 @@ describe('black box gateway (BOX-page)', () => {
     expect(env.R0_LIVE_LIMIT).toBe(String(BOX_RUNS_PER_DAY));
     expect(env.R0_LIVE_COUNTER).toBe(path.join(s.dir, 'box/live.json'));
     expect(Object.keys(env).sort()).toEqual(['HOME', 'PATH', 'R0_BOX_MOMENT', 'R0_DEMO_KEY', 'R0_DEMO_MODEL', 'R0_LIVE_COUNTER', 'R0_LIVE_LIMIT']);
-    const st: any = (await routes['GET /v1/demo/box']({ ...req(null), method: 'GET' }) as any).body;
+    const got: any = await routes['GET /v1/demo/box']({ ...req(null), method: 'GET' });
+    const st: any = JSON.parse(new TextDecoder().decode(got.body));
+    // BOX-base: no cache keeps an old state; an unchanged state answers 304
+    expect(got.headers['cache-control']).toBe('no-cache');
+    const again: any = await routes['GET /v1/demo/box']({ ...req(null), method: 'GET', headers: { 'if-none-match': got.headers.etag } });
+    expect(again.status).toBe(304);
     const j = typeof st === 'string' ? JSON.parse(st) : st;
     expect(j).toMatchObject({ limit: BOX_RUNS_PER_DAY, used: 1, left: BOX_RUNS_PER_DAY - 1, canRun: true, signer: '0xSIGNER' });
     expect(j.records).toHaveLength(4);

@@ -4,10 +4,11 @@
 import { BOX_MOMENTS, decisionOf } from '../../cli/src/boxMoments.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import { receiptLink } from '../../attest/src/receiptLink.ts';
+import { watchUntil, waitingWords, type WatchOpts } from '../../attest/src/anchorWatch.ts';
 
 export const API = 'https://api.r0.computer/v1/demo/box';
 export interface BoxRecord { id: number; moment: number; at: string; model: string; ms: number; receipt: Receipt }
-export interface BoxState { limit: number; used: number; left: number; perVisitor: number; canRun: boolean; why?: string; signer: string; nextAt?: number; records: (BoxRecord | null)[] }
+export interface BoxState { limit: number; used: number; left: number; perVisitor: number; canRun: boolean; why?: string; signer: string; nextAt?: number; /** ANCHOR-1min: the interval between rounds (ms) */ every?: number; records: (BoxRecord | null)[] }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export const when = (iso: string) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(iso) ? iso.slice(0, 16).replace('T', ' ') + ' UTC' : iso);
@@ -101,6 +102,31 @@ function mount() {
     showDecision();
     $('h-open').focus({ preventScroll: false });
     await check(true);
+    watchBase(r);
+  }
+
+  // BOX-base: a record not on Base yet turns to yes while the page is open. It looks again at the black box's public
+  // state (the same for every visitor) every 10 s while the tab is visible, for at most 10 minutes.
+  let watching: { stop: () => void } | undefined;
+  function watchBase(r: BoxRecord) {
+    watching?.stop(); watching = undefined;
+    if (r.receipt.anchor) return;
+    const mine = (s: BoxState | undefined) => s?.records?.[r.moment]?.receipt?.receiptHash === r.receipt.receiptHash ? s.records[r.moment] : null;
+    watching = watchUntil<BoxState | undefined>({
+      poll: async () => { const x = await fetch(API, { cache: 'no-cache' }); return x.ok ? await x.json() : undefined; },
+      done: (s) => !!mine(s)?.receipt.anchor || rec !== r,
+      onResult: (s) => {
+        if (rec !== r) return;
+        if (s) state = { ...s };
+        const got = mine(s);
+        if (got?.receipt.anchor) { rec = { ...r, receipt: { ...r.receipt, anchor: got.receipt.anchor } }; void check(true).then(() => { $('base-say').textContent = 'The record is on Base now.'; }); return; }
+        if (edited === undefined) { const b = $('r-base'); const w = waitingWords(s?.nextAt !== undefined ? { nextAt: s.nextAt, every: s.every } : undefined, Date.now()); const t = `${w.onBase} Leave this page open.`; if (b.textContent !== t) b.textContent = t; }
+      },
+      onExpire: () => { if (rec === r && edited === undefined) $('r-base').textContent = 'Not on Base yet after 10 minutes of looking. Pick this moment again later to look again.'; },
+      visible: () => document.visibilityState !== 'hidden',
+      onVisibility: (cb) => { document.addEventListener('visibilitychange', cb); return () => document.removeEventListener('visibilitychange', cb); },
+      ...(globalThis as { r0BoxWatch?: Partial<WatchOpts<BoxState | undefined>> }).r0BoxWatch,
+    });
   }
 
   function showDecision() {

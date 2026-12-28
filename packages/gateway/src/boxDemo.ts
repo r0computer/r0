@@ -8,6 +8,7 @@
 // When no live run can happen, the page shows the last real record of that moment and says so.
 // Records hold only the fixed made-up moment, the model's answer and the receipt (its salt included: the text is
 // public, so anyone can check it). Never anything about the visitor.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
@@ -30,7 +31,8 @@ export interface BoxDemoOpts {
   dir: string; script: string; keyFile: string;
   signer: () => string;               // r0's receipt key (address)
   proofOf?: ProofOf;
-  nextAt?: () => number;              // next anchoring round (unix ms)
+  nextAt?: () => number;              // next anchoring round (unix ms; the planned time, stable between calls)
+  every?: () => number;               // ANCHOR-1min: the interval between rounds (ms)
   chainOf?: (network: string) => number | undefined;
   contractOf?: (chainId: number) => string | undefined;
   progressFile?: string;
@@ -83,7 +85,7 @@ export class BoxDemo {
   state() {
     const d = this.day(), why = this.why();
     return { network: 'Base Sepolia (testnet) for the agent\'s credits', limit: BOX_RUNS_PER_DAY, used: d.runs, left: Math.max(0, BOX_RUNS_PER_DAY - d.runs), perVisitor: BOX_RUNS_PER_CALLER,
-      canRun: !why, ...(why ? { why } : {}), signer: this.o.signer(), nextAt: this.o.nextAt?.(), records: BOX_MOMENTS.map((_, i) => this.record(i) ?? null) };
+      canRun: !why, ...(why ? { why } : {}), signer: this.o.signer(), nextAt: this.o.nextAt?.(), ...(this.o.every ? { every: this.o.every() } : {}), records: BOX_MOMENTS.map((_, i) => this.record(i) ?? null) };
   }
 
   /** Runs one moment and answers when it ends: the new record, or why not with the last real record of that moment. */
@@ -142,7 +144,14 @@ export class BoxDemo {
   routes(): Record<string, Handler> {
     const cors = { 'access-control-allow-origin': '*', 'cache-control': 'no-store' };
     return {
-      'GET /v1/demo/box': async () => json(200, this.state(), cors),
+      // BOX-base: the page looks again every 10 s while a record waits for Base; an unchanged state answers 304.
+      'GET /v1/demo/box': async (r: Req) => {
+        const body = JSON.stringify(this.state());
+        const tag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+        const h = { ...cors, 'cache-control': 'no-cache', etag: tag, 'access-control-expose-headers': 'etag' };
+        if (r.headers?.['if-none-match'] === tag) return { status: 304, headers: h };
+        return { status: 200, body: new TextEncoder().encode(body), headers: { 'content-type': 'application/json', ...h } };
+      },
       'POST /v1/demo/box/run': async (r: Req) => {
         if (r.body.length) return json(400, { error: 'This takes no text: pick a moment by its number.' }, cors);
         const m = Number(r.query.get('moment'));

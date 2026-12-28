@@ -48,6 +48,7 @@ async function run(width, height, path) {
     return r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(JSON.parse(r.request().postData()).map((x) => ({ jsonrpc: '2.0', id: x.id, result: res(x) }))) });
   });
   await page.goto(new URL(path, U).href);
+  const at = (x) => new URL('check/', U).href + receiptLink(x).slice(receiptLink(x).indexOf('#'));
   const result = page.locator('#check .result'), title = async (re) => { await page.waitForFunction((s) => new RegExp(s).test(document.querySelector('#check .result')?.textContent ?? ''), re.source, { timeout: 15000 }); return result.innerText(); };
   const file = (x, name = 'r.json') => page.setInputFiles('#rc-file', { name, mimeType: 'application/json', buffer: Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)) });
   const paste = async (x) => { await page.fill('#rc-text', JSON.stringify(x)); await page.getByRole('button', { name: 'Check on Base' }).click(); };
@@ -66,18 +67,119 @@ async function run(width, height, path) {
   await file({ kind: 'r0-answer-proof', receipt: { ...good, anchor: { v: 1, chainId: 84532, contract: ANCHOR_CONTRACT, root, proof: proofs.get(leaves[4]), block: 74670759 } } }); await title(/Anchored on Base Sepolia in batch 11/); // proof in the file: no list needed
   await file(good); await title(/Could not be checked/); await file({ ...good, format: undefined }); await title(/Issued before proofs/);
   st.list = true; st.nodes = false; await file(good); await title(/Base Sepolia could not be read/); await file(mainBatch[0]); await title(/Base could not be read/);
-  // NIGHT-1: a receipt link from the app is checked on load, without a file; a fresh one says to keep the link.
+  // NIGHT-1 / BOX-base: a receipt link is checked on load; the result comes first, the form waits closed below.
   if (path === 'check/') {
     st.nodes = true; st.list = true;
-    const at = (x) => new URL('check/', U).href + receiptLink(x).slice(receiptLink(x).indexOf('#'));
-    await page.goto(at(good)); assert.match(await title(/Anchored on Base Sepolia in batch 11/), /block 74,670,759/);
-    assert.equal(await page.locator('#rc-name').innerText(), 'Receipt from the link');
-    await page.goto(at(fresh)); assert.match(await title(/Not anchored yet/), /Keep this page or its link/);
+    await page.goto(at(good)); assert.match(await title(/This receipt is on Base/), /On Base\s*Yes: batch 11, 21? ?[\s\S]*Base Sepolia, a test network[\s\S]*Transaction on Basescan/);
+    assert.equal(await page.locator('#check > :first-child').getAttribute('class'), 'result ok watch', 'the result comes first');
+    assert.equal(await page.locator('#check details.another').evaluate((d) => d.open), false, 'the form waits closed');
+    assert.equal(await page.locator('#rc-name').textContent(), 'Receipt from the link');
     await page.goto(new URL('check/', U).href + '#r=ab$c'); await title(/Cannot read this link/);
-    await page.goto(at(mainBatch[2])); await title(/Anchored on Base in batch 2/); // hash change on the same page
+    assert.equal(await page.locator('#check details.another').evaluate((d) => d.open), true, 'a broken link opens the form');
+    await page.goto(at(mainBatch[2])); await title(/This receipt is on Base[\s\S]*batch 2/); // hash change on the same page
+    await page.goto(at({ ...good, core: { ...good.core, model: 'other' } })); await title(/This file was changed/);
+    assert.equal(await page.locator('#check details.another').evaluate((d) => d.open), true);
   }
   const all = sent.join('\n');
   for (const s of ['SECRET', leaves[4], good.receiptHash, good.salt, good.core.contentHash]) assert.ok(!all.includes(s.replace(/^0x/, '')), 'a request held ' + s.slice(0, 12));
   assert.deepEqual(errors, []); await ctx.close();
 }
-try { await Promise.all([run(390, 844, 'check/'), run(1280, 900, 'check/'), run(390, 844, '')]); console.log('proofcheck: ok', browserName); } finally { await b.close(); }
+// BOX-base: a fresh receipt from a link is watched: every 10 s while visible, at most 10 minutes, conditional requests,
+// one announcement per change; it turns to "on Base" without a reload. Slow rounds, a node that is down, a hidden tab.
+async function watchRun(width, height, ua) {
+  const ctx = await b.newContext({ viewport: { width, height }, ...(ua ? { userAgent: ua } : {}) }), page = await ctx.newPage(), errors = [], sent = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|access control/i.test(m.text())) errors.push(m.text()); });
+  page.on('request', (r) => sent.push(r.url() + ' ' + (r.postData() ?? '')));
+  const wl = { v: 1, chainId: 8453, contract: MAINNET_ANCHOR_CONTRACT, upTo: now - 50 * 60_000, nextAt: now + 40_000, every: 60_000, batches: [...mainList.batches] };
+  const st = { nodes: true, lists: 0, n304: 0, version: 1 };
+  const roots = () => new Map(wl.batches.map((x, i) => [buildTree(x.leaves).root, { i, ...x }]));
+  await page.route('**/batches-8453.json', (r) => {
+    st.lists++; st.hdr = r.request().headers();
+    const tag = `"v${st.version}"`;
+    if (r.request().headers()['if-none-match'] === tag) { st.n304++; return r.fulfill({ status: 304, headers: { etag: tag } }); }
+    return r.fulfill({ contentType: 'application/json', headers: { etag: tag }, body: JSON.stringify(wl) });
+  });
+  await page.route('**/batches.json', (r) => r.fulfill({ contentType: 'application/json', headers: { etag: '"s"' }, body: JSON.stringify(list) }));
+  await page.route((u) => u.origin !== new URL(U).origin, async (r) => {
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+    if (!st.nodes) return r.fulfill({ status: 429, headers: cors });
+    const res = (x) => {
+      if (x.method === 'eth_getLogs') { const hit = roots().get(x.params[0].topics[2]); return hit && Number(x.params[0].fromBlock) === hit.block ? [{ address: MAINNET_ANCHOR_CONTRACT, topics: [ROOT_ANCHORED, w(hit.batch), x.params[0].topics[2]], data: w(1), blockNumber: w(hit.block), transactionHash: hit.tx }] : []; }
+      if (x.method === 'eth_call') { const hit = roots().get('0x' + x.params[0].data.slice(10)); return x.params[0].to === MAINNET_ANCHOR_CONTRACT && hit ? w(Math.floor(now / 1000) - 30) : w(0); }
+      return w(0);
+    };
+    return r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(JSON.parse(r.request().postData()).map((x) => ({ jsonrpc: '2.0', id: x.id, result: res(x) }))) });
+  });
+  await page.clock.install({ time: now });
+  const said = [];
+  await page.exposeFunction('r0said', (t) => said.push(t));
+  await page.addInitScript(() => { addEventListener('DOMContentLoaded', () => { const s = document.getElementById('rc-say'); if (s) new MutationObserver(() => window.r0said(s.textContent)).observe(s, { childList: true, characterData: true, subtree: true }); }); });
+  const at = (x) => new URL('check/', U).href + receiptLink(x).slice(receiptLink(x).indexOf('#'));
+  const res = page.locator('#check .result');
+  const until = (re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('#check .result')?.textContent ?? ''), re.source, { timeout: 15000 });
+  const fresh2 = make(77, iso(0.3));
+  await page.goto(at(fresh2));
+  await until(/Going on Base in about a minute/);
+  const t0 = await res.innerText();
+  assert.match(t0, /Made\s*\d+ \w{3} 2026, \d\d:\d\d UTC, Qwen\/Qwen3\.6-35B-A3B-FP8/);
+  assert.match(t0, /Unchanged since then\s*Yes: your device computed its fingerprint again\./);
+  assert.match(t0, /On Base\s*Not yet: the next round is at about \d\d:\d\d UTC\./);
+  assert.match(t0, /Leave this page open\./);
+  assert.equal(await page.locator('#check .result').getAttribute('role'), null, 'the rows are not a live region');
+  if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/watch-waiting-${width}.png`, fullPage: true });
+  const lists0 = st.lists;
+  await page.clock.runFor(10_500); await page.waitForTimeout(200);
+  assert.ok(st.lists > lists0, 'looks again after 10 s');
+  // (the 304 itself: routed answers skip the browser cache, so it is checked against nginx and the gateway instead)
+  // the batch goes out: the next look turns the rows to yes, without a reload
+  wl.batches.push({ leaves: [leafOf(fresh2.receiptHash)], tx: w(0xabc), block: 73600000, batch: 160 }); wl.upTo = now; st.version++;
+  await page.clock.runFor(10_500);
+  await until(/This receipt is on Base/);
+  const t1 = await res.innerText();
+  assert.match(t1, /On Base\s*Yes: batch 160, \d+ \w{3} 2026, \d\d:\d\d UTC\.\s*Transaction on Basescan/);
+  assert.match(await res.locator('a').getAttribute('href'), /^https:\/\/basescan\.org\/tx\/0x0+abc$/);
+  assert.equal(await page.locator('#check > :first-child').getAttribute('class'), 'result ok watch');
+  if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/watch-onbase-${width}.png`, fullPage: true });
+  assert.deepEqual(said, ['Going on Base in about a minute. Leave this page open.', 'This receipt is on Base.'], 'announced once per change');
+  const after = st.lists; await page.clock.runFor(60_000); assert.equal(st.lists, after, 'no more looks once it is on Base');
+  // keyboard: Tab reaches the transaction link, then "Check another receipt", which opens with Enter
+  await page.locator('#check .result a').focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Check another receipt');
+  await page.keyboard.press('Enter'); assert.equal(await page.locator('#check details.another').evaluate((d) => d.open), true);
+  // slow rounds: every 10 minutes, then every hour
+  const pnow = () => page.evaluate(() => Date.now()); // the page's (fake) clock has moved on
+  wl.every = 600_000; wl.nextAt = (await pnow()) + 8 * 60_000 + 1000; st.version++;
+  await page.goto(at(make(78, iso(0.2)))); await until(/Going on Base in about (8|9) min/);
+  wl.every = 3600_000; wl.nextAt = (await pnow()) - 5 * 60_000; st.version++;
+  await page.goto(at(make(79, iso(0.2)))); await until(/Going on Base in about (55|56) min/);
+  // a node that is down while the batch is out: "could not tell", looking again; back up: yes
+  wl.every = 60_000; wl.nextAt = (await pnow()) + 30_000; st.version++;
+  const fresh3 = make(80, iso(0.2));
+  await page.goto(at(fresh3)); await until(/Going on Base in about a minute/);
+  st.nodes = false; wl.batches.push({ leaves: [leafOf(fresh3.receiptHash)], tx: w(0xabd), block: 73600100, batch: 161 }); st.version++;
+  await page.clock.runFor(10_500); await until(/Could not tell just now: Base could not be read/);
+  assert.match(await res.innerText(), /Looking again/);
+  st.nodes = true; await page.clock.runFor(10_500); await until(/This receipt is on Base[\s\S]*batch 161/);
+  // a hidden tab does not look; it looks again when it is shown
+  const fresh4 = make(81, iso(0.2));
+  await page.goto(at(fresh4)); await until(/Going on Base/);
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+  const hid = st.lists; await page.clock.runFor(60_000); await page.waitForTimeout(200);
+  assert.equal(st.lists, hid, 'no looks while hidden');
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
+  await page.waitForTimeout(300); assert.ok(st.lists > hid, 'looks again when shown');
+  // ten minutes of looking, then it stops and says to open the link again later
+  for (let i = 0; i < 64; i++) { await page.clock.runFor(10_100); await page.waitForTimeout(30); } // each look waits for its answer
+  await until(/Still not on Base after 10 minutes of looking\. Open the link again later/);
+  const end = st.lists; await page.clock.runFor(5 * 60_000); assert.equal(st.lists, end, 'stopped after 10 minutes');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
+  // r0's side (this site) never learns which receipt is watched; a public node sees the root it is asked for, and a
+  // batch of one receipt has that receipt's leaf as its root (said in docs/security.md T46c)
+  const all = sent.filter((x) => x.startsWith(new URL(U).origin)).map((x) => x.replace(/#.*$/, '')).join('\n');
+  for (const r of [fresh2, fresh3, fresh4]) for (const x of [r.receiptHash, leafOf(r.receiptHash), r.salt]) assert.ok(!all.includes(x.replace(/^0x/, '')), 'a request held part of the receipt');
+  assert.deepEqual(errors, []); await ctx.close();
+}
+const X_APP = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Twitter for iPhone/10.80';
+try { await Promise.all([run(390, 844, 'check/'), run(1280, 900, 'check/'), run(390, 844, ''), watchRun(390, 844), watchRun(1280, 900), watchRun(390, 664, X_APP)]); console.log('proofcheck: ok', browserName); } finally { await b.close(); }

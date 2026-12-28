@@ -31,12 +31,16 @@ const leaf = leafOf(recs[1].receipt.receiptHash), { root, proofs } = buildTree([
 const TX = '0x' + '5e'.repeat(32);
 recs[1].receipt.anchor = { v: 1, chainId: 8453, contract: ANCHOR_CHAINS[8453].contract, root, proof: proofs.get(leaf), block: 40_000_000, batch: 9, tx: TX };
 const live = { ...recs[0], id: 5, at: new Date().toISOString(), ms: 2600, receipt: await makeBoxReceipt('DECISION: SELL 10% OF THE ETH\nWHY: The price is under 3,200 while volume rises.', 0) };
-const api = { canRun: true, posts: [] };
-const state = () => ({ limit: 40, used: api.canRun ? 4 : 40, left: api.canRun ? 36 : 0, perVisitor: 3, canRun: api.canRun, ...(api.canRun ? {} : { why: 'daily_limit' }), signer: r0.address, nextAt: Date.now() + 19 * 60_000, records: recs });
+const api = { canRun: true, posts: [], gets: 0, landed: false, nextAt: () => Date.now() + 19 * 60_000, every: undefined };
+// BOX-base: once `landed`, the live record of moment 0 is in a batch on Base (as GET /v1/demo/box then gives it)
+const liveLeaf = leafOf(live.receipt.receiptHash), liveTree = buildTree([liveLeaf]), TX2 = '0x' + '6f'.repeat(32);
+const liveAnchored = () => ({ ...live, moment: 0, receipt: { ...live.receipt, anchor: { v: 1, chainId: 8453, contract: ANCHOR_CHAINS[8453].contract, root: liveTree.root, proof: [], block: 40_000_100, batch: 10, tx: TX2 } } });
+const state = () => ({ limit: 40, used: api.canRun ? 4 : 40, left: api.canRun ? 36 : 0, perVisitor: 3, canRun: api.canRun, ...(api.canRun ? {} : { why: 'daily_limit' }), signer: r0.address, nextAt: api.nextAt(), ...(api.every ? { every: api.every } : {}), records: api.landed ? [liveAnchored(), ...recs.slice(1)] : recs });
 
 const b = await chromium.launch(), errors = [], asked = new Set();
 const open = async (o = {}, slow = false) => {
-  const c = await b.newContext({ reducedMotion: 'reduce', ...o }), p = await c.newPage(); p.setDefaultTimeout(15000);
+  const { watch: _w, ...co } = o;
+  const c = await b.newContext({ reducedMotion: 'reduce', ...co }), p = await c.newPage(); p.setDefaultTimeout(15000);
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   p.on('request', (r) => asked.add(new URL(r.url()).origin));
@@ -45,7 +49,7 @@ const open = async (o = {}, slow = false) => {
     await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 400, downloadThroughput: 50_000, uploadThroughput: 20_000 }); // about 400 kbit/s, 400 ms
   }
   await p.route('https://api.r0.computer/v1/demo/box**', async (r) => {
-    const post = r.request().method() === 'POST';
+    const post = r.request().method() === 'POST'; if (!post) api.gets++;
     let body = state(), status = 200;
     if (post) {
       assert.equal(r.request().postData() ?? '', '', 'the page sends no text');
@@ -57,11 +61,13 @@ const open = async (o = {}, slow = false) => {
   });
   await p.route('https://mainnet.base.org/**', async (r) => {
     const q = JSON.parse(r.request().postData());
-    const hit = q.method === 'eth_call' && q.params[0].data === ANCHORED_AT + root.slice(2) && q.params[0].to === ANCHOR_CHAINS[8453].contract;
-    const C = ANCHOR_CHAINS[8453].contract, log = { address: C, topics: [ROOT_ANCHORED, '0x' + (9).toString(16).padStart(64, '0'), root], blockNumber: '0x' + (40_000_000).toString(16), transactionHash: TX };
-    const result = q.method === 'eth_getLogs' ? (q.params[0].address === C && q.params[0].topics[2] === root ? [log] : []) : '0x' + (hit ? 1798411000 : 0).toString(16).padStart(64, '0');
+    const C = ANCHOR_CHAINS[8453].contract, known = { [root]: [9, 40_000_000, TX], [liveTree.root]: [10, 40_000_100, TX2] };
+    const hit = q.method === 'eth_call' && q.params[0].to === C && Object.keys(known).find((x) => q.params[0].data === ANCHORED_AT + x.slice(2));
+    const k = q.method === 'eth_getLogs' && q.params[0].address === C ? known[q.params[0].topics[2]] : undefined;
+    const result = q.method === 'eth_getLogs' ? (k ? [{ address: C, topics: [ROOT_ANCHORED, '0x' + k[0].toString(16).padStart(64, '0'), q.params[0].topics[2]], blockNumber: '0x' + k[1].toString(16), transactionHash: k[2] }] : []) : '0x' + (hit ? 1798411000 : 0).toString(16).padStart(64, '0');
     await r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ jsonrpc: '2.0', id: q.id, result }) });
   });
+  if (o.watch) await p.addInitScript((w) => { globalThis.r0BoxWatch = w; }, o.watch);
   await p.goto(url); return p;
 };
 const noOverflow = async (p, w) => assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= w, `no sideways scroll at ${w}px`);
@@ -90,7 +96,8 @@ const verdict = (p) => p.locator('#verdict').innerText();
   assert.equal(await p.locator('#checks li.ok').count(), 3);
   assert.match(await p.locator('#r-told').innerText(), /^Rule: Sell 10% of the ETH if the price falls below 3,200 while trading volume rises\.\nMarket now: ETH is at 3,184/);
   assert.equal(await p.locator('#r-decided strong').innerText(), 'SELL 10% OF THE ETH');
-  await p.locator('#r-base').filter({ hasText: /^Not yet\. r0 usually writes receipts to Base within a minute; the next batch is due in about (19|20) min\.$/ }).waitFor();
+  // BOX-base: the page looks again by itself and says when the next round is
+  await p.locator('#r-base').filter({ hasText: /^Not yet: the next round is at about \d\d:\d\d UTC\. Leave this page open\.$/ }).waitFor();
   const proof = await p.locator('#proof').getAttribute('href');
   assert.match(proof, /^https:\/\/proof\.r0\.computer\/check\/#r=[A-Za-z0-9_-]+$/);
   const shared = JSON.parse(Buffer.from(proof.split('#r=')[1], 'base64url').toString());
@@ -171,6 +178,46 @@ const verdict = (p) => p.locator('#verdict').innerText();
   assert.deepEqual(small, [], 'tap targets at least 32 px high');
   await noOverflow(p, 320);
   await p.context().close();
+}
+
+// 4) BOX-base: the On Base row waits and turns to yes while the page is open, without a reload; phone and desktop.
+for (const [w, h] of [[390, 844], [1280, 900]]) {
+  api.canRun = true; api.landed = false; api.every = 60_000; api.nextAt = () => Date.now() + 40_000;
+  const p = await open({ viewport: { width: w, height: h }, watch: { everyMs: 400 } });
+  const said = [];
+  await p.exposeFunction('r0said', (t) => said.push(t));
+  await p.evaluate(() => new MutationObserver(() => window.r0said(document.getElementById('base-say').textContent)).observe(document.getElementById('base-say'), { childList: true, characterData: true, subtree: true }));
+  await p.locator('.moment').first().click();
+  await p.locator('#r-base').filter({ hasText: /^Not yet: the next round is at about \d\d:\d\d UTC\. Leave this page open\.$/ }).waitFor();
+  await p.locator('#verdict.pass').waitFor();
+  await noOverflow(p, w);
+  if (out) await p.locator('#open').screenshot({ path: `${out}/box-waiting-${w}.png`, caret: 'initial' });
+  const g0 = api.gets; await p.waitForTimeout(1000); assert.ok(api.gets > g0, 'looks again');
+  // changing the record while it waits: the row says no, and looking again does not overwrite it
+  await p.getByRole('button', { name: 'Try to change the record' }).click();
+  await p.waitForTimeout(1000);
+  assert.equal(await p.locator('#r-base').innerText(), 'No: the changed record is not the one r0 wrote to Base.');
+  await p.getByRole('button', { name: 'Put it back' }).click();
+  api.landed = true;
+  await p.locator('#r-base').filter({ hasText: /^Yes, batch 10, since \d{4}-\d\d-\d\d \d\d:\d\d UTC\./ }).waitFor();
+  assert.equal(await p.locator('#r-base a').getAttribute('href'), `https://basescan.org/tx/${TX2}`);
+  await p.locator('#base-say').filter({ hasText: 'The record is on Base now.' }).waitFor({ state: 'attached' });
+  assert.deepEqual(said, ['The record is on Base now.'], 'the change is announced once');
+  const g1 = api.gets; await p.waitForTimeout(1200); assert.equal(api.gets, g1, 'no more looks once it is on Base');
+  await p.locator('#verdict.pass').waitFor();
+  await noOverflow(p, w);
+  if (out) await p.locator('#open').screenshot({ path: `${out}/box-onbase-${w}.png`, caret: 'initial' });
+  await p.context().close();
+}
+// 5) slow rounds (10 minutes), and the looking stops after its limit with a plain sentence
+{
+  api.canRun = true; api.landed = false; api.every = 600_000; api.nextAt = () => Date.now() + 9 * 60_000 + 30_000;
+  const p = await open({ viewport: { width: 390, height: 844 }, watch: { everyMs: 200, maxPolls: 3 } });
+  await p.locator('.moment').first().click();
+  await p.locator('#r-base').filter({ hasText: /^Not on Base yet after 10 minutes of looking\. Pick this moment again later to look again\.$/ }).waitFor();
+  const g = api.gets; await p.waitForTimeout(800); assert.equal(api.gets, g, 'stopped');
+  await p.context().close();
+  api.nextAt = () => Date.now() + 19 * 60_000; api.every = undefined;
 }
 
 const allowed = new Set([new URL(url).origin, 'https://api.r0.computer', 'https://mainnet.base.org']);

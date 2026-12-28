@@ -142,3 +142,11 @@ details.day > summary { cursor: pointer; min-height: 44px; display: flex; align-
 details.day[open] > summary { color: var(--fg); }
 details.day .rows { padding-bottom: 8px; }
 button.more { min-height: 44px; margin: 8px 0; background: none; color: var(--fg); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 14px; font: inherit; cursor: pointer; }
+/* BOX-base: a receipt from a link, watched until it is on Base */
+.result.watch .kv.rows { margin-top: 12px; }
+.result.watch .note-line { margin-top: 12px; color: var(--mut); }
+.result.watch .note-line:empty { display: none; }
+details.another { margin-top: 16px; }
+details.another > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+details.another .form { margin-top: 8px; }
+.check .form { display: grid; gap: 8px; }

@@ -344,7 +344,7 @@ async function main() {
   // BOX-page: agents.r0.computer/blackbox (same wallet as the example agent; its own daily counter in box/).
   const boxDemo = new BoxDemo({
     dir: DATA, script: path.join(import.meta.dirname, '../agent-demo/r0-box-agent.mjs'), keyFile: path.join(SECRETS, 'agent-demo.env'),
-    signer: () => receipts.signer, proofOf: (leaf) => receipts.proof(leaf), nextAt: () => receipts.nextAt(),
+    signer: () => receipts.signer, proofOf: (leaf) => receipts.proof(leaf), nextAt: () => receipts.dueAt(), every: () => receipts.every(),
     chainOf: (n) => PUBLIC_NETWORKS[n], contractOf: (id) => ANCHOR_CHAINS[id]?.contract,
     progressFile: process.env.NODE_ENV === 'production' ? path.join(HOME, 'work/PROGRESS.md') : undefined,
     api: process.env.R0_DEMO_AGENT_API, rpc: process.env.R0_DEMO_AGENT_RPC, model: process.env.R0_DEMO_AGENT_MODEL,
