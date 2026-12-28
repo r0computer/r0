@@ -8,9 +8,14 @@ const pinned = () => caches.open(PIN).then((c) => c.match('/__r0-pin')).then((r)
 const mine = (req) => caches.open(CACHE).then((c) => c.match(req));
 // Voice runtime files were hash-checked when downloaded into the r0-voice-* cache; serve them only from there.
 const voice = (req) => caches.keys().then((ks) => ks.filter((k) => k.startsWith('r0-voice-')).reduce((p, k) => p.then((hit) => hit || caches.open(k).then((c) => c.match(req))), Promise.resolve(undefined)));
+// NIGHT-1ar: a first visit downloaded every file the page had just loaded a second time (all with no-store), on a
+// phone's first load, competing with it. /assets/ names carry a hash of their content (one name, one content), so
+// those may come from the browser's HTTP cache; the page and the manifests are still fetched fresh. App pinning
+// checks the cached files against the build's manifest either way.
+const hashed = (f) => /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/.test(f);
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)
-    .then((c) => fetch('/asset-manifest.json', { cache: 'no-store' }).then((r) => r.json()).then((files) => c.addAll(['/', '/build-manifest.json', ...files].map((f) => new Request(f, { cache: 'no-store' })))))
+    .then((c) => fetch('/asset-manifest.json', { cache: 'no-store' }).then((r) => r.json()).then((files) => c.addAll(['/', '/build-manifest.json', ...files].map((f) => new Request(f, { cache: hashed(f) ? 'default' : 'no-store' })))))
     .then(pinned).then((p) => (p ? undefined : self.skipWaiting())));
 });
 // SA-staletab: a deploy removes the old build's files from the server, but a tab opened before it still runs the old

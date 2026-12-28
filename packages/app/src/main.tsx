@@ -22,4 +22,10 @@ addEventListener('hashchange', () => { if (takePreviewLink()) location.reload();
 addEventListener('storage', (e) => { if (onOtherTab(e)) location.reload(); }); // FIX-previewlink: opened in another tab
 ownMutation(() => render(<Start />, document.getElementById('app')!));
 // Local tests opt in with localStorage r0-sw-local=1 (service workers also run on http://127.0.0.1).
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || (location.hostname === '127.0.0.1' && localStorage.getItem('r0-sw-local') === '1'))) navigator.serviceWorker.register('/sw.js').catch(() => {});
+// NIGHT-1ar: registered once the page has loaded (and a moment later, for the parts the intro fetches), so the worker's
+// copy of the app comes from the browser's cache; registered at once, it downloaded every file the page was loading a
+// second time, on a phone's first visit, competing with that first load.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || (location.hostname === '127.0.0.1' && localStorage.getItem('r0-sw-local') === '1'))) {
+  const reg = () => setTimeout(() => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }, 3000);
+  if (document.readyState === 'complete') reg(); else addEventListener('load', reg, { once: true });
+}
