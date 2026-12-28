@@ -7,7 +7,7 @@
 // has a random, plausible fee (U-simfee), not the 0 a token could look for. Nothing is signed or sent. Text from the token (name, symbol) is quoted and marked unchecked: a
 // token can put instructions for the model into its own name.
 import { decodeFunctionResult, encodeFunctionData, keccak256, parseAbi, toBytes, toEventSelector, type Hex } from 'viem';
-import { formatUnits } from './walletInsight.ts';
+import { formatUnits, TOKENS } from './walletInsight.ts';
 import { pastedAddress } from './pastedAddress.ts';
 import { freshAddress, quote, simulateCalls, ZERO_FEE_NOTE, type Flag, type Reader, type SourceChecker } from './txExplain.ts';
 
@@ -71,6 +71,8 @@ export async function checkToken(chain: TokenChain, token: string, read: Reader,
   const owner = dec<string>('owner', r1[6]?.result), impl = addrIn(r1[7]?.result) ?? addrIn(r1[9]?.result), admin = addrIn(r1[8]?.result) ?? addrIn(r1[10]?.result);
   rep.symbol = symbol ? quote(symbol, 20) : undefined;
   fact('Name and symbol (set by the token itself, unchecked)', `${name !== undefined ? quote(name, 60) : 'unknown'} / ${symbol !== undefined ? quote(symbol, 20) : 'unknown'}`);
+  const fake = imitated(chain, token, name, symbol);
+  if (fake) rep.flags.push({ level: 'danger', text: `This token calls itself ${fake.symbol}, but it is not ${fake.symbol}: the real ${fake.symbol} on ${s.name} is ${fake.address}. Anyone can give a token any name; tokens named like a well-known one and sent to you unasked are a common scam.` });
   if (decimals === undefined || supply === undefined) {
     fact('ERC-20', 'does not answer decimals() and totalSupply() like an ordinary token');
     rep.flags.push({ level: 'warn', text: 'This contract does not answer like an ordinary ERC-20 token, so the amounts below may be wrong.' });
@@ -170,3 +172,15 @@ export function tokenSummary(r: TokenReport): string {
   return ['token check', r.symbol, d ? `${d} danger` : '', w ? `${w} caution` : '', !d && !w ? 'nothing flagged' : ''].filter(Boolean).join(' · ');
 }
 
+
+/** NIGHT-2ak: a token whose symbol or name is that of a well-known token (fixed list, by address) at another address.
+ *  Look-alike letters (Cyrillic or Greek, full-width, invisible characters, spaces) are folded first. */
+const LOOK: Record<string, string> = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E', 'Н': 'H', 'І': 'I', 'К': 'K', 'М': 'M', 'О': 'O', 'Р': 'P', 'Ѕ': 'S', 'Т': 'T', 'Х': 'X', 'У': 'Y', 'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Η': 'H', 'Ι': 'I', 'Κ': 'K', 'Μ': 'M', 'Ν': 'N', 'Ο': 'O', 'Ρ': 'P', 'Τ': 'T', 'Χ': 'X', 'Υ': 'Y', 'Ζ': 'Z' };
+const fold = (x: string) => x.normalize('NFKC').toUpperCase().replace(/[\s\u200b-\u200f\u2060\ufeff\u00ad._-]/g, '').replace(/./g, (c) => LOOK[c] ?? c);
+const NAMES: Record<string, string[]> = { USDC: ['USDCOIN'], USDT: ['TETHERUSD', 'TETHER'], DAI: ['DAISTABLECOIN'], WETH: ['WRAPPEDETHER'], WBTC: ['WRAPPEDBTC'], CBBTC: ['COINBASEWRAPPEDBTC'], CBETH: ['COINBASEWRAPPEDSTAKEDETH'] };
+export function imitated(chain: TokenChain, token: string, name?: string, symbol?: string): { symbol: string; address: string } | undefined {
+  const list = TOKENS[chain] ?? [];
+  if (list.some((t) => t.address.toLowerCase() === token.toLowerCase())) return undefined;
+  const sy = symbol ? fold(symbol) : '', nm = name ? fold(name) : '';
+  return list.find((t) => { const k = fold(t.symbol); return (sy && (sy === k || (k === 'WETH' && sy === 'ETH'))) || (nm && (nm === k || (NAMES[k] ?? []).includes(nm))); });
+}

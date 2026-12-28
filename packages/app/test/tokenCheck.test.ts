@@ -111,3 +111,19 @@ describe('token check', () => {
     expect(() => parseToken('PEPE')).toThrow(/copied by anyone/);
   });
 });
+
+// NIGHT-2ak: a token named like a well-known one at another address.
+import { imitated } from '../src/lib/tokenCheck.ts';
+describe('NIGHT-2ak: tokens that call themselves USDC', () => {
+  const real = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', other = '0x' + '12'.repeat(20);
+  it('flags the symbol, the name and look-alike letters, never the real token', () => {
+    expect(imitated('base', real, 'USD Coin', 'USDC')).toBeUndefined();
+    expect(imitated('base', other, 'Anything', 'USDC')?.address).toBe(real);
+    expect(imitated('base', other, 'USD Coin', 'claim-rewards.xyz')?.symbol).toBe('USDC');
+    expect(imitated('base', other, 'x', 'U\u0405DС')?.symbol).toBe('USDC'); // Cyrillic S and C
+    expect(imitated('base', other, 'x', 'ＵＳＤＣ')?.symbol).toBe('USDC'); // full width
+    expect(imitated('base', other, 'Wrapped Ether', 'ETH')?.symbol).toBe('WETH');
+    expect(imitated('ethereum', other, 'Tether USD', 'USDT')?.symbol).toBe('USDT');
+    expect(imitated('base', other, 'Degen', 'DEGEN')).toBeUndefined();
+  });
+});
