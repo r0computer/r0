@@ -55,6 +55,8 @@ export function usesFor(c: Config, root?: string): KeyLogUse[] {
   // SEC-self (F9): the mainnet credit key too, while mainnet purchases are open (MAIN2): a key made for one buyer would
   // link that buyer's messages to the purchase.
   if (c.main2?.key) u.push({ kind: 'main2-credit-key', value: c.main2.key, label: 'mainnet credit key', required: true, newest: BLIND_NEWEST });
+  // PHALA-shield: a forwarder build named in /config must be in the public log too (the device seals only to a logged one)
+  for (const v of c.shielded?.seal?.compose ?? []) u.push({ kind: 'forwarder-compose', value: v, label: 'Shielded forwarder build', required: true });
   if (root) u.push({ kind: 'app-build', value: root, label: 'this app build', required: false });
   return u;
 }

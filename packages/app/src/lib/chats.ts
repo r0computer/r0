@@ -70,6 +70,8 @@ export interface Msg {
   memory?: string[];
   /** S1c: a Shielded model answered (a provider that reads the text; personal data was swapped on this device). */
   shielded?: boolean;
+  /** PHALA-shield: the forwarder enclave's signed record of this answer, with the salt of its hashes and this device's check */
+  shieldRecord?: { record: import('../../../attest/src/shieldRecord.ts').ShieldRecord; salt: string; ok: boolean; checks: import('../../../attest/src/shieldRecord.ts').RecordCheck[] };
 }
 export interface Chat { /** U-folderprompt: the folder a chat that has no message yet will be put in; never stored */ startIn?: { id: string; name: string }; id: string; title: string; model: string; createdAt: string; updatedAt: string; ttl: Ttl; expiresAt?: string; messages: Msg[]; /** never written to the vault */ incognito?: boolean;
   /** System prompt this chat started with (a copy, so later edits to the persona do not change it). */ persona?: ChatPersona;

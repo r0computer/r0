@@ -33,6 +33,8 @@ export const CHECK_DOC: Record<string, string> = {
   keylog: APP + 'public-key-log', checkpoint: APP + 'public-key-log', witness: APP + 'witnesses', devices: APP + 'compare-with-someone-else',
   // PHALA-relay: the enclave relay's own checks
   owner: 'relay-kit.html#how-your-device-checks-it',
+  // PHALA-shield: the Shielded record's own checks (signature, key, code and model share ids with the checks above)
+  shape: 'shielded.html#shielded-record', model: 'shielded.html#shielded-record', request: 'shielded.html#shielded-record', question: 'shielded.html#shielded-record', answer: 'shielded.html#shielded-record',
 };
 
 /** Rows of the per-answer checks panel. */

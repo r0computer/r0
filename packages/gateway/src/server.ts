@@ -1,16 +1,20 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
+import { recordLeaf, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
 import { enclaveRelayFromEnv } from './enclaveRelay.ts';
 import { createHash } from 'node:crypto';
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, DEMO_SHIELDED_MANY, demoShieldedFetch } from './shielded.ts';
 
 /** S1-seal (prepared, off): the sealed Shielded path needs R0_SHIELDED_SEAL=1 and .secrets/forwarder.env (written by
  *  r0-provision after it checked the forwarder's attestation). Production has neither today. */
-function sealFromEnv() {
+/** PHALA-shield: `onRecord` puts each signed Shielded record into the next batch on Base (counted apart);
+ *  R0_FORWARDER_COMPOSE (comma-separated) names the forwarder builds r0 published. */
+function sealFromEnv(onRecord?: (r: ShieldRecord) => void) {
   const file = path.join(SECRETS, 'forwarder.env');
   if (process.env.R0_SHIELDED_SEAL !== '1' || !fs.existsSync(file)) return undefined;
   const read = () => Object.fromEntries(fs.readFileSync(file, 'utf8').split('\n').map((l) => l.split(/=(.*)/s, 2)).filter((x) => x.length === 2)) as Record<string, string>;
   const url = read().R0_FORWARDER_URL;
-  return url ? { url, token: () => read().R0_FORWARDER_TOKEN } : undefined;
+  const composes = (read().R0_FORWARDER_COMPOSE ?? '').split(',').map((x) => x.trim()).filter((x) => /^[0-9a-f]{64}$/.test(x));
+  return url ? { url, token: () => read().R0_FORWARDER_TOKEN, onRecord, ...(composes.length ? { composes } : {}) } : undefined;
 }
 import { InviteBook, DEMO_INVITE } from './shieldedTickets.ts';
 import { ShieldedTrial } from './shieldedTrial.ts';
@@ -315,9 +319,10 @@ async function main() {
   // tools/shielded-programs-off.sh closes it at once (stop file), without a restart
   const programs = shieldedOn && process.env.R0_SHIELDED_PROGRAMS === '1' ? { tickets: await CreditIssuer.create({ keyFile: path.join(SECRETS, 'shielded-program-ticket-key.json'), spent: new FileSpentStore(path.join(DATA, 'shielded-program-tickets-spent.txt')), origin: PROGRAM_TICKET_ORIGIN }),
     capUsd: Number(process.env.R0_SHIELDED_PROGRAM_CAP_USD ?? 2), off: () => fs.existsSync(path.join(DATA, 'shielded-programs-off')) } : undefined;
+  const addRecord = (r: ShieldRecord) => { receipts.addShielded(recordLeaf(r)); }; // PHALA-shield
   const shielded = demoShielded
-    ? new ShieldedService({ key: () => 'demo', creditUsd: 0.001, start: process.env.R0_DEMO_MANY === '1' ? DEMO_SHIELDED_MANY : DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile, programs }) // simulated, demo stacks only
-    : shieldedFromEnv(SECRETS, readEnv, { seal: sealFromEnv(), creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile, programs }); // off unless key file + R0_SHIELDED=1
+    ? new ShieldedService({ seal: sealFromEnv(addRecord), key: () => 'demo', creditUsd: 0.001, start: process.env.R0_DEMO_MANY === '1' ? DEMO_SHIELDED_MANY : DEMO_SHIELDED_START, fetchImpl: demoShieldedFetch(), tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile, programs }) // simulated, demo stacks only
+    : shieldedFromEnv(SECRETS, readEnv, { seal: sealFromEnv(addRecord), creditUsd: 0.001, capUsd: Number(process.env.R0_SHIELDED_CAP_USD ?? 5), dataDir: DATA, tickets, credits: shieldCredits, trial, trialOff: () => fs.existsSync(path.join(DATA, 'shielded-trial-off')), dailyFile, programs }); // off unless key file + R0_SHIELDED=1
   shielded?.start();
   // S1f: both Shielded blind keys are in the public key log, so a device can see it got the same keys as everyone else
   // (a key made for one user would link that user's messages).
@@ -327,6 +332,7 @@ async function main() {
   if (shielded && programs) keylog.add('shielded-program-ticket-key', programs.tickets.publicKeyB64);
   // PHALA-relay: the approved code hashes of the enclave relay, so every device can check the relay against this log
   const enclaveRelay = enclaveRelayFromEnv(process.env);
+  for (const c of shielded?.sealInfo()?.compose ?? []) keylog.add('forwarder-compose', c, 'Shielded forwarder enclave (dstack app-compose.json)'); // PHALA-shield
   if (enclaveRelay) for (const c of enclaveRelay.composes) keylog.add('relay-compose', c, 'enclave relay at Phala Cloud (dstack app-compose.json)');
   if (mainIssuer) keylog.add('main2-credit-key', mainIssuer.publicKeyB64); // MAIN2-b: users can check the mainnet key like the others
   // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the

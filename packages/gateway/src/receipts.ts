@@ -13,7 +13,7 @@ import { log } from './log.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import type { OwnTests } from './ownTests.ts';
 
-export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number; /** REVIEW-B: unix s when r0 saw the transaction mined (absent before 2026-12-28) */ at?: number } }
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** PHALA-shield: Shielded records in it (not receipts; not counted on the chain) */ shielded?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number; /** REVIEW-B: unix s when r0 saw the transaction mined (absent before 2026-12-28) */ at?: number } }
 
 export { buildTree };
 
@@ -25,6 +25,7 @@ export class ReceiptBook {
   private pending: string[] = [];
   private pendingOwn = new Set<string>(); // U-count: pending leaves of r0's own tests
   private pendingNotary = new Set<string>(); // X402-notary: pending leaves that are notary entries, not receipts
+  private pendingShielded = new Set<string>(); // PHALA-shield: pending leaves that are Shielded records
   private known = new Set<string>(); // every leaf, pending or in a batch
   private batches: Batch[] = [];
   /** Per public network: every receipt signed up to then is anchored (on that network or an earlier one). */
@@ -48,7 +49,7 @@ export class ReceiptBook {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const p = `${dir}/receipts.json`;
     if (fs.existsSync(p)) {
-      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []); this.pendingNotary = new Set(j.pendingNotary ?? []);
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []); this.pendingNotary = new Set(j.pendingNotary ?? []); this.pendingShielded = new Set(j.pendingShielded ?? []);
       // Files from before MAIN1 hold one number: the Base Sepolia one.
       this.upTo = j.upToBy ?? (typeof j.upTo === 'number' ? { 'base-sepolia': j.upTo } : {});
     }
@@ -59,7 +60,7 @@ export class ReceiptBook {
   signText(message: string): Promise<string> { return this.account.signMessage({ message }); }
   get pqKeyId() { return pqKeyId(this.pq.publicKey); }
   /** Replaced in one step: a stop in the middle of writing must not leave half a file. */
-  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], pendingNotary: [...this.pendingNotary], batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
+  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], pendingNotary: [...this.pendingNotary], pendingShielded: [...this.pendingShielded], batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
 
   async sign(core: ReceiptCore, own = false) {
     const rh = receiptHash(core) as Hex;
@@ -79,6 +80,15 @@ export class ReceiptBook {
     return 'added';
   }
 
+  /** PHALA-shield: adds a Shielded record leaf (attest/src/shieldRecord.ts recordLeaf) to the next batch, counted apart. */
+  addShielded(leaf: string): 'added' | 'known' {
+    leaf = leaf.toLowerCase();
+    if (!/^0x[0-9a-f]{64}$/.test(leaf)) throw new Error('bad leaf');
+    if (this.known.has(leaf)) return 'known';
+    this.known.add(leaf); this.pending.push(leaf); this.pendingShielded.add(leaf); this.save();
+    return 'added';
+  }
+
   /** Set by the server: called right after a batch is on the chain (ANCHOR-1min (4): the public list files at once). */
   onAnchored?: () => void;
   /** ANCHOR-1min (2): a sent transaction that is still not in a block after this long is replaced. */
@@ -93,10 +103,10 @@ export class ReceiptBook {
     let changed = false;
     if (this.pending.length && !open()) {
       const { root } = buildTree(this.pending);
-      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), closedAt: Date.now(), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length });
+      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), closedAt: Date.now(), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length, ...(this.pending.some((l) => this.pendingShielded.has(l)) ? { shielded: this.pending.filter((l) => this.pendingShielded.has(l)).length } : {}) });
       this.pending = [];
       this.pendingOwn.clear();
-      this.pendingNotary.clear();
+      this.pendingNotary.clear(); this.pendingShielded.clear();
       this.save();
       changed = true;
     }
@@ -132,7 +142,7 @@ export class ReceiptBook {
       b.sent = h; b.sentAll = [...new Set([...(b.sentAll ?? (b.sent && b.sent !== h ? [b.sent] : [])), h])]; b.sentAt = Date.now(); if (w) b.sentWith = w; this.save();
     };
     // X402-notary: the count on the chain is receipts only, so notary entries never add to receipt totals
-    const count = b.leaves.length - (b.notary ?? 0);
+    const count = b.leaves.length - (b.notary ?? 0) - (b.shielded ?? 0); // PHALA-shield: records are not receipts either
     const hashes = b.sentAll ?? (b.sent ? [b.sent] : []);
     if (!hashes.length) return c.anchorRoot(b.root as Hex, count, note);
     if (typeof (c as any).txStatus !== 'function') {  // a chain without status reads (old tests): the earlier rule
@@ -176,7 +186,7 @@ export class ReceiptBook {
     const network = networkOf(chainId) ?? 'base-sepolia';
     const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
     return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.dueAt(), every: this.every(),
-      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}), ...(b.anchored!.at ? { at: b.anchored!.at } : {}) })) };
+      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}), ...(b.shielded ? { shielded: b.shielded } : {}), ...(b.anchored!.at ? { at: b.anchored!.at } : {}) })) };
   }
 
   proof(leaf: string) {

@@ -19,6 +19,7 @@ import { ohttp } from './api.ts';
 import * as credits from './credits.ts';
 import { creditsFor } from '../../../attest/src/client.ts';
 import { shieldedChat } from '../../../attest/src/shieldedChat.ts';
+import { sealShielded } from '../../../attest/src/shieldSealRequest.ts'; // PHALA-shield: here, not in sealTurn (see that file)
 import { stallGuard } from './stallGuard.ts';
 import { MAX_BODY, TOO_BIG, plainLimitError } from './limits.ts';
 import { backgroundMark, wasInBackground } from './netError.ts';
@@ -87,8 +88,17 @@ export function shieldedRequest(chat: Chat, hide: string[], now = new Date()): {
 
 /** The transport: the gateway's Shielded route through the same OHTTP relay, paid with blind credits (S1d).
  *  Replaceable in tests. `credits` is called once the body size is known. */
-export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; /** S1-trial: one free trial token instead of ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; reasoning?: string; finish?: { reason?: string } | unknown }>;
-const relayTransport: ShieldedTransport = (c, a) => shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens: a.trial ? Math.min(a.model.maxOutput, c.shielded?.trial?.maxOutput ?? 800) : a.model.maxOutput, ticket: a.ticket, trial: a.trial, credits: a.credits, signal: a.signal });
+export type ShieldedTransport = (c: Config, a: { model: Model; messages: ChatMessage[]; signal?: AbortSignal; /** one invite ticket (S1d part 2) */ ticket?: string; /** S1-trial: one free trial token instead of ticket and credits */ trial?: string; credits: (bodyBytes: number) => Promise<string[]> }) => AsyncIterable<{ delta?: string; reasoning?: string; record?: Msg['shieldRecord']; finish?: { reason?: string } | unknown }>;
+/** PHALA-shield: with a forwarder build in /config the text is sealed to the forwarder enclave (sealTurn.ts, loaded then). */
+const relayTransport: ShieldedTransport = (c, a) => {
+  const maxTokens = a.trial ? Math.min(a.model.maxOutput, c.shielded?.trial?.maxOutput ?? 800) : a.model.maxOutput;
+  if (c.shielded?.seal?.compose?.length) return (async function* () { if (!loadSealed) throw Object.assign(new Error('Nothing was sent: the sealed path is not loaded.'), { notSent: true, sealRefused: true }); const { sealedTransport } = await loadSealed(); yield* sealedTransport(c, { ...a, maxTokens }, sealShielded); })();
+  return shieldedChat(ohttp(c), { model: a.model.id, messages: a.messages, maxTokens, ticket: a.ticket, trial: a.trial, credits: a.credits, signal: a.signal });
+};
+/** PHALA-shield: App.tsx sets this at load (its import list already names the checker's files; a lazy import here
+ *  would add a second such list to the first screen's code). */
+let loadSealed: (() => Promise<typeof import('./sealTurn.ts')>) | undefined;
+export function setSealedLoader(f: typeof loadSealed) { loadSealed = f; }
 let transport: ShieldedTransport = relayTransport;
 export function setShieldedTransport(t: ShieldedTransport | undefined) { transport = t ?? relayTransport; }
 
@@ -100,7 +110,7 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
   hooks.onShield?.(map);
   const back = unshieldStream(map), backR = unshieldStream(map); // U-shieldthink: the reasoning gets the values back too
   const quiet = !!chat.incognito;
-  let text = '', reasoning = '', finReason = '', taken: string[] = [], fin = false, ticket: string | undefined, trial: string | undefined;
+  let record: Msg['shieldRecord'], text = '', reasoning = '', finReason = '', taken: string[] = [], fin = false, ticket: string | undefined, trial: string | undefined;
   const mark = backgroundMark(); // NIGHT-1k
   // S1-trial: without an invite, a trial model is paid with one free trial token (no ticket, no credits)
   const useTrial = !!c.shielded?.trial && !(await invite().catch(() => undefined));
@@ -124,11 +134,12 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     for await (const ev of stallGuard((sig) => transport(c, { model, messages: wire, signal: sig, ticket, trial, credits: pay }), signal)) { // SA-netdrop
       if (ev.delta) { text += back.push(ev.delta); hooks.onDelta(text); }
       if (ev.reasoning) { reasoning += backR.push(ev.reasoning); hooks.onReasoning?.(reasoning); }
+      if (ev.record) record = ev.record;
       if (ev.finish) { fin = true; finReason = String((ev.finish as any)?.reason ?? ''); }
     }
     text += back.end();
     if (reasoning) { reasoning += backR.end(); hooks.onReasoning?.(reasoning); }
-    const r = reasoning ? { reasoning } : {};
+    const r = { ...(reasoning ? { reasoning } : {}), ...(record ? { shieldRecord: record } : {}) };
     if (signal?.aborted) return { ...base, ...r, content: text, stopped: true };
     // U-shieldthink: a thinking model can use its whole length limit before the first word of the answer
     if (fin && finReason === 'length' && !text.trim()) return { ...base, ...r, content: '', at: new Date().toISOString(), error: THOUGHT_TOO_LONG };
@@ -143,7 +154,7 @@ export async function runShielded(c: Config, chat: Chat, model: Model, hooks: Tu
     if (trial && !text && ((typeof e?.status === 'number' && e.status !== 402 && !e?.started) || e?.notSent)) await giveBackTrial(c, trial).catch(() => {});
     if (ticket && !text && ((typeof e?.status === 'number' && e.status !== 401 && !e?.started) || e?.code === 'no-credits' || e?.notSent)) await giveBackTicket(c, ticket).catch(() => {}); // S1f: not enough Shielded credits = nothing sent
     if (signal?.aborted) return { ...base, content: text, stopped: true };
-    const msg = e?.code === 'no-credits' ? 'Not enough Shielded credits. Shielded models take only bought Shielded credits (there is no free tier): buy some in Credits. Nothing was sent.'
+    const msg = e?.sealRefused ? String(e.message) : e?.code === 'no-credits' ? 'Not enough Shielded credits. Shielded models take only bought Shielded credits (there is no free tier): buy some in Credits. Nothing was sent.'
       : e?.status === 404 ? NOT_YET
       : plainLimitError(String(e?.message ?? e), e?.status, model, { started: !!(text || reasoning), background: wasInBackground(mark) });
     return { ...base, content: text, error: msg };

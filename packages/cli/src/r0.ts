@@ -1,7 +1,8 @@
 // r0 command line: check r0 receipts, enclaves and the web app from your own computer.
 //   r0 verify <receipt.json | proof.json>          check an answer receipt (signatures, conversation hash, anchoring);
 //                                                  a proof file also redoes the attestation check behind it, offline;
-//                                                  a chat audit file checks every answer of a chat
+//                                                  a chat audit file checks every answer of a chat; a Shielded
+//                                                  record file (--question FILE.json --answer FILE: its hashes too)
 //   r0 verify-share <link | file>                   a shared answer, checked as the app's share page does (r0 verify
 //                                                  also takes a shared file); the text is printed only if it passes
 //   r0 verify-enclave [--model ID | --provider ID] [--direct]
@@ -44,7 +45,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { verifyShare } from './sdk.ts';
 import { statusLines } from './statusText.ts';
-import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, verifyNotary, verifyReportFile, statusEar, status, DEFAULT_API } from './sdk.ts';
+import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, verifyNotary, verifyShieldRecord, verifyReportFile, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
 const R0_VERSION = '0.1.0';
@@ -59,7 +60,7 @@ export { R0, R0Error, type R0Options, type Completion, type Chunk, type Completi
 const MARK: Record<string, string> = { pass: '[ ok ]', fail: '[FAIL]', warn: '[warn]', skip: '[skip]' };
 const USAGE = `usage:
   r0 chat [--model ID] [--key-file FILE | --pool FILE] [--receipt FILE] [--state FILE] [--no-pace] [--no-cache-salt] [--reasoning] [--strict] "question" | -   (- reads the question from standard input)
-  r0 verify <receipt.json>
+  r0 verify <receipt.json | shielded-record.json [--question MESSAGES.json --answer FILE]>
   r0 verify-share <app.r0.computer/#/s/... link | shared file>
   r0 verify-enclave [--model ID | --provider ID] [--direct] [--strict] [--ear [--ear-key FILE]]
   r0 certs [--domain NAME] [--from FILE] [--state FILE]   (certificates in CT logs vs r0's key log)
@@ -224,6 +225,22 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
           out(all.some((c) => c.status === 'fail') ? 'Proof failed a check.' : 'Proof is valid.');
         }
         return fail(all);
+      }
+      if (file?.record?.kind === 'r0-shielded-record') {
+        // PHALA-shield: a Shielded record (the forwarder enclave's signed statement), not a Verified receipt
+        const messages = typeof flags.question === 'string' ? JSON.parse(fs.readFileSync(flags.question, 'utf8')) : undefined;
+        const answer = typeof flags.answer === 'string' ? fs.readFileSync(flags.answer, 'utf8') : undefined;
+        const v = await verifyShieldRecord(file, { ...net, messages, answer });
+        if (json) { out(JSON.stringify(v, null, 1)); return v.ok ? 0 : 1; }
+        out(`Shielded record: ${v.record.model} (as the provider reported it) at ${v.record.host}, ${v.record.at}`);
+        printChecks(v.checks.map((c) => ({ ...c, by: 'this computer' })) as Check[], out);
+        if (!v.keyLogRead) out(`${MARK.warn} The forwarder's build was not checked: r0's public key log could not be read`);
+        if (!messages || answer === undefined) out(`${MARK.skip} The question and answer hashes were not checked (give --question and --answer with the exact text sent, placeholders included)`);
+        const a2 = v.anchor;
+        if (a2.state === 'anchored') out(`${MARK.pass} Its hash is in a batch on ${chainText(a2.chainId)} since ${new Date(a2.time * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC\n         root ${a2.root}, transaction ${a2.tx}`);
+        else out(`${MARK[a2.state === 'pending' ? 'warn' : 'fail']} ${a2.state === 'pending' ? 'Its hash is not in a batch on the chain yet (batches usually go out within a minute)' : `${a2.state === 'unknown' ? 'Could not check the chain' : 'Does not match'}: ${a2.why}`}`);
+        out(`${v.says} ${v.limits}`);
+        return v.ok ? 0 : 1;
       }
       const r = file;
       const res = await verifyReceiptFile(r, { ...net });

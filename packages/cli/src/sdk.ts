@@ -32,7 +32,8 @@ import { replayEvidence, validEvidence, recorder, type Evidence } from '../../at
 import { verifyEar, type EarClaims } from '../../attest/src/ear.ts';
 import { verifyMachineCheck, type SignedMachineCheck } from '../../attest/src/machineCheck.ts';
 import { reportMatchesReceipt, type ChainReport } from '../../attest/src/chainReport.ts';
-import { checkNotary, isNotaryNote, isHash32, notaryNoteValid, type SignedNotaryNote } from '../../attest/src/notary.ts';
+import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
+import { checkLeaf, checkNotary, isNotaryNote, isHash32, notaryNoteValid, type SignedNotaryNote } from '../../attest/src/notary.ts';
 import { directRpc, BASE_MAINNET as ANCHOR_MAINNET } from '../../attest/src/anchorCheck.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
@@ -409,6 +410,25 @@ export async function verifyNotary(x: string | SignedNotaryNote, o: Options & { 
     list: async (id) => { const res = await f(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
   });
   return { hash, outcome, ...(note ? { noteValid: notaryNoteValid(note, o.key), note: note.note, key: note.signature.key } : {}) };
+}
+
+/** PHALA-shield: a Shielded record file ({record, salt}, as the app downloads it). Checks the forwarder's signature,
+ *  that its build is in r0's public key log, and that its hash is in r0's batch on Base. With the exact text sent
+ *  (placeholders, not the real values) and the answer, its hashes are checked too. */
+export async function verifyShieldRecord(file: { record: ShieldRecord; salt?: string }, o: Options & { rpc?: string; rpcBase?: string; messages?: { role: string; content: string }[]; answer?: string } = {}) {
+  const r = file?.record;
+  if (r?.kind !== RECORD_KIND) throw new Error('not an r0 Shielded record file');
+  const f = o.fetchImpl ?? fetch, API = (o.api ?? DEFAULT_API).replace(/\/+$/, '');
+  let logged: string[] | undefined;
+  try { const kl = await verifyKeyLog({ ...o, retry: false }); logged = kl.ok ? kl.entries.filter((e: KeyLogEntry) => e.kind === 'forwarder-compose').map((e: KeyLogEntry) => e.value) : undefined; } catch { logged = undefined; }
+  const salt = typeof file.salt === 'string' && /^[0-9a-f]{64}$/.test(file.salt) ? file.salt : undefined;
+  const c = checkRecord(r, { ...(logged ? { composes: logged } : {}), ...(salt && o.messages ? { salt, messages: o.messages } : {}), ...(salt && o.answer !== undefined ? { salt, answer: o.answer } : {}) });
+  const sepolia = directRpc(o.rpc ?? 'https://sepolia.base.org', f), mainnet = directRpc(o.rpcBase ?? 'https://mainnet.base.org', f);
+  const anchor = await checkLeaf(recordLeaf(r), {
+    rpc: (m, p, id) => (id === ANCHOR_MAINNET ? mainnet : sepolia)(m, p),
+    list: async (id) => { const res = await f(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
+  });
+  return { record: r, ok: c.ok && anchor.state !== 'mismatch', checks: c.checks, keyLogRead: !!logged, anchor, says: RECORD_SAYS, limits: RECORD_LIMITS };
 }
 
 /** r0's signed attestation results (EAR JWTs) from its status watcher, each checked against the EAR key in /config.

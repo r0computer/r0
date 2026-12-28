@@ -884,6 +884,11 @@ body { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-ins
 .sh-group { border-top: var(--bw) solid var(--line); margin-top: 4px; padding-top: 8px; text-transform: none; letter-spacing: normal; }
 .sh-badge { margin-left: auto; display: inline-flex; align-items: center; }
 .sh-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.sh-record { margin-top: 6px; border-left: 3px solid var(--shield); padding-left: var(--sp-2); }
+.sh-record.bad { border-left-color: var(--warn); }
+.sh-record-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; }
+.sh-record-body p { margin: 4px 0; }
+.sh-record-body .mono { overflow-wrap: anywhere; }
 .shield-panel { max-width: 780px; margin: 0 auto var(--sp-2); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); background: var(--surface); }
 .shield-panel p { margin: 4px 0; }
 .shield-panel .guard-h { color: var(--fg-strong); }

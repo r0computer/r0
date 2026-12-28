@@ -25,6 +25,9 @@ import { xwing, KEM_XWING } from '../../attest/src/hpke.ts';
 import { openRequest, responseSealer, EhbpError } from '../../attest/src/ehbp.ts';
 import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { sealReportData, SEAL_KIND, type SealDoc } from '../../attest/src/shieldSealDoc.ts';
+import { signRecord, qHash, aHash, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
+import { cleanMessages, programRequest, toolCallDeltas } from '../../gateway/src/shieldedFields.ts';
+import { ed25519 } from '@noble/curves/ed25519.js';
 import { tsmQuote } from './tsm.ts';
 
 export const OPENROUTER_CHAT = 'https://openrouter.ai/api/v1/chat/completions';
@@ -42,32 +45,33 @@ export interface ForwarderOpts {
   maxBody?: number;
   /** answers longer than this are cut (tokens); the gateway's own cap per model is lower */
   maxTokens?: number;
+  /** PHALA-shield: the provider key and the gateway token as encrypted secrets (Phala encrypts them to this app's key;
+   *  only the enclave opens them). Without them, POST /provision once per boot as before. */
+  providerKey?: string;
+  gatewayToken?: string;
+  now?: () => Date;
 }
 
-/** Text messages only, at most one leading system message, ending with the user (same rule as the gateway). */
-function clean(x: unknown): { role: string; content: string }[] | undefined {
-  if (!Array.isArray(x) || !x.length || x.length > 2000) return undefined;
-  const out: { role: string; content: string }[] = [];
-  for (const [i, m] of x.entries()) {
-    if (!m || typeof m !== 'object' || typeof m.content !== 'string' || !['system', 'user', 'assistant'].includes(m.role)) return undefined;
-    if (m.role === 'system' && i > 0) return undefined;
-    out.push({ role: m.role, content: m.content });
-  }
-  return out[out.length - 1].role === 'user' ? out : undefined;
-}
+/** PHALA-shield: the record's salt and the record itself go to the device as the last sealed frame before [DONE]. */
+export const RECORD_FRAME = 'r0_record';
 
 export function createForwarder(o: ForwarderOpts) {
   if (!/^[0-9a-f]{64}$/.test(o.compose)) throw new Error('compose must be a sha256 hex');
   const kp = xwing.keypair!(randomBytes(32));
   const pk = bytesToHex(kp.pk);
+  // PHALA-shield: the record signing key, born here and never leaving; its public half is bound in every quote
+  const signSk = randomBytes(32), signKey = bytesToHex(ed25519.getPublicKey(signSk));
+  const now = o.now ?? (() => new Date());
   const quote = o.quote ?? tsmQuote;
   const f = o.fetchImpl ?? fetch;
   const maxBody = o.maxBody ?? 2_000_000;
-  let secrets: { openrouterKey: string; gatewayToken: Uint8Array } | undefined;
+  let secrets: { openrouterKey: string; gatewayToken: Uint8Array } | undefined =
+    o.providerKey && o.gatewayToken && o.gatewayToken.length >= 32 ? { openrouterKey: o.providerKey, gatewayToken: new TextEncoder().encode(o.gatewayToken) } : undefined;
+  const upstreamUrl = o.upstream ?? OPENROUTER_CHAT, host = new URL(upstreamUrl).host;
 
   async function attestation(nonce: string): Promise<SealDoc> {
-    const rd = sealReportData(nonce, pk, o.compose);
-    const base = { v: 1 as const, kind: SEAL_KIND, kem: KEM_XWING, ehbpKey: pk, provisioned: !!secrets, build: { compose: o.compose, ...(o.image ? { image: o.image } : {}) } };
+    const rd = sealReportData(nonce, pk, o.compose, signKey);
+    const base = { v: 1 as const, kind: SEAL_KIND, kem: KEM_XWING, ehbpKey: pk, signKey, provisioned: !!secrets, build: { compose: o.compose, ...(o.image ? { image: o.image } : {}) } };
     if (o.simulated) return { ...base, tee: 'simulated', reportData: rd };
     return { ...base, tee: 'tdx', quote: bytesToHex(await quote(hexToBytes(rd))), ...(o.eventLog ? { eventLog: o.eventLog } : {}) };
   }
@@ -112,6 +116,8 @@ export function createForwarder(o: ForwarderOpts) {
         const h = (k: string) => String(req.headers[k] ?? '');
         const id = h('x-r0-model'), upstream = h('x-r0-upstream'), only = h('x-r0-only').split(',').filter(Boolean), cap = Number(h('x-r0-max-tokens'));
         if (!id || !upstream || !only.length || !Number.isSafeInteger(cap) || cap < 1) return send(400, { error: 'missing routing headers' });
+        // programs (tools) only when the gateway says this model takes tools; the sealed body is rebuilt by the same rules
+        const program = h('x-r0-program-sealed') === '1', toolsOk = h('x-r0-tools') === '1';
         let opened;
         try { opened = openRequest(KEM_XWING, kp.sk, h('ehbp-encapsulated-key'), body); }
         catch (e) { return send(400, { error: e instanceof EhbpError ? e.code : 'could not open request' }); }
@@ -119,26 +125,33 @@ export function createForwarder(o: ForwarderOpts) {
         try { b = JSON.parse(new TextDecoder().decode(opened.plaintext)); } catch { return send(400, { error: 'bad json' }); }
         // the device named the model inside the seal: the gateway priced the same one, or nothing is sent
         if (b?.model !== id) return send(400, { error: 'the sealed model is not the one paid for' });
-        const msgs = clean(b.messages);
+        const rid = typeof b.rid === 'string' && /^[0-9a-f]{64}$/.test(b.rid) ? b.rid : undefined;
+        if (!rid) return send(400, { error: 'no request id (rid): the record could not name this request' });
+        let msgs: any[] | undefined, tools: unknown[] | undefined, toolChoice: string | undefined;
+        if (program) {
+          const req = programRequest(b, { name: id, maxOutput: cap, tools: toolsOk });
+          if (typeof req === 'string') return send(400, { error: req });
+          msgs = req.messages as any[]; tools = req.tools; toolChoice = req.toolChoice;
+        } else msgs = cleanMessages(b.messages);
         if (!msgs) return send(400, { error: 'messages must be text with roles system, user and assistant' });
         const maxTokens = Math.min(cap, o.maxTokens ?? 32_000, Number.isSafeInteger(b.max_tokens) && b.max_tokens > 0 ? b.max_tokens : cap);
         let up: Response;
         try {
-          up = await f(o.upstream ?? OPENROUTER_CHAT, {
+          up = await f(upstreamUrl, {
             method: 'POST',
             headers: { authorization: `Bearer ${secrets.openrouterKey}`, 'content-type': 'application/json', ...ATTRIBUTION },
-            body: JSON.stringify({ model: upstream, messages: msgs, stream: true, max_tokens: maxTokens, usage: { include: true },
+            body: JSON.stringify({ model: upstream, messages: msgs, stream: true, max_tokens: maxTokens, usage: { include: true }, ...(tools ? { tools, tool_choice: toolChoice } : {}),
               provider: { zdr: true, data_collection: 'deny', only, allow_fallbacks: false } }),
             signal: AbortSignal.timeout(300_000),
           });
         } catch { return send(502, { error: 'provider unavailable' }); }
         if (!up.ok || !up.body) { up.body?.cancel().catch(() => {}); return send(up.status === 429 ? 503 : 502, { error: 'provider unavailable', status: up.status }); }
         const sealer = responseSealer(opened);
-        res.writeHead(200, { 'content-type': 'application/octet-stream', 'ehbp-response-nonce': sealer.nonceHex, 'cache-control': 'no-store', trailer: 'x-r0-cost' });
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'ehbp-response-nonce': sealer.nonceHex, 'cache-control': 'no-store', trailer: 'x-r0-cost, x-r0-tokens, x-r0-record' });
         // Minimal OpenAI-style chunks, as the gateway sends today: text, reasoning text, the end. Provider fields stay here.
         const enc = new TextEncoder(), dec = new TextDecoder(), reader = up.body.getReader();
         const out = (j: unknown) => res.write(sealer.seal(enc.encode(`data: ${JSON.stringify(j)}\n\n`)));
-        let buf = '', cost: number | undefined, done = false;
+        let buf = '', cost: number | undefined, done = false, answer = '', model = '', usage = { prompt: 0, completion: 0 }, counted = false, record: ShieldRecord | undefined;
         try {
           while (!done) {
             const { value, done: end } = await reader.read();
@@ -152,16 +165,24 @@ export function createForwarder(o: ForwarderOpts) {
               if (data === '[DONE]') { done = true; break; }
               let j: any; try { j = JSON.parse(data); } catch { continue; }
               if (typeof j?.usage?.cost === 'number') cost = j.usage.cost;
+              if (Number.isSafeInteger(j?.usage?.prompt_tokens)) counted = true, usage = { prompt: j.usage.prompt_tokens, completion: Number.isSafeInteger(j.usage.completion_tokens) ? j.usage.completion_tokens : 0 };
+              if (!model && typeof j?.model === 'string') model = j.model.slice(0, 200); // the model name as the provider reports it
               const c = j?.choices?.[0], delta = c?.delta?.content, rs = c?.delta?.reasoning, fin = c?.finish_reason;
               if (typeof rs === 'string' && rs) out({ choices: [{ delta: { reasoning: rs } }] });
-              if (typeof delta === 'string' && delta) out({ choices: [{ delta: { content: delta } }] });
-              if (typeof fin === 'string' && fin) out({ choices: [{ delta: {}, finish_reason: fin === 'length' ? 'length' : 'stop' }] });
+              if (typeof delta === 'string' && delta) { answer += delta; out({ choices: [{ delta: { content: delta } }] }); }
+              const tc = tools ? toolCallDeltas(c?.delta?.tool_calls) : undefined;
+              if (tc) { answer += JSON.stringify(tc); out({ choices: [{ delta: { tool_calls: tc } }] }); } // tool calls count as answer bytes too
+              if (typeof fin === 'string' && fin) out({ choices: [{ delta: {}, finish_reason: fin === 'length' ? 'length' : fin === 'tool_calls' && tools ? 'tool_calls' : 'stop' }] });
             }
           }
+          // PHALA-shield: the record, signed here. Only the device gets the salt; the gateway gets the record alone.
+          const salt = bytesToHex(randomBytes(32));
+          record = signRecord({ at: now().toISOString().slice(0, 19) + 'Z', host, model: model || '(not reported)', rid, q: qHash(salt, rid, msgs), a: aHash(salt, answer), compose: o.compose, tokens: usage }, signSk);
+          out({ [RECORD_FRAME]: record, salt });
           res.write(sealer.seal(enc.encode('data: [DONE]\n\n')));
         } finally {
           reader.cancel().catch(() => {});
-          res.addTrailers({ 'x-r0-cost': cost === undefined ? 'unknown' : String(cost) });
+          res.addTrailers({ 'x-r0-cost': cost === undefined ? 'unknown' : String(cost), ...(counted ? { 'x-r0-tokens': `${usage.prompt},${usage.completion}` } : {}), ...(record ? { 'x-r0-record': Buffer.from(JSON.stringify(record)).toString('base64url') } : {}) });
           res.end();
         }
         return;
@@ -171,7 +192,7 @@ export function createForwarder(o: ForwarderOpts) {
       if (!res.headersSent) send(500, { error: 'internal error' }); else res.end();
     }
   }
-  return { handle, attestation, publicKey: pk, provisioned: () => !!secrets };
+  return { handle, attestation, publicKey: pk, signKey, provisioned: () => !!secrets };
 }
 
 if (process.argv[1] && /r0-forwarder(\.m?js)?$|enclave[\\/]src[\\/]forwarder\.ts$/.test(process.argv[1])) {
@@ -184,7 +205,7 @@ if (process.argv[1] && /r0-forwarder(\.m?js)?$|enclave[\\/]src[\\/]forwarder\.ts
   const compose = measured ?? env.R0_COMPOSE_HASH ?? (fs.existsSync(composeFile) ? (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(composeFile)).digest('hex') : '');
   const simulated = env.R0_ENCLAVE_SIMULATED === '1';
   if (!simulated && !fs.existsSync('/sys/kernel/config/tsm/report')) throw new Error('no TDX quote interface (configfs-tsm); set R0_ENCLAVE_SIMULATED=1 for a labelled simulation');
-  const fw = createForwarder({ compose, eventLog, image: env.R0_IMAGE, simulated, upstream: env.R0_UPSTREAM });
+  const fw = createForwarder({ compose, eventLog, image: env.R0_IMAGE, simulated, upstream: env.R0_UPSTREAM, providerKey: env.R0_PROVIDER_KEY || undefined, gatewayToken: env.R0_GATEWAY_TOKEN || undefined });
   const port = Number(env.PORT ?? 8444), host = env.HOST ?? '0.0.0.0';
   http.createServer((q, s) => { void fw.handle(q, s); }).listen(port, host);
   console.log(JSON.stringify({ event: 'start', kind: 'r0-shielded-forwarder', simulated, port }));

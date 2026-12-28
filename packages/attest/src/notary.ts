@@ -69,8 +69,9 @@ export type NotaryOutcome =
 
 /** Looks a hash up in r0's public batch lists (the same file for everyone) and reads the root from r0's contract on
  *  the chain. The chain's time is the proof; r0's word is not needed for it. */
-export async function checkNotary(hash: string, s: AnchorSource): Promise<NotaryOutcome> {
-  const leaf = notaryLeaf(hash);
+export async function checkNotary(hash: string, s: AnchorSource): Promise<NotaryOutcome> { return checkLeaf(notaryLeaf(hash), s); }
+/** Any leaf of r0's batches (a notary entry, a Shielded record): found in the public list, its proof, and the root on the chain. */
+export async function checkLeaf(leaf: string, s: AnchorSource): Promise<NotaryOutcome> {
   const read = async (id: number) => { try { const l = parseList(await s.list(id)); return l && l.chainId === id ? l : undefined; } catch { return undefined; } };
   const lists = (await Promise.all([read(CURRENT_CHAIN), read(BASE_SEPOLIA)])).filter((l) => !!l);
   if (!lists.length) return { state: 'unknown', why: "r0's public list of batches could not be read" };

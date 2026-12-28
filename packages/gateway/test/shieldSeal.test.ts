@@ -8,11 +8,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createForwarder } from '../../enclave/src/forwarder.ts';
-import { checkSealDoc, sealShielded, type SealDoc } from '../../attest/src/shieldSeal.ts';
+import { checkSealDoc, type SealDoc } from '../../attest/src/shieldSeal.ts';
+import { sealShielded } from '../../attest/src/shieldSealRequest.ts';
 import { sealRequest } from '../../attest/src/ehbp.ts';
 import { KEM_XWING } from '../../attest/src/hpke.ts';
 import { hexToBytes, bytesToHex, randomBytes } from '../../attest/src/bytes.ts';
 import { sendSealedTo, SpendCap, ShieldedService, type ShieldedModel } from '../src/shielded.ts';
+import { checkRecord, recordLeaf, signRecord, sameModel, RECORD_KIND, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { ReceiptBook } from '../src/receipts.ts';
+import { generatePrivateKey } from 'viem/accounts';
 
 const COMPOSE = 'ab'.repeat(32);
 const TOKEN = 'gw-' + 'x'.repeat(40);
@@ -70,7 +75,7 @@ describe('S1-seal: the Shielded forwarder (simulation)', () => {
     const d = await doc(nonce());
     const cap = new SpendCap(undefined, 5);
     const est = 0.01; expect(cap.reserve(est)).toBe(true);
-    const s = sealShielded(d, { model: model.id, messages: [{ role: 'user', content: SECRET }], max_tokens: 99999 });
+    const s = sealShielded(d, { model: model.id, messages: [{ role: 'user', content: SECRET }], max_tokens: 99999, rid: nonce() });
     wire.length = 0; upstreamSeen.length = 0;
     let back = 0;
     const res = await sendSealedTo({ cap, seal: { url, token: () => TOKEN } }, model, req(s), 500, est, () => back++, false);
@@ -92,12 +97,12 @@ describe('S1-seal: the Shielded forwarder (simulation)', () => {
     const d = await doc(nonce());
     const cap = new SpendCap(undefined, 5);
     let back = 0;
-    const s = sealShielded(d, { model: 'shielded/acme/expensive', messages: [{ role: 'user', content: 'hi' }] });
+    const s = sealShielded(d, { model: 'shielded/acme/expensive', messages: [{ role: 'user', content: 'hi' }], rid: nonce() });
     cap.reserve(0.01);
     const r1 = await sendSealedTo({ cap, seal: { url, token: () => TOKEN } }, model, req(s), 100, 0.01, () => back++, false);
     expect(r1.status).toBe(400); expect((r1.body as any).error).toMatch(/not the one paid for/);
     cap.reserve(0.01);
-    const s2 = sealShielded(d, { model: model.id, messages: [{ role: 'user', content: 'hi' }] });
+    const s2 = sealShielded(d, { model: model.id, messages: [{ role: 'user', content: 'hi' }], rid: nonce() });
     const r2 = await sendSealedTo({ cap, seal: { url, token: () => 'gw-wrong-' + 'y'.repeat(40) } }, model, req(s2), 100, 0.01, () => back++, false);
     expect(r2.status).toBe(502);
     expect(back).toBe(2);
@@ -128,5 +133,113 @@ describe('S1-seal: the owner provisioning tool', () => {
       expect(f2.provisioned()).toBe(true);
       await expect(provision(u2, { compose: [COMPOSE] }, 'sk-or-test-not-real', { simulated: true })).rejects.toThrow(/already has a key/);
     } finally { s2.close(); }
+  });
+});
+
+// PHALA-shield: the forwarder signs a record of what went to the provider and what came back; the device checks it.
+describe('PHALA-shield: the Shielded record', () => {
+  const said: any[] = [];
+  const provider: typeof fetch = async (_u, init: any) => {
+    const b = JSON.parse(init.body); said.push(b);
+    const tool = !!b.tools;
+    const sse = (tool
+      ? `data: ${JSON.stringify({ model: 'acme/m1-20260101', choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'look', arguments: '{"q":"x"}' } }] } }] })}\n\n`
+      : `data: ${JSON.stringify({ model: 'acme/m1-20260101', choices: [{ delta: { content: 'Hello ' } }] })}\n\ndata: ${JSON.stringify({ choices: [{ delta: { content: '[NAME_1]' } }] })}\n\n`)
+      + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: tool ? 'tool_calls' : 'stop' }], usage: { cost: 0.9, prompt_tokens: 1000, completion_tokens: 200 } })}\n\ndata: [DONE]\n\n`;
+    return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const f3 = createForwarder({ compose: COMPOSE, simulated: true, fetchImpl: provider, providerKey: 'sk-or-test-not-real', gatewayToken: TOKEN } as any);
+  let s3: http.Server, u3 = '';
+  beforeAll(async () => { s3 = http.createServer((q, s) => { void f3.handle(q, s); }); await new Promise<void>((r) => s3.listen(0, '127.0.0.1', r)); u3 = `http://127.0.0.1:${(s3.address() as AddressInfo).port}`; });
+  afterAll(() => s3.close());
+  const priced = { ...model, inPerTok: 1e-6, outPerTok: 4e-6, tools: true } as ShieldedModel;
+  const msgs = [{ role: 'user', content: 'Say hi to [NAME_1]' }];
+  async function turn(o: { rid?: string; program?: boolean; composes?: string[] } = {}) {
+    const d = (await (await fetch(`${u3}/attestation?nonce=${nonce()}`)).json()) as SealDoc;
+    const rid = o.rid ?? nonce();
+    const s = sealShielded(d, { model: priced.id, messages: msgs, rid, ...(o.program ? { tools: [{ type: 'function', function: { name: 'look', parameters: { type: 'object' } } }] } : {}) });
+    const cap = new SpendCap(undefined, 5); cap.reserve(0.05);
+    const got: ShieldRecord[] = [];
+    const r = req(s); if (o.program) r.headers['x-r0-program'] = 't1';
+    const res = await sendSealedTo({ cap, seal: { url: u3, token: () => TOKEN, onRecord: (x) => got.push(x), composes: o.composes ?? [COMPOSE] } }, priced, r, 500, 0.05, () => {}, false);
+    expect(res.status).toBe(200);
+    const text = await drain(res, s.opener(res.headers!['ehbp-response-nonce']));
+    const frames = text.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6));
+    expect(frames.at(-1)).toBe('[DONE]');
+    const evs = frames.slice(0, -1).map((x) => JSON.parse(x));
+    const last = evs.at(-1);
+    expect(last.r0_record.kind).toBe(RECORD_KIND); // the record comes last, inside the sealed answer
+    let answer = '';
+    for (const e of evs.slice(0, -1)) { const dl = e.choices?.[0]?.delta; if (dl?.content) answer += dl.content; if (dl?.tool_calls) answer += JSON.stringify(dl.tool_calls); }
+    return { d, rid, rec: last.r0_record as ShieldRecord, salt: last.salt as string, answer, got, cap };
+  }
+
+  it('a sealed answer carries a signed record that checks on the device; the cap is booked from the tokens; it goes to the batch', async () => {
+    const t = await turn();
+    expect(t.d.signKey).toBe(f3.signKey);
+    const c = checkRecord(t.rec, { signKey: t.d.signKey, composes: [COMPOSE], rid: t.rid, salt: t.salt, messages: msgs, answer: t.answer, model: 'acme/m1' });
+    expect(c.checks.map((x) => [x.id, x.status])).toEqual([['signature', 'pass'], ['key', 'pass'], ['code', 'pass'], ['request', 'pass'], ['question', 'pass'], ['answer', 'pass'], ['model', 'pass']]);
+    expect(c.ok).toBe(true);
+    expect(t.answer).toBe('Hello [NAME_1]');
+    expect(t.rec).toMatchObject({ host: 'openrouter.ai', model: 'acme/m1-20260101', tokens: { prompt: 1000, completion: 200 }, compose: COMPOSE });
+    expect(t.cap.state().spent).toBeCloseTo(1000 * 1e-6 + 200 * 4e-6, 9); // r0's prices, not the provider's cost figure (0.9)
+    expect(t.got).toEqual([t.rec]);
+    expect(JSON.stringify(t.rec)).not.toContain(t.salt); // the gateway gets the record, never the salt
+  });
+
+  it('fails a changed answer, a changed model name, another key, a replayed record and an unpublished build', async () => {
+    const t = await turn();
+    const x = { signKey: t.d.signKey, composes: [COMPOSE], rid: t.rid, salt: t.salt, messages: msgs, answer: t.answer, model: 'acme/m1' };
+    const st = (r: ShieldRecord, o: Partial<typeof x> = {}) => Object.fromEntries(checkRecord(r, { ...x, ...o }).checks.map((c) => [c.id, c.status]));
+    expect(st(t.rec, { answer: 'Hello [NAME_2]' }).answer).toBe('fail');
+    expect(st(t.rec, { messages: [{ role: 'user', content: 'Say bye' }] }).question).toBe('fail');
+    expect(st({ ...t.rec, model: 'acme/m1' }).signature).toBe('fail'); // the model name is signed
+    expect(st(t.rec, { model: 'acme/m2' }).model).toBe('fail');
+    const other = ed25519.utils.randomSecretKey();
+    const forged = signRecord({ ...t.rec }, other);
+    expect(st(forged).signature).toBe('pass');
+    expect(st(forged).key).toBe('fail'); // signed, but not by the key the quote bound
+    const t2 = await turn();
+    expect(st(t.rec, { rid: t2.rid }).request).toBe('fail'); // an older record cannot stand for a new request
+    expect(st(t.rec, { composes: ['cd'.repeat(32)] }).code).toBe('fail');
+    const t3 = await turn({ composes: ['cd'.repeat(32)] });
+    expect(t3.got).toEqual([]); // the gateway batches only records of published builds
+    expect(sameModel('openai/gpt-5-mini', 'gpt-5-mini-2026-08-07')).toBe(true);
+    expect(sameModel('openai/gpt-5-mini', 'openai/gpt-5')).toBe(false);
+  });
+
+  it('programs: tool calls are part of the signed answer', async () => {
+    const t = await turn({ program: true });
+    expect(said.at(-1).tools?.[0]?.function?.name).toBe('look');
+    expect(t.answer).toContain('"look"');
+    expect(checkRecord(t.rec, { signKey: t.d.signKey, rid: t.rid, salt: t.salt, answer: t.answer }).ok).toBe(true);
+    expect(checkRecord(t.rec, { signKey: t.d.signKey, rid: t.rid, salt: t.salt, answer: '' }).ok).toBe(false);
+  });
+
+  it('refuses a sealed request without a request id', async () => {
+    const d = (await (await fetch(`${u3}/attestation?nonce=${nonce()}`)).json()) as SealDoc;
+    const s = sealShielded(d, { model: priced.id, messages: msgs, rid: 'nope' });
+    const cap = new SpendCap(undefined, 5); cap.reserve(0.05);
+    let back = 0;
+    const res = await sendSealedTo({ cap, seal: { url: u3, token: () => TOKEN } }, priced, req(s), 500, 0.05, () => back++, false);
+    expect(res.status).toBe(400);
+    expect((res.body as any).error).toMatch(/request id/);
+    expect(back).toBe(1);
+  });
+
+  it('records go into the batch counted apart from receipts, also across a restart', async () => {
+    const t = await turn();
+    const sent: { root: string; count: number }[] = [];
+    const c: any = { writable: true, info: { network: 'base', chainId: 8453, anchor: '0x9a9ca74d4927d2b8636e1faaf253b30f5fe58a55' }, anchoredTx: async () => undefined,
+      anchorRoot: async (root: string, count: number) => { sent.push({ root, count }); return '0x' + '11'.repeat(32); }, anchoredWhere: async () => ({ block: 7, batch: 0 }) };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0sr-'));
+    const book = new ReceiptBook(dir, generatePrivateKey(), () => c);
+    expect(book.addShielded(recordLeaf(t.rec))).toBe('added');
+    expect(book.addShielded(recordLeaf(t.rec))).toBe('known');
+    const again = new ReceiptBook(dir, generatePrivateKey(), () => c);
+    await again.anchor();
+    expect(sent).toEqual([{ root: expect.any(String), count: 0 }]); // not a receipt
+    expect(again.list(8453).batches[0]).toMatchObject({ shielded: 1, leaves: [recordLeaf(t.rec)] });
+    expect(again.proof(recordLeaf(t.rec)).status).toBe('anchored');
   });
 });

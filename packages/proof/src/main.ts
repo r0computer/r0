@@ -25,6 +25,8 @@ const batches = new Map<number, Batch>();
 const ownByTx = new Map<string, number>();
 /** X402-notary: notary entries per batch transaction, as r0's list says (hashes of others' work, never receipts) */
 const notaryByTx = new Map<string, number>();
+/** PHALA-shield: Shielded records per batch transaction (signed by the forwarder enclave; not receipts) */
+const shieldedByTx = new Map<string, number>();
 let ownAt = -Infinity;
 async function readOwn() {
   if (performance.now() - ownAt < 10 * 60_000) return;
@@ -36,6 +38,7 @@ async function readOwn() {
     for (const b of Array.isArray(j?.batches) ? j.batches : []) {
       if (typeof b?.tx === 'string' && Number.isInteger(b.own) && b.own >= 0) ownByTx.set(b.tx.toLowerCase(), b.own);
       if (typeof b?.tx === 'string' && Number.isInteger(b.notary) && b.notary > 0) notaryByTx.set(b.tx.toLowerCase(), b.notary);
+      if (typeof b?.tx === 'string' && Number.isInteger(b.shielded) && b.shielded > 0) shieldedByTx.set(b.tx.toLowerCase(), b.shielded);
     }
     paint();
   } catch { ownAt = -Infinity; /* tried again on the next refresh */ }
@@ -45,7 +48,8 @@ const ownOf = (b: Batch) => { const k = ownByTx.get(b.tx.toLowerCase()); return 
 /** X402-notary: notary entries in a batch (0 when none or not listed). The chain's count holds receipts only. */
 const notaryOf = (b: { tx: string }) => notaryByTx.get(b.tx.toLowerCase()) ?? 0;
 /** A batch with no receipts is a key log head, unless r0's list says it holds notary entries. */
-const keyLogOf = (b: Batch) => b.keyLog && !notaryOf(b);
+const shieldedOf = (b: { tx: string }) => shieldedByTx.get(b.tx.toLowerCase()) ?? 0;
+const keyLogOf = (b: Batch) => b.keyLog && !notaryOf(b) && !shieldedOf(b);
 const tests = (x: number) => `${n(x)} own ${x === 1 ? 'test' : 'tests'}`;
 const records = new Map<number, string>();
 let enclaves: Enclave[] = [];
@@ -68,13 +72,14 @@ $('replay').addEventListener('click', () => ($('replay').dataset.on ? (timeline.
 function details() {
   const b = batches.get(picked), box = $('picked');
   if (!b) { box.replaceChildren(h('p', { class: 'sub' }, head ? 'No batch to show yet.' : 'Reading the chain…')); return; }
-  const key = `${b.batch}:${ownOf(b) ?? ''}:${notaryOf(b)}`;
+  const key = `${b.batch}:${ownOf(b) ?? ''}:${notaryOf(b)}:${shieldedOf(b)}`;
   if (box.dataset.key === key) { const t = box.querySelector('[data-ago]'); if (t) t.textContent = ago(now() - b.time); return; } // no repeat for screen readers
   box.dataset.key = key;
   box.replaceChildren(h('h3', {}, `Batch ${b.batch}`), h('dl', { class: 'kv' },
     h('dt', {}, 'Receipts'), h('dd', {}, n(b.receipts)),
     h('dt', {}, 'Own tests'), h('dd', {}, ownOf(b) !== undefined ? `${n(ownOf(b)!)}, other requests ${n(b.receipts - ownOf(b)!)}` : 'not counted apart (batches before 24 December 2026)'),
     ...(notaryOf(b) ? [h('dt', {}, 'Notary entries'), h('dd', {}, `${n(notaryOf(b))} (hashes of other people's work, timestamped; not receipts and not counted as receipts)`)] : []),
+    ...(shieldedOf(b) ? [h('dt', {}, 'Shielded records'), h('dd', {}, `${n(shieldedOf(b))} (signed by r0's forwarder enclave: this text went to the provider and this answer came back; not receipts and not counted as receipts)`)] : []),
     h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, b.root),
     h('dt', {}, 'Block'), h('dd', {}, n(b.block)),
     h('dt', {}, 'Time'), h('dd', {}, utc(b.time), ' (', h('span', { 'data-ago': '', 'aria-hidden': 'true' }, ago(now() - b.time)), ')'),
@@ -96,7 +101,7 @@ const dayName = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en
 const dayBoxes = new Map<string, { el: HTMLDetailsElement; sum: HTMLElement; rows: HTMLElement; shown: number; sig: string }>();
 let firstDay = true;
 const rowOf = (b: Batch) => h('div', { class: 'row' },
-  h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : '') + (notaryOf(b) ? `, ${n(notaryOf(b))} notary ${notaryOf(b) === 1 ? 'entry' : 'entries'}` : ''))),
+  h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : '') + (notaryOf(b) ? `, ${n(notaryOf(b))} notary ${notaryOf(b) === 1 ? 'entry' : 'entries'}` : '') + (shieldedOf(b) ? `, ${n(shieldedOf(b))} Shielded ${shieldedOf(b) === 1 ? 'record' : 'records'}` : ''))),
   h('div', {}, h('div', { class: 'mono' }, short(b.root)), h('div', { class: 'sub' }, `Block ${n(b.block)}, ${utc(b.time)}`)),
   h('div', { class: 'links' }, out(`${EXPLORER}/tx/${b.tx}`, 'Basescan')));
 function drawDay(d: string, list: Batch[]) {
@@ -105,7 +110,7 @@ function drawDay(d: string, list: Batch[]) {
   if (x.sum.textContent !== sum) x.sum.textContent = sum;
   if (!x.el.open) return;
   const part = list.slice(0, x.shown);
-  const sig = `${part.map((b) => `${b.batch}:${b.time}:${ownOf(b) ?? ''}:${notaryOf(b)}`).join(',')}|${list.length}`;
+  const sig = `${part.map((b) => `${b.batch}:${b.time}:${ownOf(b) ?? ''}:${notaryOf(b)}:${shieldedOf(b)}`).join(',')}|${list.length}`;
   if (sig === x.sig) return; // do not replace rows someone is reading or has focused
   x.sig = sig;
   const more = list.length - part.length;
@@ -171,7 +176,7 @@ function paint() {
   st.classList.toggle('bad', !!failed);
   st.textContent = failed ? (head ? `The last refresh failed (${failed}). The numbers above are from ${ago(t - head.time)}. Trying again every minute.` : `No public node answered (${failed}). Trying again every minute.`)
     : !head ? `Reading ${NET.name}…`
-    : complete() ? `Complete: all ${n(head.batches)} entries of the contract read up to block ${n(head.block)} (${n(known().filter(keyLogOf).length)} of them key log heads${known().some((b) => b.keyLog && notaryOf(b)) ? `, ${n(known().filter((b) => b.keyLog && notaryOf(b)).length)} with notary entries only` : ''}). Refreshed every minute.`
+    : complete() ? `Complete: all ${n(head.batches)} entries of the contract read up to block ${n(head.block)} (${n(known().filter(keyLogOf).length)} of them key log heads${known().some((b) => b.keyLog && notaryOf(b)) ? `, ${n(known().filter((b) => b.keyLog && notaryOf(b)).length)} with notary entries only` : ''}${known().some((b) => b.keyLog && !notaryOf(b) && shieldedOf(b)) ? `, ${n(known().filter((b) => b.keyLog && !notaryOf(b) && shieldedOf(b)).length)} with Shielded records only` : ''}). Refreshed every minute.`
     : from <= DEPLOY_BLOCK ? `Found ${n(known().length)} of the ${n(head.batches)} entries the contract counts. The totals stay empty until all are read.`
     : `Reading older blocks: ${n(known().length)} of ${n(head.batches)} entries so far.`;
   $('live').className = 'live ' + (failed ? 'off' : head ? 'on' : '');

@@ -7,6 +7,13 @@ import { netOf, type Reader } from './chain.ts';
 import { h, out } from './dom.ts';
 import { utc } from './format.ts';
 import { receiptFromHash } from '../../attest/src/receiptLink.ts';
+import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
+import { checkLeaf } from '../../attest/src/notary.ts';
+
+/** PHALA-shield: a Shielded record file ({record, salt}, from the app), or undefined for anything else. */
+export function recordIn(text: string): ShieldRecord | undefined {
+  try { const j = JSON.parse(text); return j?.record?.kind === RECORD_KIND ? j.record : undefined; } catch { return undefined; }
+}
 
 const MAX = 20_000_000;
 
@@ -59,6 +66,8 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>, op
     const me = ++run;
     watch?.stop(); watch = undefined;
     layout(viaLink);
+    const rec = viaLink ? undefined : recordIn(text);
+    if (rec) { await showRecord(rec, me); return; }
     let r: Receipt;
     try { r = receiptIn(text); } catch (e: any) { show('warn', h('h3', {}, viaLink ? 'Cannot read this link' : 'Cannot read this file'), h('p', {}, e.message)); if (viaLink) another.open = true; return; }
     if (viaLink) { watchLink(r, me); return; }
@@ -71,6 +80,26 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>, op
       h('dt', {}, 'Root hash'), h('dd', { class: 'mono' }, o.proof.root),
       h('dt', {}, 'Proof'), h('dd', {}, o.proof.proof.length ? `${o.proof.proof.length} ${o.proof.proof.length === 1 ? 'step' : 'steps'} from the receipt to the root` : 'the only receipt in its batch'),
       ...(o.proof.tx ? [h('dt', {}, 'Transaction'), h('dd', {}, out(explorerTx(o.chainId, o.proof.tx)!, 'Open on Basescan'))] : []))] : []));
+  };
+
+  /** PHALA-shield: a Shielded record. Its signature is checked here and its hash looked up in r0's batches on Base.
+   *  It is not a receipt: it says what went to the provider and what came back, not which model wrote the answer. */
+  const showRecord = async (rec: ShieldRecord, me: number) => {
+    show('', h('p', {}, 'Checking Base…'));
+    const c = checkRecord(rec);
+    let o; try { o = await checkLeaf(recordLeaf(rec), source); } catch (e: any) { o = { state: 'unknown' as const, why: String(e?.message ?? e).slice(0, 100) }; }
+    if (me !== run) return;
+    const signed = c.ok;
+    const base = o.state === 'anchored' ? `Yes: ${utc(o.time)}${o.chainId !== CURRENT_CHAIN ? ' (Base Sepolia, a test network)' : ''}.` : o.state === 'pending' ? 'Not yet: batches usually go out within a minute.' : o.state === 'mismatch' ? `No: ${o.why}.` : `Could not tell just now: ${o.why}.`;
+    show(!signed || o.state === 'mismatch' ? 'bad' : o.state === 'anchored' ? 'ok' : 'warn',
+      h('h3', {}, signed ? 'Shielded record' : 'This Shielded record does not check'),
+      h('p', {}, RECORD_SAYS), h('p', { class: 'note-line' }, RECORD_LIMITS),
+      h('dl', { class: 'kv rows' },
+        h('dt', {}, 'Signed by the forwarder'), h('dd', {}, signed ? 'Yes: the signature matches the key in the record.' : 'No: the signature does not match.'),
+        h('dt', {}, 'Provider'), h('dd', {}, `${String(rec.host).slice(0, 100)}, model as reported "${String(rec.model).slice(0, 128)}"`),
+        h('dt', {}, 'Time'), h('dd', {}, utc(Date.parse(rec.at) / 1000)),
+        h('dt', {}, 'On Base'), h('dd', {}, base, ...(o.state === 'anchored' && o.tx ? [' ', out(explorerTx(o.chainId, o.tx)!, 'Transaction on Basescan')] : []))),
+      h('p', { class: 'note-line' }, "This page does not check that the key is the one in the forwarder's quote, the forwarder's build, or the question and answer hashes: the app did that when the answer came, and r0 verify does it on any computer."));
   };
 
   /** BOX-base: the result of a receipt from a link, three rows that turn to yes while the page is open. */

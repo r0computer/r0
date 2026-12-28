@@ -3,17 +3,17 @@
 // Attestation document (GET /attestation?nonce=<64 hex> on the forwarder, passed on by the gateway):
 //   { v: 1, kind: 'r0-shielded-forwarder', tee: 'tdx' | 'simulated', kem: 0x647a, ehbpKey: hex, provisioned,
 //     build: { compose: <sha256 hex>, image?: 'sha256:...' }, quote?: hex }
-//   report_data = SHA-512("r0-shielded-forwarder-v1" || nonce || SHA-256(ehbpKey) || compose)
+//   report_data = SHA-512("r0-shielded-forwarder-v2" || nonce || SHA-256(ehbpKey) || compose || SHA-256(signKey))
+//   (PHALA-shield: signKey is the Ed25519 key that signs Shielded records, born in the enclave)
 //
 // The device checks the quote to Intel's root, debug off, the binding, and that the configuration is one r0 published;
 // then it seals { model, messages, max_tokens } to ehbpKey. Even when every check passes, a Shielded model is never
 // called verified: the provider still reads the text. What the check shows is only that r0's gateway cannot.
-import { enc, hexToBytes } from './bytes.ts';
+import { hexToBytes } from './bytes.ts';
 import { SEAL_KIND, sealReportData, type SealDoc } from './shieldSealDoc.ts';
 import { parseTdxQuote } from './tdx.ts';
 import { verifyDcap, type CollateralFetcher } from './dcap.ts';
 import { KEM_XWING } from './hpke.ts';
-import { sealRequest, type ResponseOpener } from './ehbp.ts';
 import { replayRtmrs, rtmr3Events, type DstackEvent } from './dstack.ts';
 
 export { SEAL_KIND, SEAL_LABEL, sealReportData, type SealDoc } from './shieldSealDoc.ts';
@@ -28,7 +28,8 @@ export async function checkSealDoc(doc: SealDoc, nonce: string, o: { published: 
   if (doc.kem !== KEM_XWING || doc.ehbpKey.length !== 1216 * 2) problems.push('not sealed to a hybrid post-quantum key');
   if (!o.published.compose.includes(doc.build.compose)) problems.push('configuration is not one r0 published');
   if (!doc.provisioned) problems.push('forwarder has no provider key yet');
-  const expect = sealReportData(nonce, doc.ehbpKey, doc.build.compose);
+  if (!/^[0-9a-f]{64}$/.test(doc.signKey ?? '')) problems.push('no record signing key');
+  const expect = sealReportData(nonce, doc.ehbpKey, doc.build.compose, doc.signKey ?? '');
   if (doc.tee === 'simulated') {
     if (!o.allowSimulated) problems.push('simulated forwarder');
     if (doc.reportData !== expect) problems.push('nonce, key and configuration are not bound');
@@ -54,16 +55,4 @@ export async function checkSealDoc(doc: SealDoc, nonce: string, o: { published: 
   }
   return { ok: !problems.length, simulated: false, problems };
 }
-
-/** Seals one Shielded request to a checked forwarder. `open` turns the sealed answer back into SSE text. */
-export function sealShielded(doc: SealDoc, payload: { model: string; messages: { role: string; content: string }[]; max_tokens?: number }) {
-  const s = sealRequest(KEM_XWING, hexToBytes(doc.ehbpKey), enc.encode(JSON.stringify(payload)));
-  return {
-    headers: { 'ehbp-encapsulated-key': s.encHex, 'x-r0-sealed': '1', 'x-r0-model': payload.model },
-    body: s.body,
-    opener(nonceHex: string | null | undefined): { push(b: Uint8Array, end?: boolean): string } {
-      const r: ResponseOpener = s.responseOpener(nonceHex), dec = new TextDecoder();
-      return { push: (b, end) => r.push(b, end).map((x) => dec.decode(x)).join('') };
-    },
-  };
-}
+// sealShielded is in shieldSealRequest.ts (kept apart for the app's bundle)

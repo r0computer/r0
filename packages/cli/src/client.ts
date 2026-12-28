@@ -5,7 +5,7 @@
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
 import { agentHandler, plainError, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
-import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, type Options } from './sdk.ts';
+import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, verifyShieldRecord, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
@@ -189,6 +189,15 @@ export class R0 {
     },
     /** A shared answer (link or file text), checked as the share page does; `opened` holds the text only if it passed. */
     verifyShare: (input: string) => wrap(verifyShare(input, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase })),
+    /** PHALA-shield: a Shielded record file ({ record, salt }): the forwarder's signature, its build in r0's key log, the
+     *  record's hash in r0's batch on Base; with `question` (the exact messages sent, placeholders included) and
+     *  `answer`, the two hashes too. Not a receipt: it does not prove which model wrote the answer. */
+    verifyShieldedRecord: (input: string | { record: any; salt?: string }, options: { question?: { role: string; content: string }[]; answer?: string } = {}) => {
+      let f: any = input;
+      if (typeof f === 'string') { try { f = JSON.parse(f.trim()); } catch { throw new R0Error('this text is not JSON: give the text of a Shielded record file', 'invalid_request_error'); } }
+      if (f?.record?.kind !== 'r0-shielded-record') throw new R0Error('this is not an r0 Shielded record file', 'invalid_request_error');
+      return wrap(verifyShieldRecord(f, { ...this.base(), rpc: this.o.rpc, rpcBase: this.o.rpcBase, messages: options.question, answer: options.answer }));
+    },
   };
   /** X402-live: r0's x402 shelf, paid from privateKey or wallet with Base Sepolia test USDC, or with network 'base' real
    *  USDC on Base only while r0 sells it there and its payee is pinned in this code (one payment per call, checked

@@ -2,6 +2,7 @@ import { dirOf } from '../lib/bidi.ts';
 import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, useR0ThisSession, setRelayChecker, NOT_ANSWERING, USE_R0_ONCE, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
 // PHALA-relay: the enclave relay's check loads only when the enclave relay is chosen
 setRelayChecker((c) => import('../lib/relayCheck.ts').then((m) => m.checkEnclaveRelay(c)));
+setSealedLoader(() => import('../lib/sealTurn.ts')); // PHALA-shield
 import { isLoadError, whyNotLoaded, UPDATED as STALE_UPDATED, OFFLINE as STALE_OFFLINE } from '../lib/stale.ts';
 import { paced } from '../lib/paced.ts';
 import { testBuyWords } from '../lib/payWords.ts';
@@ -32,7 +33,6 @@ import { makeBundle } from '../../../attest/src/proofBundle.ts';
 import { RECEIPT_WORDS, FULL_PROOF_WORDS, EVIDENCE_GONE } from '../../../attest/src/receiptWords.ts';
 import type { Evidence } from '../../../attest/src/evidence.ts';
 import * as credits from '../lib/credits.ts';
-import * as backup from '../lib/backup.ts';
 import * as sync from '../lib/sync.ts';
 import { verifyModel, verifyAll, checkRows, cachedVerification, pickable, prefetchVerifier, contextLabel, renewCheck, type Verified } from '../lib/verify.ts';
 import { keepWarm } from '../lib/warm.ts';
@@ -67,7 +67,6 @@ import { stockMode, setStockMode, missingRecords, fetchRecords, isRecord, type S
 import { Badge, VerifySheet, stateLabel, DocLink } from './Badge.tsx';
 import { HowKnowCard } from './HowKnowCard.tsx';
 import { Markdown } from './md.tsx';
-import { FilePick } from './FilePick.tsx';
 import { Icon } from './icons.tsx';
 // U-social: r0's public accounts (plain links, opened in a new tab; nothing is loaded from them).
 import { AccountMenu, PanicButton } from './AccountMenu.tsx';
@@ -129,7 +128,7 @@ const SHARED_FREE_NOTE = "Today's free credits for your network address were alr
 /** FREE-day: the free credits for everyone together are used up today. */
 const ALL_FREE_NOTE = "Today's free credits for everyone are used up. New ones come at 00:00 UTC.";
 import { invite as inviteState, NO_INVITE } from '../lib/shieldTickets.ts';
-import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, SHIELDED_EMPTY, VERIFIED_EMPTY, needsPreview, alwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
+import { hideList, setHideList, isShielded, shieldedModels, SHIELDED_LINE, SHIELDED_EMPTY, VERIFIED_EMPTY, needsPreview, alwaysPreview, setSealedLoader, type ChatShield } from '../lib/shieldTurn.ts';
 import { offlineNow, OFFLINE_NOTE, OFFLINE_NOW } from '../lib/online.ts';
 import { saveFile, sizeLabel } from '../lib/download.ts';
 import { untilUtcMidnight } from '../lib/utcReset.ts';
@@ -1167,7 +1166,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
       {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
       {!m.verify && !live && (m.restored?.kind === 'chatgpt' || m.restored?.kind === 'claude') && <div class="small muted imported">From {SOURCE_NAME[m.restored.kind]}, imported on {m.restored.at.slice(0, 10)}. Not checked by r0. <button class="act" aria-label="Copy answer" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }}><Icon name="copy" size={13} />Copy</button></div>}
-      {m.shielded && !live && (m.content || m.reasoning) && <div class="small muted sh-note"><ShBadge /> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. No hardware check and no receipt for this answer.</div>}
+      {m.shielded && !live && (m.content || m.reasoning) && <div class="small muted sh-note"><ShBadge /> {SHIELDED_LINE} Personal data found on this device was swapped for placeholders before sending. {m.shieldRecord ? 'Sent sealed through r0\'s forwarder enclave; no hardware check of the model and no Verified receipt.' : 'No hardware check and no receipt for this answer.'}</div>}
+      {m.shielded && !live && m.shieldRecord && <LazyRecord r={m.shieldRecord} />}
       {m.verify && !live && (
         <MessageVerify m={m} cfg={cfg} idx={col === 'alt' ? `${i}-alt` : i} onReceipt={() => { setReceipt(m.receipt); setReceiptNonce(m.verify?.nonce); setSheet('receipt'); }}>
           {m.content && <button class="act" onClick={async () => { if (await copyChat(m.content)) setNote(answerCopiedNote()); }} aria-label={col ? `Copy answer from ${modelName(m.model)}` : 'Copy answer'}><Icon name="copy" size={13} />Copy</button>}
@@ -1783,7 +1783,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <KeepStorage />
       <DefaultTimer />
       <SyncSettings cfg={cfg} onSynced={onSynced} />
-      <Backup onChanged={onChanged} />
+      <LazyBackup onChanged={onChanged} />
       <ImportChats model={cfg?.models[0]?.id ?? ''} onChanged={onChanged} />
       <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
       <button class="btn ghost danger" onClick={async () => { if (confirm(`Delete all chats on this device? This cannot be undone.${(await sync.info()) ? ` ${sync.DELETES_TRAVEL} To keep them there, turn sync off first.` : ''}`)) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
@@ -1968,110 +1968,6 @@ function DefaultTimer() {
         {([null, '1h', '1d', '1w'] as chats.Ttl[]).map((x) => <button key={String(x)} class={`seg ${t === x ? 'on' : ''}`} aria-pressed={t === x} onClick={() => { chats.setDefaultTtl(x); setT(x); }}>{x ?? 'never'}</button>)}
       </div>
       <p class="small muted">Applies to chats you start from now on; each chat can still change its own timer. Disappearing chats are deleted on this device when the time is up and are never put in a backup.</p>
-    </div>
-  );
-}
-
-function Backup({ onChanged }: { onChanged: () => void }) {
-  const cfg = cachedConfig();
-  const [mode, setMode] = useState<'' | 'save' | 'restore'>('');
-  const [pass, setPass] = useState('');
-  const [show, setShow] = useState(false);
-  const [withCredits, setWithCredits] = useState(false);
-  const [bal, setBal] = useState(0);
-  const [busy, setBusy] = useState('');
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
-  const [file, setFile] = useState<{ name: string; text: string; kind: 'encrypted' | 'plain' }>();
-  const [sBal, setSBal] = useState(0);
-  // U-savefile: the file is saved by a tap on a real link after encrypting. Encrypting takes seconds, after which the
-  // browser no longer counts the first tap (Safari then refused or asked, and the old 5 s link was gone).
-  const [ready, setReady] = useState<{ url: string; name: string; size: number; summary: string; saved?: boolean }>();
-  const drop = () => setReady((r) => { if (r) URL.revokeObjectURL(r.url); return undefined; });
-  useEffect(() => drop, []);
-  // S1g: bought Shielded credits go into the backup with the Verified ones (their own key; never synced, like Verified credits)
-  const shieldedSnap = (c: Config) => c.shielded?.creditKey ? credits.shielded.snapshot(c) : Promise.resolve(undefined);
-  useEffect(() => { if (cfg) { credits.spendable(cfg).then(setBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
-  const progress = (what: string) => (p: number) => setBusy(`${what} ${Math.round(p * 100)}%`);
-  const reset = () => { setPass(''); setShow(false); setFile(undefined); setErr(''); drop(); };
-  async function save() {
-    const problem = backup.passphraseProblem(pass);
-    if (problem) { setErr(problem); return; }
-    setErr(''); setMsg('');
-    try {
-      setBusy('Collecting…');
-      const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list(), memories: await memory.list() };
-      const data = backup.pick({ ...src, connections: withCredits ? await (await import('../lib/connect.ts')).list() : undefined, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined, shieldedCredits: withCredits && cfg ? await shieldedSnap(cfg) : undefined }, withCredits);
-      const { skipped, ...body } = data;
-      const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
-      const blob = new Blob([JSON.stringify(f)], { type: 'application/json' });
-      const summary = `${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${body.shieldedCredits ? `, ${body.shieldedCredits.tokens.length} Shielded credit${body.shieldedCredits.tokens.length === 1 ? '' : 's'}` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}`;
-      setPass(''); setShow(false); setMode(''); drop();
-      setReady({ url: URL.createObjectURL(blob), name: `r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, size: blob.size, summary });
-    } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
-  }
-  async function restore() {
-    if (!file || !cfg) return;
-    setErr(''); setMsg('');
-    try {
-      setBusy('Opening…');
-      const data = await backup.open(file.text, pass, progress('Unlocking'));
-      const book = await import('../lib/addressBook.ts');
-      const src = { ...(await chats.backupSource()), addresses: await book.list(), memories: await memory.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds(), memories: await memory.removedIds() } };
-      const conn = await import('../lib/connect.ts');
-      const m = backup.merge({ ...src, connections: await conn.list(), credits: await credits.snapshot(cfg), shieldedCredits: await shieldedSnap(cfg) }, data, cfg.issuerKey, Date.now(), cfg.shielded?.creditKey ?? '');
-      await chats.applyRestore(m);
-      if (m.newAddresses) await book.addEntries(m.newAddresses);
-      if (m.newMemories) await memory.addEntries(m.newMemories);
-      if (m.newConnections) await conn.addEntries(m.newConnections);
-      if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
-      if (m.shieldedTokens?.length) m.report.shielded = await credits.shielded.importTokens(cfg, m.shieldedTokens);
-      setMsg('Restored: ' + backup.describe(m.report));
-      reset(); setMode(''); onChanged();
-    } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
-  }
-  return (
-    <div class="backup">
-      <div class="row">
-        <button class="btn ghost" aria-expanded={mode === 'save'} onClick={() => { reset(); setMsg(''); setMode(mode === 'save' ? '' : 'save'); }}>Back up (encrypted file)</button>
-        <button class="btn ghost" aria-expanded={mode === 'restore'} onClick={() => { reset(); setMsg(''); setMode(mode === 'restore' ? '' : 'restore'); }}>Restore from a backup</button>
-      </div>
-      {mode === 'save' && <div class="backup-form">
-        <p class="small">The file is encrypted on this device with a passphrase you choose (scrypt, then AES-256-GCM). r0 never sees the file or the passphrase, and cannot recover either.</p>
-        <label class="small" for="bk-pass">Passphrase (at least {backup.MIN_PASSPHRASE} characters)</label>
-        <input id="bk-pass" class="input mono" type={(show ? 'text' : 'password') as 'text'} autocomplete="new-password" spellcheck={false} value={pass} onInput={(e) => { setPass((e.target as HTMLInputElement).value); setErr(''); }} />
-        <div class="row">
-          <button class="btn ghost" onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
-          <button class="btn ghost" onClick={() => { setPass(backup.generatePassphrase()); setShow(true); setErr(''); }}>Generate a passphrase</button>
-        </div>
-        {show && pass && <p class="small muted">Write this passphrase down or keep it in a password manager before you continue.</p>}
-        {bal + sBal > 0 && <label class="check"><input type="checkbox" checked={withCredits} onChange={(e) => setWithCredits((e.target as HTMLInputElement).checked)} />
-          Include my {bal ? `${bal} unspent credit${bal === 1 ? '' : 's'}` : ''}{bal && sBal ? ' and ' : ''}{sBal ? `${sBal} Shielded credit${sBal === 1 ? '' : 's'}` : ''}. Each credit works once: if you spend the same credit on two devices, the second use is refused.</label>}
-        <button class="btn" disabled={!!busy} onClick={save}>{busy || 'Encrypt backup'}</button>
-      </div>}
-      {mode === 'restore' && <div class="backup-form">
-        <p class="small">Choose an r0 backup file. Chats you do not have here are added; a chat on both keeps the newer copy. Nothing on this device is deleted.</p>
-        <FilePick label="Choose backup file" accept="application/json,.json" onFile={async (f) => {
-          setErr('');
-          if (f.size > 200_000_000) { setErr('This file is too large to be an r0 backup.'); return; }
-          const text = await f.text(); const kind = backup.kindOf(text);
-          if (!kind) { setErr('This is not an r0 backup file.'); setFile(undefined); return; }
-          setFile({ name: f.name, text, kind });
-        }} />
-        {file?.kind === 'encrypted' && <>
-          <label class="small" for="bk-open">Passphrase for {file.name}</label>
-          <input id="bk-open" class="input mono" type="password" autocomplete="current-password" spellcheck={false} value={pass} onInput={(e) => setPass((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') restore(); }} />
-        </>}
-        {file?.kind === 'plain' && <p class="small muted">{file.name} is a readable (not encrypted) export. It will be added to your encrypted history here; you can then delete the file.</p>}
-        {file && <button class="btn" disabled={!!busy || (file.kind === 'encrypted' && !pass)} onClick={restore}>{busy || 'Restore'}</button>}
-      </div>}
-      {ready && <div class="backup-form">
-        <p class="small" role="status">{ready.saved ? `Backup file handed to your browser: ${ready.summary}. If it is not in your downloads, save it again.` : `Encrypted backup ready: ${ready.summary}.`}</p>
-        <a class="btn" href={ready.url} download={ready.name} onClick={() => setReady({ ...ready, saved: true })}>{ready.saved ? 'Save again' : 'Save backup file'} ({sizeLabel(ready.size)})</a>
-        <p class="small muted">Keep the passphrase: without it nobody, including r0, can open the file.</p>
-      </div>}
-      {err && <p class="error" role="alert">{err}</p>}
-      {msg && <p class="small note-ok" role="status">{msg}</p>}
     </div>
   );
 }
@@ -2332,3 +2228,18 @@ export function closestTrial(cfg: Config, id: string): Model | undefined {
   return [...ok].sort((a, b) => score(a) - score(b))[0];
 }
 
+/** PHALA-shield: the Shielded record box, loaded only when an answer has one (first-load budget). */
+let RecordBox: typeof import('./ShieldRecord.tsx').ShieldRecordBox | undefined;
+function LazyRecord({ r }: { r: NonNullable<chats.Msg['shieldRecord']> }) {
+  const [, setReady] = useState(!!RecordBox);
+  useEffect(() => { if (!RecordBox) void import('./ShieldRecord.tsx').then((x) => { RecordBox = x.ShieldRecordBox; setReady(true); }); }, []);
+  return RecordBox ? <RecordBox r={r} Icon={Icon} /> : null;
+}
+
+/** The backup block of Settings, loaded when Settings opens (the backup code stays off the first screen). */
+let BackupBox: typeof import('./Backup.tsx').Backup | undefined;
+function LazyBackup({ onChanged }: { onChanged: () => void }) {
+  const [, setReady] = useState(!!BackupBox);
+  useEffect(() => { if (!BackupBox) void import('./Backup.tsx').then((x) => { BackupBox = x.Backup; setReady(true); }); }, []);
+  return BackupBox ? <BackupBox onChanged={onChanged} /> : <div class="backup small muted">Loading…</div>;
+}

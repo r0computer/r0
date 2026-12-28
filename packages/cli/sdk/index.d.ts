@@ -65,6 +65,11 @@ export declare class R0 {
     /** A shared answer (an app.r0.computer/#/s/ link or a shared file's text), checked as the share page does. `opened`
      *  holds the text only when the verdict allows it; `fromEnclave` is true when the enclave's signed reply opened to it. */
     verifyShare(input: string): Promise<SharedAnswerCheck>;
+    /** A Shielded record file (from SDK 0.3.48; the sealed Shielded path is not running yet): the forwarder enclave's
+     *  signature, its build in r0's key log and the record's hash on Base; with `question` (the exact messages sent,
+     *  placeholders included) and `answer`, both hashes. It says the text went to the provider and the answer came back
+     *  unchanged; it does not prove which model wrote the answer, and the provider read the text. */
+    verifyShieldedRecord(input: string | { record: Record<string, any>; salt?: string }, options?: { question?: { role: string; content: string }[]; answer?: string }): Promise<{ ok: boolean; checks: { id: string; label: string; status: 'pass' | 'fail' | 'warn' | 'skip'; detail?: string }[]; keyLogRead: boolean; anchor: { state: 'anchored' | 'pending' | 'unknown' | 'mismatch'; why?: string; tx?: string; time?: number; chainId?: number }; record: Record<string, any>; says: string; limits: string }>;
   };
   /** r0's x402 shelf on the Base Sepolia test network (test USDC; with network 'base', real USDC on Base, sold since
    *  2026-12-26, to the payee pinned in the SDK), paid from privateKey or wallet: one payment per

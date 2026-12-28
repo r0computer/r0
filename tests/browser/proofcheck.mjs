@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import { buildTree, ANCHOR_CONTRACT, MAINNET_ANCHOR_CONTRACT, ROOT_ANCHORED, ANCHORED_AT } from '../../packages/attest/src/anchorCheck.ts';
 import { contentHash, leafOf, newSalt, receiptHash } from '../../packages/attest/src/receipt.ts';
 import { receiptLink } from '../../packages/attest/src/receiptLink.ts';
+import { signRecord, recordLeaf } from '../../packages/attest/src/shieldRecord.ts';
+import { ed25519 } from '@noble/curves/ed25519.js';
 const [U = 'http://127.0.0.1:14190/', OUT = '/tmp/pf'] = process.argv.slice(2);
 fs.mkdirSync(OUT, { recursive: true });
 const w = (n) => '0x' + n.toString(16).padStart(64, '0');
@@ -20,7 +22,10 @@ const batch = Array.from({ length: 9 }, (_, i) => make(i, iso(120))), leaves = b
 const good = batch[4], fresh = make(99, iso(5)), time = Math.floor(now / 1000) - 3600;
 // MAIN1: the receipts above are on the Base Sepolia list (history); `main` is a batch on Base mainnet.
 const list = { v: 1, chainId: 84532, contract: ANCHOR_CONTRACT, upTo: now - 50 * 60_000, nextAt: now + 10 * 60_000, batches: [{ leaves, tx: w(5), block: 74670759, batch: 11 }] };
-const mainBatch = Array.from({ length: 3 }, (_, i) => make(50 + i, iso(70))), mainLeaves = mainBatch.map((r) => leafOf(r.receiptHash)), mainRoot = buildTree(mainLeaves).root;
+// PHALA-shield: a Shielded record (signed by a forwarder key) in the same Base batch, counted apart
+const hex = (n) => n.toString(16).padStart(2, '0').repeat(32);
+const rec = signRecord({ at: iso(70).slice(0, 19) + 'Z', host: 'openrouter.ai', model: 'acme/m1-20260101', rid: hex(1), q: hex(2), a: hex(3), compose: hex(4), tokens: { prompt: 10, completion: 5 } }, ed25519.utils.randomSecretKey());
+const mainBatch = Array.from({ length: 3 }, (_, i) => make(50 + i, iso(70))), mainLeaves = [...mainBatch.map((r) => leafOf(r.receiptHash)), recordLeaf(rec)], mainRoot = buildTree(mainLeaves).root;
 const mainList = { v: 1, chainId: 8453, contract: MAINNET_ANCHOR_CONTRACT, upTo: now - 50 * 60_000, nextAt: now + 10 * 60_000, batches: [{ leaves: mainLeaves, tx: w(6), block: 73520000, batch: 2 }] };
 const SEPOLIA_HOSTS = ['sepolia.base.org', 'base-sepolia-rpc.publicnode.com', 'base-sepolia.gateway.tenderly.co'], MAIN_HOSTS = ['mainnet.base.org', 'base-rpc.publicnode.com', 'base.gateway.tenderly.co'];
 const b = await chromium.launch();
@@ -57,6 +62,10 @@ async function run(width, height, path) {
   assert.match(await result.locator('a').getAttribute('href'), /^https:\/\/sepolia\.basescan\.org\/tx\/0x0/);
   await file(mainBatch[1]); assert.match(await title(/Anchored on Base in batch 2/), /block 73,520,000[\s\S]*stored on Base on/);
   assert.match(await result.locator('a').getAttribute('href'), /^https:\/\/basescan\.org\/tx\/0x0/);
+  await file({ record: rec, salt: hex(9) }, 'r0-shielded-record-x.json'); const rt = await title(/^Shielded record/);
+  assert.match(rt, /This text went to the provider and this answer came back, unchanged, at this time\.[\s\S]*does not prove which model wrote the answer[\s\S]*Signed by the forwarder\s*Yes[\s\S]*model as reported "acme\/m1-20260101"[\s\S]*On Base\s*Yes/);
+  assert.equal(await result.getAttribute('class'), 'result ok');
+  await paste({ record: { ...rec, model: 'acme/m1' }, salt: hex(9) }); await title(/This Shielded record does not check/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
   if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/check-${width}.png`, fullPage: path !== '' });
   await paste({ ...good, core: { ...good.core, model: 'other' } }); assert.match(await title(/This file was changed/), /changed after r0 signed it[\s\S]*the chain was not read/); // NIGHT-4h
@@ -81,7 +90,7 @@ async function run(width, height, path) {
     assert.equal(await page.locator('#check details.another').evaluate((d) => d.open), true);
   }
   const all = sent.join('\n');
-  for (const s of ['SECRET', leaves[4], good.receiptHash, good.salt, good.core.contentHash]) assert.ok(!all.includes(s.replace(/^0x/, '')), 'a request held ' + s.slice(0, 12));
+  for (const s of ['SECRET', leaves[4], good.receiptHash, good.salt, good.core.contentHash, recordLeaf(rec), hex(9)]) assert.ok(!all.includes(s.replace(/^0x/, '')), 'a request held ' + s.slice(0, 12));
   assert.deepEqual(errors, []); await ctx.close();
 }
 // BOX-base: a fresh receipt from a link is watched: every 10 s while visible, at most 10 minutes, conditional requests,

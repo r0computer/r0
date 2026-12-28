@@ -108,6 +108,7 @@ can be paid from r0's own hosts.
 - `r0.models.verify(id)`: a fresh check of that model's enclave. Sends no text and costs nothing.
 - `r0.receipts.verify(receipt)` (the object, or a receipt file's text): signatures, conversation and the record on Base (receipts anchored until 2026-12-21: Base Sepolia).
 - `r0.receipts.verifyShare(linkOrFileText)`: a shared answer (app.r0.computer/#/s/ link or shared file), checked as the share page does; `opened` holds the text only if it passed, `fromEnclave` when the enclave's signed reply opened to it.
+- `r0.receipts.verifyShieldedRecord(fileText, { question, answer })` (soon: the sealed Shielded path is not running yet): a Shielded record, signed by r0's forwarder enclave. Checks its signature, its build in r0's key log and its hash on Base; with the exact messages sent (placeholders included) and the answer, both hashes. It says this text went to the provider and this answer came back, unchanged, at this time. It does not prove which model wrote the answer, and the provider read the text.
 - `R0Error` with `type`: `r0_verification_failed` (a check failed, **nothing was sent**), `invalid_request_error` or
   `r0_error`; and `code` where r0 knows more: `insufficient_credits` (status 402: no credits left and none can be
   bought) or `model_not_found` (404). A call you stop with `{ signal }` (an AbortController or `AbortSignal.timeout(ms)`)
