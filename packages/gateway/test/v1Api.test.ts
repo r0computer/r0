@@ -54,6 +54,9 @@ describe('api.r0.computer/v1 (X3)', () => {
     expect(post.status).toBe(405); expect(post.headers.allow).toBe('GET');
     const unknown: any = await app.handle(req('GET', '/v1/tinfoil/gpt-oss-120b'));
     expect(unknown.status).toBe(404); expect(unknown.body.error).toMatchObject({ type: 'invalid_request_error', code: 'not_found' }); expect(unknown.body.error.message).toMatch(/GET \/v1\/models\/\{model\}/);
+    const base: any = await app.handle(req('GET', '/v1/')); // NIGHT-4af: the base URL shown on the API page
+    expect(base.status).toBe(200); expect(base.body.routes).toContain('POST /v1/chat/completions'); expect(base.body.docs).toMatch(/build\.html$/); expect(base.headers['access-control-allow-origin']).toBe('*');
+    expect((await app.handle(req('POST', '/v1/'))).status).toBe(404);
     const outside: any = await app.handle(req('GET', '/nowhere'));
     expect(outside.body).toEqual({ error: 'not found' }); // outside /v1/: unchanged
   });

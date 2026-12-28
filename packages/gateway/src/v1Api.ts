@@ -33,6 +33,11 @@ const API_ROUTES = 'GET /v1/models, GET /v1/models/{model} and POST /v1/chat/com
  *  OpenAI-shaped 404 naming the routes. The asked id is never repeated back. */
 export function v1Fallback(upstream: Pick<Upstream, 'models'>, r: Pick<Req, 'method' | 'path'>, known: (key: string) => boolean): Res | undefined {
   if (!r.path.startsWith('/v1/')) return undefined;
+  // NIGHT-4af: the API page shows https://api.r0.computer/v1 as the base URL; opening it (nginx adds the slash) gave the
+  // 404 above. The base itself now says what is there, in the same JSON style.
+  if (r.path === '/v1/' && (r.method === 'GET' || r.method === 'HEAD')) {
+    return json(200, { object: 'r0.api', routes: ['GET /v1/models', 'GET /v1/models/{model}', 'POST /v1/chat/completions'], note: 'Chat requests must be encrypted on your side to an enclave you checked: use the r0 client (npm install @r0computer/sdk) or the r0 endpoint on your own machine. A plain request is refused.', docs: BUILD_DOCS }, { 'cache-control': 'max-age=300', 'access-control-allow-origin': '*' });
+  }
   const m = /^\/v1\/models\/(.+)$/.exec(r.path);
   if (m && (r.method === 'GET' || r.method === 'HEAD')) {
     let id: string | undefined;

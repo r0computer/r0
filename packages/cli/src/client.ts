@@ -59,7 +59,7 @@ export class R0Error extends Error {
 
 /** Whatever goes wrong inside a check reaches the caller as an R0Error. */
 /** NIGHT-4a: the free tier says "use a code or buy credits"; this says where that goes in the SDK (and the packages built on it). */
-const FREE_SDK_HINT = ' To go on now, pass the `code` option (a credit code, r0c-...) or a Base Sepolia test `privateKey` instead of `free: true`: https://docs.r0.computer/build.html#options';
+const FREE_SDK_HINT = ' To go on now, pass the `code` option (a credit code, r0c-...) or a wallet `privateKey` instead of `free: true` (test USDC on Base Sepolia; add `network: \'base\'` to pay real USDC on Base): https://docs.r0.computer/build.html#options';
 const wrap = <T>(p: Promise<T>): Promise<T> => p.catch((e) => { throw e instanceof R0Error ? e : new R0Error(plainError(e), 'r0_error'); });
 
 /** A web page (or its worker), where requests carry the website's name. */

@@ -166,7 +166,7 @@ describe('free tier used up (X7, found by a fresh agent following agent.md)', ()
     expect(e.status).toBe(429);
     expect(e.code).toBe('free_credits_used_up'); // NIGHT-4ae
     expect(e.message).toMatch(/^Today's free credits are used up\. They reset at 00:00 UTC\. You can also use a code or buy credits\./);
-    expect(e.message).toMatch(/Nothing was sent\. To go on now, pass the `code` option \(a credit code, r0c-\.\.\.\) or a Base Sepolia test `privateKey` instead of `free: true`: https:\/\/docs\.r0\.computer\/build\.html#options$/); // NIGHT-4a
+    expect(e.message).toMatch(/Nothing was sent\. To go on now, pass the `code` option \(a credit code, r0c-\.\.\.\) or a wallet `privateKey` instead of `free: true` \(test USDC on Base Sepolia; add `network: 'base'` to pay real USDC on Base\): https:\/\/docs\.r0\.computer\/build\.html#options$/); // NIGHT-4a
   });
 });
 
