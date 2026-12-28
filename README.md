@@ -93,7 +93,9 @@ may only add enclave records and anchor batches. Both sources are verified as an
 History, Base Sepolia (chain id 84532), 2026-12-20 to 2026-12-21: registry
 [0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef](https://sepolia.basescan.org/address/0x960fbb82430dc8b908d8413f8e0b5ca482b6e3ef), anchor
 [0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023](https://sepolia.basescan.org/address/0x0f1a3f0e73a25529cb7dc5c2f5b3e7ba96702023). They were compiled from the
-contract source before constructor roles were added; Sourcify holds that source. Payments and credits stay on Base Sepolia (test USDC).
+contract source before constructor roles were added; Sourcify holds that source.
+
+Payments: Real USDC on Base since 26 December 2026. Test USDC on Base Sepolia also works, for trying. Swaps from the chat stay on Base Sepolia, the test network.
 
 ## Licence
 

@@ -19,7 +19,7 @@ await p.locator('.send').click();
 await p.locator('.meta button.link').first().waitFor({ timeout: 40000 });
 await p.locator('.meta button.link').first().click();
 const dl = p.waitForEvent('download');
-await p.getByText('Download with conversation').click();
+await p.getByText('Download receipt with conversation').click();
 const receipt = fs.readFileSync(await (await dl).path(), 'utf8');
 const r = JSON.parse(receipt);
 const ck = r.core.checked;

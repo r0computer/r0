@@ -96,7 +96,7 @@ await p.screenshot({ path: `${out}/45-failover-answer-desktop.png` });
 await last().getByRole('button', { name: 'Receipt' }).waitFor({ timeout: 30000 });
 await last().getByRole('button', { name: 'Receipt' }).click();
 const dl = p.waitForEvent('download');
-await p.getByText('Download with conversation').click();
+await p.getByText('Download receipt with conversation').click();
 const receipt = JSON.parse(fs.readFileSync(await (await dl).path(), 'utf8'));
 await p.keyboard.press('Escape');
 assert.equal(receipt.core.provider, 'r0-demo-b');

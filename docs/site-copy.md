@@ -44,7 +44,7 @@ No. No email, no password. Optionally protect your history with a passkey or a w
 On your device, encrypted (and, with optional sync, as ciphertext r0 cannot read). Clearing site data or "Delete all" erases it. Back it up as a file encrypted with your passphrase to keep a copy or move it to another device.
 
 **How much does it cost?**
-A message costs 1–3 credits depending on the model (1 credit = $0.001), so roughly $0.001–$0.003. You get free credits each day. Buy more with USDC via x402. Currently on the Base Sepolia **testnet**, so no real money is involved yet.
+A message costs 1–3 credits depending on the model (1 credit = $0.001), so roughly $0.001–$0.003. You get free credits each day. Buy more with USDC via x402. Real USDC on Base since 26 December 2026. Test USDC on Base Sepolia also works, for trying.
 
 **Can you tell what I paid for and what I asked?**
 No. Credits are blind-signed (Privacy Pass): the token you spend can't be matched to the payment that bought it.

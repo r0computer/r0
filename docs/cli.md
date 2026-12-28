@@ -132,7 +132,7 @@ strict mode does in the app; the command says which check warned and exits 1.
 
 ## Serve your AI agents
 
-`r0 serve --key-file wallet.key` (or `--free`) runs an OpenAI-compatible endpoint on 127.0.0.1 for your own agents: each call is checked and end-to-end encrypted on your machine, paid with x402 blind credits (Base Sepolia test USDC), and answered with a receipt. See [Agent API](agent-api.html).
+`r0 serve --key-file wallet.key` (or `--free`) runs an OpenAI-compatible endpoint on 127.0.0.1 for your own agents: each call is checked and end-to-end encrypted on your machine, paid with x402 blind credits (this command pays with Base Sepolia test USDC; real USDC on Base is in the SDK with `network: 'base'` and in `r0 buy --network base`), and answered with a receipt. See [Agent API](agent-api.html).
 
 `r0 mcp --free` (or `--key-file wallet.key`) runs the same as an MCP server on standard input and output, for Claude Desktop, Cursor and other MCP clients. See [MCP server](mcp.html).
 

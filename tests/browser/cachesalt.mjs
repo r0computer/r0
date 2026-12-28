@@ -29,7 +29,7 @@ if (/persona instructions/.test(a1)) await fail('tag counted as persona text');
 // review 149: the receipt records the conversation without the tag
 await p.locator('.meta button.link').first().click();
 const dl = p.waitForEvent('download');
-await p.getByText('Download with conversation').click();
+await p.getByText('Download receipt with conversation').click();
 const rec = (await import('node:fs')).readFileSync(await (await dl).path(), 'utf8');
 const recMsgs = JSON.stringify(JSON.parse(rec).content.messages); // the demo answer itself echoes the tag on purpose
 if (recMsgs.includes(t1) || /chat tag/.test(recMsgs)) await fail('receipt messages contain the tag');

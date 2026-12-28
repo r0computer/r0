@@ -7,6 +7,7 @@ import * as vault from '../lib/vault.ts';
 import * as wallet from '../lib/wallet.ts';
 import type { PayWallet } from '../lib/wallet.ts';
 import { copyText } from './md.tsx';
+import { walletWords } from '../lib/payWords.ts';
 import { watchFunds } from '../lib/fundsWatch.ts';
 import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
@@ -62,7 +63,7 @@ export function lockText(m?: { method: string; address?: string }): { title: str
   return { title: 'Locked with a key kept on this device', detail: 'Protects your history from r0 and anyone who copies the stored data, but not from someone using this unlocked device or browser profile. A passkey is stronger.' };
 }
 
-export function Account({ onCredits }: { onCredits: () => void }) {
+export function Account({ onCredits, main2On = false }: { onCredits: () => void; main2On?: boolean }) {
   useBrowserEth(); // NIGHT-2d: draw again when a wallet turns up late
   const walletName = browserWalletName();
   const several = browserWallets(); // NIGHT-2j: one Connect button per wallet when several announce themselves
@@ -150,7 +151,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
       {pkMsg && <p class="small" role="status">{pkMsg}</p>}
 
       <h3>Wallet</h3>
-      <p class="small muted">Optional: chat never needs it. It pays for credits with test USDC and signs trades, on Base Sepolia (test network only, no real money). Credits are blind-signed: r0 sees which wallet paid for a pack, but cannot link this wallet to your chats, to the credits you spend or to your receipts.</p>
+      <p class="small muted">{walletWords(main2On)} Credits are blind-signed: r0 sees which wallet paid for a pack, but cannot link this wallet to your chats, to the credits you spend or to your receipts.</p>
       {!loaded ? <p class="small muted">Loading…</p> : !w ? (<>
         {/* W-wallet-create: the default is a Base Account made with a passkey in Coinbase Wallet's window (opened by this
             tap); it pays for credits and signs trades. Connecting a wallet comes second; device-only wallets last. */}
@@ -227,7 +228,7 @@ export function Account({ onCredits }: { onCredits: () => void }) {
             : <div class="key-box"><code class="mono">{shown}</code><button class="link" onClick={async () => { if (await copyText(shown)) setMsg('Key copied. It is cleared from the clipboard if that setting is on.'); }}>Copy</button> <button class="link" onClick={() => setShown(undefined)}>Hide</button></div>}
         </>)}
         <h4>Import a wallet</h4>
-        <p class="small muted">Test network only. Never paste a key or phrase that holds real funds: this app is for Base Sepolia test USDC. {w ? 'This replaces the current payment wallet on this device.' : ''} A recovery phrase uses its first account (m/44'/60'/0'/0/0), like the wallets created here.</p>
+        <p class="small muted">For test money only. Never paste a key or phrase that holds real funds: a wallet imported here pays with Base Sepolia test USDC. {w ? 'This replaces the current payment wallet on this device.' : ''} A recovery phrase uses its first account (m/44'/60'/0'/0/0), like the wallets created here.</p>
         <label class="small" for="import-key">Private key (64 hex characters) or recovery phrase (12 to 24 words)</label>
         <input id="import-key" class="mono" type="password" autocomplete="off" spellcheck={false} value={imp} onInput={(e) => setImp((e.target as HTMLInputElement).value)} />
         <button class="btn ghost" disabled={busy || !imp.trim()} onClick={() => act(async () => { const r = await wallet.importWallet(imp); setImp(''); return r; }, 'Wallet imported into this device\'s encrypted vault.')}>Import</button>

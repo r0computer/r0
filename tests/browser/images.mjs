@@ -76,7 +76,7 @@ await p.screenshot({ path: `${out}/image-answer-desktop.png`, caret: 'initial' }
 // 4. Receipt records the reference, not the pixels.
 await p.locator('.meta button.link').first().click();
 const dl = p.waitForEvent('download');
-await p.getByText('Download with conversation').click();
+await p.getByText('Download receipt with conversation').click();
 const rec = JSON.parse(readFileSync(await (await dl).path(), 'utf8'));
 const um = rec.content.messages.find((m) => m.role === 'user');
 if (typeof um.content !== 'string' || !um.content.includes(`sha256 ${h}`) || um.content.includes('base64')) await fail('receipt content: ' + JSON.stringify(um).slice(0, 300));

@@ -24,7 +24,7 @@ await p.screenshot({ path: (process.argv[3] ?? '/tmp/r0-chat.png').replace('.png
 await p.keyboard.press('Escape');
 await p.locator('.meta button.link').first().click();
 const dl = p.waitForEvent('download');
-await p.getByText('Download with conversation').click();
+await p.getByText('Download receipt with conversation').click();
 const f = await (await dl).path();
 const fs = await import('node:fs');
 const receipt = fs.readFileSync(f, 'utf8');

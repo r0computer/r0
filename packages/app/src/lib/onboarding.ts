@@ -5,6 +5,9 @@ export type Hop = 'device' | 'relay' | 'gateway' | 'enclave';
 
 export interface HopInfo { id: Hop; name: string; runBy: string; sees: string[]; cannotSee: string[] }
 
+/** REVIEW-A: the card's label for screen readers, written out per hop (built from the name it read "What the your device sees"). */
+export const SEES_LABEL: Record<Hop, string> = { device: 'What your device sees', relay: 'What the relay sees', gateway: 'What the gateway sees', enclave: 'What the verified enclave sees' };
+
 export const HOPS: HopInfo[] = [
   {
     id: 'device', name: 'Your device', runBy: 'you',

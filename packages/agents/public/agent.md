@@ -97,7 +97,7 @@ Base are in "Real USDC on Base" below.
    transaction on Base. It proves the hash existed by then, not who made the work or that it is good.
 4. Report on one Base address, 0.05. You send one address on Base, nothing else. You get facts read by code from
    Base at one named block and a short text by a verified open model, with its receipt. No price, no advice, no
-   "safe" verdict. The receipt proves model, hardware and unchanged text, not that the report is right.
+   "safe" verdict. The receipt is signed by r0 and the enclave's key (model and unchanged text; the link to checked hardware rests on r0 unless you check the enclave), not proof that the report is right.
 
 You pay only for a finished result; a refused or failed job costs nothing. The same payment sent again returns the
 same result. There are limits per wallet and per day. Single chat messages are not sold per payment: that would tie

@@ -1,4 +1,4 @@
-// E2E (demo stack), MAIN2-c (switched off in production): the Credits screen's "Buy with real USDC on Base" section. The test
+// E2E (demo stack), MAIN2-c (on in production since 26 December 2026): the Credits screen's "Buy with real USDC on Base" section. The test
 // adds a main2 block to /api/config in the browser only (the gateway never sends one while MAIN2 GO is missing):
 //   no main2 -> no section; a wallet kept in this browser -> the section says why it cannot pay and the buttons stay off;
 //   a browser wallet -> buttons on; a tap asks the wallet to switch to Base first and signs nothing when it refuses.
@@ -91,7 +91,8 @@ async function run(viewport, touch, tag) {
   // NIGHT-2i: test credits from a browser wallet that is on Ethereum and refuses the switch to Base Sepolia: one plain
   // sentence, nothing signed (the switch used to be swallowed and the wallet asked to sign on the wrong network)
   await p.evaluate(() => { window.__wallet.chain = '0x1'; window.__wallet.calls.length = 0; });
-  const testPack = credits.locator('.packs').first().locator('button').first();
+  // REVIEW-A: with real sales on, the real purchase comes first; the test packs are labelled test USDC
+  const testPack = credits.getByRole('button', { name: /test USDC$/ }).first();
   await testPack.click();
   await credits.locator('p[role=status]').filter({ hasText: /stayed on Ethereum.*Nothing was sent/ }).waitFor({ timeout: 30000 });
   const tcalls = await p.evaluate(() => window.__wallet.calls);

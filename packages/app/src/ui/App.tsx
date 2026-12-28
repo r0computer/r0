@@ -1,6 +1,7 @@
 import { dirOf } from '../lib/bidi.ts';
 import { isLoadError, whyNotLoaded, UPDATED as STALE_UPDATED, OFFLINE as STALE_OFFLINE } from '../lib/stale.ts';
 import { paced } from '../lib/paced.ts';
+import { testBuyWords } from '../lib/payWords.ts';
 import { Brand } from './Brand.tsx';
 import { isPhone, useBackClose, useSwipeClose } from './dismiss.ts';
 import { errorDoc } from '../../../attest/src/checkDocs.ts';
@@ -25,6 +26,7 @@ import { identityHintOn, setIdentityHintOn } from '../lib/identityHint.ts';
 import { pinned, setPinned, waitingBuild, useWaiting, type WaitingBuild } from '../lib/pin.ts';
 import { loadEvidence } from '../lib/evidence.ts';
 import { makeBundle } from '../../../attest/src/proofBundle.ts';
+import { RECEIPT_WORDS, FULL_PROOF_WORDS, EVIDENCE_GONE } from '../../../attest/src/receiptWords.ts';
 import type { Evidence } from '../../../attest/src/evidence.ts';
 import * as credits from '../lib/credits.ts';
 import * as backup from '../lib/backup.ts';
@@ -1579,7 +1581,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       </main>
       {sheet === 'share' && <Sheet title="Share answer" onClose={() => { setSheet(''); setShareOf(undefined); }}><ShareSheet receipt={shareOf} onCopy={copyChat} /></Sheet>}
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
-      {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} /></Sheet>}
+      {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} main2On={!!cfg.main2?.key} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
       {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onConnections={() => setSheet('connections')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
       {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
@@ -1638,6 +1640,8 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
     try { const n = await credits.claimFree(cfg, cfg.freeCreditsPerDay); credits.setFreeRefused(false); setRefused(''); setFreeMsg(`Added ${n} free credits.`); onChange(); }
     catch (e: any) { if (e?.status === 429) { const k = credits.refusalKind(e); credits.setFreeRefused(k === 'all' ? 'all' : true); setRefused(k); } setFreeMsg(e.message); } finally { setBusy(false); }
   };
+  // REVIEW-A: with real sales open, the real purchase comes first and the test one sits under it, titled Test
+  const main2On = !!cfg.main2?.key, testWords = testBuyWords(main2On);
   const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   return (
     <div>
@@ -1649,14 +1653,14 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       <button class={refused ? 'btn ghost' : 'btn'} disabled={busy} onClick={free}>{refused ? 'Ask again' : "Get today's free credits"}</button>
       {freeMsg && <p class="small" role="status">{freeMsg}</p>}
       <CodeCredits cfg={cfg} busy={busy} setBusy={setBusy} onChange={onChange} />
-      <h3>Buy with USDC (Base Sepolia testnet)</h3>
-      <p class="small muted">Test network only: payments use test USDC, no real money. Mainnet is switched off.</p>
+      {main2On && <MainCredits cfg={cfg} payW={payW} busy={busy} setBusy={setBusy} onChange={onChange} onAccount={onAccount} />}
+      <h3>{testWords.title}</h3>
+      <p class="small muted">{testWords.note}</p>
       {payW !== undefined && <p class="small">{payW
         ? <>Pays from <span class="mono">{payW.address.slice(0, 6)}…{payW.address.slice(-4)}</span> ({payW.kind === 'browser' ? (payW.via === 'base' ? 'Coinbase Wallet' : 'browser wallet') : payW.kind === 'smart' ? 'passkey account' : 'wallet on this device'}). <button class="link" onClick={onAccount}>Change in Account</button></>
         : <>No payment wallet yet. <button class="link" onClick={onAccount}>Create or connect one in Account</button></>}</p>}
-      <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price}</button>)}</div>
+      <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} credits · {p.price.replace(/^\$/, '')} test USDC</button>)}</div>
       {msg && <p class="small" role="status">{msg}</p>}
-      {cfg.main2?.key && <MainCredits cfg={cfg} payW={payW} busy={busy} setBusy={setBusy} onChange={onChange} onAccount={onAccount} />}
       {shieldedModels(cfg).length > 0 && cfg.shielded?.creditKey && <ShieldCredits cfg={cfg} busy={busy} setBusy={setBusy} />}
       <h3>Why your payments can't be linked to your chats</h3>
       <p class="small">Credits are blind-signed tokens (Privacy Pass). Your device hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
@@ -1800,12 +1804,14 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
   };
   const share = shareableReceipt;
   const words = base && base !== 'busy' ? anchorWords(base) : undefined;
-  const [ev, setEv] = useState<Evidence>();
-  useEffect(() => { if (nonce) loadEvidence(nonce).then(setEv).catch(() => {}); }, [nonce]);
+  // REVIEW-A: undefined while loading, null when this device no longer keeps the evidence (newest 20 checks only)
+  const [ev, setEv] = useState<Evidence | null>();
+  useEffect(() => { if (nonce) loadEvidence(nonce).then((e) => setEv(e ?? null)).catch(() => setEv(null)); else setEv(null); }, [nonce]);
   const name = `r0-proof-${r.receiptHash.slice(2, 10)}`;
+  const small = `r0-receipt-${r.receiptHash.slice(2, 10)}`;
   return (
     <div>
-      <p>This receipt proves which model and which attested enclave produced this answer, and when. It contains a <b>salted hash</b> of your conversation, not the text.</p>
+      <p>{RECEIPT_WORDS}</p>
       <dl class="kv">
         <dt>Model</dt><dd>{r.core.model}{r.core.demo ? ' (demo)' : ''}</dd>
         <dt>Enclave measurement</dt><dd class="mono">{r.core.measurement}</dd>
@@ -1820,15 +1826,20 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
       {(!base || (base !== 'busy' && base.state !== 'anchored')) && <button class="btn ghost" onClick={onBase}>{base ? 'Check again' : 'Check on Base'}</button>}
       <a class="btn ghost" href={receiptLink(base && base !== 'busy' && base.state === 'anchored' && !r.anchor ? { ...r, anchor: base.proof } : r)} target="_blank" rel="noopener noreferrer">Check on proof.r0.computer</a>
       <p class="small muted">Opens r0's public checker with the shareable receipt in the link (hashes only, no chat text; the part after # never reaches a server). No file to save or pick.</p>
-      <button class="btn" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}.json`, (x) => x, 2)}>Download with conversation (private)</button>
-      <button class="btn ghost" onClick={() => save(`r0-receipt-${r.receiptHash.slice(2, 10)}-hashes.json`, share, 2)}>Download shareable (hashes only)</button>
-      <p class="small muted">Once its batch is stored on Base (about every hour), a downloaded file also carries the proof, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>
       {ev && <div class="proof">
         <h3>Full proof</h3>
-        <p class="small">One file with this receipt and the attestation evidence your device checked before sending. Anyone can check all of it later, offline, and that the two belong together.</p>
-        <button class="btn" onClick={() => save(`${name}.json`, (x) => makeBundle(x, ev))}>Download proof with conversation (private)</button>
-        <button class="btn ghost" onClick={() => save(`${name}-hashes.json`, (x) => makeBundle(share(x), ev))}>Download shareable proof (no chat text)</button>
+        <p class="small">{FULL_PROOF_WORDS}</p>
+        <button class="btn" onClick={() => save(`${name}.json`, (x) => makeBundle(x, ev))}>Download full proof with conversation (private)</button>
+        <button class="btn ghost" onClick={() => save(`${name}-hashes.json`, (x) => makeBundle(share(x), ev))}>Download full proof, shareable (no chat text)</button>
       </div>}
+      {ev === null && !r.core.demo && <p class="small callout" role="note">{EVIDENCE_GONE}</p>}
+      <div class="receipt-only">
+        {ev && <h3>Receipt only</h3>}
+        {ev && <p class="small muted">The small file, without the hardware evidence: it relies on r0 for the link to a checked machine.</p>}
+        <button class={ev ? 'btn ghost' : 'btn'} onClick={() => save(`${small}.json`, (x) => x, 2)}>Download receipt with conversation (private)</button>
+        <button class="btn ghost" onClick={() => save(`${small}-hashes.json`, share, 2)}>Download receipt, shareable (hashes only)</button>
+      </div>
+      <p class="small muted">Once its batch is stored on Base (about every hour), a downloaded file also carries the proof of that, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>
       <p class="small"><a href="#/verify">Open the verify page</a> to check any receipt, or check a downloaded one from a terminal with the <a href="https://docs.r0.computer/cli.html" target="_blank" rel="noopener noreferrer">r0 command line</a>: <code>node r0.mjs verify receipt.json</code></p>
     </div>
   );

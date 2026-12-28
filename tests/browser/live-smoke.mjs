@@ -32,7 +32,7 @@ r.answer1 = (await md.innerText()).slice(0, 80);
 await p.screenshot({ path: `${out}/live-markdown.png` });
 await p.locator('.meta button.link', { hasText: 'Receipt' }).first().click();
 const dl = p.waitForEvent('download');
-await p.getByText('Download with conversation').click();
+await p.getByText('Download receipt with conversation').click();
 fs.writeFileSync(`${out}/live-receipt.json`, fs.readFileSync(await (await dl).path()));
 await p.keyboard.press('Escape');
 

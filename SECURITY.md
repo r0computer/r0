@@ -23,8 +23,8 @@ model providers, Coinbase or any other service.
 ## What r0 does not claim
 
 Known limits and the threat list are in [docs/security.md](docs/security.md). For example: r0 runs both the relay and the
-gateway today, and hardware enclaves can have flaws of their own. Credit purchases run on Base Sepolia (test USDC);
-the Base mainnet purchase path is built and switched off.
+gateway today, and hardware enclaves can have flaws of their own. Credit purchases: Real USDC on Base since 26 December 2026. Test USDC on Base Sepolia also works, for trying.
+Swaps from the chat stay on Base Sepolia.
 
 The payment and credit code was reviewed by r0 itself, twice, by separate reviewers working from the code
 (summary and open points in docs/security.md, "Self-review of payments and credits"). It has not had an outside review.

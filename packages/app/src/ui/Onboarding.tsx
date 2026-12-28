@@ -1,7 +1,7 @@
 import { Brand } from './Brand.tsx';
 // Three short screens: the path of one message (device, relay, gateway, sealed enclave) and what each hop sees.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { HOPS, STEPS, markOnboarded, type Hop } from '../lib/onboarding.ts';
+import { HOPS, STEPS, SEES_LABEL, markOnboarded, type Hop } from '../lib/onboarding.ts';
 import { Icon, type IconName } from './icons.tsx';
 
 const HOP_ICON: Record<Hop, IconName> = { device: 'device', relay: 'relay', gateway: 'gateway', enclave: 'lock' };
@@ -56,7 +56,7 @@ export function Onboarding({ onDone, demo }: { onDone: () => void; demo?: boolea
       <p class="lead">{step.body}</p>
       <div class="sees-grid">
         {focus.map((h) => (
-          <section key={h.id} class="sees-card" aria-label={`What the ${h.name.toLowerCase()} sees`}>
+          <section key={h.id} class="sees-card" aria-label={SEES_LABEL[h.id]}>
             <h3>{h.name} <span class="small muted">run by {h.runBy}</span></h3>
             <ul class="sees">
               {h.sees.map((t) => <li key={t} class="yes"><Icon name="check" size={13} /><span><span class="sr-only">Sees: </span>{t}</span></li>)}

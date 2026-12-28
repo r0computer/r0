@@ -11,7 +11,7 @@ to the model enclave, so neither the relay nor the gateway can read it.
 |---|---|
 | `POST /api/relay` | Forwards the request body to the r0 gateway (`/gateway`) with only `content-type: message/ohttp-chunked-req`. No client IP, no client headers. Streams the encrypted answer back, and ends the request when the user stops. Rate limit per client IP. |
 | `GET /api/config`, `/api/registry`, `/api/receipts/proof`, `/api/ohttp-keys`, `/api/ohttp-keys-ext`, `/api/health`, `/api/status` | Public, read-only data the app needs. Proxied without client IP or headers. |
-| `POST /api/credits/buy` | Paid credit purchase (x402 on Base Sepolia). Proxied with only the payment headers. |
+| `POST /api/credits/buy` | Paid credit purchase with test USDC (x402 on Base Sepolia). Proxied with only the payment headers. Purchases with real USDC on Base (`/api/credits/base/*`) are not on this list. |
 | `POST /api/credits/free` | Refused (403): free daily credits are limited per IP address at r0, so they cannot be given out through a relay. |
 | `POST /api/credits/shielded-trial` | Refused (403) for the same reason: the free Shielded trial is counted per IP address at r0. The app then says so when a user sends a trial message; an invite code still works. |
 | Anything else under `/api/` | 404. The relay is not an open proxy. |

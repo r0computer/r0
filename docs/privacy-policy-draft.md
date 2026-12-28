@@ -18,7 +18,7 @@ _Last updated: draft, v1. This is not legal advice. A lawyer must review it befo
 | Your IP address | Our relay and our web server (nginx) access log | Delivery, abuse prevention, free-tier limits | nginx logs: per the server's log rotation (target: 14 days or less). The free-tier counter stores only a salted hash, rotated daily, in memory |
 | Model chosen, message size, timing, token counts | Our gateway | Pricing, rate limits, capacity | Per-request log lines (event, model, status, duration, response bytes, credits; minute-precision time) in the gateway log. No IP, no content. The gateway removes lines older than 13 days from its own log every 6 hours, so none is older than 14 days |
 | Credit tokens | Our gateway | Paying for messages | A hash of each spent token, to stop double spending |
-| Wallet address and USDC payment | Base Sepolia testnet (public blockchain), x402 facilitator | Buying credits | Public onchain forever (that is how blockchains work). Not linked to your chats |
+| Wallet address and USDC payment | Base (real USDC, since 26 December 2026) or the Base Sepolia testnet (test USDC), public blockchains, x402 facilitator | Buying credits | Public onchain forever (that is how blockchains work). Not linked to your chats |
 | Receipts (optional) | Our gateway, Base (Base Sepolia until 2026-12-21) | Proof that an answer came from a verified enclave | A salted hash of the chat (we cannot reverse it), model, time. Only a Merkle root goes onchain |
 | Attestation checks | Your browser contacts Intel collateral service (pccs.phala.network) and, via our gateway, NVIDIA's attestation service | To verify the enclave | These services may see your IP (PCCS) or our server's IP (NVIDIA). No chat content |
 

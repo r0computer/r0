@@ -34,7 +34,7 @@
         <li>It follows the Merkle proof from that hash to the root of a batch. The proof is in the file, or comes from a list of all anchored fingerprints on this site. The list is the same for every visitor, so r0 does not learn which receipt you check.</li>
         <li>It asks public Base nodes, run by others, whether r0's contract holds that root and since when (Base Sepolia nodes for receipts anchored until 2026-12-21, when r0 used that test network).</li>
       </ol>
-      <p class="about">A match shows that this receipt existed at that time and has not changed since. It does not check the signatures or the enclave behind the answer: the <a href="https://app.r0.computer/#/verify">verify page of the app</a> does that.</p>
+      <p class="about">A match shows that this receipt existed at that time and has not changed since. It does not check the signatures or the enclave behind the answer: the <a href="https://app.r0.computer/#/verify">verify page of the app</a> does that. A receipt is signed by r0 and the enclave's key; on its own it relies on r0 for the link between that key and a checked machine. The full proof from the app also carries the hardware evidence, so anyone can check that part.</p>
     </section>
   </main>
   <footer><a href="https://r0.computer">r0.computer</a><a href="https://docs.r0.computer">Docs</a><a href="https://github.com/r0computer" target="_blank" rel="noopener noreferrer">GitHub</a><a href="https://x.com/r0computer" target="_blank" rel="noopener noreferrer">X</a><a href="https://t.me/r0computer" target="_blank" rel="noopener noreferrer">Telegram</a></footer>

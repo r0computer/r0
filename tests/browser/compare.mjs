@@ -56,7 +56,7 @@ const receipts = [];
 for (let k = 0; k < 2; k++) {
   await cols.nth(k).getByRole('button', { name: 'Receipt' }).click();
   const dl = p.waitForEvent('download');
-  await p.getByText('Download with conversation').click();
+  await p.getByText('Download receipt with conversation').click();
   receipts.push(fs.readFileSync(await (await dl).path(), 'utf8'));
   await p.keyboard.press('Escape');
 }

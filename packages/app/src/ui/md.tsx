@@ -43,11 +43,11 @@ export function CodeBlock({ code, lang, open }: { code: string; lang: string; op
     <div class="codeblock" dir="ltr">
       <div class="code-head">
         <span class="mono">{label}{open ? ' · writing…' : ''}</span>
-        <button class="code-copy" onClick={async () => { if (await copyChat(code)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } }} aria-label={`Copy ${label} code`} title={COPY_NOTE}>
+        <button class="code-copy" onClick={async () => { if (await copyChat(code)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } }} aria-label={lang ? `Copy ${lang} code` : 'Copy code'} title={COPY_NOTE}>
           <Icon name={copied ? 'check' : 'copy'} size={13} />{copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre tabIndex={0} aria-label={`${label} code`}><code class={langOf(lang) ? `lang-${langOf(lang)}` : ''}>{toks.map((t, i) => (t.k ? <span key={i} class={`tk-${t.k}`}>{t.v}</span> : t.v))}</code></pre>
+      <pre tabIndex={0} aria-label={lang ? `${lang} code` : 'Code'}><code class={langOf(lang) ? `lang-${langOf(lang)}` : ''}>{toks.map((t, i) => (t.k ? <span key={i} class={`tk-${t.k}`}>{t.v}</span> : t.v))}</code></pre>
     </div>
   );
 }
