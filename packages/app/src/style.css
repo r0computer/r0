@@ -108,6 +108,14 @@ textarea { flex: 1; resize: none; background: var(--surface); color: var(--fg); 
 textarea::placeholder { color: var(--mut); }
 textarea { unicode-bidi: plaintext; } /* U-rtl: each line takes the direction of its first letter */
 textarea:focus, select:focus { outline: var(--bw) solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+/* NIGHT-1aq: below 360 px (iPhone SE or Display Zoom at 320, folding-phone cover screens at 280) the attach and voice
+   buttons left the message box 100-140 px, a dozen letters a line; there the box and Send share the first line and
+   attach and voice sit under them. */
+@media (max-width: 359px) {
+  .composer > .row { flex-wrap: wrap; row-gap: 6px; }
+  .composer > .row > textarea { order: -2; flex: 1 1 calc(100% - 44px - var(--sp-2)); min-width: 0; }
+  .composer > .row > .send { order: -1; }
+}
 /* U-fieldbase: a base look for every text field and select, so a field a screen forgets to style never shows the
    browser's grey box. :where() keeps it at zero specificity: any screen's own rule still wins. */
 :where(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=hidden]), select) {
