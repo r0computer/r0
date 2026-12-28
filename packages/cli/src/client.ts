@@ -68,7 +68,7 @@ const inPage = () => !NODE && /^https?:$/.test((globalThis as any).location?.pro
  *  (privatekey) were ignored without a word: `{ free: true, baseURL: 'http://localhost/api' }` quietly went to
  *  app.r0.computer, and `{ apiKey }` alone only heard "give exactly one of ...". Returns the sentence that names them,
  *  or ''. Other unknown keys stay allowed (packages built on the SDK pass their own). */
-const OPTION_NAMES = ['api', 'code', 'credits', 'creditsFile', 'creditsStore', 'fetchImpl', 'free', 'identityHint', 'network', 'onBuy', 'onFreeLeft', 'privateKey', 'relayUrl', 'rpc', 'rpcBase', 'shieldedInvite', 'shieldedTicketsFile', 'strict', 'tokens', 'wallet'];
+const OPTION_NAMES = ['api', 'code', 'credits', 'creditsFile', 'creditsStore', 'fetchImpl', 'free', 'identityHint', 'network', 'onBuy', 'onFreeLeft', 'privateKey', 'relayUrl', 'enclaveRelay', 'allowSimulatedRelay', 'rpc', 'rpcBase', 'shieldedInvite', 'shieldedTicketsFile', 'strict', 'tokens', 'wallet'];
 const KEY_LIKE = /^(api[-_]?key|key|token|secret|bearer|authorization|organization|project)$/i, URL_LIKE = /^(base[-_]?url|url|endpoint|host|server|base[-_]?path|api[-_]?base|api[-_]?url)$/i;
 export function optionHints(o: unknown): string {
   if (!o || typeof o !== 'object') return '';
@@ -205,7 +205,7 @@ export class R0 {
     if (!this.o.privateKey && !this.o.wallet) throw new R0Error(`${what} is paid with x402: give privateKey or wallet (Base Sepolia test USDC). Nothing was paid`, 'invalid_request_error');
     return { ...this.base(), privateKey: this.o.privateKey, wallet: this.o.wallet, rpc: this.o.rpc, rpcBase: this.o.rpcBase, network: this.o.network };
   }
-  private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe }; }
+  private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe, enclaveRelay: this.o.enclaveRelay, allowSimulatedRelay: this.o.allowSimulatedRelay, strict: this.o.strict }; }
 }
 
 /** The events of a streamed answer. Leaving the loop early stops the request. An error in the stream is thrown. */

@@ -1,4 +1,5 @@
 // r0 gateway: routes. No route reads, logs or stores message content.
+import { isEnclaveRelay } from './enclaveRelay.ts';
 import { BusyBoard, busyText } from './providerBusy.ts';
 import * as fs from 'node:fs';
 import { pickDefault } from './defaultModel.ts';
@@ -53,6 +54,9 @@ export interface AppDeps {
   relayLimitPerMin: number;
   /** Requests per IP per minute on /gateway (third-party relays send many users from one IP). Default 1200. */
   gatewayLimitPerMin?: number;
+  /** PHALA-relay: the enclave relay sends x-r0-relay-token; with this hash it gets its own limit (all its users together)
+   *  instead of the limit per IP address, which would slow everyone down. */
+  enclaveRelay?: { tokenSha256?: string; limitPerMin: number };
   writeLimitPerMin?: number;
   /** Upstream attestation fetches across all clients: per minute (default 600) and at once (default 24). */
   attestPerMin?: number; attestConcurrent?: number;
@@ -165,6 +169,7 @@ export function createApp(d: AppDeps) {
   const provBusy = d.busy ?? new BusyBoard();
   const relayLimit = new RateLimiter(d.relayLimitPerMin, 60 * 1000);
   const gatewayLimit = new RateLimiter(d.gatewayLimitPerMin ?? 1200, 60 * 1000);
+  const enclaveLimit = new RateLimiter(d.enclaveRelay?.limitPerMin ?? 6000, 60 * 1000);
   // Direct (not relayed) writes that grow files on disk: receipts and witness cosignatures.
   const writeLimit = new RateLimiter(d.writeLimitPerMin ?? 30, 60 * 1000);
   const attest = new Gate(d.attestPerMin ?? 600, d.attestConcurrent ?? 24);
@@ -566,7 +571,8 @@ export function createApp(d: AppDeps) {
   async function handle(req: Req): Promise<Res> {
     if (req.method === 'POST' && req.path === '/relay') return relay(req);
     if (req.method === 'POST' && req.path === '/gateway') { // for third-party relays: one IP carries many users
-      if (req.ip && gatewayLimit.hit(req.ip) < 0) return json(429, { error: 'slow down' });
+      const enclave = isEnclaveRelay(d.enclaveRelay?.tokenSha256, req.headers['x-r0-relay-token']);
+      if (enclave ? enclaveLimit.hit('enclave-relay') < 0 : req.ip && gatewayLimit.hit(req.ip) < 0) return json(429, { error: 'slow down' });
       if (req.body.length > d.maxBody + 4096) return json(413, { error: 'too large' });
       return ohttp(req.body, isPlain(req));
     }

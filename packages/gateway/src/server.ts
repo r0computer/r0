@@ -1,4 +1,5 @@
 // r0 gateway entry point. Listens on 127.0.0.1:8787 only; nginx proxies https://app.r0.computer/api/ to it.
+import { enclaveRelayFromEnv } from './enclaveRelay.ts';
 import { createHash } from 'node:crypto';
 import { shieldedFromEnv, shieldedSwitchedOn, ShieldedService, DEMO_SHIELDED_START, DEMO_SHIELDED_MANY, demoShieldedFetch } from './shielded.ts';
 
@@ -324,6 +325,9 @@ async function main() {
   if (shielded && shieldCredits) keylog.add('shielded-credit-key', shieldCredits.publicKeyB64);
   if (shielded && trial) keylog.add('shielded-trial-key', trial.issuer.publicKeyB64);
   if (shielded && programs) keylog.add('shielded-program-ticket-key', programs.tickets.publicKeyB64);
+  // PHALA-relay: the approved code hashes of the enclave relay, so every device can check the relay against this log
+  const enclaveRelay = enclaveRelayFromEnv(process.env);
+  if (enclaveRelay) for (const c of enclaveRelay.composes) keylog.add('relay-compose', c, 'enclave relay at Phala Cloud (dstack app-compose.json)');
   if (mainIssuer) keylog.add('main2-credit-key', mainIssuer.publicKeyB64); // MAIN2-b: users can check the mainnet key like the others
   // M1: remote MCP for web assistants (remoteMcp.ts); off unless R0_REMOTE_MCP=1. Public at mcp.r0.computer once the
   // owner adds its nginx block (OWNER_TODO.md). Its tools reach r0 through the public API, as any client does.
@@ -362,6 +366,7 @@ async function main() {
     nrasApiKey,
     relayLimitPerMin: Number(process.env.R0_RELAY_LIMIT ?? 360),
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
+    ...(enclaveRelay ? { enclaveRelay: { tokenSha256: enclaveRelay.tokenSha256, limitPerMin: enclaveRelay.limitPerMin } } : {}),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
     extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...reportRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...boxDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
@@ -370,6 +375,7 @@ async function main() {
       // MAIN2-b: present only while mainnet purchases are open (main2Gate)
       ...(mainIssuer && gate.on ? { main2: { key: mainIssuer.publicKeyB64, network: BASE_MAINNET, payTo: gate.payTo, packs: PACKS, buy: '/credits/base/buy', limits: LIMITS } } : {}),
       ...(remote ? { remoteMcp: { url: remoteIssuer + '/mcp' } } : {}),
+      ...(enclaveRelay ? { enclaveRelay: enclaveRelay.info } : {}), // PHALA-relay
       // W-trade: swaps on Base mainnet in the app. OFF until the owner writes "TRADE GO" in TASK.md and the operator sets it.
       ...(process.env.R0_TRADE_MAINNET === '1' ? { tradeMainnet: true } : {}),
       // W-suite B1: revoke an approval from the approvals view (the user signs in their own wallet). OFF until TRADE GO.

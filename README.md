@@ -16,6 +16,7 @@ The app runs at [app.r0.computer](https://app.r0.computer). Documentation: [docs
 | `packages/attest` | Attestation and encryption library shared by the app, the gateway and the command line: Intel TDX, AMD SEV-SNP and NVIDIA GPU evidence checks, Oblivious HTTP, end-to-end encryption to the enclave, receipts. |
 | `packages/gateway` | The r0 gateway: relays encrypted requests to the inference providers, signs receipts, keeps the public key log, anchors receipt batches onchain. |
 | `packages/relay` | A relay a third party can run between users and the gateway, so the gateway does not see user IP addresses. |
+| `infra/phala-relay` | Soon: the relay packaged for an Intel TDX enclave at Phala Cloud. r0 deploys it; its code is inside the compose file and its hash is approved on Base. Phala's network sees your IP address and cannot read the message; r0's servers do not see the IP address of a chat request. Opening the app and taking free credits still reach r0 directly. |
 | `packages/cli` | `r0`, the command line (verify receipts, enclaves and app builds) and the client published as `@r0computer/sdk`. |
 | `packages/code` | r0 code, the terminal coding agent published as `@r0computer/code` (MIT; the npm package's `bin/r0-code.mjs` is built from this folder). |
 | `packages/proof` | proof.r0.computer: reads r0's two contracts on Base from the visitor's own browser and checks receipts. |

@@ -52,4 +52,9 @@ describe('U-speed2: Standard pace wording', () => {
     expect(relaySeen({ ...v, paced: true, paceMode: 'standard' })).toMatch(/It could read neither\. The answer came with padding while the model was quiet \(Standard\), so the relay could not see single words, pauses or when the model was thinking; it could see when the model wrote fast and when the answer ended\.$/);
     expect(relaySeen({ ...v, paceMode: 'standard' } as any)).not.toMatch(/Standard/); // only when the gateway said it paced
   });
+  it('PHALA-relay: an answer through the enclave relay says who sees the address', () => {
+    const v = { requestBytes: 3192, responseBytes: 59687, pieces: [{ size: 532, count: 112 }], ms: 4300, via: 'enclave' as const };
+    expect(relaySeen(v)).toBe("What the relay saw (it runs in an enclave at Phala Cloud and r0 deploys it; Phala's network sees your IP address, the relay and r0's servers do not): your request as 3,192 bytes, padded to a size class, and the answer as encrypted pieces (112 of 532 bytes; 59,687 bytes in all) over 4.3 seconds. It could read neither.");
+    expect(relaySeen({ ...v, via: 'r0' })).toMatch(/^What the relay saw \(it also sees your IP address; r0 runs this relay/);
+  });
 });

@@ -59,13 +59,14 @@ export function usesFor(c: Config, root?: string): KeyLogUse[] {
   return u;
 }
 
-export async function keyLogCheck(c: Config, force = false): Promise<Check> {
+/** `viaR0`: through r0's own relay (PHALA-relay: the enclave relay's check reads the log before the relay is trusted). */
+export async function keyLogCheck(c: Config, force = false, viaR0 = false): Promise<Check> {
   if (cache && !force && Date.now() - cache.at < MAX_AGE) {
     if (cache.devicesSkipped && isUnlocked()) await (devicesLater ??= addDevices(c, cache).finally(() => { devicesLater = undefined; }));
     return cache.check;
   }
   if (inflight && !force) return inflight;
-  inflight = run(c).finally(() => { inflight = undefined; });
+  inflight = run(c, true, true, viaR0).finally(() => { inflight = undefined; });
   return inflight;
 }
 
@@ -98,8 +99,8 @@ function keepEntries(entries: KeyLogEntry[]): void {
   storeImportant(ENTRIES_KEY, JSON.stringify({ v: 1, entries })); // full or private mode: download in full next time
 }
 
-async function run(c: Config, retry = true, useCache = true): Promise<Check> {
-  const o = ohttp(c, retry);
+async function run(c: Config, retry = true, useCache = true, viaR0 = false): Promise<Check> {
+  const o = ohttp(c, retry, viaR0);
   // U5: the signature code downloads while the log is fetched, not after (on a slow phone link it was the longest step).
   const viemP = traced('keylog load viem', import('viem')); viemP.catch(() => {});
   let head: KeyLogHead, entries: KeyLogEntry[] = [], fromCopy = 0;
@@ -131,7 +132,7 @@ async function run(c: Config, retry = true, useCache = true): Promise<Check> {
   }));
   if (!res.ok && fromCopy) { // maybe the kept entries (decided per run: another check may have removed the copy already)
     try { localStorage.removeItem(ENTRIES_KEY); } catch { /* */ }
-    return run(c, retry, false);
+    return run(c, retry, false, viaR0);
   }
   if (res.ok) keepEntries(entries);
   // Independent witnesses: only meaningful once the log itself checked out.

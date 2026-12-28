@@ -21,6 +21,7 @@ export interface R0Options {
   /** Default ~/.r0/sdk-credits.json; false: in memory only. */ creditsFile?: string | false;
   /** Instead of a file, for web pages. */ creditsStore?: CreditsStore;
   /** Someone else's relay. */ relayUrl?: string;
+  /** The relay r0 deploys in an enclave at Phala Cloud, checked before the first request and every 10 minutes (once r0 offers it). */ enclaveRelay?: boolean;
   /** Base Sepolia node (payments; receipts anchored until 2026-12-21). */ rpc?: string;
   /** Base mainnet node (receipts anchored since 2026-12-21; token details when network is 'base'). */ rpcBase?: string;
   /** Where privateKey or wallet pays: 'base-sepolia' (default, test USDC) or 'base' (real USDC on Base mainnet, sold since 2026-12-26; those credits are kept apart and spent only with this setting). */ network?: 'base-sepolia' | 'base';

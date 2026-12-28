@@ -14,7 +14,7 @@ export interface OhttpResponse { status: number; headers: [string, string][]; bo
 /** What the relay sees of one exchange, filled in while the response is read. */
 export interface Wire { requestBytes: number; chunks: number[]; startedAt: number; lastAt: number; /** answer sealed to a per-request key this device deleted (item 84) */ pfs?: boolean }
 /** Summary kept with an answer: what the relay saw (it also sees the IP address). */
-export interface RelayView { requestBytes: number; responseBytes: number; pieces: { size: number; count: number }[]; ms: number; paced?: boolean; /** review 96b: the answer started paced, but the pace padding ran out before its end */ paceCut?: boolean; /** U-speed2: the gateway used the Standard pace (absent: Strict) */ paceMode?: 'standard'; /** checked by this client: the answer's total is exactly a size class */ lengthClass?: boolean; /** bytes of padding this client removed (pace and size class), counted here (item 79) */ padBytes?: number; /** forward secrecy on the relay layer: the answer was sealed to a per-request key (item 84) */ pfs?: boolean }
+export interface RelayView { requestBytes: number; responseBytes: number; pieces: { size: number; count: number }[]; ms: number; paced?: boolean; /** review 96b: the answer started paced, but the pace padding ran out before its end */ paceCut?: boolean; /** U-speed2: the gateway used the Standard pace (absent: Strict) */ paceMode?: 'standard'; /** checked by this client: the answer's total is exactly a size class */ lengthClass?: boolean; /** bytes of padding this client removed (pace and size class), counted here (item 79) */ padBytes?: number; /** forward secrecy on the relay layer: the answer was sealed to a per-request key (item 84) */ pfs?: boolean; /** PHALA-relay: set by the app: which relay carried it (absent: r0's) */ via?: 'r0' | 'enclave' }
 
 /** The model's reasoning in a streamed chunk (item 70): servers name it `reasoning` (newer) or `reasoning_content`. */
 export function reasoningDelta(j: any): string | undefined {
@@ -109,6 +109,9 @@ export interface OhttpClientOpts {
    *  that pass only those. The answer arrives whole, and without the forward-secrecy extension (chunked only). */
   plain?: boolean;
   pfs?: boolean;
+  /** PHALA-relay: runs before every request (the enclave relay's check, cached for 10 minutes). A throw means nothing
+   *  was sent. */
+  beforeSend?: () => Promise<void>;
 }
 
 /** RFC 9458 5.3 problem type: the gateway does not have this key (unknown or expired). */
@@ -134,6 +137,7 @@ export function gatewayKeyFor(o: OhttpClientOpts): KeyConfig {
 
 export async function ohttpFetch(o: OhttpClientOpts, method: string, path: string, headers: [string, string][] = [], body: Uint8Array = new Uint8Array(), retried = false, signal?: AbortSignal): Promise<OhttpResponse> {
   if (signal?.aborted) throw unsent(new DOMException('stopped; nothing was sent', 'AbortError'));
+  if (o.beforeSend && !retried) await o.beforeSend().catch((e) => { throw unsent(e); });
   // Padded to a size bucket, so the relay (which also sees your IP) learns only a coarse size class.
   const kc = gatewayKeyFor(o);
   if (o.gatewayKeysExt === undefined && o.requireLifetimes) throw new OhttpKeyRefused('r0 did not state how long its relay keys live, so nothing was sent');

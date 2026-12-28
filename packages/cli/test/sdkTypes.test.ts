@@ -9,7 +9,7 @@ const err: new (m: string, t: string, s?: number) => pkg.R0Error = src.R0Error;
 const opts = (o: pkg.R0Options): src.R0Options => o;
 // NIGHT-4p2: and the other way: every option of the source is in the package's types, so TypeScript users can pass it
 // (onBuy worked but was missing). Only the internal test hooks are left out.
-type Internal = 'plainOhttp' | 'savedConfig' | 'tlsProbe';
+type Internal = 'plainOhttp' | 'savedConfig' | 'tlsProbe' | 'allowSimulatedRelay';
 type Untyped = Exclude<keyof src.R0Options, keyof pkg.R0Options | Internal>;
 const allTyped: [Untyped] extends [never] ? true : Untyped = true;
 type Create = src.R0['chat']['completions']['create'];

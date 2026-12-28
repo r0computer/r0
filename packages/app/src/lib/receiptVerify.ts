@@ -2,7 +2,7 @@
 import type { Receipt } from '../../../attest/src/receipt.ts';
 import { verifyReceipt as check } from '../../../attest/src/receiptCheck.ts';
 import { checkAnchor, BASE_MAINNET } from '../../../attest/src/anchorCheck.ts';
-import { API, loadConfig } from './api.ts';
+import { API, loadConfig, publicGet } from './api.ts';
 import { relayRpc } from './chainRelay.ts';
 
 export { verifyReceiptLocal } from '../../../attest/src/receiptCheck.ts';
@@ -14,7 +14,7 @@ export const verifyReceipt = (r: Receipt) => check(r, { api: API, read });
 
 /** One of r0's public lists of all batches (the same for everyone). */
 export async function batchList(id: number): Promise<unknown> {
-  const res = await fetch(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit', cache: 'no-cache' }); // ANCHOR-1min: never an old copy
+  const res = await publicGet(`/receipts/batches?chain=${id}`, { cache: 'no-cache' }); // ANCHOR-1min: never an old copy
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }

@@ -18,6 +18,11 @@ const noSend = process.argv.includes('--no-send');
 fs.mkdirSync(out, { recursive: true });
 const origin = new URL(url).origin;
 const CHAIN_RPC = 'https://sepolia.base.org';
+// PHALA-relay: the enclave relay is the one other origin allowed (--relay-origin URL, the build's VITE_R0_ENCLAVE_RELAY):
+// OHTTP posts to /api/relay, its quote (/attestation) and the public reads; nothing else, no other bodies.
+const ri = process.argv.indexOf('--relay-origin');
+const RELAY_ORIGIN = ri > 0 ? new URL(process.argv[ri + 1]).origin : '';
+const RELAY_PATHS = /^\/(attestation|api\/relay|api\/(config|status|registry|receipts\/batches))$/;
 
 // Markers that can only come from what the user typed. One looks like a word, one like an e-mail, one like a number.
 const tag = Math.random().toString(36).slice(2, 8);
@@ -150,7 +155,7 @@ const problems = [];
 const summary = { total: reqs.length, byKind: {} };
 for (const r of reqs) {
   const u = new URL(r.url());
-  const kind = u.protocol === 'data:' || u.protocol === 'blob:' ? u.protocol : u.origin === origin ? 'own' : u.origin === CHAIN_RPC ? 'chain' : 'other';
+  const kind = u.protocol === 'data:' || u.protocol === 'blob:' ? u.protocol : u.origin === origin ? 'own' : u.origin === CHAIN_RPC ? 'chain' : RELAY_ORIGIN && u.origin === RELAY_ORIGIN ? 'relay' : 'other';
   summary.byKind[kind] = (summary.byKind[kind] ?? 0) + 1;
   if (kind === 'other') problems.push(`third party contacted: ${u.origin}`);
   if (kind === 'data:' || kind === 'blob:') continue;
@@ -162,6 +167,11 @@ for (const r of reqs) {
   const body = r.postDataBuffer();
   const text = [r.url(), JSON.stringify(h), body ? body.toString('latin1') : ''].join('\n');
   for (const [what, n] of needles) if (text.includes(n)) problems.push(`${what} found in a request to ${u.pathname}`);
+  if (kind === 'relay') {
+    if (!RELAY_PATHS.test(u.pathname)) problems.push(`enclave relay asked for ${u.pathname}`);
+    const ct = (h['content-type'] ?? '').toLowerCase();
+    if (body && body.length && !(u.pathname === '/api/relay' && OHTTP.test(ct))) problems.push(`non-OHTTP body to the enclave relay ${u.pathname} (${ct || 'no type'})`);
+  }
   if (kind === 'own' && body && body.length) {
     const ct = (h['content-type'] ?? '').toLowerCase();
     // What may leave the page outside OHTTP (review 120: exact paths): free credits and buying credits (blinded tokens,

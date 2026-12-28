@@ -1,0 +1,99 @@
+// E2E, PHALA-relay part 1, on the local stand-in (no Phala). Needs its own stack, started by this script's helper:
+//   bash tests/browser/phalarelay-stack.sh start    (app built with VITE_R0_ENCLAVE_RELAY, gateway told about the
+//   relay, the relay in simulated enclave mode on 127.0.0.1:18790, a fake Base node on 18546)
+// Checks: Settings offers "Relay: r0 / Enclave at Phala" (r0 first, the default); with the enclave relay chosen the
+// app fetches its quote once, then every message goes as OHTTP to that one origin and nothing else reaches it; the
+// answer's panel says which relay carried it; with the relay gone the message is not sent and the error says "The
+// enclave relay is not answering" with "Use r0's relay for this session"; one tap, and the next message goes through
+// r0's relay and its panel says so. At 1280 and 390 px.
+// Usage: node tests/browser/phalarelay.mjs <appUrl> <outDir>
+import { chromium } from './_browser.mjs';
+import { acctItem } from './_acct.mjs';
+import { auditOrThrow } from './_audit.mjs';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const url = process.argv[2] ?? 'http://127.0.0.1:14175/';
+const out = process.argv[3] ?? '/tmp/r0-phalarelay';
+const RELAY = 'http://127.0.0.1:18790';
+fs.mkdirSync(out, { recursive: true });
+const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
+const b = await chromium.launch();
+const errors = [];
+const stack = (cmd) => execFileSync('bash', ['tests/browser/phalarelay-stack.sh', cmd], { stdio: 'inherit' });
+
+for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
+  stack('relay-up');
+  const ctx = await b.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch });
+  // a fresh address for the free credits, on requests to the app only: a cross-origin request with this header would
+  // need a preflight the enclave relay rightly refuses (it allows only the headers the app sends)
+  const addr = ip(), appOrigin = new URL(url).origin;
+  await ctx.route((u) => u.origin === appOrigin, (r) => r.continue({ headers: { ...r.request().headers(), 'x-forwarded-for': addr } }));
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(20000);
+  p.on('pageerror', (e) => errors.push(String(e)));
+  const toRelay = [];
+  p.on('request', (r) => { const u = new URL(r.url()); if (u.origin === RELAY) toRelay.push(`${r.method()} ${u.pathname} ${r.headers()['content-type'] ?? ''}`.trim()); });
+  await p.goto(url);
+  await p.getByText('Skip intro').click();
+  await p.getByText('Device key only').click();
+  await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
+  assert.deepEqual(toRelay, [], 'nothing reaches the enclave relay before it is chosen');
+
+  // Settings: the choice, r0 first and the default
+  if (touch) await p.getByLabel('Menu', { exact: true }).click();
+  await acctItem(p, 'Settings');
+  const sel = p.getByRole('button', { name: /^Relay/ });
+  await sel.scrollIntoViewIfNeeded();
+  assert.match(await sel.innerText(), /r0/);
+  await sel.click();
+  assert.deepEqual(await p.getByRole('option').allInnerTexts(), ['r0', 'Enclave at Phala']);
+  await p.getByRole('option', { name: 'Enclave at Phala' }).click();
+  const words = p.getByRole('dialog', { name: 'Settings' }).getByText(/r0 deploys this relay; it runs in an enclave at Phala Cloud/);
+  await words.waitFor();
+  assert.match(await words.innerText(), /Phala's network sees your IP address and cannot read the message; r0's servers do not see the IP address of a chat request\. Opening the app and taking free credits still reach r0 directly\./);
+  await auditOrThrow(p, `relay setting ${w}`);
+  await p.screenshot({ path: `${out}/phalarelay-setting-${w}.png`, caret: 'initial' });
+  await p.keyboard.press('Escape');
+
+  // a message through the enclave relay
+  const send = async (q) => { await p.locator('textarea').fill(q); await p.locator('.send').click(); await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 }); };
+  await send('Hello through the enclave relay');
+  await p.getByText(/demo mode/i).last().waitFor({ timeout: 30000 });
+  assert.equal(toRelay.filter((x) => x.startsWith('GET /attestation')).length, 1, 'one check before the first message: ' + toRelay.join(' | '));
+  assert.ok(toRelay.some((x) => x === 'POST /api/relay message/ohttp-chunked-req'), 'the message went as OHTTP to the enclave relay: ' + toRelay.join(' | '));
+  for (const x of toRelay) assert.match(x, /^(GET \/attestation|POST \/api\/relay message\/ohttp-(chunked-)?req|GET \/api\/(config|status|registry|receipts\/batches))$/, 'only OHTTP and public reads reach the relay: ' + x);
+  const btn = p.getByText('Show checks').last(); await btn.click();
+  const used = p.locator('.vpanel .relay-used').last();
+  await used.waitFor();
+  assert.equal(await used.innerText(), 'Relay: Enclave relay at Phala Cloud (r0 deploys it; its code hash is approved on Base).');
+  await used.scrollIntoViewIfNeeded();
+  await p.screenshot({ path: `${out}/phalarelay-panel-${w}.png`, caret: 'initial' });
+  await p.getByText('Hide checks').last().click().catch(() => {});
+
+  // the relay goes away: nothing is sent elsewhere, plain words and the one-tap choice
+  stack('relay-down');
+  const before = toRelay.length;
+  await send('Is anyone there?');
+  const err = p.locator('.error[role="alert"]').last();
+  await err.waitFor({ timeout: 30000 });
+  assert.match(await err.innerText(), /^The enclave relay is not answering/);
+  const once = err.getByRole('button', { name: "Use r0's relay for this session" });
+  await once.waitFor();
+  assert.ok(toRelay.length > before, 'it tried the enclave relay');
+  await err.scrollIntoViewIfNeeded();
+  await auditOrThrow(p, `relay down ${w}`);
+  await p.screenshot({ path: `${out}/phalarelay-down-${w}.png`, caret: 'initial' });
+  await once.click();
+  await err.getByText("This session uses r0's relay. Send the message again.").waitFor();
+  const n = toRelay.length;
+  await send('Now through r0');
+  await p.getByText(/demo mode/i).last().waitFor({ timeout: 30000 });
+  assert.equal(toRelay.length, n, 'after the tap nothing goes to the enclave relay');
+  await p.getByText('Show checks').last().click();
+  assert.equal(await p.locator('.vpanel .relay-used').last().innerText(), "Relay: r0's relay (r0 sees your IP address, not the message).");
+  await ctx.close();
+}
+await b.close();
+if (errors.length) { console.log('FAIL page errors', errors); process.exit(1); }
+console.log('PASS phalarelay');

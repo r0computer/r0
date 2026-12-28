@@ -82,7 +82,7 @@ const USAGE = `usage:
   r0 advisories
   r0 verify-download [--state FILE] <file>   (is this file (r0.mjs, r0-relay.mjs, or node.mjs / browser.mjs of the SDK) one r0 published in its key log?)
   r0 sync-delete [--state FILE] (- | --code-file FILE)   (deletes the synced copy; the sync code is read from standard input or a file)
-options: --api URL (default ${DEFAULT_API}), --json, --relay URL (a third-party OHTTP relay), --config FILE (from r0 save-config FILE: no direct request to r0), --plain-ohttp (RFC 9458 messages)`;
+options: --api URL (default ${DEFAULT_API}), --json, --relay URL (a third-party OHTTP relay) or --relay enclave (r0's enclave relay at Phala Cloud, once offered), --config FILE (from r0 save-config FILE: no direct request to r0), --plain-ohttp (RFC 9458 messages)`;
 
 export function parseArgs(argv: string[]): { cmd?: string; pos: string[]; flags: Record<string, string | true> } {
   const pos: string[] = [], flags: Record<string, string | true> = {};
@@ -163,10 +163,11 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
   const { cmd, pos, flags } = parseArgs(argv);
   const api = typeof flags.api === 'string' ? flags.api : DEFAULT_API;
   // Item 125: --relay URL (a third party's OHTTP relay) and --plain-ohttp (RFC 9458 messages) for every relayed call.
-  if (flags.relay !== undefined && (typeof flags.relay !== 'string' || !/^https?:\/\//.test(flags.relay))) { out('--relay needs the relay URL (https://...)'); return 2; }
+  // PHALA-relay: --relay enclave = the relay r0 deploys in an enclave at Phala Cloud, checked before the first request
+  if (flags.relay !== undefined && (typeof flags.relay !== 'string' || (flags.relay !== 'enclave' && !/^https?:\/\//.test(flags.relay)))) { out('--relay needs the relay URL (https://...), or "enclave" for the enclave relay at Phala Cloud'); return 2; }
   let savedConfig: any;
   if (typeof flags.config === 'string') { try { savedConfig = JSON.parse(fs.readFileSync(flags.config, 'utf8')); } catch { out('--config: not a readable configuration file (make one with "r0 save-config FILE")'); return 2; } }
-  const net = { api, fetchImpl, ...(typeof flags.relay === 'string' ? { relayUrl: flags.relay } : {}), ...(flags['plain-ohttp'] === true ? { plainOhttp: true } : {}), ...(savedConfig ? { savedConfig } : {}) };
+  const net = { api, fetchImpl, ...(flags.relay === 'enclave' ? { enclaveRelay: true } : typeof flags.relay === 'string' ? { relayUrl: flags.relay } : {}), ...(flags['plain-ohttp'] === true ? { plainOhttp: true } : {}), ...(savedConfig ? { savedConfig } : {}) };
   const json = !!flags.json;
   const fail = (checks: Check[]) => (checks.some((c) => c.status === 'fail') ? 1 : 0);
   try {

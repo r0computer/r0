@@ -5,7 +5,7 @@ import type { VerificationResult } from '../../../attest/src/types.ts';
 import { parseBlocks, mergeBlocks, loggedBlocks, type EngineBlock } from '../../../attest/src/enginePolicy.ts';
 import { bytesToHex, randomBytes, b64urlDecode } from '../../../attest/src/bytes.ts';
 import { recorder, type Evidence } from '../../../attest/src/evidence.ts';
-import { type Config, ohttp, API } from './api.ts';
+import { type Config, ohttp, API, publicGet } from './api.ts';
 import { keyLogCheck, lastKeyLog } from './keyLog.ts';
 import * as vault from './vault.ts';
 import { CHECK_MAX_AGE_MS } from './freshness.ts';
@@ -60,7 +60,7 @@ export function knownOn(entries: Pick<RegistryEntry, 'model' | 'measurement' | '
 }
 
 async function registry(c: Config): Promise<RegistryEntry[]> {
-  try { const r = await fetch(API + '/registry', { credentials: 'omit' }); return r.ok ? (await r.json()).entries : []; } catch { return []; }
+  try { const r = await publicGet('/registry'); return r.ok ? (await r.json()).entries : []; } catch { return []; }
 }
 
 /** r0's emergency list of blocked inference builds, fetched through the relay. It can only add blocks; when it cannot

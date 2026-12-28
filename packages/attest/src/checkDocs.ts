@@ -31,6 +31,8 @@ export const CHECK_DOC: Record<string, string> = {
   // r0 keys (item 89)
   'keys-ext-format': 'cli.html#check-the-relay-keys', 'keys-ext-config': 'cli.html#check-the-relay-keys', 'keys-ext-json': 'cli.html#check-the-relay-keys', 'keys-ext-now': 'cli.html#check-the-relay-keys', 'keys-ext-max': 'cli.html#check-the-relay-keys', 'keys-ext-log': 'cli.html#check-the-relay-keys',
   keylog: APP + 'public-key-log', checkpoint: APP + 'public-key-log', witness: APP + 'witnesses', devices: APP + 'compare-with-someone-else',
+  // PHALA-relay: the enclave relay's own checks
+  owner: 'relay-kit.html#how-your-device-checks-it',
 };
 
 /** Rows of the per-answer checks panel. */

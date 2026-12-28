@@ -11,6 +11,7 @@ import type { AnswerKey } from '../../../attest/src/e2ee.ts';
 import { saveReply, MAX_ONE } from './replies.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { type Config, type Model, ohttp, nCredits, providerName } from './api.ts';
+import { activeRelay } from './relayChoice.ts';
 import { sealedChat } from '../../../attest/src/sealedChat.ts';
 import { chutesChat } from '../../../attest/src/chutesChat.ts';
 import { makeReceipt as makeReceiptWith } from '../../../attest/src/makeReceipt.ts';
@@ -309,7 +310,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   if (signal?.aborted) return { msg: { ...answer, stopped: true } }; // cut short by the user: no receipt for a partial answer
   if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined, usesOf(chat, base.search)).catch(() => undefined);
   if (answer.receipt?.core.enclaveSig && kept.key && kept.n <= KEEP_MAX && fin) void saveReply(answer.receipt.receiptHash, fin.responseHash, concat(...kept.parts), kept.key).catch(() => {});
-  if (fin?.relay) answer.relay = fin.relay;
+  if (fin?.relay) answer.relay = { ...fin.relay, via: activeRelay(c) }; // PHALA-relay: the panel says which relay carried it
   if (fin?.counted) answer.counted = true;
   if (v.evidence && !chat.incognito) await saveEvidence(v.evidence).catch(() => {});
   // Not awaited: the answer must not wait on the device's "last chat" record (it takes a lock shared with other tabs).

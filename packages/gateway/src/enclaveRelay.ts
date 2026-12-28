@@ -1,0 +1,31 @@
+// PHALA-relay: what the gateway knows about the enclave relay at Phala Cloud. Off unless R0_ENCLAVE_RELAY is set.
+//   R0_ENCLAVE_RELAY             JSON {origin, appContract, chainId, owner}: given to apps in /config (they check it all)
+//   R0_ENCLAVE_RELAY_COMPOSE     the approved compose hashes (comma-separated), written to the public key log
+//   R0_ENCLAVE_RELAY_TOKEN_SHA256  SHA-256 (hex) of the relay's token; the token itself lives only in the enclave
+//   R0_ENCLAVE_RELAY_LIMIT       requests a minute from the enclave relay in all (default 6000)
+//   R0_RELAY_ON=1                set only when TASK.md has the line RELAY ON: the enclave relay becomes the default
+import { createHash, timingSafeEqual } from 'node:crypto';
+import type { EnclaveRelayInfo } from '../../attest/src/relayEnclave.ts';
+
+export interface EnclaveRelaySetup { info: EnclaveRelayInfo; composes: string[]; tokenSha256?: string; limitPerMin: number }
+
+export function enclaveRelayFromEnv(env: Record<string, string | undefined>): EnclaveRelaySetup | undefined {
+  if (!env.R0_ENCLAVE_RELAY) return undefined;
+  const j = JSON.parse(env.R0_ENCLAVE_RELAY);
+  const origin = new URL(j.origin).origin;
+  if (!origin.startsWith('https://') && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)) throw new Error('R0_ENCLAVE_RELAY.origin must be https');
+  if (!/^0x[0-9a-fA-F]{40}$/.test(j.appContract) || !/^0x[0-9a-fA-F]{40}$/.test(j.owner) || !Number.isInteger(j.chainId)) throw new Error('R0_ENCLAVE_RELAY needs appContract, owner (addresses) and chainId');
+  const composes = String(env.R0_ENCLAVE_RELAY_COMPOSE ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (!composes.length || composes.some((c) => !/^[0-9a-f]{64}$/.test(c))) throw new Error('R0_ENCLAVE_RELAY_COMPOSE must list compose hashes (64 hex)');
+  const tokenSha256 = env.R0_ENCLAVE_RELAY_TOKEN_SHA256?.toLowerCase();
+  if (tokenSha256 !== undefined && !/^[0-9a-f]{64}$/.test(tokenSha256)) throw new Error('R0_ENCLAVE_RELAY_TOKEN_SHA256 must be 64 hex');
+  const limitPerMin = Number(env.R0_ENCLAVE_RELAY_LIMIT ?? 6000);
+  return { info: { origin, appContract: j.appContract, chainId: j.chainId, owner: j.owner, ...(env.R0_RELAY_ON === '1' ? { default: true } : {}) }, composes, tokenSha256, limitPerMin };
+}
+
+/** True when `token` is the enclave relay's (compared by hash, in constant time). */
+export function isEnclaveRelay(tokenSha256: string | undefined, token: string | undefined): boolean {
+  if (!tokenSha256 || !token) return false;
+  const a = createHash('sha256').update(token).digest(), b = Buffer.from(tokenSha256, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
+}

@@ -7,7 +7,7 @@ import { Checks } from './Badge.tsx';
 import { hwBadge } from './ModelPicker.tsx';
 import * as vault from '../lib/vault.ts';
 import { recheckState, recheckDue, type RecheckState } from '../lib/revocation.ts';
-import { API, cachedConfig, loadConfig, providerName, type Config } from '../lib/api.ts';
+import { API, publicGet, cachedConfig, loadConfig, providerName, type Config } from '../lib/api.ts';
 import { verifyModel, verifyProvider, type Verified } from '../lib/verify.ts';
 import { buckets, summary, stateWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget, type Variant } from '../lib/status.ts';
 import { advisoryLinks } from '../../../attest/src/intelTcb.ts';
@@ -110,7 +110,7 @@ export function StatusPage() {
   useEffect(() => {
     // Right after a gateway restart the first round may not have run yet: ask again every 15 s until it has.
     let stop = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const load = () => fetch(API + '/status', { credentials: 'omit', cache: 'no-store' }).then((r) => r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)))
+    const load = () => publicGet('/status', { cache: 'no-store' }).then((r) => r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)))
       .then((d: StatusData) => { if (stop) return; setData(d); setErr(''); if (!d.targets?.some((t) => t.points?.length)) timer = setTimeout(load, 15_000); })
       .catch((e) => { if (!stop) setErr(e.message); });
     load();

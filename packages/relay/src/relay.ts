@@ -25,7 +25,22 @@ export interface RelayOptions {
   trustProxy?: boolean;
   fetchImpl?: typeof fetch;
   log?: (o: Record<string, unknown>) => void;
+  /** PHALA-relay: the enclave relay never reads the client's address (Phala's PROXY protocol stays off, so the socket
+   *  holds only Phala's gateway). Limits are then global: `globalPerMin` requests a minute in all, `maxStreams` open. */
+  noClientIp?: boolean;
+  globalPerMin?: number;
+  maxStreams?: number;
+  /** CORS: the one origin allowed to call this relay from a browser (the app), with a long preflight cache. */
+  corsOrigin?: string;
+  /** Sent to the gateway on every request as x-r0-relay-token, so the gateway knows this relay (and does not limit it
+   *  as one IP address). In the enclave it comes from an encrypted secret only the enclave can open. */
+  upstreamToken?: string;
+  /** GET /attestation?nonce=<64 hex>: a fresh quote bound to the nonce (see attest/src/relayEnclave.ts). */
+  attestation?: (nonce: string) => Promise<unknown>;
 }
+
+export const RELAY_TOKEN_HEADER = 'x-r0-relay-token';
+export const ENCLAVE_BUSY = 'The enclave relay is busy. Try again in a few seconds.';
 
 /** Public, read-only gateway endpoints the app calls directly. Nothing else is proxied (no open proxy). */
 const PROXY_GET = new Set(['/config', '/registry', '/receipts/proof', '/receipts/batches', '/ohttp-keys', '/ohttp-keys-ext', '/health', '/status']);
@@ -80,23 +95,28 @@ async function readBody(req: http.IncomingMessage, max: number): Promise<Uint8Ar
 }
 
 const SEC_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' };
-function send(res: http.ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { ...SEC_HEADERS, 'content-type': 'application/json' });
+function sendJson(res: http.ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}) {
+  res.writeHead(status, { ...SEC_HEADERS, ...extra, 'content-type': 'application/json' });
   res.end(JSON.stringify(body));
 }
 
 export function createRelay(o: RelayOptions) {
   const gw = o.gateway.replace(/\/+$/, '');
   const f = o.fetchImpl ?? fetch;
-  const limit = new Limiter(o.limitPerMin ?? 360);
+  const limit = o.noClientIp ? new Limiter(o.globalPerMin ?? 6000) : new Limiter(o.limitPerMin ?? 360);
   const maxBody = o.maxBody ?? 1_600_000;
   const log = o.log ?? (() => {});
-  const counts = { relayed: 0, proxied: 0, refused: 0 };
+  const counts = { relayed: 0, proxied: 0, refused: 0, busy: 0, errors: 0, attestations: 0 };
+  const maxStreams = o.maxStreams ?? 400;
+  let open = 0;
+  const cors: Record<string, string> = o.corsOrigin ? { 'access-control-allow-origin': o.corsOrigin, 'access-control-expose-headers': PASS_RES_HEADERS.join(', '), vary: 'origin' } : {};
+  const upHeaders = (h: Record<string, string>) => o.upstreamToken ? { ...h, [RELAY_TOKEN_HEADER]: o.upstreamToken } : h;
+  const send = (res: http.ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}) => sendJson(res, status, body, { ...cors, ...extra });
   const appDir = o.appDir ? path.resolve(o.appDir) : undefined;
 
   /** `stop`: end the request to the gateway when the reader leaves (a purchase is read to its end instead). */
   async function pipe(res: http.ServerResponse, up: Response, stop = true) {
-    const h: Record<string, string> = { ...SEC_HEADERS };
+    const h: Record<string, string> = { ...SEC_HEADERS, ...cors };
     for (const k of PASS_RES_HEADERS) { const v = up.headers.get(k); if (v) h[k] = v; }
     res.writeHead(up.status, h);
     if (up.body) {
@@ -139,7 +159,24 @@ export function createRelay(o: RelayOptions) {
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     let url: URL; // "//" is not a URL; an error thrown here would end the process
     try { url = new URL(req.url ?? '/', 'http://relay'); } catch { res.statusCode = 400; res.end(); req.resume(); return; }
-    const ip = (o.trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim() : '') || req.socket.remoteAddress || '?';
+    // The enclave relay counts everyone together and never looks at an address (it would be Phala's gateway anyway).
+    const ip = o.noClientIp ? 'all' : (o.trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim() : '') || req.socket.remoteAddress || '?';
+    if (o.corsOrigin && req.method === 'OPTIONS') {
+      // Preflight for the app's cross-origin requests; browsers keep the answer up to their own cap (Chrome: 2 h).
+      res.writeHead(204, { ...SEC_HEADERS, ...cors, 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': PASS_REQ_HEADERS.join(', '), 'access-control-max-age': '86400' });
+      res.end(); req.resume(); return;
+    }
+    if (url.pathname === '/attestation' && o.attestation) {
+      if (req.method !== 'GET') return send(res, 405, { error: 'GET only' });
+      const nonce = (url.searchParams.get('nonce') ?? '').toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(nonce)) return send(res, 400, { error: 'nonce must be 32 bytes hex' });
+      if (!limit.ok(ip)) { counts.refused++; return send(res, 429, { error: 'slow down' }); }
+      try { counts.attestations++; return send(res, 200, await o.attestation(nonce)); }
+      catch { counts.errors++; return send(res, 503, { error: 'no quote right now' }); }
+    }
+    const streams = o.noClientIp && url.pathname.startsWith('/api/');
+    if (streams && open >= maxStreams) { counts.busy++; req.resume(); return send(res, 503, { error: ENCLAVE_BUSY }, { 'retry-after': '2' }); }
+    if (streams) { open++; let left = false; const out = () => { if (!left) { left = true; open--; } }; res.on('close', out); res.on('finish', out); }
     try {
       // The OHTTP relay itself: opaque blob in, opaque stream out. Client IP and headers never leave this process.
       if (url.pathname === '/api/relay') {
@@ -149,7 +186,7 @@ export function createRelay(o: RelayOptions) {
         if (!body) { counts.refused++; return send(res, 413, { error: 'too large' }); }
         // Item 125: plain RFC 9458 (message/ohttp-req) passes as such; anything else goes on as the chunked draft.
         const plain = String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase() === 'message/ohttp-req';
-        const up = await whileHere(res, (signal) => f(`${gw}/gateway`, { method: 'POST', headers: { 'content-type': plain ? 'message/ohttp-req' : 'message/ohttp-chunked-req' }, body: body as any, redirect: 'error', signal }));
+        const up = await whileHere(res, (signal) => f(`${gw}/gateway`, { method: 'POST', headers: upHeaders({ 'content-type': plain ? 'message/ohttp-req' : 'message/ohttp-chunked-req' }), body: body as any, redirect: 'error', signal }));
         counts.relayed++;
         return await pipe(res, up);
       }
@@ -165,7 +202,7 @@ export function createRelay(o: RelayOptions) {
         const body = post ? await readBody(req, 64_000) : undefined;
         if (post && !body) return send(res, 413, { error: 'too large' });
         // a purchase is always finished, whoever leaves
-        const ask = (signal?: AbortSignal) => f(`${gw}${p}${url.search}`, { method: req.method, headers, body: body as any, redirect: 'error', signal });
+        const ask = (signal?: AbortSignal) => f(`${gw}${p}${url.search}`, { method: req.method, headers: upHeaders(headers), body: body as any, redirect: 'error', signal });
         const up = post ? await ask() : await whileHere(res, ask);
         counts.proxied++;
         return await pipe(res, up, !post);
@@ -174,7 +211,8 @@ export function createRelay(o: RelayOptions) {
       return serveStatic(url.pathname, res);
     } catch (e: any) {
       if (res.destroyed) return; // the user left
-      log({ event: 'relay_error', reason: String(e?.name ?? 'error').slice(0, 40) });
+      counts.errors++;
+      if (!o.noClientIp) log({ event: 'relay_error', reason: String(e?.name ?? 'error').slice(0, 40) }); // the enclave logs only the hourly counts
       if (!res.headersSent) send(res, 502, { error: 'r0 gateway unreachable' }); else res.end();
     }
   }
@@ -235,6 +273,50 @@ export function checkAppDir(dir: string): { root: string; files: number } {
   return { root, files: paths.length };
 }
 
+/** report_data for the enclave relay's quote: SHA-512("r0-relay-enclave-v1" || nonce || compose). The same formula as
+ *  attest/src/relayEnclave.ts (the relay keeps node:crypto only, so the code inlined in the compose file stays small). */
+export function relayReportDataNode(nonceHex: string, composeHex: string): string {
+  return createHash('sha512').update(Buffer.concat([Buffer.from('r0-relay-enclave-v1'), Buffer.from(nonceHex, 'hex'), Buffer.from(composeHex, 'hex')])).digest('hex');
+}
+
+/** One call to the dstack guest agent on its unix socket (POST JSON, JSON answer). */
+export function dstackCall(socketPath: string, method: string, body: unknown): Promise<any> {
+  return new Promise((ok, fail) => {
+    const data = JSON.stringify(body);
+    const req = http.request({ socketPath, path: '/' + method, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } }, (res) => {
+      const parts: Buffer[] = [];
+      res.on('data', (c) => parts.push(c));
+      res.on('end', () => { try { if ((res.statusCode ?? 500) >= 300) throw new Error(`dstack ${method}: ${res.statusCode}`); ok(JSON.parse(Buffer.concat(parts).toString('utf8'))); } catch (e) { fail(e); } });
+    });
+    req.on('error', fail);
+    req.setTimeout(10_000, () => req.destroy(new Error(`dstack ${method}: timeout`)));
+    req.end(data);
+  });
+}
+
+type Ev = { imr: number; event_type: number; digest: string; event: string; event_payload: string };
+/** The quote for one nonce from the dstack guest agent, with its event log. The compose hash is the one the dstack OS
+ *  measured at boot (RTMR3 event "compose-hash"), never one set by hand. */
+export function dstackAttestation(socketPath: string) {
+  let compose: string | undefined;
+  return async (nonce: string) => {
+    if (!compose) {
+      const first = await dstackCall(socketPath, 'GetQuote', { report_data: '00'.repeat(64) });
+      const log: Ev[] = typeof first.event_log === 'string' ? JSON.parse(first.event_log) : first.event_log;
+      compose = log.find((e) => e.imr === 3 && e.event === 'compose-hash')?.event_payload;
+      if (!compose || !/^[0-9a-f]{64}$/.test(compose)) throw new Error('no compose-hash event in the boot log');
+    }
+    const q = await dstackCall(socketPath, 'GetQuote', { report_data: relayReportDataNode(nonce, compose) });
+    const eventLog: Ev[] = typeof q.event_log === 'string' ? JSON.parse(q.event_log) : q.event_log;
+    return { v: 1 as const, kind: 'r0-relay-enclave' as const, tee: 'tdx' as const, compose, quote: String(q.quote).replace(/^0x/, ''), eventLog };
+  };
+}
+
+/** Local simulator: the same document with tee "simulated" and no quote. The device never treats it as checked. */
+export function simulatedAttestation(compose: string) {
+  return async (nonce: string) => ({ v: 1 as const, kind: 'r0-relay-enclave' as const, tee: 'simulated' as const, compose, reportData: relayReportDataNode(nonce, compose) });
+}
+
 export const USAGE = `r0-relay: a relay for r0 (docs: https://docs.r0.computer/relay.html)
 
   node r0-relay.mjs                         run the relay (settings below)
@@ -243,7 +325,12 @@ export const USAGE = `r0-relay: a relay for r0 (docs: https://docs.r0.computer/r
 
 Settings (environment variables): HOST (127.0.0.1), PORT (8080), R0_APP_DIR (serve the copy in this folder),
 R0_GATEWAY (https://app.r0.computer/api), R0_RELAY_LIMIT (360 per IP per minute), R0_TRUST_PROXY=1 (client IP from
-X-Forwarded-For), R0_APP_ORIGIN (https://app.r0.computer, where mirror copies from).`;
+X-Forwarded-For), R0_APP_ORIGIN (https://app.r0.computer, where mirror copies from).
+
+Enclave relay (PHALA-relay, inside a dstack CVM): R0_RELAY_ENCLAVE=1 turns off every use of the client address and
+uses R0_RELAY_GLOBAL (6000 requests a minute in all), R0_RELAY_STREAMS (400 open at once), R0_RELAY_CORS
+(https://app.r0.computer), R0_RELAY_TOKEN (from an encrypted secret), R0_DSTACK_SOCKET (/var/run/dstack.sock).
+R0_RELAY_SIMULATED=<compose sha256> runs it without hardware for local tests (every document says "simulated").`;
 
 /** The command line, as a function so tests can run it. Returns the exit code for a finished command, or the server. */
 export async function relayCli(argv: string[], env: Record<string, string | undefined>, out: (s: string) => void, err: (s: string) => void): Promise<number | http.Server> {
@@ -264,12 +351,24 @@ export async function relayCli(argv: string[], env: Record<string, string | unde
   let app: { root: string; files: number } | undefined;
   if (env.R0_APP_DIR) { try { app = checkAppDir(path.resolve(env.R0_APP_DIR)); } catch (e: any) { err(e.message); return 1; } }
   const gateway = env.R0_GATEWAY || 'https://app.r0.computer/api';
+  const enclave = env.R0_RELAY_ENCLAVE === '1';
+  let encl: Partial<RelayOptions> = {};
+  if (enclave) {
+    if (env.R0_TRUST_PROXY === '1' || env.R0_APP_DIR) { err('R0_RELAY_ENCLAVE=1 never reads client addresses and serves no app copy: unset R0_TRUST_PROXY and R0_APP_DIR.'); return 2; }
+    const sim = env.R0_RELAY_SIMULATED;
+    if (sim !== undefined && !/^[0-9a-f]{64}$/.test(sim)) { err('R0_RELAY_SIMULATED must be the compose hash (64 hex) the simulated relay names.'); return 2; }
+    const num = (k: string, d: number) => { const v = env[k] ?? String(d); return /^\d+$/.test(v) && Number(v) >= 1 ? Number(v) : NaN; };
+    const globalPerMin = num('R0_RELAY_GLOBAL', 6000), maxStreams = num('R0_RELAY_STREAMS', 400);
+    if (Number.isNaN(globalPerMin) || Number.isNaN(maxStreams)) { err('R0_RELAY_GLOBAL and R0_RELAY_STREAMS must be whole numbers, 1 or more.'); return 2; }
+    encl = { noClientIp: true, globalPerMin, maxStreams, corsOrigin: env.R0_RELAY_CORS || 'https://app.r0.computer', upstreamToken: env.R0_RELAY_TOKEN || undefined,
+      attestation: sim ? simulatedAttestation(sim) : dstackAttestation(env.R0_DSTACK_SOCKET || '/var/run/dstack.sock') };
+  }
   const srv = startRelay({
-    gateway, appDir: env.R0_APP_DIR || undefined, host, port, limitPerMin: Number(limitText), trustProxy: env.R0_TRUST_PROXY === '1',
+    gateway, appDir: env.R0_APP_DIR || undefined, host, port, limitPerMin: Number(limitText), trustProxy: env.R0_TRUST_PROXY === '1', ...encl,
     log: (x) => out(JSON.stringify({ t: new Date().toISOString().slice(0, 16), ...x })),
   });
   return await new Promise<number | http.Server>((done) => {
-    srv.once('listening', () => { out(JSON.stringify({ event: 'relay_start', host, port: (srv.address() as any).port, gateway, app: app ? { root: app.root, files: app.files } : false })); done(srv); });
+    srv.once('listening', () => { out(JSON.stringify({ event: 'relay_start', host, port: (srv.address() as any).port, gateway, app: app ? { root: app.root, files: app.files } : false, ...(enclave ? { enclave: env.R0_RELAY_SIMULATED ? 'simulated' : 'tdx', token: !!env.R0_RELAY_TOKEN } : {}) })); done(srv); });
     srv.once('error', (e: any) => {
       err(e.code === 'EADDRINUSE' ? `Port ${port} on ${host} is already in use (another relay?). Stop it, or pick another one with PORT=...`
         : e.code === 'EACCES' ? `Not allowed to listen on port ${port}: ports below 1024 need extra rights. Use PORT=8080 behind your TLS proxy.`

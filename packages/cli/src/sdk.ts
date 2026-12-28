@@ -4,6 +4,7 @@
 //   verifyEnclave({ model | provider })  fresh attestation of a model's enclave (or a provider's router), checked here
 //   verifyAppBuild({ origin, root })     every file of the served web app against its build manifest
 //   status()                             r0's own 30-minute attestation history
+import { checkRelayEnclave, relayFailWords, RELAY_RECHECK_MS, type RelayCheck, type EnclaveRelayInfo } from '../../attest/src/relayEnclave.ts';
 import { strictReason } from '../../attest/src/strict.ts';
 import { ToolCallReader, receiptMessages, withCalls, type ToolCall, type ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import { ohttpJson, relayedNras, fetchReport, gatewayKeyFor, type OhttpClientOpts, type ChatMessage, type Sampling } from '../../attest/src/client.ts';
@@ -50,10 +51,43 @@ export interface Options { api?: string; fetchImpl?: typeof fetch; tlsProbe?: (h
   /** Item 125: plain RFC 9458 messages instead of the chunked draft (answers arrive whole, no forward-secrecy extension). */ plainOhttp?: boolean;
   /** Review 127: a configuration saved earlier (`r0 save-config`), so a run through --relay makes no direct request to
    *  r0 at all. Its keys are still checked against the key log, through the relay. */ savedConfig?: any
-  /** C-launch: told how many free credits this address has left today, each time free credits are claimed. */ onFreeLeft?: (left: number) => void }
+  /** C-launch: told how many free credits this address has left today, each time free credits are claimed. */ onFreeLeft?: (left: number) => void
+  /** PHALA-relay: send through the relay r0 deploys in an enclave at Phala Cloud (checked before the first request and
+   *  every 10 minutes: quote, code hash in the key log and allowed by r0's app contract on Base, owner wallet). */ enclaveRelay?: boolean;
+  /** Tests and local runs only: accept the local simulator (no hardware). */ allowSimulatedRelay?: boolean; /** no hint to use r0's relay instead */ strict?: boolean }
 
 /** Node, Deno and Bun; false in a web page. */
 export const NODE = !!(globalThis as any).process?.versions?.node;
+
+/** PHALA-relay: the enclave relay /config names, or a plain refusal. */
+export function enclaveInfo(c: any): EnclaveRelayInfo {
+  const e = c?.enclaveRelay;
+  if (!e?.origin) throw Object.assign(new Error('r0 does not offer the enclave relay yet, so nothing was sent. Run without --relay enclave to use r0\'s relay.'), { notSent: true });
+  return e;
+}
+const relayChecks = new Map<string, RelayCheck>(); // per API and relay (the SDK makes a fresh options object per call)
+/** Before a request through the enclave relay: a passed check younger than 10 minutes, else a fresh one. The check's
+ *  own reads (key log, Base, Intel collateral) go through r0's relay; nothing is sent through the enclave before it passes. */
+export async function ensureEnclaveRelay(o: Options, c: any): Promise<RelayCheck> {
+  const key = `${o.api ?? DEFAULT_API} ${enclaveInfo(c).origin} ${o.allowSimulatedRelay ? "sim" : ""}`;
+  const old = relayChecks.get(key);
+  if (old?.ok && Date.now() - old.at < RELAY_RECHECK_MS) return old;
+  const plain: Options = { ...o, enclaveRelay: false };
+  const ro = relayOpts(plain, c, false);
+  let logged: string[] | undefined;
+  try { const kl = await verifyKeyLog({ ...plain, config: c, retry: false }); logged = kl.ok ? kl.entries.filter((e: KeyLogEntry) => e.kind === 'relay-compose').map((e: KeyLogEntry) => e.value) : undefined; } catch { logged = undefined; }
+  const call = async (to: string, data: string) => {
+    const r = await ohttpJson(ro, 'POST', '/chain/read', { chain: 'base', calls: [{ method: 'eth_call', params: [{ to, data }, 'latest'] }] });
+    const x = r.data?.results?.[0];
+    if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
+    return String(x.result);
+  };
+  const check = await checkRelayEnclave({ info: enclaveInfo(c), logged, call, fetchImpl: o.fetchImpl, allowSimulated: o.allowSimulatedRelay,
+    fetchCollateral: relayedFetcher((quote) => ohttpJson(ro, 'POST', '/attest/collateral', { quote })) });
+  relayChecks.set(key, check);
+  if (!check.ok) throw Object.assign(new Error(`The enclave relay is not answering (${relayFailWords(check)}). Nothing was sent.${o.strict ? '' : " Run without --relay enclave to use r0's relay."}`), { notSent: true, check });
+  return check;
+}
 
 async function readCert(o: Options): Promise<{ cert?: CertInfo; why?: string; failed?: boolean }> {
   let u: URL;
@@ -82,7 +116,8 @@ export async function config(o: Options) {
 /** OHTTP options. When the gateway rejects the key (daily rotation), the new configuration is used only after its
  *  keys are found in r0's public key log (item 75); the check itself never retries, so it cannot loop. */
 export const relayOpts = (o: Options, c: any, retry = true): OhttpClientOpts => ({
-  relayUrl: o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live', fetchImpl: o.fetchImpl,
+  ...(o.enclaveRelay ? { beforeSend: async () => { await ensureEnclaveRelay(o, c); } } : {}),
+  relayUrl: o.enclaveRelay ? enclaveInfo(c).origin + '/api/relay' : o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live', fetchImpl: o.fetchImpl,
   onKeyRejected: retry ? async () => {
     if (o.savedConfig) throw new Error('the saved configuration\'s relay key is no longer accepted (r0 replaces it every day), so nothing was sent. Save a fresh one with "r0 save-config FILE", ideally at another time or from another network.');
     const n = await config(o);

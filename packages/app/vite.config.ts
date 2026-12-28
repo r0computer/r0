@@ -175,14 +175,25 @@ function buildManifest() {
 }
 
 // Mobile (Capacitor) build: assets are bundled, API is remote, so allow its origin in the CSP.
+// PHALA-relay: a build that offers the enclave relay allows exactly that one origin more (VITE_R0_ENCLAVE_RELAY).
+export function cspOrigins(env: Record<string, string | undefined>): string[] {
+  const out: string[] = [];
+  for (const k of ['VITE_R0_API', 'VITE_R0_ENCLAVE_RELAY']) {
+    const v = env[k];
+    if (!v) continue;
+    const u = new URL(v);
+    if (k === 'VITE_R0_ENCLAVE_RELAY' && (u.origin !== v.replace(/\/+$/, '') || (u.protocol !== 'https:' && !/^(127\.0\.0\.1|localhost)$/.test(u.hostname)))) throw new Error('VITE_R0_ENCLAVE_RELAY must be a bare https origin');
+    out.push(u.origin);
+  }
+  return out;
+}
 function apiCsp() {
-  const api = process.env.VITE_R0_API;
+  const extra = cspOrigins(process.env);
   return {
     name: 'r0-api-csp',
     transformIndexHtml(html: string) {
-      if (!api) return html;
-      const origin = new URL(api).origin;
-      return html.replace("connect-src 'self'", `connect-src 'self' ${origin}`);
+      if (!extra.length) return html;
+      return html.replace("connect-src 'self'", `connect-src 'self' ${extra.join(' ')}`);
     },
   };
 }

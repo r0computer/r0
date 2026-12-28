@@ -1,4 +1,6 @@
 import { withPreview } from './tradePreview.ts';
+import { activeRelay, ensureRelay, enclaveFetch } from './relayChoice.ts';
+import { strictMode } from './strict.ts';
 import type { OhttpClientOpts } from '../../../attest/src/client.ts';
 import { plainNetError } from './netError.ts';
 
@@ -20,6 +22,7 @@ export interface Config {
   chain: ChainInfo; receiptSigner: string; receiptPqKeyId?: string; earKey?: string; checkpointKey?: string; packs: { id: string; credits: number; price: string; usd: number }[]; payTo: string; /** P4e: the gateway settles passkey-account payments */ smartPay?: boolean; /** P6f: speech-to-text models (not chat models) */ audioModels?: import('./transcribe.ts').AudioModel[]; /** P6g: image generation models */ imageModels?: import('./imagegen.ts').ImageModel[];
   paymentNetwork: string; creditUsd: number; maxUploadBytes: number; mainnet: boolean; /** W-trade: swaps on Base mainnet (off until TRADE GO) */ tradeMainnet?: boolean; /** W-suite B1: revoke approvals (off until TRADE GO) */ walletActions?: boolean; /** MAIN-test: SHA-256 (hex) of the owner's preview token, while a preview is open */ tradePreview?: string; /** set on this device only (lib/tradePreview.ts), never by the gateway */ tradePreviewOn?: boolean;
   /** M1: r0's remote MCP server for web assistants, when switched on. */ remoteMcp?: { url: string };
+  /** PHALA-relay: the relay r0 deploys in an enclave at Phala Cloud, while offered (see lib/relayChoice.ts). */ enclaveRelay?: import('../../../attest/src/relayEnclave.ts').EnclaveRelayInfo;
   /** U-speed: the model a new chat starts with (fastest fully checked model measured); else the first listed. */ defaultModel?: string;
   providers?: ProviderInfo[];
   /** S1c: models at providers that read the text (no enclave). Absent until a provider key exists and the owner has
@@ -33,7 +36,7 @@ export const API: string = (import.meta.env.VITE_R0_API as string | undefined) |
 let cfg: Config | undefined;
 
 async function fetchConfig(): Promise<Config> {
-  const r = await fetch(API + '/config', { cache: 'no-store', credentials: 'omit' }).catch((e) => { throw new Error(plainNetError(e)); });
+  const r = await (cfg ? publicGet('/config', { cache: 'no-store' }) : fetch(API + '/config', { cache: 'no-store', credentials: 'omit' })).catch((e) => { throw new Error(plainNetError(e)); });
   if (!r.ok) throw new Error(`r0 is not answering right now (error ${r.status}). Try again in a minute.`);
   return r.json();
 }
@@ -79,9 +82,13 @@ export function cachedConfig(): Config | undefined {
 let rotation: Promise<Config> | undefined;
 /** OHTTP options for this configuration. `retry: false` is for the key log check of a rotated key itself, which must
  *  not trigger another rotation. */
-export function ohttp(c: Config, retry = true): OhttpClientOpts {
+export function ohttp(c: Config, retry = true, viaR0 = false): OhttpClientOpts {
+  // PHALA-relay: through the enclave relay when chosen; every request first waits for its check (cached 10 minutes).
+  // `viaR0`: the check's own reads (key log, Base), which must not wait for the check they are part of.
+  const enclave = !viaR0 && activeRelay(c) === 'enclave' ? c.enclaveRelay! : undefined;
   return {
-    relayUrl: API + '/relay', gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live',
+    ...(enclave ? { beforeSend: async () => { await ensureRelay(c, strictMode()); }, fetchImpl: enclaveFetch() } : {}),
+    relayUrl: enclave ? enclave.origin + '/api/relay' : API + '/relay', gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live',
     // The gateway rotates its relay keys daily. A rejected key means this tab's configuration is old: reload it and
     // retry once, but only after the new key is found in r0's public key log (item 75). Otherwise a gateway could
     // reject the key to move one user onto a key of its own for that message.
@@ -98,6 +105,17 @@ export function ohttp(c: Config, retry = true): OhttpClientOpts {
       return n;
     } : undefined,
   };
+}
+
+/** PHALA-relay: a public read (status, registry, receipt lists, a fresh config) through the relay in use. Only the first
+ *  /config of a page load goes straight to r0 (it names the relay). */
+export async function publicGet(path: string, init: RequestInit = {}): Promise<Response> {
+  const c = cfg;
+  if (c && activeRelay(c) === 'enclave') {
+    await ensureRelay(c, strictMode());
+    return fetch(c.enclaveRelay!.origin + '/api' + path, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer' });
+  }
+  return fetch(API + path, { ...init, credentials: 'omit' });
 }
 
 /** Display name of a provider id ("near-ai" -> "NEAR AI"). */

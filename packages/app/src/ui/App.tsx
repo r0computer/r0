@@ -1,4 +1,7 @@
 import { dirOf } from '../lib/bidi.ts';
+import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, useR0ThisSession, setRelayChecker, NOT_ANSWERING, USE_R0_ONCE, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
+// PHALA-relay: the enclave relay's check loads only when the enclave relay is chosen
+setRelayChecker((c) => import('../lib/relayCheck.ts').then((m) => m.checkEnclaveRelay(c)));
 import { isLoadError, whyNotLoaded, UPDATED as STALE_UPDATED, OFFLINE as STALE_OFFLINE } from '../lib/stale.ts';
 import { paced } from '../lib/paced.ts';
 import { testBuyWords } from '../lib/payWords.ts';
@@ -406,6 +409,7 @@ function rememberChat(c: chats.Chat) {
 
 function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Config; onCfg: (c: Config) => void; onLock: (reason?: string) => void; onWiped: () => void; onPanic: () => void; offlineMsg: string }) {
   const [list, setList] = useState<chats.ChatIndexItem[]>([]);
+  const [relayNote, setRelayNote] = useState(''); // PHALA-relay: after "Use r0's relay for this session"
   // NIGHT-1s: iPhone / iPad Safari outside the Home Screen deletes unvisited sites' storage: say so once, with how.
   const homeTipDevice = useMemo(() => homeTipFor(navigator.userAgent, matchMedia('(display-mode: standalone)').matches || !!(navigator as any).standalone, navigator.maxTouchPoints ?? 0), []);
   const [homeTip, setHomeTip] = useState(false);
@@ -1158,7 +1162,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       <SearchRecord m={m} live={!!live} />
       {!live && m.content && <InvisibleNote text={m.content} />}
       {!live && !m.content && !m.error && !m.stopped && typeof m.reasoning === 'string' && m.reasoning && <div class="small muted no-answer">The model used its output on reasoning and gave no answer. Try again{canQuick && !quick && !shortHere && m.model === chat.model ? ' with Quick turned on under the message box' : ', or ask for a shorter answer'}.</div>}
-      {m.error && <div class="error" role="alert">{m.error}{errorDoc(m.error) && <> <DocLink href={errorDoc(m.error)} what="why this message was not sent" /></>}{!live && m.content && col === undefined && i === chat.messages.length - 1 && !streaming && <> The part above is kept. <button class="link" onClick={continueCut}>Continue</button></>}</div>}
+      {m.error && <div class="error" role="alert">{m.error}{errorDoc(m.error) && <> <DocLink href={errorDoc(m.error)} what="why this message was not sent" /></>}{m.error.startsWith(NOT_ANSWERING) && !strictMode() && activeRelay(cfg) === 'enclave' && <> <button class="link" onClick={() => { useR0ThisSession(); setRelayNote("This session uses r0's relay. Send the message again."); }}>{USE_R0_ONCE}</button></>}{m.error.startsWith(NOT_ANSWERING) && relayNote && <span role="status"> {relayNote}</span>}{!live && m.content && col === undefined && i === chat.messages.length - 1 && !streaming && <> The part above is kept. <button class="link" onClick={continueCut}>Continue</button></>}</div>}
       {!live && m.cut && m.content && <div class="small muted cut-note">The model reached its length limit, so this answer ends early.{col === undefined && i === chat.messages.length - 1 && !streaming && <> <button class="link" onClick={continueCut}>Continue</button></>}</div>}
       {!live && !!m.imagesLeft && <div class="small muted">{m.imagesLeft} older picture{m.imagesLeft === 1 ? ' was' : 's were'} not sent again with this question: the chat is too large for one message.</div>}
       {m.stopped && <div class="small muted">Stopped{m.content ? '' : ' before any text arrived'}.</div>}
@@ -1757,6 +1761,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <h3>Prompt guard</h3>
       <GuardToggle />
       <StockToggle />
+      {enclaveOffered(cfg) && <><h3>Relay</h3><RelaySetting cfg={cfg} /></>}
       <h3>Strict mode</h3>
       <StrictToggle />
       <h3>Trades</h3>
@@ -2167,6 +2172,21 @@ function TextSize() {
   return (<>
     <Select label="Text size" value={v} options={TEXT_SIZES} onChange={(x) => { setTextSize(x); setV(x); }} />
     <p class="small muted">For this device. r0 also follows the text size set in your browser.</p>
+  </>);
+}
+
+/** PHALA-relay: which relay carries this device's requests, while /config offers the enclave relay. */
+function RelaySetting({ cfg }: { cfg: Config }) {
+  const [v, setV] = useState<RelayKind>(relayPref(cfg));
+  const [down, setDown] = useState<RelayDown | undefined>();
+  useEffect(() => onRelayDown(setDown), []);
+  return (<>
+    <Select label="Relay" value={v} options={[{ value: 'r0', label: 'r0' }, { value: 'enclave', label: 'Enclave at Phala' }]} onChange={(x) => { setRelayPref(x as RelayKind); setV(x as RelayKind); }} />
+    <p class="small muted">{v === 'enclave'
+      ? "r0 deploys this relay; it runs in an enclave at Phala Cloud. Its code is open and its hash is approved on Base. Phala's network sees your IP address and cannot read the message; r0's servers do not see the IP address of a chat request. Opening the app and taking free credits still reach r0 directly. Your device checks the relay before its first message and every 10 minutes."
+      : "r0's own relay: r0 sees your IP address and an encrypted message, never both the message and who sent it to the model."}</p>
+    {v === 'enclave' && activeRelay(cfg) === 'r0' && <p class="small" role="status">For this session your messages go through r0's relay, as you chose.</p>}
+    {down && <p class="small error" role="alert">{down.message}</p>}
   </>);
 }
 
