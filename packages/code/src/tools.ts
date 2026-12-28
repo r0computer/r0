@@ -8,6 +8,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 /** The folder as ~/... when it is inside the home folder (shorter, and no user name on screen). */
 export function homeShort(p: string, home = os.homedir()): string {
@@ -29,6 +30,16 @@ export const BROAD_NOTE = (kind: 'home' | 'top') => `This is ${kind === 'home' ?
 (secret-looking files only after a yes) and send what it reads to the model.
 Better: answer n, cd into a project folder and start again there, or name one: npx @r0computer/code ./my-project`;
 import { diffLines } from './diff.ts';
+
+/** NIGHT-3ao: the plain path inside a pasted one: outer quotes off, a file:// address as a path, and (not on Windows,
+ *  where \\ separates folders) a shell's backslash escapes undone. undefined when nothing changes. */
+export function unpasted(p: string): string | undefined {
+  let s = p.trim();
+  if (s.length >= 2 && s[0] === s[s.length - 1] && (s[0] === '"' || s[0] === "'")) s = s.slice(1, -1);
+  if (/^file:\/\//i.test(s)) { try { s = fileURLToPath(s); } catch { /* not a file address */ } }
+  if (process.platform !== 'win32') s = s.replace(/\\([ '"()&;!$`#*?[\]{}<>|~,=@%^+])/g, '$1');
+  return s !== p ? s : undefined;
+}
 
 export interface Ask { (q: { kind: 'write' | 'command' | 'secret' | 'mcp'; title: string; detail: string }): Promise<boolean> }
 export interface ToolDef { name: string; description: string; parameters: Record<string, unknown>; readOnly: boolean }
@@ -172,8 +183,15 @@ export class Workspace {
     if (typeof p !== 'string' || p.includes('\0')) throw new Error('a relative path is needed');
     // NIGHT-3p: "~/..." means the home folder, as in a shell; taken as a folder named "~" inside the project, a write
     // there made a stray "~" folder. Expanded, the usual inside-the-project check decides.
-    const q = p === '~' || p.startsWith('~/') || p.startsWith('~\\') ? path.join(os.homedir(), p.slice(1)) : p;
-    const abs = path.resolve(this.root, q);
+    const tilde = (x: string) => (x === '~' || x.startsWith('~/') || x.startsWith('~\\') ? path.join(os.homedir(), x.slice(1)) : x);
+    let abs = path.resolve(this.root, tilde(p));
+    // NIGHT-3ao: a path as a terminal pastes it (a file dragged in: My\ Project/a\ b.ts, or in quotes) or as a file://
+    // address; the model passes it on as typed and it did not exist. The plain form is used when it exists (or, for a
+    // new file, when only its folder does).
+    if (!fs.existsSync(abs)) {
+      const u = unpasted(p);
+      if (u !== undefined) { const a2 = path.resolve(this.root, tilde(u)); if (fs.existsSync(a2) || (fs.existsSync(path.dirname(a2)) && !fs.existsSync(path.dirname(abs)))) abs = a2; }
+    }
     let real = abs;
     // The nearest existing parent decides, so a link inside the project cannot point outside it.
     // A link whose target does not exist is refused: writing through it would create the file wherever it points.
