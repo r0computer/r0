@@ -20,7 +20,7 @@ export { mayBeOrder } from '../lib/orderCheck.ts';
 import { mayBeOrder } from '../lib/orderCheck.ts';
 import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName, txHashOf, NO_HASH, txRefusal } from '../lib/walletAsk.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
-import { approvalLanded, REPLACED_NOTE, slowNote, unseenText, watchTx, type TxRead } from '../lib/txWatch.ts';
+import { approvalLanded, REPLACED_NOTE, slowNote, unseenText, watchCalls, watchTx, type TxRead } from '../lib/txWatch.ts';
 import { ASKED_OK, askedSince, askedText, bumpAsked, clearAsked, noteAsked, type Asked } from '../lib/openTrade.ts';
 
 /** W-trade-chat: the order in the user's own typed words, read on the device (lib/tradeOrder.ts). Shared by the chip
@@ -93,18 +93,6 @@ async function atomicOk(eth: any, owner: string, chainId: number): Promise<boole
     return c?.atomic?.status === 'supported' || c?.atomic?.status === 'ready' || c?.atomicBatch?.supported === true;
   } catch { return false; }
 }
-/** Follows a batch until the wallet reports it mined (status 200) or failed (400+), for at most 3 minutes. */
-async function waitCalls(eth: any, id: string): Promise<{ ok: boolean; hashes: string[] }> {
-  for (let i = 0; i < 90; i++) {
-    const r = await eth.request({ method: 'wallet_getCallsStatus', params: [id] }).catch(() => undefined);
-    const hashes = (r?.receipts ?? []).map((x: any) => x?.transactionHash).filter((h: unknown) => typeof h === 'string');
-    if (r?.status === 200 || r?.status === 'CONFIRMED') return { ok: (r.receipts ?? []).every((x: any) => x?.status === '0x1' || x?.status === 1 || x?.status === 'success'), hashes };
-    if (typeof r?.status === 'number' && r.status >= 400) return { ok: false, hashes };
-    await new Promise((ok) => setTimeout(ok, 2000));
-  }
-  throw new Error('No confirmation after 3 minutes. Check the transactions in your wallet.');
-}
-
 type Step = { what: string; state: 'wait' | 'sign' | 'mining' | 'done' | 'failed'; hash?: string; note?: string; trade?: boolean };
 
 export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Config; intent: Intent; /** W-trade-chat: e.g. 'Dollars are paid in USDC.' */ note?: string; onExplain: (r: { name: string; text: string; summary: string }) => void; /** W-wallet-create: "I already have a wallet" opens Account */ onAccount?: () => void }) {
@@ -251,7 +239,11 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         for (const x of st) { x.state = 'sign'; x.note = 'Confirm both in one wallet prompt.'; }
         setSteps([...st]);
         await stillSame(eth, owner, N.chainId, 'Nothing was sent.');
-        { const rd = await reader(); await noteAsked((c) => rd(NET, c), { account: owner, chainId: N.chainId, what: askedWhat(fresh) }); }
+        const rd = await reader(), read: TxRead = (c) => rd(NET, c);
+        await noteAsked(read, { account: owner, chainId: N.chainId, what: askedWhat(fresh) });
+        // NIGHT-2af: the bought token's balance before, so a batch the wallet cannot report on is judged by what arrived
+        const rcv = N.tokens[fresh.intent.receive] as import('../lib/swap.ts').Tok | undefined;
+        const before = rcv ? await tokenBalance(rcv, owner).catch(() => undefined) : undefined;
         const quiet = stillWaiting(() => { for (const x of st) x.note = TX_WAIT_NOTE; setSteps([...st]); });
         const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] }).finally(quiet)
           .catch((e: unknown) => { throw txRefusal(e, { chainId: N.chainId }) ?? e; }); // NIGHT-2ac
@@ -264,11 +256,27 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         }
         for (const x of st) { x.state = 'mining'; x.note = 'Waiting for the network.'; }
         setSteps([...st]);
-        const res = await waitCalls(eth, callsId);
+        // NIGHT-2af: followed as long as the one-by-one path, judged by EIP-5792's status codes
+        const res = await watchCalls((a) => eth.request(a), callsId, { waitMs: 15 * 60_000, slowMs: 180_000, open: () => open.current,
+          onSlow: () => { for (const x of st) x.note = slowNote(3); setSteps([...st]); },
+          landed: rcv && before !== undefined ? () => arrived(rcv, before, 1) : undefined });
         res.hashes.forEach((h, i) => { if (st[i]) st[i].hash = h; });
-        for (const x of st) { x.state = res.ok ? 'done' : 'failed'; x.note = res.ok ? 'Sent together.' : 'Reverted onchain: nothing was swapped.'; }
+        if (res.state === 'done') {
+          for (const x of st) { x.state = 'done'; x.note = 'Sent together.'; }
+          setSteps([...st]); await bumpAsked(read, owner, N.chainId); return;
+        }
+        if (res.state === 'unseen' && !open.current) return; // the card was closed: the vault note covers it on return
+        const why = res.state === 'not-sent' ? 'Not sent: the wallet did not put them onchain.'
+          : res.state === 'reverted' ? 'Reverted onchain: nothing was swapped.'
+          : res.state === 'partial' ? 'Only part of it ran onchain.' : 'Not confirmed.';
+        for (const x of st) { x.state = 'failed'; x.note = why; }
         setSteps([...st]);
-        return;
+        if (res.state === 'not-sent') throw new WalletError('Your wallet did not send the approval and the trade: nothing was swapped and no fee was paid. Tap Buy for a fresh quote if you still want it.');
+        if (res.state === 'reverted') throw new WalletError('The approval and the trade reverted onchain together: nothing was swapped (the network fee was paid). Tap Buy for a fresh quote if you still want it.');
+        if (res.state === 'partial') throw new WalletError('Your wallet reports that only part of it ran onchain. Check your wallet\'s activity list and the token balances before you tap Buy again.');
+        throw new WalletError(res.told
+          ? 'Not confirmed after 15 minutes. It may still land: check your wallet\'s activity list before you tap Buy again.'
+          : 'Your wallet has not reported these transactions after 15 minutes. They may still land: check your wallet\'s activity list before you tap Buy again.');
       }
       for (let i = 0; i < plan.txs.length; i++) {
         if (!open.current) return; // the card was closed: nothing more is asked of the wallet

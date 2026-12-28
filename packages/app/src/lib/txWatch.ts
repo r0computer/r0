@@ -95,3 +95,63 @@ export function unseenText(w: { known: boolean }, minutes: number, again: string
     ? `Not confirmed after ${minutes} minutes. It may still land: check your wallet's activity list before you ${again}.`
     : `The network has not seen this transaction after ${minutes} minutes: your wallet may have dropped it. Check its activity list before you ${again}.`;
 }
+
+// NIGHT-2af: approval and trade sent together in one wallet prompt (EIP-5792 wallet_sendCalls) are followed with
+// wallet_getCallsStatus. Before, that path gave up after 3 minutes with 'No confirmation' and no word that the trade
+// may still land (the user could tap Buy and buy twice), called a batch the wallet never sent (status 400) 'reverted
+// onchain', called a confirmed batch without receipts a success, and kept asking the wallet after the card was closed.
+// Now it waits as long as the one-by-one path (15 minutes, a note after 3), stops when the card closes, reads the
+// status codes as EIP-5792 defines them, and, when the wallet cannot report a status, checks whether the bought
+// token arrived.
+
+export type CallsWatch =
+  /** every call ran (receipts all successful) */
+  | { state: 'done'; hashes: string[] }
+  /** 400: the wallet did not put the calls onchain and will not retry */
+  | { state: 'not-sent'; hashes: string[] }
+  /** 500: reverted onchain */
+  | { state: 'reverted'; hashes: string[] }
+  /** 600: some calls ran, some reverted */
+  | { state: 'partial'; hashes: string[] }
+  /** the wallet reported no usable answer in time (or the card was closed); `told` says whether it ever reported the batch */
+  | { state: 'unseen'; hashes: string[]; told: boolean };
+
+export interface CallsOpts extends WatchOpts {
+  /** read by the caller when the wallet cannot report: true once the effect of the calls is seen onchain */
+  landed?: () => Promise<boolean | undefined>;
+}
+
+const okReceipt = (x: any) => x?.status === '0x1' || x?.status === 1 || x?.status === 'success';
+
+export async function watchCalls(request: (a: { method: string; params: unknown[] }) => Promise<any>, id: string, o: CallsOpts = {}): Promise<CallsWatch> {
+  const end = Date.now() + (o.waitMs ?? 15 * 60_000);
+  const slowAt = Date.now() + (o.slowMs ?? Infinity);
+  let told = false, misses = 0, slow = false, hashes: string[] = [];
+  for (;;) {
+    const r = await request({ method: 'wallet_getCallsStatus', params: [id] }).catch(() => undefined);
+    const st = r?.status;
+    if (r && typeof r === 'object' && st !== undefined) {
+      told = true; misses = 0;
+      const rc: any[] = Array.isArray(r.receipts) ? r.receipts : [];
+      hashes = rc.map((x) => x?.transactionHash).filter((h): h is string => typeof h === 'string');
+      const code = typeof st === 'number' ? st : st === 'CONFIRMED' ? 200 : st === 'PENDING' ? 100 : NaN;
+      if (code >= 200 && code < 300) {
+        if (rc.length && rc.every(okReceipt)) return { state: 'done', hashes };
+        if (rc.some(okReceipt)) return { state: 'partial', hashes };
+        if (rc.length) return { state: 'reverted', hashes };
+        // confirmed without receipts: judged by the effect
+        const l = await o.landed?.().catch(() => undefined);
+        if (l === true) return { state: 'done', hashes };
+      } else if (code >= 400 && code < 500) return { state: 'not-sent', hashes };
+      else if (code >= 500 && code < 600) return { state: 'reverted', hashes };
+      else if (code >= 600 && code < 700) return { state: 'partial', hashes };
+    } else if (++misses >= 3 && misses % 5 === 3 && o.landed) {
+      // the wallet forgot the id or cannot report: has the trade's effect landed? (every 5th try, reads go through the relay)
+      if ((await o.landed().catch(() => undefined)) === true) return { state: 'done', hashes };
+    }
+    if (Date.now() >= end) return { state: 'unseen', hashes, told };
+    if (o.open && !o.open()) return { state: 'unseen', hashes, told };
+    if (!slow && Date.now() >= slowAt) { slow = true; o.onSlow?.(); }
+    await sleep(o.pollMs ?? 2000);
+  }
+}

@@ -7,12 +7,14 @@
 //     Try again that never helped. Now a plain page says the browser is too old and what to do, before the intro,
 //     without fetching the app and without storing anything.
 // (c) A current browser is not turned away.
-// usage: node tests/browser/oldbrowser.mjs <app url> [app dist dir, to find the chunks old Safari cannot parse]
+// usage: node tests/browser/oldbrowser.mjs <app url> [app dist dir, to find the chunks old Safari cannot parse] [--no-send]
+// --no-send skips (a) (for production: it sends a message).
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-const [url = 'http://127.0.0.1:14173/', dist = new URL('../../packages/app/dist', import.meta.url).pathname] = process.argv.slice(2);
+const noSend = process.argv.includes('--no-send');
+const [url = 'http://127.0.0.1:14173/', dist = new URL('../../packages/app/dist', import.meta.url).pathname] = process.argv.slice(2).filter((a) => a !== '--no-send');
 
 const SAFARI16 = `(() => {
   delete Promise.withResolvers; delete AbortSignal.any; delete Promise.try;
@@ -47,7 +49,7 @@ async function page(init) {
 const TOO_OLD = /This browser is too old for r0/;
 try {
   // (a)
-  {
+  if (!noSend) {
     const { ctx, p, errors } = await page([SAFARI16]);
     await p.goto(url);
     for (const name of ['Next', 'Next', 'Set up this device']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }

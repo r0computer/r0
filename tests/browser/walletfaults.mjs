@@ -4,6 +4,7 @@
 //   a declined first step, a wallet that does not know Base Sepolia (asked to add it), a slow transaction prompt,
 //   NIGHT-2aa: a wallet that closes with null / '0x' instead of a hash, or with no id for a batch.
 //   NIGHT-2ac: a wallet that refuses with the node's reason (no ETH for the fee, a trade that would revert).
+//   NIGHT-2af: approval + trade in one prompt that the wallet reports as not sent (400) or reverted (500).
 //   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/walletfaults.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
@@ -69,8 +70,11 @@ try {
         W.chain = params[0].chainId; return null;
       }
       if (method === 'wallet_addEthereumChain') { W.added = params[0]; return null; }
-      if (method === 'wallet_getCapabilities' && f.batchNoId) return { [params[1][0]]: { atomic: { status: 'supported' } } };
+      if (method === 'wallet_getCapabilities' && (f.batchNoId || f.batchStatus)) return { [params[1][0]]: { atomic: { status: 'supported' } } };
       if (method === 'wallet_sendCalls' && f.batchNoId) return null;
+      // NIGHT-2af: a batch whose status answers come from the test in turn (the last one repeats)
+      if (method === 'wallet_sendCalls' && f.batchStatus) { W.statusAt = 0; return { id: 'batch-' + W.calls.length }; }
+      if (method === 'wallet_getCallsStatus' && f.batchStatus) return { version: '2.0.0', id: params[0], ...f.batchStatus[Math.min(W.statusAt++, f.batchStatus.length - 1)] };
       if (method === 'eth_sendTransaction') {
         const n = W.calls.filter((c) => c.method === 'eth_sendTransaction').length;
         if (f.declineAt === n) throw code(4001, 'User denied transaction signature.');
@@ -187,6 +191,19 @@ try {
   await alert(/^The wallet's check says this transaction would fail on Base Sepolia \(test network\), so it was not sent\. Step 2 of 2 and after were not sent; the steps marked done above were\. The same again will fail too/, '5f-revert');
   assert.equal(await sends(), 10);
   assert.equal(await sheet.locator('.error[role=alert]').filter({ hasText: /Too little|JSON-RPC|0x7099/ }).count(), 0);
+  await buy.and(p.locator(':enabled')).waitFor({ timeout: 5000 });
+  // 5g. NIGHT-2af: approval and trade in one prompt, the wallet reports pending, then 400 (it will not put them
+  // onchain): before, the steps said 'Reverted onchain' and no message said that nothing was paid
+  await set({ batchStatus: [{ status: 100 }, { status: 100 }, { status: 400 }] });
+  await tap();
+  await alert(/^Your wallet did not send the approval and the trade: nothing was swapped and no fee was paid\. Tap Buy for a fresh quote if you still want it\.$/, '5g-batch-not-sent');
+  assert.equal(await sheet.locator('.swap-steps').getByText(/Reverted onchain/).count(), 0);
+  await buy.and(p.locator(':enabled')).waitFor({ timeout: 5000 });
+  // 5h. the batch reverted onchain (500): the fee was paid, nothing was swapped
+  await set({ batchStatus: [{ status: 500, atomic: true, receipts: [{ status: '0x0', transactionHash: '0x' + 'c'.repeat(64) }] }] });
+  await tap();
+  await alert(/^The approval and the trade reverted onchain together: nothing was swapped \(the network fee was paid\)\./, '5h-batch-reverted');
+  assert.equal(await sends(), 10, 'a batch fault sent a one-by-one transaction');
   await buy.and(p.locator(':enabled')).waitFor({ timeout: 5000 });
   await set({});
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
