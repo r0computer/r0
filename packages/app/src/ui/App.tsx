@@ -92,10 +92,9 @@ import { ConnectPage, ConnectionsSheet } from './Connect.tsx';
 import { pendingIdOf } from '../lib/connect.ts';
 import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
-import { WalletSheet } from './WalletInsight.tsx';
 import { StockChips } from './StockChip.tsx';
 import { SwapChip, SwapSheet, TradeLimit, readOrder, mayBeOrder } from './Swap.tsx';
-import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletInsight.ts';
+import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletQuestion.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
 const STOCK_QUESTION = 'Explain this record in plain words: what is verified, what needs review, what is unknown. No buy or sell advice.';
 const APPROVALS_QUESTION = 'Explain these approvals in plain words: who may take which tokens, which look risky and why. No buy or sell advice.';
@@ -138,7 +137,7 @@ import { previewNote } from '../lib/tradePreview.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
 import { answerEnded, noticeOn, noticeSupported, setNotice } from '../lib/doneNotice.ts';
-import { endedText } from '../lib/answerAnnounce.ts';
+import { endedText, msgHeading } from '../lib/answerAnnounce.ts';
 import { installState, installNow, onInstallChange } from '../lib/installApp.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
@@ -671,7 +670,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   useEffect(() => (streaming ? keepAwake() : undefined), [streaming]);
   // NIGHT-1v: an answer that ends while r0 is in the background gives a notice (if turned on in Settings)
   const wasStreaming = useRef(false);
-  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); const ok = !!last && last.role === 'assistant' && !last.error; void answerEnded(ok); setAnnounce(endedText(last as any, modelName)); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
+  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); const ok = !!last && last.role === 'assistant' && !last.error; void answerEnded(ok); setAnnounce(endedText(last as any, modelName, last?.role === 'assistant' && !last.error ? (last.shielded ? 'Shielded: the provider reads the text' : stateLabel(last.verify).text) : undefined)); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
   const chatRef = useRef(chat);
   chatRef.current = chat;
   /** SA-upgrade: the chat being opened from the list (its records are read and decrypted first). While it is, the
@@ -1466,6 +1465,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           ) : null}
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role} ${found.msg === i ? 'found' : ''}`}>
+              <h2 class="sr-only">{msgHeading(m, modelName)}</h2>
               {docsOf(m).map((d, k) => isRecord(d)
                 ? <div key={'d' + k} class="doc stock-checked"><Icon name="check" size={14} />Checked with keldrin: {d.name.slice(6)} <span class="small muted">(keldrin's record went with this message, encrypted)</span></div>
                 : <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
@@ -1476,7 +1476,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
                 <div class="compare" role="group" aria-label="Two answers to compare">
                   {([[m, 'main'], [m.alt, 'alt']] as const).map(([x, col]) => (
                     <div key={col} class={`cmp-col ${col}`}>
-                      <div class="cmp-head"><b>{modelName(x.model)}</b>{col === 'main' && <span class="small muted">follow-ups use this</span>}</div>
+                      <div class="cmp-head"><b role="heading" aria-level={3}>{modelName(x.model)}</b>{col === 'main' && <span class="small muted">follow-ups use this</span>}</div>
                       {answer(x, i, col)}
                     </div>
                   ))}
@@ -2257,6 +2257,18 @@ function LazyRecord({ r }: { r: NonNullable<chats.Msg['shieldRecord']> }) {
   const [, setReady] = useState(!!RecordBox);
   useEffect(() => { if (!RecordBox) void import('./ShieldRecord.tsx').then((x) => { RecordBox = x.ShieldRecordBox; setReady(true); }); }, []);
   return RecordBox ? <RecordBox r={r} Icon={Icon} /> : null;
+}
+
+/** NIGHT-1am: the wallet sheet (report, approvals, send, revoke) loads when it opens: its code was 7 KB of the chat's
+ *  first load, which every visitor downloads. */
+type WalletSheetProps = Parameters<typeof import('./WalletInsight.tsx').WalletSheet>[0];
+let WalletBox: typeof import('./WalletInsight.tsx').WalletSheet | undefined;
+function WalletSheet(p: WalletSheetProps) {
+  const [failed, setFailed] = useState<'updated' | 'offline'>();
+  const [, setReady] = useState(!!WalletBox);
+  useEffect(() => { if (!WalletBox) import('./WalletInsight.tsx').then((x) => { WalletBox = x.WalletSheet; setReady(true); }).catch(async () => setFailed(await whyNotLoaded())); }, []);
+  if (WalletBox) return <WalletBox {...p} />;
+  return <p class="small muted" role="status">{failed === 'updated' ? STALE_UPDATED : failed ? 'The wallet tools could not be loaded. Check the connection and try again.' : 'Loading…'}</p>;
 }
 
 /** The backup block of Settings, loaded when Settings opens (the backup code stays off the first screen). */

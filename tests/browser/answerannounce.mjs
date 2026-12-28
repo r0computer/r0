@@ -1,4 +1,5 @@
-// NIGHT-1ac (demo stack, phone size): when an answer ends, the polite status region says so (model, length), never the
+// NIGHT-1ac (demo stack, phone size): when an answer ends, the polite status region says so (model, length, and since
+// NIGHT-1am its verdict), never the
 // answer's text. Usage: node tests/browser/answerannounce.mjs <appUrl>
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -16,7 +17,15 @@ await p.locator('.msg.assistant .mverify').first().waitFor({ timeout: 60000 });
 const live = p.locator('.sr-only[role="status"][aria-live="polite"]');
 await p.waitForFunction(() => /^Answer ready/.test(document.querySelector('.sr-only[role="status"][aria-live="polite"]')?.textContent ?? ''), null, { timeout: 15000 });
 const said = await live.innerText(), answer = (await p.locator('.msg.assistant').last().innerText()).trim();
-assert.match(said, /^Answer ready from .+, [\d,]+ words?\.$/);
+const verdict = (await p.locator('.msg.assistant .vtoggle').last().innerText()).replace(/\s*(Show|Hide) checks\s*$/, '').trim();
+// NIGHT-1am: the verdict on the checks button is said too
+assert.match(said, /^Answer ready from .+, [\d,]+ words?\. .+\.$/);
+assert.ok(said.endsWith(` ${verdict}.`), `verdict "${verdict}" not announced: ${said}`);
+// NIGHT-1am: each message has a heading (screen readers jump by heading), hidden on screen
+const heads = await p.getByRole('heading', { level: 2 }).allInnerTexts();
+assert.deepEqual(heads.filter((h) => /^(Your message|Answer from )/.test(h)), ['Your message', `Answer from ${said.match(/^Answer ready from (.+), [\d,]+ words?/)[1]}`]);
+const box = await p.locator('.msg h2.sr-only').first().boundingBox();
+assert.ok(box && box.width <= 1 && box.height <= 1, 'message heading visible on screen');
 assert.ok(!said.includes(answer.split(/\s+/).slice(0, 4).join(' ')), 'answer text announced');
 assert.deepEqual(errors, []);
 await b.close();

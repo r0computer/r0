@@ -322,7 +322,7 @@ export async function addImitations(x: Insight, own: { address: string; label: s
 }
 
 /** The question put in the message box when it is empty (the user can change it before sending). */
-export const DEFAULT_QUESTION = 'Explain this wallet in plain words: balances, activity, approvals and risks. No buy or sell advice.';
+export { DEFAULT_QUESTION } from './walletQuestion.ts';
 
 /** One-line summary for the attachment chip. */
 export function insightSummary(x: Insight): string {
