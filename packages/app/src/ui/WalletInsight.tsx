@@ -4,7 +4,7 @@ import { useTextField } from './useTyping.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { getWallet } from '../lib/wallet.ts';
-import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, formatUnits, type Reader } from '../lib/walletInsight.ts';
+import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, formatUnits, NFT_NOT_CHECKED, type Reader } from '../lib/walletInsight.ts';
 import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
@@ -275,12 +275,13 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
                 {s?.note && <p id={id} class={s.bad ? 'error small' : 'small'} role={s.bad ? 'alert' : 'status'}>{s.note}</p>}
               </>;
             })()}
-          </li>)}</ul> : <p class="small muted">No approvals of the listed tokens found in the searched period.</p>}
+          </li>)}</ul> : <p class="small muted">No approvals of the listed tokens found in the searched period. NFT permissions were not checked (see below).</p>}
           <div class="row"><button class="btn" type="button" onClick={() => onAttach(report(res))}><Icon name="doc" size={14} />Attach and ask the model</button></div>
         </div>
       )}
       <ul class="small muted plain-list">
         <li>Approvals of a fixed list of common tokens: those found in recent blocks, plus the current allowance of the usual routers and Permit2, whenever it was given. The amount is today's, not the one first approved.</li>
+        <li>{NFT_NOT_CHECKED}</li>
         {revokeOn ? <li>Revoke builds one transaction only: approve(spender, 0) on the listed token. Your wallet must be the checked address; r0 tries it on a copy of the chain first, your wallet asks you, and the allowance is read back after.{!eth && ' To revoke here, open r0 in your wallet app\u2019s browser.'}</li>
           : <li>Revoke: soon. It will be a transaction you sign in your own wallet; r0 will never sign for you.</li>}
         <li>The relay sees your IP but not the address; the node and the source registry see r0's server, not you.</li>

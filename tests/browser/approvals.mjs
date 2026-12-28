@@ -95,6 +95,8 @@ try {
     // NIGHT-2ah: the 0 USDC transfer to a look-alike of an address this account paid is flagged on screen, both in full
     assert.match(t, new RegExp(`transfers of 0 USDC with ${LOOK}[^\\n]*address poisoning`, 'i'));
     assert.match(t, new RegExp(`(${LOOK} and ${ROUTER}|${ROUTER} and ${LOOK}) look alike`, 'i'));
+    // NIGHT-2ai: NFT approve-all permissions are not searched, and the sheet says so
+    await sheet.getByText(/^NFT permissions \(approve all, .*not checked/).waitFor();
     // W-suite B1 is off unless the gateway says walletActions: no Revoke button, the "soon" line stays
     assert.equal(await p.getByRole('button', { name: /^Revoke/ }).count(), 0, 'Revoke shown while switched off');
     await p.getByText('Revoke: soon.').waitFor();

@@ -54,6 +54,10 @@ export const USUAL_SPENDERS: Record<ChainId, { name: string; address: string }[]
   ],
 };
 
+/** NIGHT-2ai: NFT permissions (setApprovalForAll: every item of a collection) are not searched. The public node refuses a
+ *  log search that names no contract, and a phishing collection can be any contract; an empty list must not read as
+ *  "nothing can take my NFTs". */
+export const NFT_NOT_CHECKED = 'NFT permissions (approve all, which lets a contract or address take every item of a collection) are not checked: the public node r0 reads cannot search them. A phishing site often asks for exactly this; check them with an approval checker you trust.';
 export const APPROVAL_TOPIC = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 const UNLIMITED = 2n ** 128n; // MaxUint256 and the usual "infinite" values are far above this
 
@@ -321,7 +325,7 @@ export function insightText(x: Insight): string {
       const amount = a.unlimited ? 'unlimited' : a.amount !== undefined ? `${formatUnits(a.amount, a.decimals)} ${a.tokenName}` : 'unknown';
       L.push(`- ${a.tokenName} (${a.token}) -> spender ${a.spender}${nm(a.spender)} (${a.spenderName ? `${a.spenderName}, ` : ''}${KIND[a.spenderKind ?? 'unread']}): ${a.amount === undefined ? 'COULD NOT BE READ, may still be active' : a.active ? 'still active, ' + amount : 'no longer active (revoked or used up)'}`);
     }
-    L.push('');
+    L.push(`Not checked: ${NFT_NOT_CHECKED}`, '');
   }
   L.push('## Checks made on the device');
   L.push(...(x.risks.length ? x.risks.map((r) => '- ' + r) : ['- nothing flagged']));

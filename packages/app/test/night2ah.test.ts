@@ -55,3 +55,12 @@ describe('NIGHT-2ah: address poisoning in the wallet report', () => {
     expect(insightText(x)).not.toMatch(/LOOK-ALIKE|nothing moved/);
   });
 });
+
+// NIGHT-2ai: NFT permissions (setApprovalForAll) are not searched (the public node refuses a search without a
+// contract); the report says so instead of an empty list that reads as "nothing can take my NFTs".
+describe('NIGHT-2ai: NFT permissions are named as not checked', () => {
+  it('the report says NFT approve-all permissions were not checked, for each chain read', () => {
+    const t = insightText(report(chain([])));
+    expect(t).toMatch(/Not checked: NFT permissions \(approve all[^\n]*approval checker you trust/);
+  });
+});
