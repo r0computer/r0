@@ -9,7 +9,7 @@ describe('NIGHT-2m refused purchases', () => {
   });
   it('other reasons a user can act on', () => {
     expect(plainBuyError('payment invalid: invalid_exact_evm_nonce_already_used', 'test')).toMatch(/^This payment was already used once\./);
-    expect(plainBuyError('payment invalid: invalid_exact_evm_payload_authorization_valid_before', 'test')).toMatch(/time window \(is the clock on this device right\?\)/);
+    expect(plainBuyError('payment invalid: invalid_exact_evm_payload_authorization_valid_before', 'test')).toMatch(/already expired: the clock on this device is probably slow/); // NIGHT-2ag wording
     expect(plainBuyError('payment invalid: invalid_exact_evm_network_mismatch', 'main')).toBe('The wallet signed for another network, not Base. Nothing was paid.');
     expect(plainBuyError('payment invalid: invalid_exact_evm_payload_undeployed_smart_wallet', 'test')).toMatch(/not set up on the network yet/);
   });

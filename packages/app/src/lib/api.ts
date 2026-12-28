@@ -35,8 +35,23 @@ export interface Config {
 export const API: string = (import.meta.env.VITE_R0_API as string | undefined) || '/api';
 let cfg: Config | undefined;
 
+// NIGHT-2ag: the server's Date header seen when /config loaded; the clock check itself (deviceClock.ts) loads with a purchase.
+export interface ClockRef { server: number; device: number; mono: number }
+export let clockRef: ClockRef | undefined;
+
+/** Called with the Date header of a fresh same-origin response; t0/t1 are Date.now() before the request and after it. */
+export function noteServerDate(date: string | null | undefined, t0: number, t1: number, mono = performance.now()): void {
+  const s = date ? Date.parse(date) : NaN;
+  if (!Number.isFinite(s) || t1 < t0 || t1 - t0 > 10_000) return; // a slow answer says little about the time
+  clockRef = { server: s + 500, device: (t0 + t1) / 2, mono: mono - (t1 - t0) / 2 }; // Date has whole seconds: take the middle of that second
+}
+export function forgetServerDate(): void { clockRef = undefined; }
+
+
 async function fetchConfig(): Promise<Config> {
+  const t0 = Date.now();
   const r = await (cfg ? publicGet('/config', { cache: 'no-store' }) : fetch(API + '/config', { cache: 'no-store', credentials: 'omit' })).catch((e) => { throw new Error(plainNetError(e)); });
+  noteServerDate(r.headers.get('date'), t0, Date.now()); // NIGHT-2ag: how far off this device's clock is (null when not readable)
   if (!r.ok) throw new Error(`r0 is not answering right now (error ${r.status}). Try again in a minute.`);
   return r.json();
 }

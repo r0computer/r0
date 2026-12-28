@@ -221,7 +221,7 @@ function pocket(P: Pocket) {
   }
 
   /** Buys a pack with USDC on Base Sepolia via x402. The payment wallet (lib/wallet.ts) signs an EIP-3009 authorization. */
-  interface PendingBuy { pack: string; credits: number; issuerKey: string; header: string; body: string; saved: import('../../../attest/src/credits.ts').SavedPending[]; at: string }
+  interface PendingBuy { pack: string; credits: number; issuerKey: string; header: string; body: string; saved: import('../../../attest/src/credits.ts').SavedPending[]; at: string; /** NIGHT-2ag: seconds the wallet took to sign */ signS?: number }
   const BUY_KEY = P.vault + '-buying';
   /** Every open purchase: two tabs can each have one. (A single object is the format of 2026-12-21, 08:24 UTC.) */
   const buys = async (): Promise<PendingBuy[]> => { const x = await vault.get<PendingBuy | PendingBuy[]>(BUY_KEY); return x ? [x].flat() : []; };
@@ -242,7 +242,7 @@ function pocket(P: Pocket) {
     const j = r.json;
     if (!r.ok) {
       const why = String(j.error ?? 'payment failed');
-      if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); const { plainBuyError } = await import('./buyError.ts'); throw Object.assign(new Error(plainBuyError(why, P.kind === 'base' ? 'main' : 'test')), { dropped: true }); }
+      if (purchaseOver(r.status, why, first, Date.parse(p.at))) { await locked(() => dropBuy(p)); const { plainBuyError } = await import('./buyError.ts'); throw Object.assign(new Error(plainBuyError(why, P.kind === 'base' ? 'main' : 'test', p.signS)), { dropped: true }); }
       throw pending(why);
     }
     const { finalizeTokens } = await import('./tokenWork.ts');
@@ -275,6 +275,7 @@ function pocket(P: Pocket) {
     const pack = (main ? c.main2?.packs ?? [] : c.packs).find((p) => p.id === packId)!;
     if (!P.key(c)) throw new Error(main ? 'Credits for real USDC on Base are not on sale right now. Nothing was paid.' : 'Shielded credits are not on sale right now: Shielded models are not switched on. Nothing was paid.');
     if (!pack) throw new Error(`Unknown pack ${packId}. Nothing was paid.`);
+    { const off = (await import('./deviceClock.ts')).payClockRefusal(); if (off) throw new Error(off); } // NIGHT-2ag: a clock minutes off, before any wallet or request
     const have = await getWallet();
     if (main) { const no = mainnetPayRefusal(have); if (no) throw new Error(no); } // MAIN2-c: before any request
     // MAIN2-c: the wallet is on the right account and on Base before r0 is asked or credits are prepared
@@ -308,13 +309,14 @@ function pocket(P: Pocket) {
     onProgress?.(w.kind === 'local' ? `Signing the payment of ${pack.price} ${unit} with your wallet…` : w.kind === 'smart' ? `Confirm the payment of ${pack.price} ${unit} with your passkey…` : `Approve the payment of ${pack.price} ${unit} in your wallet…`);
     // FIX-wallet4100: a browser wallet's refusal in one plain sentence; on 4100 the permission is asked again and the
     // user taps again (a payment is never retried by itself)
+    const signStart = performance.now();
     const payload = await client.createPaymentPayload(pr).catch(async (e) => {
       if (w.kind !== 'browser' || w.via === 'base') throw e;
       const { afterTxError } = await import('./walletAsk.ts');
       throw await afterTxError(browserEth(), e, 'The wallet did not sign the payment');
     });
     onProgress?.(main ? 'Settling payment on Base…' : 'Settling payment on Base Sepolia…');
-    const p: PendingBuy = { pack: packId, credits: pack.credits, issuerKey: P.key(c), header: encodePaymentSignatureHeader(payload), body, saved: pend.map((x) => x.save()), at: new Date().toISOString() };
+    const p: PendingBuy = { pack: packId, credits: pack.credits, issuerKey: P.key(c), header: encodePaymentSignatureHeader(payload), body, saved: pend.map((x) => x.save()), at: new Date().toISOString(), signS: Math.round((performance.now() - signStart) / 1000) };
     await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));
     return oneAtATime(P.vault + '-buy', () => finishBuy(c, p, true));
   }
