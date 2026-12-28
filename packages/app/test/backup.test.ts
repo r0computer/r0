@@ -122,6 +122,32 @@ describe('what goes in, and merging on restore', () => {
     expect(off.report.shieldedOff).toBe(2);
     expect(backup.describe(off.report)).toMatch(/left in the file/);
   });
+  // NIGHT-1aj: credits bought with real USDC on Base were counted in "Include my N credits" but never written to the file.
+  it('credits paid with USDC on Base: in a backup when asked, survive sealing, merged under their own key', async () => {
+    const all = { index: [], chats: [], folders: [], personas: [], credits: { issuerKey: 'K', tokens: ['v1'] }, baseCredits: { issuerKey: 'B', tokens: ['b1', 'b2'] } };
+    expect(backup.pick(all, false).baseCredits).toBeUndefined();
+    const { skipped, ...body } = backup.pick(all, true);
+    expect(body.baseCredits?.tokens).toEqual(['b1', 'b2']);
+    const f = await backup.seal(body, 'correct horse battery', { kdf: FAST });
+    const back = await backup.open(JSON.stringify(f), 'correct horse battery');
+    expect(back.baseCredits).toEqual({ issuerKey: 'B', tokens: ['b1', 'b2'] });
+    const m = backup.merge({ index: [], folders: [], personas: [], credits: { issuerKey: 'K', tokens: [] }, baseCredits: { issuerKey: 'B', tokens: ['b1'] } }, back, 'K', Date.now(), '', 'B');
+    expect(m.tokens).toEqual(['v1']);
+    expect(m.baseTokens).toEqual(['b2']); // never mixed with Verified tokens
+    expect(m.shieldedTokens).toBeUndefined();
+    expect(m.report).toMatchObject({ credits: 1, base: 1 });
+    expect(backup.describe(m.report)).toContain('1 credit paid with USDC on Base');
+  });
+  it('credits paid with USDC on Base from an older key are void; with those purchases closed they stay in the file', async () => {
+    const b = { exportedAt: '', chats: [], index: [], folders: [], personas: [], baseCredits: { issuerKey: 'OLD', tokens: ['a', 'b'] } };
+    expect(backup.merge({ index: [], folders: [], personas: [] }, b, 'K', Date.now(), 'S', 'NEW').report.baseSkipped).toBe(2);
+    const off = backup.merge({ index: [], folders: [], personas: [] }, b, 'K', Date.now(), 'S');
+    expect(off.baseTokens).toBeUndefined();
+    expect(off.report.baseOff).toBe(2);
+    expect(backup.describe(off.report)).toMatch(/paid with USDC on Base left in the file/);
+    const g = await backup.seal({ exportedAt: '', chats: [], index: [], folders: [], personas: [], baseCredits: { issuerKey: 'B', tokens: ['ok', 7, 'x'.repeat(1001)] } } as any, 'correct horse battery', { kdf: FAST });
+    expect((await backup.open(JSON.stringify(g), 'correct horse battery')).baseCredits?.tokens).toEqual(['ok']);
+  });
   it('a crafted Shielded wallet is cleaned like the Verified one', async () => {
     const f = await backup.seal({ exportedAt: '', chats: [], index: [], folders: [], personas: [], shieldedCredits: { issuerKey: 'S', tokens: ['ok', 7, 'x'.repeat(1001)] } } as any, 'correct horse battery', { kdf: FAST });
     expect((await backup.open(JSON.stringify(f), 'correct horse battery')).shieldedCredits?.tokens).toEqual(['ok']);

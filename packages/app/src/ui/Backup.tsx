@@ -10,6 +10,12 @@ import * as memory from '../lib/memory.ts';
 import { FilePick } from './FilePick.tsx';
 import { sizeLabel } from '../lib/download.ts';
 
+/** "12 unspent credits, 3 Shielded credits and 5 credits paid with USDC on Base" (only the kinds this device has). */
+export function creditList(v: number, s: number, b: number): string {
+  const parts = [v && `${v} unspent credit${v === 1 ? '' : 's'}`, s && `${s} Shielded credit${s === 1 ? '' : 's'}`, b && `${b} credit${b === 1 ? '' : 's'} paid with USDC on Base`].filter(Boolean) as string[];
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? '';
+}
+
 export function Backup({ onChanged }: { onChanged: () => void }) {
   const cfg = cachedConfig();
   const [mode, setMode] = useState<'' | 'save' | 'restore'>('');
@@ -22,6 +28,7 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
   const [err, setErr] = useState('');
   const [file, setFile] = useState<{ name: string; text: string; kind: 'encrypted' | 'plain' }>();
   const [sBal, setSBal] = useState(0);
+  const [bBal, setBBal] = useState(0); // NIGHT-1aj: credits bought with USDC on Base
   // U-savefile: the file is saved by a tap on a real link after encrypting. Encrypting takes seconds, after which the
   // browser no longer counts the first tap (Safari then refused or asked, and the old 5 s link was gone).
   const [ready, setReady] = useState<{ url: string; name: string; size: number; summary: string; saved?: boolean }>();
@@ -29,7 +36,9 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
   useEffect(() => drop, []);
   // S1g: bought Shielded credits go into the backup with the Verified ones (their own key; never synced, like Verified credits)
   const shieldedSnap = (c: Config) => c.shielded?.creditKey ? credits.shielded.snapshot(c) : Promise.resolve(undefined);
-  useEffect(() => { if (cfg) { credits.spendable(cfg).then(setBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
+  // NIGHT-1aj: credits bought with real USDC on Base were counted in "Include my N credits" but never put in the file
+  const baseSnap = (c: Config) => c.main2?.key ? credits.mainnet.snapshot(c) : Promise.resolve(undefined);
+  useEffect(() => { if (cfg) { credits.balance(cfg).then(setBal).catch(() => {}); if (cfg.main2?.key) credits.mainnet.balance(cfg).then(setBBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
   const progress = (what: string) => (p: number) => setBusy(`${what} ${Math.round(p * 100)}%`);
   const reset = () => { setPass(''); setShow(false); setFile(undefined); setErr(''); drop(); };
   async function save() {
@@ -39,11 +48,11 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
     try {
       setBusy('Collecting…');
       const src = { ...(await chats.backupSource()), addresses: await (await import('../lib/addressBook.ts')).list(), memories: await memory.list() };
-      const data = backup.pick({ ...src, connections: withCredits ? await (await import('../lib/connect.ts')).list() : undefined, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined, shieldedCredits: withCredits && cfg ? await shieldedSnap(cfg) : undefined }, withCredits);
+      const data = backup.pick({ ...src, connections: withCredits ? await (await import('../lib/connect.ts')).list() : undefined, credits: withCredits && cfg ? await credits.snapshot(cfg) : undefined, shieldedCredits: withCredits && cfg ? await shieldedSnap(cfg) : undefined, baseCredits: withCredits && cfg ? await baseSnap(cfg) : undefined }, withCredits);
       const { skipped, ...body } = data;
       const f = await backup.seal(body, pass, { onProgress: progress('Encrypting') });
       const blob = new Blob([JSON.stringify(f)], { type: 'application/json' });
-      const summary = `${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${body.shieldedCredits ? `, ${body.shieldedCredits.tokens.length} Shielded credit${body.shieldedCredits.tokens.length === 1 ? '' : 's'}` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}`;
+      const summary = `${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${body.shieldedCredits ? `, ${body.shieldedCredits.tokens.length} Shielded credit${body.shieldedCredits.tokens.length === 1 ? '' : 's'}` : ''}${body.baseCredits ? `, ${body.baseCredits.tokens.length} credit${body.baseCredits.tokens.length === 1 ? '' : 's'} paid with USDC on Base` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}`;
       setPass(''); setShow(false); setMode(''); drop();
       setReady({ url: URL.createObjectURL(blob), name: `r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, size: blob.size, summary });
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
@@ -57,13 +66,14 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
       const book = await import('../lib/addressBook.ts');
       const src = { ...(await chats.backupSource()), addresses: await book.list(), memories: await memory.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds(), memories: await memory.removedIds() } };
       const conn = await import('../lib/connect.ts');
-      const m = backup.merge({ ...src, connections: await conn.list(), credits: await credits.snapshot(cfg), shieldedCredits: await shieldedSnap(cfg) }, data, cfg.issuerKey, Date.now(), cfg.shielded?.creditKey ?? '');
+      const m = backup.merge({ ...src, connections: await conn.list(), credits: await credits.snapshot(cfg), shieldedCredits: await shieldedSnap(cfg), baseCredits: await baseSnap(cfg) }, data, cfg.issuerKey, Date.now(), cfg.shielded?.creditKey ?? '', cfg.main2?.key ?? '');
       await chats.applyRestore(m);
       if (m.newAddresses) await book.addEntries(m.newAddresses);
       if (m.newMemories) await memory.addEntries(m.newMemories);
       if (m.newConnections) await conn.addEntries(m.newConnections);
       if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
       if (m.shieldedTokens?.length) m.report.shielded = await credits.shielded.importTokens(cfg, m.shieldedTokens);
+      if (m.baseTokens?.length) m.report.base = await credits.mainnet.importTokens(cfg, m.baseTokens);
       setMsg('Restored: ' + backup.describe(m.report));
       reset(); setMode(''); onChanged();
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
@@ -83,8 +93,8 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
           <button class="btn ghost" onClick={() => { setPass(backup.generatePassphrase()); setShow(true); setErr(''); }}>Generate a passphrase</button>
         </div>
         {show && pass && <p class="small muted">Write this passphrase down or keep it in a password manager before you continue.</p>}
-        {bal + sBal > 0 && <label class="check"><input type="checkbox" checked={withCredits} onChange={(e) => setWithCredits((e.target as HTMLInputElement).checked)} />
-          Include my {bal ? `${bal} unspent credit${bal === 1 ? '' : 's'}` : ''}{bal && sBal ? ' and ' : ''}{sBal ? `${sBal} Shielded credit${sBal === 1 ? '' : 's'}` : ''}. Each credit works once: if you spend the same credit on two devices, the second use is refused.</label>}
+        {bal + sBal + bBal > 0 && <label class="check"><input type="checkbox" checked={withCredits} onChange={(e) => setWithCredits((e.target as HTMLInputElement).checked)} />
+          Include my {creditList(bal, sBal, bBal)}. Each credit works once: if you spend the same credit on two devices, the second use is refused.</label>}
         <button class="btn" disabled={!!busy} onClick={save}>{busy || 'Encrypt backup'}</button>
       </div>}
       {mode === 'restore' && <div class="backup-form">

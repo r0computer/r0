@@ -24,6 +24,8 @@ export interface BackupData {
   credits?: { issuerKey: string; tokens: string[] };
   /** S1g: bought Shielded credits (their own issuer key), only when credits are asked for */
   shieldedCredits?: { issuerKey: string; tokens: string[] };
+  /** NIGHT-1aj: credits bought with real USDC on Base (MAIN2-c, their own issuer key), only when credits are asked for */
+  baseCredits?: { issuerKey: string; tokens: string[] };
   /** W5: address book entries (labels and notes) */
   addresses?: Entry[];
   /** U-memory: the user's memory notes */
@@ -115,6 +117,7 @@ function validate(d: any, kind: 'backup' | 'export', now = Date.now()): BackupDa
     ...(Array.isArray(d.connections) && d.connections.some(validConnection) ? { connections: d.connections.filter(validConnection).slice(0, MAX_CONNECTIONS) } : {}),
     credits: cleanCredits(d.credits),
     ...(cleanCredits(d.shieldedCredits) ? { shieldedCredits: cleanCredits(d.shieldedCredits) } : {}),
+    ...(cleanCredits(d.baseCredits) ? { baseCredits: cleanCredits(d.baseCredits) } : {}),
   };
 }
 type Wallet = { issuerKey: string; tokens: string[] };
@@ -123,7 +126,7 @@ function cleanCredits(c: any): Wallet | undefined {
 }
 
 /** What goes into a backup: everything except disappearing chats (and credits unless asked). */
-export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; memories?: Memory[]; connections?: Connection[]; credits?: Wallet; shieldedCredits?: Wallet }, withCredits: boolean, now = new Date()): BackupData & { skipped: number } {
+export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; memories?: Memory[]; connections?: Connection[]; credits?: Wallet; shieldedCredits?: Wallet; baseCredits?: Wallet }, withCredits: boolean, now = new Date()): BackupData & { skipped: number } {
   const keep = all.chats.filter((c) => !c.ttl && !c.expiresAt);
   const ids = new Set(keep.map((c) => c.id));
   return {
@@ -132,7 +135,8 @@ export function pick(all: { index: ChatIndexItem[]; chats: Chat[]; folders: Fold
     ...(all.memories?.length ? { memories: all.memories } : {}),
     ...(withCredits && all.credits?.tokens.length ? { credits: all.credits } : {}),
     ...(withCredits && all.connections?.length ? { connections: all.connections } : {}),
-    ...(withCredits && all.shieldedCredits?.tokens.length ? { shieldedCredits: all.shieldedCredits } : {}), skipped: all.chats.length - keep.length,
+    ...(withCredits && all.shieldedCredits?.tokens.length ? { shieldedCredits: all.shieldedCredits } : {}),
+    ...(withCredits && all.baseCredits?.tokens.length ? { baseCredits: all.baseCredits } : {}), skipped: all.chats.length - keep.length,
   };
 }
 
@@ -150,9 +154,13 @@ export interface MergeResult {
   tokens?: string[];
   /** S1g: Shielded credit tokens to add */
   shieldedTokens?: string[];
+  /** NIGHT-1aj: credit tokens bought with USDC on Base to add */
+  baseTokens?: string[];
   report: { added: number; updated: number; kept: number; expired: number; folders: number; personas: number; credits: number; creditsSkipped: number; addresses?: number; memories?: number; connections?: number;
     /** S1g: Shielded credits added; left out because their key changed; left out because Shielded is not on here */
-    shielded?: number; shieldedSkipped?: number; shieldedOff?: number };
+    shielded?: number; shieldedSkipped?: number; shieldedOff?: number;
+    /** NIGHT-1aj: the same for credits bought with USDC on Base */
+    base?: number; baseSkipped?: number; baseOff?: number };
 }
 
 /** U-restoresync: sync keeps the ids of deleted folders, personas and addresses, and would delete a restored one again.
@@ -163,7 +171,7 @@ export function nextId(id: string, removed: Set<string>): string {
 }
 /** Merges a backup into what this device has. Pure: the caller writes the result. `removed`: ids deleted here or on a
  *  synced device. */
-export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; memories?: Memory[]; connections?: Connection[]; credits?: Wallet; shieldedCredits?: Wallet; removed?: { folders: string[]; personas: string[]; addresses?: string[]; memories?: string[] } }, b: BackupData, issuerKey: string, now = Date.now(), shieldedKey = ''): MergeResult {
+export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas: Persona[]; addresses?: Entry[]; memories?: Memory[]; connections?: Connection[]; credits?: Wallet; shieldedCredits?: Wallet; baseCredits?: Wallet; removed?: { folders: string[]; personas: string[]; addresses?: string[]; memories?: string[] } }, b: BackupData, issuerKey: string, now = Date.now(), shieldedKey = '', baseKey = ''): MergeResult {
   const r: MergeResult['report'] = { added: 0, updated: 0, kept: 0, expired: 0, folders: 0, personas: 0, credits: 0, creditsSkipped: 0 };
   const index = new Map(cur.index.map((i) => [i.id, i]));
   const bIndex = new Map(b.index.map((i) => [i.id, i]));
@@ -232,7 +240,19 @@ export function merge(cur: { index: ChatIndexItem[]; folders: Folder[]; personas
       if (s.skipped) r.shieldedSkipped = s.skipped;
     }
   }
-  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, newAddresses, addresses, newMemories, ...(newConnections ? { newConnections } : {}), tokens: v.tokens, ...(shieldedTokens ? { shieldedTokens } : {}), report: r };
+  // NIGHT-1aj: credits bought with USDC on Base, the same rule under their own key. While those purchases are closed
+  // here there is no key: they stay in the file, never mixed with the others.
+  let baseTokens: string[] | undefined;
+  if (b.baseCredits?.tokens.length) {
+    if (!baseKey) r.baseOff = b.baseCredits.tokens.length;
+    else {
+      const s = newTokens(cur.baseCredits, b.baseCredits, baseKey);
+      baseTokens = s.tokens;
+      if (s.tokens?.length) r.base = s.tokens.length;
+      if (s.skipped) r.baseSkipped = s.skipped;
+    }
+  }
+  return { index: [...index.values()], write, folders, personas, newFolders, newPersonas, newAddresses, addresses, newMemories, ...(newConnections ? { newConnections } : {}), tokens: v.tokens, ...(shieldedTokens ? { shieldedTokens } : {}), ...(baseTokens ? { baseTokens } : {}), report: r };
 }
 /** Tokens of a backup wallet this device does not hold yet. Tokens of an older issuer key are void (key change). */
 function newTokens(cur: Wallet | undefined, b: Wallet | undefined, key: string): { tokens?: string[]; skipped: number } {
@@ -259,5 +279,8 @@ export function describe(r: MergeResult['report']): string {
   if (r.shielded) parts.push(`${r.shielded} Shielded credit${r.shielded === 1 ? '' : 's'}`);
   if (r.shieldedSkipped) parts.push(`${r.shieldedSkipped} Shielded credits from an older Shielded key left out`);
   if (r.shieldedOff) parts.push(`${r.shieldedOff} Shielded credits left in the file (Shielded is not switched on here; restore the file again once it is)`);
+  if (r.base) parts.push(`${r.base} credit${r.base === 1 ? '' : 's'} paid with USDC on Base`);
+  if (r.baseSkipped) parts.push(`${r.baseSkipped} credits paid with USDC on Base from an older key left out`);
+  if (r.baseOff) parts.push(`${r.baseOff} credits paid with USDC on Base left in the file (those purchases are not open here; restore the file again once they are)`);
   return parts.join(', ') + '.';
 }

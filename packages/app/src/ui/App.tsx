@@ -1695,18 +1695,24 @@ function CodeCredits({ cfg, busy, setBusy, onChange }: { cfg: Config; busy: bool
   );
 }
 
+// NIGHT-1aj: bought credits exist only in this browser's vault (blind tokens: r0 cannot restore them, it cannot tell
+// whose they are). Nothing said so, and a private window deletes them when it closes.
+export const STORED_HERE = "Bought credits are kept only in this browser's storage on this device, like your chats: r0 cannot see whose they are, so it cannot restore them. Clearing the browser, or closing a private window, deletes them.";
+export const KEEP_BOUGHT = 'Keep a copy: Settings, Back up (encrypted file), with your credits included.';
+
 /** MAIN2-c (shown only while the gateway's config carries main2): credits bought with real USDC on Base, from a browser
  *  wallet only. They spend on the same Verified models, after free and test credits (credits.pickPurse). */
 function MainCredits({ cfg, payW, busy, setBusy, onChange, onAccount }: { cfg: Config; payW: PayWallet | null | undefined; busy: boolean; setBusy: (b: boolean) => void; onChange: () => void; onAccount: () => void }) {
   const [n, setN] = useState<number>(); const [msg, setMsg] = useState('');
   useEffect(() => { credits.mainnet.balance(cfg).then(setN).catch(() => {}); }, [busy]);
   const refusal = payW === undefined ? undefined : mainnetPayRefusal(payW ?? undefined);
-  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.mainnet.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits paid with USDC on Base.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.mainnet.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} credits paid with USDC on Base.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''} ${KEEP_BOUGHT}`); onChange(); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   const lim = cfg.main2!.limits;
   return (
     <section class="main-credits" aria-label="Buy with real USDC on Base">
       <h3>Buy with real USDC on Base</h3>
       <p class="small">Real money: USDC on Base mainnet, paid from your own browser wallet (you approve each payment in the wallet). {n !== undefined && <>You have <b>{n}</b> credits bought this way.</>}</p>
+      <p class="small muted">{STORED_HERE}</p>
       <p class="small muted">Which balance a message spends: free, code and test credits first; these only when the others do not cover the message. Limits: {lim.purchaseUsdMax ? `${lim.purchaseUsdMax} USD per purchase, ` : ''}{lim.walletUsdPerDay} USD per wallet per day.</p>
       {refusal && <p class="small" role="note">{refusal.replace(' Nothing was paid.', '')} <button class="link" onClick={onAccount}>Open Account</button></p>}
       <div class="packs">{cfg.main2!.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy || !!refusal} onClick={() => buy(p.id)}>{p.credits} credits · {p.price.replace(/^\$/, '')} USDC</button>)}</div>
@@ -1719,11 +1725,12 @@ function MainCredits({ cfg, payW, busy, setBusy, onChange, onAccount }: { cfg: C
 function ShieldCredits({ cfg, busy, setBusy }: { cfg: Config; busy: boolean; setBusy: (b: boolean) => void }) {
   const [n, setN] = useState<number>(); const [msg, setMsg] = useState('');
   useEffect(() => { credits.shielded.balance(cfg).then(setN).catch(() => {}); }, [busy]);
-  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.shielded.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} Shielded credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''}`); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
+  const buy = async (id: string) => { setBusy(true); setMsg(''); try { const r = await credits.shielded.buy(cfg, id, setMsg); setMsg(`Added ${r.credits} Shielded credits.${r.tx ? ' Tx ' + r.tx.slice(0, 12) + '…' : ''} ${KEEP_BOUGHT}`); } catch (e: any) { setMsg(e.message); } finally { setBusy(false); } };
   return (
     <section class="shield-credits" aria-label="Shielded credits">
       <h3>Shielded credits</h3>
       <p class="small">Shielded models take only Shielded credits, and these are only bought: there is no free tier. Verified credits are not used there. {n !== undefined && <>You have <b>{n}</b>.</>}</p>
+      <p class="small muted">{STORED_HERE}</p>
       <div class="packs">{cfg.packs.map((p) => <button key={p.id} class="btn ghost" disabled={busy} onClick={() => buy(p.id)}>{p.credits} Shielded credits · {p.price}</button>)}</div>
       {msg && <p class="small">{msg}</p>}
     </section>

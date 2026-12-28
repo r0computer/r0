@@ -7,9 +7,16 @@ import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { acctItem } from './_acct.mjs';
+import { buildSync } from 'esbuild';
+import { pathToFileURL } from 'node:url';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-main2c';
 fs.mkdirSync(out, { recursive: true });
+// NIGHT-1aj: the app's own backup code, to write and read backup files here
+const bkFile = `${out}/backup-lib.mjs`;
+buildSync({ entryPoints: [new URL('../../packages/app/src/lib/backup.ts', import.meta.url).pathname], bundle: true, format: 'esm', platform: 'node', outfile: bkFile, logLevel: 'error' });
+const bk = await import(pathToFileURL(bkFile).href);
+const PASS = 'correct horse battery staple';
 const ME = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const b = await chromium.launch();
 const errors = [];
@@ -116,7 +123,41 @@ async function run(viewport, touch, tag) {
   // the section fits the phone: nothing past the right edge
   const over = await section.evaluate((s) => [...s.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth + 1).length);
   assert.equal(over, 0, `${over} elements past the right edge`);
-  console.log(`${tag}: off hidden, local refused, browser wallet asked for Base (refused, nothing signed)`);
+  // 4. NIGHT-1aj: credits bought with USDC on Base are kept only in this browser; the sheet says so, and a backup with
+  // credits now holds them (they were counted in "Include my N credits" and left out of the file).
+  const key = await p.evaluate(async () => (await (await fetch('/api/config')).json()).issuerKey); // = main2.key in this test
+  const inFile = `${out}/base-in-${tag}.r0backup.json`;
+  fs.writeFileSync(inFile, JSON.stringify(await bk.seal({ exportedAt: '', chats: [], index: [], folders: [], personas: [], baseCredits: { issuerKey: key, tokens: ['night1aj-a', 'night1aj-b'] } }, PASS, { kdf: { N: 2 ** 14, r: 8, p: 1 } })));
+  await p.keyboard.press('Escape'); await credits.waitFor({ state: 'detached' }); await settled();
+  await acctItem(p, 'Settings');
+  await p.getByRole('heading', { name: 'Your data' }).waitFor();
+  await p.getByRole('button', { name: 'Restore from a backup' }).click();
+  await p.getByLabel('Backup file').setInputFiles(inFile);
+  await p.locator('#bk-open').fill(PASS);
+  await p.getByRole('button', { name: 'Restore', exact: true }).click();
+  await p.getByText(/Restored: 0 chats added, 2 credits paid with USDC on Base\./).waitFor({ timeout: 60000 });
+  await p.keyboard.press('Escape'); await settled();
+  await acctItem(p, /^Credits/);
+  await section.getByText(/You have 2 credits bought this way/).waitFor();
+  await section.getByText(/kept only in this browser.s storage.*closing a private window, deletes them/).waitFor();
+  await section.scrollIntoViewIfNeeded(); await section.screenshot({ path: `${out}/main2c-kept-${tag}.png`, caret: 'initial' });
+  await p.keyboard.press('Escape'); await credits.waitFor({ state: 'detached' }); await settled();
+  await acctItem(p, 'Settings');
+  await p.getByRole('button', { name: 'Back up (encrypted file)' }).click();
+  await p.locator('#bk-pass').fill(PASS);
+  const inc = p.getByLabel(/Include my .*2 credits paid with USDC on Base\./);
+  await inc.check();
+  await p.getByRole('button', { name: 'Encrypt backup' }).click();
+  await p.getByText(/Encrypted backup ready: 0 chats, .*2 credits paid with USDC on Base/).waitFor({ timeout: 60000 });
+  const dl = p.waitForEvent('download');
+  await p.getByRole('link', { name: /^Save backup file/ }).click();
+  const outFile = `${out}/base-out-${tag}.r0backup.json`;
+  await (await dl).saveAs(outFile);
+  const back = await bk.open(fs.readFileSync(outFile, 'utf8'), PASS);
+  assert.deepEqual(back.baseCredits, { issuerKey: key, tokens: ['night1aj-a', 'night1aj-b'] }, 'credits paid with USDC on Base missing from the backup');
+  assert.ok(!(back.credits?.tokens ?? []).some((t) => t.startsWith('night1aj')), 'Base credits mixed into the Verified ones');
+  await p.keyboard.press('Escape'); await settled();
+  console.log(`${tag}: off hidden, local refused, browser wallet asked for Base (refused, nothing signed), Base credits kept in a backup`);
   await ctx.close();
 }
 
