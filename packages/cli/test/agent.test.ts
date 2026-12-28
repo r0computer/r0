@@ -122,6 +122,7 @@ describe('W6 agent API', () => {
     const checks = await verifyReceiptLocal(j.r0.receipt, signer, pq);
     expect(checks.filter((c) => c.status === 'fail')).toEqual([]);
     expect(r.headers.get('x-r0-receipt-hash')).toBe(j.r0.receipt.receiptHash);
+    expect(r.headers.get('x-r0-verification')).toBe(j.r0.verification.state); // NIGHT-4ak: for clients that drop the r0 field
     // One pack bought with x402 on Base Sepolia, signed by the agent's key; the rest stays in the 0600 pool file.
     expect(bought).toEqual([100]);
     expect(fac.calls.map((c) => c[0])).toEqual(['verify', 'settle']);

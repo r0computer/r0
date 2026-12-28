@@ -525,7 +525,7 @@ export function agentHandler(o: ServeOptions) {
         log(`answered model=${res.model} ms=${Date.now() - t0} credits_left=${o.tokens?.left() ?? 'free'}`);
         return Response.json({ id, object: 'chat.completion', created, model: res.model,
           choices: [{ index: 0, message: { role: 'assistant', content: res.toolCalls.length && !res.answer ? null : res.answer, ...(res.toolCalls.length ? { tool_calls: res.toolCalls } : {}), ...(res.reasoning ? { reasoning_content: res.reasoning } : {}) }, finish_reason: ended(res) }],
-          usage: res.usage, r0: r0Of(res) }, { headers: res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {} });
+          usage: res.usage, r0: r0Of(res) }, { headers: { 'x-r0-verification': res.verification.state, ...(res.receipt ? { 'x-r0-receipt-hash': (res.receipt as any).receiptHash ?? '' } : {}) } });
       } catch (e: any) {
         const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); log(`error ${m}`);
         // NIGHT-4g: a model r0 does not list is the caller's mistake (404 model_not_found, as OpenAI's API answers), not

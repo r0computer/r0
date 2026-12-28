@@ -77,7 +77,7 @@ const USAGE = `usage:
   r0 verify-enclave ... --save-evidence FILE
   r0 status
   r0 models
-  r0 serve [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--token-file FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1; R0_SHIELDED_INVITE=r0i-... adds Shielded models, used only when named)
+  r0 serve [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--token-file FILE] [--receipts FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1; R0_SHIELDED_INVITE=r0i-... adds Shielded models, used only when named)
   r0 endpoint [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--strict]   (r0 serve for coding tools: a local key, receipts kept on this computer)
   r0 mcp (--key-file FILE | --free | R0_CODE set) [--pool FILE] [--strict]   (MCP server on standard input/output, for Claude Desktop, Cursor and other MCP clients)
   r0 advisories
@@ -314,6 +314,14 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         const rf = path.join(r0dir, 'receipts.jsonl');
         onReceipt = (r, model) => fs.appendFileSync(rf, JSON.stringify({ at: new Date().toISOString(), model, receipt: r }) + '\n', { mode: 0o600 });
       }
+      // NIGHT-4ak: frameworks that read only the OpenAI fields (LangChain, LlamaIndex, ...) drop the r0 field with the
+      // receipt; --receipts FILE keeps each receipt on this computer, as r0 endpoint does in ~/.r0/receipts.jsonl
+      if (!ep && typeof flags.receipts === 'string') {
+        const rf = path.resolve(flags.receipts);
+        fs.mkdirSync(path.dirname(rf), { recursive: true, mode: 0o700 });
+        onReceipt = (r, model) => fs.appendFileSync(rf, JSON.stringify({ at: new Date().toISOString(), model, receipt: r }) + '\n', { mode: 0o600 });
+        out(`receipts: appended to ${rf} (they hold the conversation: keep the file private)`);
+      } else if (!ep && flags.receipts !== undefined) { out('--receipts needs a file name'); return 2; }
       const strict = flags.strict === true; // a failed check always refuses; --strict refuses on a warning too
       // S1-dev: Shielded models (the provider reads what is sent) only with an invite code, from the environment
       const invite = process.env.R0_SHIELDED_INVITE?.trim();
