@@ -62,7 +62,7 @@ function node(o: { usdc?: bigint; eth?: bigint; ethUsd?: number | null; sim?: an
   });
   return { read, asked };
 }
-function wallet(o: { acct?: string; chain?: string; decline?: boolean; hash?: unknown } = {}) {
+function wallet(o: { acct?: string; chain?: string; decline?: boolean; hash?: unknown; fail?: unknown } = {}) {
   const calls: { method: string; params?: any[] }[] = []; let chain = o.chain ?? '0x2105';
   const err = (code: number, m: string) => Object.assign(new Error(m), { code });
   return { calls, eth: { request: async ({ method, params }: { method: string; params?: any[] }) => {
@@ -70,7 +70,7 @@ function wallet(o: { acct?: string; chain?: string; decline?: boolean; hash?: un
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [o.acct ?? ME];
     if (method === 'eth_chainId') return chain;
     if (method === 'wallet_switchEthereumChain') { chain = params![0].chainId; return null; }
-    if (method === 'eth_sendTransaction') { if (o.decline) throw err(4001, 'User denied'); return 'hash' in o ? o.hash : '0x' + '34'.repeat(32); }
+    if (method === 'eth_sendTransaction') { if (o.decline) throw err(4001, 'User denied'); if (o.fail) throw o.fail; return 'hash' in o ? o.hash : '0x' + '34'.repeat(32); }
     throw err(4200, 'unsupported');
   } } };
 }
@@ -190,6 +190,14 @@ describe('sendFunds', () => {
     await expect(sendFunds(w.eth, node({ sim: { status: '0x0', error: { message: 'transfer amount exceeds balance' } } }).read, { asset: 'USDC', amount: 1n, to: to() })).rejects.toThrow(/copy of Base first and it would fail \(transfer amount exceeds balance\)/);
     await expect(sendFunds(w.eth, node({ sim: { status: '0x1', logs: [] } }).read, { asset: 'USDC', amount: 1n, to: to() })).rejects.toThrow(/would not move 0.000001 USDC/);
     expect(sent(w)).toHaveLength(0);
+  });
+  it('NIGHT-2ac: a wallet that refuses the transaction with a node error says why in plain words, never "try again" for a revert', async () => {
+    const mm = Object.assign(new Error('Internal JSON-RPC error.'), { code: -32603, data: { code: -32000, message: 'insufficient funds for gas * price + value: address 0x7099 have 0 want 21000' } });
+    const e1 = await sendFunds(wallet({ fail: mm }).eth, node().read, { asset: 'USDC', amount: 1n, to: to() }).catch((e) => e);
+    expect(e1.message).toBe('This account does not have enough ETH on Base for this and its network fee. Nothing was sent. Add a little ETH to the account on Base, then try again.');
+    expect(e1.message).not.toMatch(/0x7099|JSON-RPC/);
+    const e2 = await sendFunds(wallet({ fail: new Error('execution reverted: ERC20: transfer amount exceeds balance') }).eth, node().read, { asset: 'USDC', amount: 1n, to: to() }).catch((e) => e);
+    expect(e2.message).toMatch(/^The account does not hold enough of this token for it\. Nothing was sent\./);
   });
   it('to the wallet itself, a decline, a closed form: nothing sent', async () => {
     await expect(sendFunds(wallet().eth, node().read, { asset: 'USDC', amount: 1n, to: to(ME) })).rejects.toThrow(/wallet itself. Nothing was sent/);

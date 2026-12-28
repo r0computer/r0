@@ -18,7 +18,7 @@ const EXPLORER = { 'base-sepolia': 'https://sepolia.basescan.org/tx/', base: 'ht
 
 export { mayBeOrder } from '../lib/orderCheck.ts';
 import { mayBeOrder } from '../lib/orderCheck.ts';
-import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName, txHashOf, NO_HASH } from '../lib/walletAsk.ts';
+import { afterTxError, ensureChain, isDeclined, stillSame, stillWaiting, TX_WAIT_NOTE, walletAccount, walletChainId, walletCode, WalletError, netName, txHashOf, NO_HASH, txRefusal } from '../lib/walletAsk.ts';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { approvalLanded, REPLACED_NOTE, slowNote, unseenText, watchTx, type TxRead } from '../lib/txWatch.ts';
 import { ASKED_OK, askedSince, askedText, bumpAsked, clearAsked, noteAsked, type Asked } from '../lib/openTrade.ts';
@@ -253,7 +253,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         await stillSame(eth, owner, N.chainId, 'Nothing was sent.');
         { const rd = await reader(); await noteAsked((c) => rd(NET, c), { account: owner, chainId: N.chainId, what: askedWhat(fresh) }); }
         const quiet = stillWaiting(() => { for (const x of st) x.note = TX_WAIT_NOTE; setSteps([...st]); });
-        const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] }).finally(quiet);
+        const id = await eth.request({ method: 'wallet_sendCalls', params: [{ version: '2.0.0', chainId: '0x' + N.chainId.toString(16), from: owner, atomicRequired: true, calls: plan.txs.map((t) => ({ to: t.to, data: t.data, value: '0x' + t.value.toString(16) })) }] }).finally(quiet)
+          .catch((e: unknown) => { throw txRefusal(e, { chainId: N.chainId }) ?? e; }); // NIGHT-2ac
         // NIGHT-2aa: no call id back (closed sheet): nothing to follow, say so instead of asking about "undefined"
         const callsId = typeof id === 'string' ? id : typeof id?.id === 'string' ? id.id : '';
         if (!callsId.trim()) {
@@ -282,7 +283,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
         const rcv = st[i].trade ? N.tokens[fresh.intent.receive] as import('../lib/swap.ts').Tok | undefined : undefined;
         const before = rcv ? await tokenBalance(rcv, owner).catch(() => undefined) : undefined;
         const quiet = stillWaiting(() => { if (st[i].state === 'sign') { st[i] = { ...st[i], note: TX_WAIT_NOTE }; setSteps([...st]); } });
-        const answer = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] }).finally(quiet);
+        const answer = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: t.to, data: t.data, value: '0x' + t.value.toString(16), chainId: '0x' + N.chainId.toString(16) }] }).finally(quiet)
+          .catch((e: unknown) => { throw txRefusal(e, { sent: sentText(i, false), chainId: N.chainId }) ?? e; }); // NIGHT-2ac
         // NIGHT-2aa: a wallet that closed with null / '' / '0x' instead of a hash: say so now, never watch "null"
         const hash = txHashOf(answer);
         if (!hash) {

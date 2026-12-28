@@ -10,7 +10,7 @@
 // After: the receipt, then the allowance is read back and shown.
 import { TOKENS, CHAIN_NAME, type ChainId, type Reader, type Approval } from './walletInsight.ts';
 import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
-import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError, txHashOf, NO_HASH } from './walletAsk.ts';
+import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError, txHashOf, NO_HASH, txRefusal } from './walletAsk.ts';
 
 export const CHAIN_IDS: Record<ChainId, number> = { base: 8453, ethereum: 1 };
 const APPROVE = '0x095ea7b3', ALLOWANCE = '0xdd62ed3e';
@@ -82,7 +82,8 @@ export async function revokeApproval(eth: Eth, read: Reader, owner: string, chai
     await stillSame(eth, owner, tx.chainId, 'Nothing was sent.');
     step('sign', 'Confirm it in your wallet: approve, amount 0.');
     const quiet = stillWaiting(() => step('sign', TX_WAIT_NOTE));
-    const answer = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: tx.to, data: tx.data, value: '0x0', chainId: '0x' + tx.chainId.toString(16) }] }).finally(quiet);
+    const answer = await eth.request({ method: 'eth_sendTransaction', params: [{ from: owner, to: tx.to, data: tx.data, value: '0x0', chainId: '0x' + tx.chainId.toString(16) }] }).finally(quiet)
+      .catch((e: unknown) => { throw txRefusal(e, { chainId: tx.chainId }) ?? e; }); // NIGHT-2ac
     const hash = txHashOf(answer);
     if (!hash) throw new WalletError(NO_HASH);
     sent = true;

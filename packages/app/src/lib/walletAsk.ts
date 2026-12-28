@@ -36,6 +36,44 @@ export function plainWalletError(e: any, what = 'The wallet could not do this'):
 }
 export const isDeclined = (e: any) => walletCode(e) === DECLINED;
 
+/** NIGHT-2ac: texts a wallet (or the node behind it) put in a refused transaction, from every place wallets nest them. */
+function refusalText(e: any): string {
+  const out: string[] = [];
+  for (const x of [e, e?.data, e?.data?.originalError, e?.error, e?.error?.data, e?.cause, e?.cause?.data, e?.info?.error]) {
+    if (typeof x === 'string') out.push(x);
+    else if (x && typeof x === 'object') for (const k of ['message', 'shortMessage', 'details', 'reason']) if (typeof x[k] === 'string') out.push(x[k]);
+  }
+  return out.join(' | ').slice(0, 2000);
+}
+
+/** NIGHT-2ac: a wallet's refusal of a transaction (eth_sendTransaction, wallet_sendCalls) in one plain sentence that
+ *  says what to do next. Before, every coded refusal said "Try again, or close and reopen the wallet", which is wrong
+ *  for a transaction that would revert or that the account cannot pay (it fails again the same way), and misleading
+ *  for "nonce too low" / "already known" (it may have been sent). `sent` says what was not sent (the flow knows); the
+ *  4100 permission case, a waiting request (-32002) and a disconnected wallet are left to the usual sentences
+ *  (returns undefined), as is anything not recognised. Never shows the wallet's raw text. */
+export function txRefusal(e: any, o: { sent?: string; chainId?: number } = {}): WalletError | undefined {
+  if (e instanceof WalletError) return undefined;
+  const c = walletCode(e), t = refusalText(e), sent = o.sent ?? 'Nothing was sent.';
+  const net = o.chainId === undefined ? 'this network' : netName(o.chainId);
+  if (c === NOT_AUTHORIZED || c === PENDING || c === 4900 || c === 4901 || c === 4902) return undefined;
+  if (c === DECLINED || c === 5000 || /user (rejected|denied|cancel)|rejected by (the )?user|denied by (the )?user|user cancell?ed|request rejected/i.test(t))
+    return new WalletError(`You declined in the wallet. ${sent}`, DECLINED);
+  if (/nonce too low|nonce has already been used|already known|known transaction|already imported|replacement transaction underpriced|nonce.*(expired|already)/i.test(t))
+    return new WalletError('The wallet says a transaction with this number was already sent from this account, or is still waiting. It may have gone through: check the wallet\'s activity list before you try again.', c);
+  if (/insufficient funds|not enough (eth|funds|balance) (for|to pay) (gas|the fee|fee)|gas \* price \+ value|exceeds the balance of the account/i.test(t))
+    return new WalletError(`This account does not have enough ETH on ${net} for this and its network fee. ${sent} Add a little ETH to the account on ${net}, then try again.`, c);
+  if (/max fee per gas less than block base fee|transaction underpriced|fee too low|feecap|max(Priority)?FeePerGas.*(low|below)/i.test(t))
+    return new WalletError(`The network fee the wallet set was too low for ${net} right now. ${sent} Try again: the wallet sets a new fee.`, c);
+  if (/chain ?id.*(mismatch|does not match|doesn't match|invalid)|invalid chain|wrong (chain|network)|does not match the (target|connected) chain/i.test(t))
+    return new WalletError(`The wallet is on another network than this transaction. ${sent} Switch the wallet to ${net}, then try again.`, c);
+  if (/exceeds balance|insufficient balance|transfer amount exceeds|balance too low/i.test(t))
+    return new WalletError(`The account does not hold enough of this token for it. ${sent} Check the amount and the balance, then try again.`, c);
+  if (/execution reverted|\brevert|always failing|cannot estimate gas|unpredictable_gas_limit|gas required exceeds|out of gas|intrinsic gas too low|transaction (would|will|may) fail/i.test(t))
+    return new WalletError(`The wallet's check says this transaction would fail on ${net}, so it was not sent. ${sent} The same again will fail too: check the amount, the balance and that the account has a little ETH for the fee.`, c);
+  return undefined;
+}
+
 /** NIGHT-2: how long r0 waits for a wallet that does not answer a request that sends nothing (accounts, network,
  *  message signature) before it gives the button back. A wallet app in the background, a locked wallet or a closed
  *  prompt can leave a request open for ever. Transactions are never given up on this way (see stillWaiting). */

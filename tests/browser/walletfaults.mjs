@@ -3,6 +3,7 @@
 //   switch to Base Sepolia refused, a wallet that never answers, an account switched between the approval and the trade,
 //   a declined first step, a wallet that does not know Base Sepolia (asked to add it), a slow transaction prompt,
 //   NIGHT-2aa: a wallet that closes with null / '0x' instead of a hash, or with no id for a batch.
+//   NIGHT-2ac: a wallet that refuses with the node's reason (no ETH for the fee, a trade that would revert).
 //   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/walletfaults.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
@@ -73,6 +74,7 @@ try {
       if (method === 'eth_sendTransaction') {
         const n = W.calls.filter((c) => c.method === 'eth_sendTransaction').length;
         if (f.declineAt === n) throw code(4001, 'User denied transaction signature.');
+        if (f.failAt === n) throw Object.assign(code(-32603, 'Internal JSON-RPC error.'), { data: { code: -32000, message: f.failText } });
         if (f.slow) await new Promise((ok) => setTimeout(ok, f.slow));
         if (f.switchAfter === n) setTimeout(() => { W.acct = other; }, 0);
         if (f.noHashAt === n) return f.noHash;
@@ -172,6 +174,19 @@ try {
   await tap();
   await alert(/^The wallet closed without giving an id for the transactions, so r0 cannot follow it\./, '5d-batch-no-id');
   assert.equal(await sends(), 7);
+  await buy.and(p.locator(':enabled')).waitFor({ timeout: 5000 });
+  // 5e. NIGHT-2ac: the wallet refuses the first step with the node's reason nested in -32603 (MetaMask's shape): not
+  // "Try again, or close and reopen the wallet" (it fails again the same way) and not the raw text
+  await set({ failAt: 8, failText: 'insufficient funds for gas * price + value: address 0x7099 have 0 want 4200000000' });
+  await tap();
+  await alert(/^This account does not have enough ETH on Base Sepolia \(test network\) for this and its network fee\. Nothing was sent\. Add a little ETH to the account on Base Sepolia \(test network\), then try again\.$/, '5e-no-eth');
+  assert.equal(await sends(), 8);
+  // 5f. the trade step would revert: says the approval went out, the trade did not, and that the same will fail again
+  await set({ failAt: 10, failText: 'execution reverted: Too little received' });
+  await tap();
+  await alert(/^The wallet's check says this transaction would fail on Base Sepolia \(test network\), so it was not sent\. Step 2 of 2 and after were not sent; the steps marked done above were\. The same again will fail too/, '5f-revert');
+  assert.equal(await sends(), 10);
+  assert.equal(await sheet.locator('.error[role=alert]').filter({ hasText: /Too little|JSON-RPC|0x7099/ }).count(), 0);
   await buy.and(p.locator(':enabled')).waitFor({ timeout: 5000 });
   await set({});
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
