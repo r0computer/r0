@@ -40,8 +40,11 @@ try {
   // Swept over line widths (the line sits in a fixed-width column, so the viewport alone does not move the breaks):
   // where it breaks depends on the model name and the balance.
   const broken = [];
-  for (let w = 160; w <= 420; w += 4) { await p.evaluate((w) => { [...document.querySelectorAll('.empty p.small.muted')].find((e) => e.textContent.includes('balance')).style.maxWidth = w + 'px'; }, w); const bad = await lineCheck(); if (bad) broken.push(`${w}px: ${bad}`); }
-  await p.evaluate(() => { [...document.querySelectorAll('.empty p.small.muted')].find((e) => e.textContent.includes('balance')).style.maxWidth = ''; });
+  // NIGHT-1ag: widths through a constructed style sheet, not a style attribute on the app's element: r0's page watch
+  // rightly reports any outside change to the page, and the notice then covered the input in every later screenshot.
+  await p.evaluate(() => { window.__nuSheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.__nuSheet]; });
+  for (let w = 160; w <= 420; w += 4) { await p.evaluate((w) => window.__nuSheet.replaceSync(`.empty p.small.muted { max-width: ${w}px !important }`), w); const bad = await lineCheck(); if (bad) broken.push(`${w}px: ${bad}`); }
+  await p.evaluate(() => window.__nuSheet.replaceSync(''));
   assert.deepEqual(broken, [], 'phrase broken across lines');
   // Free credits arrive by themselves; the user types and sends.
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 120000 });
@@ -49,6 +52,7 @@ try {
   await tap(p.getByRole('button', { name: /^Send/ }).first(), 'send');
   await p.getByRole('button', { name: 'Show checks' }).last().waitFor({ timeout: 60000 });
   const firstAnswerS = (Date.now() - t0) / 1000;
+  assert.equal(await p.getByText(/Something outside r0 changed this page/).count(), 0, 'page watch notice in a clean first run');
   await shot('answer'); await flat('answer');
   // Show checks: the panel is in view after the tap (it opened below the fold before).
   await tap(p.getByRole('button', { name: 'Show checks' }).last(), 'show checks');

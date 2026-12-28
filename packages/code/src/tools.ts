@@ -330,7 +330,10 @@ export class Workspace {
     if (raw && (raw.includes(0) || !Buffer.from(before!, 'utf8').equals(raw))) return `${this.rel(f)} is not UTF-8 text, so r0 code does not change it (writing it back would damage its other characters). Nothing was written. Convert it to UTF-8 first, or change it yourself.`;
     if (before === after) return 'No change: the file already has this content.';
     const d = diffLines(before ?? '', after, before === null ? '/dev/null' : this.rel(f), this.rel(f));
-    if (!this.opts.autoApprove && !(await this.ask({ kind: 'write', title: `${what} ${this.rel(f)}?`, detail: d }))) return 'The user did not allow this change. Nothing was written.';
+    // NIGHT-3ad: a file inside .git is not one of the project's files: git runs .git/hooks/* as programs (at the next
+    // commit, checkout or push) and .git/config can name commands it runs. Said above the change, before the yes.
+    const gitWarn = /^\.git(\/|$)/.test(this.rel(f)) ? `Careful: ${this.rel(f)} is inside .git, not one of your project's files. ${/^\.git\/hooks\//.test(this.rel(f)) ? 'Git runs this file as a program at the next commit, checkout or push.' : 'Git reads it, and a setting in .git/config can make git run a command.'} Allow it only if you asked for this.\n` : '';
+    if (!this.opts.autoApprove && !(await this.ask({ kind: 'write', title: `${what} ${this.rel(f)}?`, detail: gitWarn + d }))) return 'The user did not allow this change. Nothing was written.';
     // NIGHT-3i: the file was saved by someone else (the user's editor, a running build) while the question was open:
     // writing now would throw that work away unseen, and /undo would bring back the older text. Read it again first.
     const now = fs.existsSync(f) ? fs.readFileSync(f) : null;
