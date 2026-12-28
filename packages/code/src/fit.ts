@@ -30,7 +30,12 @@ export function charBudget(context: number | undefined, maxOutput: number): numb
   return Math.max(4_000, Math.min(byContext, MAX_BODY_CHARS));
 }
 
-export const stubOf = (content: string) => `[Output left out to fit the model's context. It began: ${content.slice(0, STUB_KEEP)}${content.length > STUB_KEEP ? '…' : ''}] Run the tool again if you need it.`;
+/** NIGHT-3al: a cut by length can split a character outside the basic plane (an emoji) and leave half of it. JSON
+ *  sends that as "\ud83d", which a model server in Python cannot encode, so the request fails (and every later one,
+ *  as it stays in the conversation). Halves become U+FFFD. */
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+export const wellFormed = (s: string) => s.replace(LONE, '\uFFFD');
+export const stubOf = (content: string) => `[Output left out to fit the model's context. It began: ${wellFormed(content.slice(0, STUB_KEEP))}${content.length > STUB_KEEP ? '…' : ''}] Run the tool again if you need it.`;
 const isStub = (c: unknown) => typeof c === 'string' && c.startsWith('[Output left out to fit');
 
 export type Fit = { shortened: number; dropped: number; /** messages taken out (keepFrom moves back by this) */ removed: number; chars: number; fits: boolean; /** NIGHT-3ak: newest outputs cut to fit */ cut?: number };
@@ -68,7 +73,7 @@ export function fitMessages(messages: Msg[], keepFrom: number, budget: number, e
         let n = 0, k = 0;
         for (; k < m.content.length; k++) { const c = m.content.charCodeAt(k); n += c < 0x80 ? 1 : c < 0x800 ? 2 : 4; if (n > room) break; }
         const nl = m.content.lastIndexOf('\n', k);
-        const keep = m.content.slice(0, nl > k / 2 ? nl : k);
+        const keep = wellFormed(m.content.slice(0, nl > k / 2 ? nl : k));
         const lines = keep.split('\n').length;
         const before = size(m);
         m.content = `${keep}\n[Output cut to fit the model's context after ${lines} line${lines === 1 ? '' : 's'}. For a file, read the rest with a line range from line ${lines + 1}; for a command, narrow its output.]`;

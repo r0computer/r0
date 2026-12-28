@@ -3,7 +3,7 @@
 import { TOOLS, type Workspace } from './tools.ts';
 import type { McpHub } from './mcp.ts';
 import type { RequestCheck } from './proof.ts';
-import { charBudget, fitMessages, fitNote, weigh } from './fit.ts';
+import { charBudget, fitMessages, fitNote, weigh, wellFormed } from './fit.ts';
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export type Msg = { role: 'system' | 'user'; content: string } | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] } | { role: 'tool'; tool_call_id: string; content: string };
@@ -77,7 +77,7 @@ export class Agent {
       for (const c of calls) {
         const result = await this.runTool(c.function.name, c.function.arguments);
         on({ type: 'tool', name: c.function.name, args: c.function.arguments, result });
-        this.messages.push({ role: 'tool', tool_call_id: c.id, content: result.slice(0, 60_000) });
+        this.messages.push({ role: 'tool', tool_call_id: c.id, content: wellFormed(result.slice(0, 60_000)) });
       }
     }
     on({ type: 'stop', reason: `stopped after ${MAX_STEPS} steps; say "go on" to continue` });
