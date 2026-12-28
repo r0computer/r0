@@ -81,7 +81,7 @@ import { clipClearOn, setClipClearOn, disposeClip, onClipResult, onCopyFailed, C
 import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compareOptions, compareTarget, keepEarlier, replacementFor, waitsForShielded } from '../lib/turns.ts';
 /** SA-shieldrefresh: how often a tab without a Shielded list asks for it again while a Shielded chat is open. */
 const SHIELDED_RETRY_MS = Number(localStorage.getItem('r0-shielded-retry-ms')) || 20_000; // shorter only in tests
-import { roughTokens } from '../lib/limits.ts';
+import { roughTokens, weigh } from '../lib/limits.ts';
 import { sendEnter, touchKeyboardOnly, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
@@ -1393,7 +1393,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   }
 
   const s = stateLabel(v);
-  const tokens = roughTokens(chat, draft.length + docs.reduce((n, d) => n + d.text.length, 0));
+  const tokens = roughTokens(chat, weigh(draft) + docs.reduce((n, d) => n + weigh(d.text), 0));
   const tooLong = !!curModel?.context && (!!draft.trim() || !!docs.length) && tokens > curModel.context - Math.min(curModel.maxOutput ?? 0, curModel.context / 2);
   // Item 128: the link sheet compares a link with this chat. Review 130: set in an effect and cleared on unmount
   // (lock, panic), so no decrypted text stays reachable after the vault is closed.

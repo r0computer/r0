@@ -26,8 +26,16 @@ export function imagesLeftOut(messages: Msg[], budget: number): Set<Msg> {
 }
 
 /** Rough number of tokens in what would be sent (about four characters each; pictures not counted). */
+/** NIGHT-1ap: a text's length in "characters of English" (four a token). Chinese, Japanese, Korean and the rest of the
+ *  plane are about a token each (counted 4), Cyrillic, Greek, Arabic or Hebrew about two characters a token (counted 2);
+ *  as plain characters a long paste in those scripts looked four times shorter and the "too long" note never came. */
+export function weigh(s: string): number {
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0x80) n += c < 0x800 ? 1 : 3; }
+  return n;
+}
 export function roughTokens(c: Pick<Chat, 'messages' | 'persona'> & Partial<Pick<Chat, 'memory'>>, more = 0): number {
-  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : m.content.length + docsOf(m).reduce((k, d) => k + d.text.length, 0)), (c.persona?.prompt.length ?? 0) + (c.memory ?? []).reduce((k, x) => k + x.text.length + 3, 0) + more);
+  const chars = c.messages.reduce((n, m) => n + (m.error && !m.content ? 0 : weigh(m.content) + docsOf(m).reduce((k, d) => k + weigh(d.text), 0)), weigh(c.persona?.prompt ?? '') + (c.memory ?? []).reduce((k, x) => k + weigh(x.text) + 3, 0) + more);
   return Math.round(chars / 4);
 }
 
