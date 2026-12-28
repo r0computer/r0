@@ -81,6 +81,31 @@ describe('W6 agent API', () => {
     expect(e2).toBeInstanceOf(R0Error); expect(e2.code).toBe('insufficient_credits'); expect(e2.status).toBe(402);
   });
 
+  it('NIGHT-4am: the relay refusing for too many requests is 429 rate_limited with Retry-After (was 502), plain, streamed and in the SDK', async () => {
+    const { setRelayBusyWait, RELAY_BUSY_WAIT_MS } = await import('../../attest/src/client.ts');
+    const was = RELAY_BUSY_WAIT_MS; setRelayBusyWait(0);
+    try {
+      let refused = 0;
+      const busy: typeof fetch = (async (u: any, o?: any) => String(u).endsWith('/relay') ? (refused++, new Response(JSON.stringify({ error: 'slow down' }), { status: 429 })) : f(u, o)) as any;
+      const h = agentHandler({ api: API, fetchImpl: busy });
+      const models: any = await (await h(new Request('http://127.0.0.1/v1/models'))).json();
+      const ask = { model: models.data[0].id, messages: [{ role: 'user', content: 'hi' }] };
+      const r = await post(h, ask);
+      const rb: any = await r.json(); expect(r.status, JSON.stringify(rb)).toBe(429);
+      expect(r.headers.get('retry-after')).toBe('60');
+      expect(rb.error).toEqual({ message: 'Too many requests from this connection right now. Wait a minute, then try again.', type: 'r0_error', code: 'rate_limited' });
+      expect(refused).toBe(2); // the relay client's one retry, then the answer
+      const s = await (await post(h, { ...ask, stream: true })).text();
+      expect(s).toContain('"code":"rate_limited"');
+      const { R0, R0Error } = await import('../src/client.ts');
+      const r0 = new R0({ free: true, api: API, fetchImpl: busy });
+      const e: any = await r0.chat.completions.create(ask).catch((x) => x);
+      expect(e).toBeInstanceOf(R0Error); expect(e.code, e.message).toBe('rate_limited'); expect(e.status).toBe(429);
+      const e2: any = await (async () => { for await (const _ of await r0.chat.completions.create({ ...ask, stream: true })) { /* none */ } })().catch((x) => x);
+      expect(e2.code).toBe('rate_limited'); expect(e2.status).toBe(429);
+    } finally { setRelayBusyWait(was); }
+  });
+
   it('NIGHT-4g: a chat with a model r0 does not list is 404 model_not_found (OpenAI clients do not retry it), plain and streamed', async () => {
     const h = agentHandler({ api: API, fetchImpl: f });
     const r = await post(h, { model: 'openai/gpt-4o-my-secret', messages: [{ role: 'user', content: 'hi' }] });

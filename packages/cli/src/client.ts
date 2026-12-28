@@ -52,7 +52,8 @@ const NO_CREDITS_CODE = 'insufficient_credits';
 export class R0Error extends Error {
   /** NIGHT-4n: a finer reason when r0 gives one: 'insufficient_credits' (no credits left: buy or claim more; status
    *  402), 'model_not_found' (status 404), 'aborted' / 'timeout' (NIGHT-4s: stopped by the caller's own signal),
-   *  'free_credits_used_up' (NIGHT-4ae: the free tier is used up for today; status 429). */
+   *  'free_credits_used_up' (NIGHT-4ae: the free tier is used up for today; status 429), 'rate_limited' (NIGHT-4am: too
+   *  many requests from this address this minute, nothing sent; status 429, wait a minute and send again). */
   readonly code?: string;
   constructor(message: string, readonly type: string, readonly status?: number, code?: string) { super(message); this.name = 'R0Error'; if (code) this.code = code; }
 }
@@ -252,7 +253,7 @@ export async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortContr
         if (signal?.aborted) { let inner = ''; try { inner = String(JSON.parse(line.slice(6)).error?.message ?? ''); } catch { /* [DONE] */ } throw stoppedError(signal, inner); }
         if (line === 'data: [DONE]') { done = true; break; }
         const j = JSON.parse(line.slice(6));
-        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error', j.error.code === NO_CREDITS_CODE ? 402 : undefined, typeof j.error.code === 'string' ? j.error.code : undefined);
+        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error', j.error.code === NO_CREDITS_CODE ? 402 : j.error.code === 'rate_limited' || j.error.code === 'free_credits_used_up' ? 429 : undefined, typeof j.error.code === 'string' ? j.error.code : undefined);
         yield j as Chunk;
       }
     }

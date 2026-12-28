@@ -46,7 +46,7 @@ export interface Chunk { id: string; object: 'chat.completion.chunk'; created: n
 export interface Model { id: string; object: 'model'; owned_by: string; r0: { credits: number; context: number; images: boolean } }
 export declare class R0Error extends Error {
   readonly type: string; readonly status?: number;
-  /** A finer reason when r0 gives one: 'insufficient_credits' (no credits left; status 402), 'model_not_found' (404) or 'free_credits_used_up' (429: the free tier is used up for today; pass a code or credits); 'aborted' or 'timeout' (type 'aborted', name 'AbortError') for a call stopped by your own signal. */
+  /** A finer reason when r0 gives one: 'insufficient_credits' (no credits left; status 402), 'model_not_found' (404) 'free_credits_used_up' (429: the free tier is used up for today; pass a code or credits) or 'rate_limited' (429: too many requests from this address this minute, nothing was sent; wait a minute and send again); 'aborted' or 'timeout' (type 'aborted', name 'AbortError') for a call stopped by your own signal. */
   readonly code?: string;
   constructor(message: string, type: string, status?: number, code?: string);
 }
