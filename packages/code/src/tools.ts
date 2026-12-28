@@ -404,7 +404,10 @@ export class Workspace {
     // folder again, so the second ran in the wrong place (and the user was asked twice). Said at once, nothing run.
     const dir = onlyCd(command);
     if (dir !== undefined) return `Not run, and the user was not asked: every command starts in the project folder, so "${command.trim()}" on its own changes nothing for the next command. Put it in the same command, for example: ${dir ? `cd ${dir} && ` : 'cd FOLDER && '}npm test`;
-    if (!this.opts.autoApprove && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${command}\n(in ${homeShort(this.root)})` }))) return 'The user did not allow this command. It was not run.';
+    // NIGHT-3af: `cat .env`, `env` or `echo $GITHUB_TOKEN` were asked like any command, while read_file asks with a
+    // warning for the same file; the question now says it, and such a command is asked even with autoApprove
+    const careful = secretCommandNote(command, (t) => { try { return fs.existsSync(path.resolve(this.root, t)); } catch { return false; } });
+    if ((careful || !this.opts.autoApprove) && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${careful}${command}\n(in ${homeShort(this.root)})` }))) return 'The user did not allow this command. It was not run.';
     return runShell(command, this.root, this.opts.timeoutMs ?? 120_000, this.signal);
   }
   /** NIGHT-3: the current turn's stop signal (Ctrl+C): a running command and everything it started is stopped */
@@ -436,6 +439,41 @@ export class Workspace {
     for (const { file, before } of h.files) { if (before === null) fs.rmSync(file, { force: true }); else replaceFile(file, before); }
     return `Undone: ${h.what}.`;
   }
+}
+
+/** NIGHT-3af: a plain warning line for a command that would put secrets in front of the model: it names a file that
+ *  usually holds secrets (the same list read_file asks for; example/sample/template copies left out), prints the whole
+ *  environment, or prints a variable whose name looks like a secret. '' for anything else. `exists` tells whether a bare
+ *  word (no dot, slash or ~) is a file in the project, so `gh secret list` is not taken for the file "secret". */
+const PRINTS = /^(echo|printf|printenv|print|write-output|write-host|say)$/i;
+const SECRET_VAR = /(KEY|TOKEN|SECRET|PASS(WORD|WD)?|PRIVATE|CREDENTIAL|MNEMONIC|SEED|AUTH)/i;
+export function secretCommandNote(command: string, exists: (word: string) => boolean = () => false): string {
+  const files = new Set<string>(), vars = new Set<string>();
+  let envDump = /\bprocess\.env\b(?!\s*[.\[?])|\bos\.environ\b(?!\s*[.\[])|GetEnvironmentVariables\s*\(|(^|[\s;|&(])(get-childitem|gci|ls|dir)\s+\$?env:(?=\s|$|[;|&)])/i.test(command);
+  for (const seg of command.split(/\|\||&&|[|;&\n]/)) {
+    const words = seg.trim().split(/\s+/).filter(Boolean);
+    while (words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]) || /^(sudo|exec|command|time|nohup)$/.test(words[0]))) words.shift();
+    const [cmd = '', ...args] = words, name = cmd.toLowerCase(), plain = args.filter((a) => !a.startsWith('-'));
+    if ((name === 'env' || name === 'printenv') && !plain.length) envDump = true;
+    if (['export', 'set', 'declare', 'typeset'].includes(name) && args.every((a) => /^-[px]+$/.test(a))) envDump = true;
+    if (name === 'printenv') for (const a of plain) if (SECRET_VAR.test(a)) vars.add(a);
+    if (PRINTS.test(name)) for (const m of seg.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?|%([A-Za-z_][A-Za-z0-9_]*)%|\$env:([A-Za-z_][A-Za-z0-9_]*)/gi)) {
+      const v = m[1] ?? m[2] ?? m[3];
+      if (SECRET_VAR.test(v) && !/^env$/i.test(v)) vars.add(m[0].startsWith('%') ? `%${v}%` : m[0].startsWith('$env:') || m[0].startsWith('$Env:') ? m[0] : `$${v}`);
+    }
+  }
+  for (let w of command.split(/[\s'"`()\[\]{},;|&<>=]+/)) {
+    w = w.replace(/^[A-Za-z0-9_.-]*:(?![\\/])/, '').replace(/^\.\//, ''); // git show HEAD:.env, ./.env (not C:\)
+    if (!w || !SECRETISH.test(w) || /\.(example|sample|template|dist)$/i.test(w)) continue;
+    if (/[./\\~]/.test(w) || exists(w)) files.add(w);
+  }
+  const list = (xs: string[]) => { const s = xs.slice(0, 3); return (s.length > 1 ? `${s.slice(0, -1).join(', ')} and ${s[s.length - 1]}` : s[0]) + (xs.length > 3 ? ` (and ${xs.length - 3} more)` : ''); };
+  const parts: string[] = [];
+  if (files.size) parts.push(`names ${list([...files])}, ${files.size === 1 ? 'a file that usually holds' : 'files that usually hold'} secrets (keys, passwords)`);
+  if (envDump) parts.push('prints your environment variables, which often hold tokens and keys');
+  if (vars.size) parts.push(`prints ${list([...vars])}, ${vars.size === 1 ? 'a name that looks' : 'names that look'} like a secret`);
+  if (!parts.length) return '';
+  return `Careful: this command ${parts.join('; it also ')}. Whatever it prints goes to the model. Allow it only if you asked for this.\n`;
 }
 
 /** NIGHT-3d: r0's own secrets (credit code, Shielded invite) stay out of the commands the model runs: their output goes
