@@ -10,6 +10,6 @@ await p.locator('.acct-row').click(); await p.locator('.acct-menu').waitFor();
 const links = await p.locator('.acct-menu .social a').evaluateAll((as) => as.map((a) => [a.getAttribute('aria-label'), a.href, a.rel, a.target]));
 await p.screenshot({ path: process.argv[2] });
 console.log(JSON.stringify(links)); await b.close();
-const want = [['r0 on GitHub', 'https://github.com/r0computer'], ['r0 on X', 'https://x.com/r0computer'], ['r0 on Telegram', 'https://t.me/r0computer'], ['$R0, coming soon', 'https://r0.computer/token']];
+const want = [['r0 on GitHub', 'https://github.com/r0computer'], ['r0 on X', 'https://x.com/r0computer'], ['r0 on Telegram', 'https://t.me/r0_computer'], ['$R0, coming soon', 'https://r0.computer/token']];
 if (JSON.stringify(links) !== JSON.stringify(want.map((w) => [...w, 'noopener noreferrer', '_blank']))) { console.error('FAIL: links differ'); process.exit(1); }
 console.log('ok');

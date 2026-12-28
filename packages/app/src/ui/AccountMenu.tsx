@@ -6,9 +6,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from './icons.tsx';
 import { isPhone, useOutsidePress, useSwipeClose } from './dismiss.ts';
+import LINKS from '../../../attest/src/social.json';
 
 export type AcctSheet = 'account' | 'credits' | 'settings' | 'keys';
-export const SOCIAL: [string, string, 'github' | 'x' | 'telegram'][] = [['GitHub', 'https://github.com/r0computer', 'github'], ['X', 'https://x.com/r0computer', 'x'], ['Telegram', 'https://t.me/r0computer', 'telegram']];
+// TG-link: our social links come from one list (packages/attest/src/social.json), shared with the docs footer and
+// checked against the other footers by test; a new one (Discord) is one line there plus its icon.
+export const SOCIAL = (LINKS as { name: string; href: string; icon: 'github' | 'x' | 'telegram' }[]).map((l) => [l.name, l.href, l.icon] as [string, string, 'github' | 'x' | 'telegram']);
 /** U-social-b: a plain text mark, no logo. The page says $R0 is not launched: no address, no price, nothing to buy. */
 const SOON = 'https://r0.computer/token';
 const PAGES: [string, string][] = [['#/intro', 'Path of a message'], ['#/how', 'How it works'], ['#/verify', 'Verify a receipt'], ['#/integrity', 'Verify this app'], ['#/status', 'Status'], ['https://proof.r0.computer', 'Check the chain'], ['https://docs.r0.computer/build.html', 'Build with r0']];
