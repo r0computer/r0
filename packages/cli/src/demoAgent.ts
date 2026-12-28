@@ -96,7 +96,7 @@ export async function runDemoAgent(d: DemoDeps): Promise<boolean> {
   const text = String(res.choices[0]?.message?.content ?? '').trim(), rc = res.r0?.receipt;
   if (!text || !rc) { say('answer', 'fail', text ? 'The answer came back without a receipt.' : 'The answer came back empty.'); return false; }
   const answer = text.length > ANSWER_MAX ? text.slice(0, ANSWER_MAX) + '…' : text;
-  say('answer', 'ok', `Answered in ${((now() - t0) / 1000).toFixed(1)} s. The enclave signed a receipt (${short(rc.receiptHash)}); r0 records it on Base within the hour.`,
+  say('answer', 'ok', `Answered in ${((now() - t0) / 1000).toFixed(1)} s. The enclave signed a receipt (${short(rc.receiptHash)}); r0 records it on Base, usually within a minute.`,
     { answer, receiptHash: rc.receiptHash, links: [{ text: 'How to check a receipt', href: 'https://proof.r0.computer/check' }] });
   return true;
 }

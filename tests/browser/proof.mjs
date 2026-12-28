@@ -26,6 +26,12 @@ function chain() {
       const d = p[0].data;
       if (d === '0xcfdf677e') return w(c.batches.length);
       if (d === '0x06661abd') return w(0);
+      if (d.startsWith('0x82ad56cb')) { // ANCHOR-1min (9): Multicall3 aggregate3 of anchoredAt calls
+        c.multi = (c.multi ?? 0) + 1;
+        const n = Number(BigInt('0x' + d.slice(74, 138))), base = 138 + n * 64;
+        const times = Array.from({ length: n }, (_, i) => { const r = '0x' + d.slice(base + i * 384 + 256 + 8, base + i * 384 + 256 + 72); const b = c.batches.find((x) => root(x.i) === r); return b ? c.time(b.block) : 0; });
+        return '0x' + w(32).slice(2) + w(n).slice(2) + times.map((_, i) => w(n * 32 + i * 128).slice(2)).join('') + times.map((t) => w(1).slice(2) + w(64).slice(2) + w(32).slice(2) + w(t).slice(2)).join('');
+      }
       const b = c.batches.find((x) => root(x.i) === '0x' + d.slice(10)); return w(b ? c.time(b.block) : 0);
     }
     const [lo, hi] = [Number(p[0].fromBlock), Number(p[0].toBlock)];
@@ -57,6 +63,12 @@ async function open(b, c, o = {}) {
   return { ctx, page, errors, other };
 }
 const text = (p, s) => p.textContent(s).then((x) => x.trim());
+// ANCHOR-1min (9): batches by UTC day, newest first; only the newest day starts open
+const openDays = async (p) => {
+  const closed = p.locator('#batches details.day:not([open]) > summary');
+  for (let i = 0; i < 40 && await closed.count(); i++) await closed.first().click();
+  await p.waitForFunction(() => [...document.querySelectorAll('#batches details.day')].every((d) => d.querySelector('.row, p')), null, { timeout: 5000 });
+};
 const status = (p, re) => p.waitForFunction((r) => new RegExp(r).test(document.querySelector('#status').textContent), re.source, { timeout: 15000 });
 const b = await chromium.launch();
 try {
@@ -65,7 +77,15 @@ try {
     await status(page, /^Complete/);
     assert.equal(await text(page, '#s-batches'), '5'); assert.equal(await text(page, '#s-receipts'), '51');
     assert.match(await text(page, '#s-split'), N.splitNone);
+    const days = await page.locator('#batches details.day').count();
+    assert.ok(days >= 1); assert.equal(await page.locator('#batches details.day[open]').count(), 1);
+    assert.ok(await page.locator('#batches details.day').first().evaluate((d) => d.open), 'the newest day is the open one');
+    const sums = await page.locator('#batches details.day > summary').allInnerTexts();
+    assert.match(sums[0], /^\w{3},? \d{1,2} \w+ \d{4}: \d+ batch(es)?, \d+ receipts?$/);
+    await openDays(page);
     assert.equal(await page.locator('#batches .row').count(), 5); // the key log head is not a batch of receipts
+    const order = await page.locator('#batches .row b').allInnerTexts();
+    assert.deepEqual(order, [...order].sort((x, y) => Number(y.split(' ')[1]) - Number(x.split(' ')[1])), 'newest first');
     assert.equal(await page.locator('.tree').count(), 5); assert.equal(await page.locator('.keylog').count(), 1);
     assert.match(await text(page, '#picked h3'), /Batch 5/);
     assert.match(await page.locator('.tree.new').getAttribute('aria-label'), /Batch 5/);
@@ -137,6 +157,7 @@ try {
     await page.waitForFunction(() => /Batches since/.test(document.querySelector('#s-split').textContent), null, { timeout: 15000 });
     assert.equal(await text(page, '#s-receipts'), '51', 'the total is unchanged');
     assert.equal(await text(page, '#s-split'), "These totals include r0's own test requests. Batches since 24 December 2026: 3 own tests and 4 other requests; older batches keep one total.");
+    await openDays(page);
     assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 1 own test/);
     assert.match(await page.locator('#batches').innerText(), /Batch 2\s+40 receipts\s/);
     assert.match(await text(page, '#picked'), /Own tests1, other requests 1/);
@@ -154,6 +175,7 @@ try {
     await page.waitForFunction(() => document.querySelector('#s-notary').textContent === '3', null, { timeout: 15000 });
     assert.equal(await text(page, '#s-receipts'), '51', 'notary entries never add to receipts');
     assert.equal(await text(page, '#s-batches'), '5', 'a notary-only batch is not a receipt batch');
+    await openDays(page);
     assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 1 notary entry/);
     assert.match(await text(page, '#picked'), /Notary entries1 \(hashes of other people's work/);
     assert.match(await text(page, '#status'), /\(0 of them key log heads, 1 with notary entries only\)/);
@@ -162,4 +184,31 @@ try {
     assert.deepEqual(errors, []); await ctx.close();
   }
   console.log('proof: ok', browserName, NET);
+  { // ANCHOR-1min (9): hundreds of batches a day stay quick and readable: by day, newest first, 50 rows at a time
+    const c = chain(), HEAD = DEPLOY + 900_000;
+    c.block = HEAD; c.time = (x) => c.t0 - Math.round((HEAD - x) / 5); c.batches = [];
+    for (let i = 0; i < 700; i++) c.add(10 + i * 1200, 1 + (i % 3));
+    const t0 = Date.now();
+    const { ctx, page, errors } = await open(b, c);
+    await status(page, /^Complete/);
+    const took = Date.now() - t0;
+    assert.equal(await text(page, '#s-batches'), '700');
+    assert.ok(c.multi >= 1 && c.multi <= 6, `confirmed in a few calls (${c.multi})`);
+    const days = await page.locator('#batches details.day').count();
+    assert.ok(days >= 2 && days <= 4, `${days} days`);
+    const firstN = Number((await page.locator('#batches details.day > summary').first().innerText()).match(/: (\d+) batch/)[1]);
+    assert.equal(await page.locator('#batches .row').count(), Math.min(50, firstN), 'only the open day draws rows, 50 at a time');
+    // a full day (360 batches): open it with the keyboard, 50 rows, then more
+    const full = page.locator('#batches details.day').nth(1);
+    await full.locator('summary').focus(); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('#batches details.day')[1].querySelectorAll('.row').length === 50, null, { timeout: 5000 });
+    const more = full.locator('button.more');
+    assert.match(await more.innerText(), /^Show 200 more of 310$/);
+    await more.focus(); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('#batches details.day')[1].querySelectorAll('.row').length === 250, null, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('.row') === document.querySelectorAll('#batches details.day')[1].querySelectorAll('.row')[50]), true, 'focus moves on to the first new row');
+    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-days.png`, fullPage: false });
+    console.log(`700 batches: complete in ${took} ms, ${c.multi} multicalls, ${days} days`);
+    assert.deepEqual(errors, []); await ctx.close();
+  }
 } finally { await b.close(); }

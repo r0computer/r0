@@ -49,6 +49,13 @@ it('X2: the public list holds anchored batches only, with their place on the cha
   expect(JSON.stringify(book.list())).not.toContain(b.leaf); expect(book.list().upTo).toBe(upTo); // still open, not promised
   const q = (x: string) => ({ query: new URLSearchParams(x) }) as any;
   const res: any = await book.routes()['GET /receipts/batches'](q('')); expect(res.status).toBe(200);
+  // ANCHOR-1min (4): no cache keeps "not yet" after a batch is out; an unchanged list answers 304 without a body
+  expect(res.headers['cache-control']).toBe('no-cache');
+  const again: any = await book.routes()['GET /receipts/batches']({ query: new URLSearchParams(''), headers: { 'if-none-match': res.headers.etag } } as any);
+  expect(again.status).toBe(304); expect(again.body).toBeUndefined();
+  c.fail = false; await book.anchor();
+  const fresh: any = await book.routes()['GET /receipts/batches']({ query: new URLSearchParams(''), headers: { 'if-none-match': res.headers.etag } } as any);
+  expect(fresh.status).toBe(200); expect(new TextDecoder().decode(fresh.body)).toContain(b.leaf);
   expect((await book.routes()['GET /receipts/batches'](q('chain=1'))).status).toBe(400);
 });
 
@@ -72,6 +79,8 @@ it('MAIN1: Base Sepolia batches stay as history; queued and new batches go to Ba
   const b = await book.sign(core('b'));
   c.writable = false; await book.anchor(); c.writable = true;           // queued while mainnet is not writable
   const d = await book.sign(core('d')); await book.anchor();
+  expect(sent.filter((x) => x.startsWith('base:'))).toHaveLength(1);    // ANCHOR-1min: one transaction per round; d waits
+  await book.anchor();
   expect(sent.filter((x) => x.startsWith('base:'))).toHaveLength(2);    // the queued batch and the new one, nothing from Sepolia again
   expect(sent.filter((x) => x.startsWith('base-sepolia:'))).toHaveLength(1);
   const old = book.list(84532), cur = book.list(8453), dflt = book.list();
@@ -85,5 +94,5 @@ it('MAIN1: Base Sepolia batches stay as history; queued and new batches go to Ba
   expect(cur.batches.every((x) => x.tx === '0x' + 'cd'.repeat(32) && x.block === 9)).toBe(true);
   expect(cur.upTo).toBeGreaterThan(sepoliaUpTo);
   const res: any = await book.routes()['GET /receipts/batches']({ query: new URLSearchParams('chain=8453') } as any);
-  expect(res.body.chainId).toBe(8453);
+  expect(JSON.parse(new TextDecoder().decode(res.body)).chainId).toBe(8453);
 });

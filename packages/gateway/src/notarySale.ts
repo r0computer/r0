@@ -1,6 +1,6 @@
 // X402-notary routes: POST /notary (one paid x402 call: one 32-byte hash, nothing else), GET /notary/proof?hash=
 // (free: where the hash is, with its Merkle proof and the transaction once the batch is on Base) and GET /notary.
-// The hash enters the hourly receipt batch only after its payment is settled; the daily gas cap of the anchoring
+// The hash enters the next receipt batch only after its payment is settled; the daily gas cap of the anchoring
 // (spendGuard) applies as for every batch. No content, file, text or name is ever taken.
 import { json, type Handler } from './types.ts';
 import { paidJobRoutes, mainInfo, TEST_NETWORK, type MainSale } from './x402Job.ts';
@@ -31,7 +31,7 @@ export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId:
   const jobRoutes = paidJobRoutes<{ hash: string }>('/notary', {
     listing: JOB_LISTINGS.notary,
     name: 'notary', price: PRICES.notary.price, usd: PRICES.notary.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
-    url: NOTARY_URL, description: 'A timestamp on Base for one 32-byte hash: a signed note at once, the Merkle proof and transaction after the next hourly batch (paid on the Base Sepolia test network)',
+    url: NOTARY_URL, description: 'A timestamp on Base for one 32-byte hash: a signed note at once, the Merkle proof and transaction after the next batch, usually within a minute (paid on the Base Sepolia test network)',
     parse: parseNotaryInput, cap: o.cap, dir: o.dir,
     run: async ({ hash }) => {
       const c = o.chain();
@@ -54,10 +54,10 @@ export function notarySaleRoutes(o: { book: ReceiptBook; chain: () => { chainId:
         { 'cache-control': 'no-store' });
     },
     'GET /notary': async () => json(200, {
-      what: 'A timestamp for one 32-byte hash of your work, paid with one x402 call (no account). Payment on the Base Sepolia test network (test USDC only); the timestamp goes into r0\'s hourly batch on Base.',
+      what: 'A timestamp for one 32-byte hash of your work, paid with one x402 call (no account). Payment on the Base Sepolia test network (test USDC only); the timestamp goes into r0\'s next batch on Base, usually within a minute.',
       price: PRICES.notary.price, network: TEST_NETWORK, testNetwork: true, payTo: o.payTo, asset: 'USDC', mainnet: mainInfo('/notary', o.main),
       input: { hash: '0x and 64 hex characters, made on your side (for example SHA-256 of your file). Nothing else: no file, text or name.' },
-      output: 'a note signed by r0 at once; after the next hourly batch, GET /api/notary/proof?hash= gives the Merkle proof and the transaction on Base',
+      output: 'a note signed by r0 at once; after the next batch (usually within a minute), GET /api/notary/proof?hash= gives the Merkle proof and the transaction on Base',
       limits: NOTARY_LIMITS, signingKey: o.publicKey, keyLog: 'https://app.r0.computer/api/keylog/entries', anchoredOn: o.chain().network, docs: NOTARY_DOCS,
     }, { 'cache-control': 'public, max-age=300' }),
   };

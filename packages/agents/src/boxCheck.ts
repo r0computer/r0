@@ -55,7 +55,7 @@ export function checkRecord(r: Receipt, r0Key: string): Line[] {
 export async function onBase(r: Receipt, nextAt: number | undefined, f: typeof fetch = fetch, now = Date.now()): Promise<{ state: 'yes' | 'not-yet' | 'no' | 'unknown'; text: string; href?: string }> {
   if (!r.anchor) {
     const min = nextAt ? Math.max(1, Math.min(60, Math.ceil((nextAt - now) / 60_000))) : 60;
-    return { state: 'not-yet', text: `Not yet. r0 writes receipts to Base about once an hour; the next batch is due in about ${min} min.` };
+    return { state: 'not-yet', text: `Not yet. r0 usually writes receipts to Base within a minute; the next batch is due in about ${min} min.` };
   }
   const rpc = { [BASE_MAINNET]: directRpc('https://mainnet.base.org', f), 84532: directRpc('https://sepolia.base.org', f) } as Record<number, ReturnType<typeof directRpc>>;
   let o: AnchorOutcome;

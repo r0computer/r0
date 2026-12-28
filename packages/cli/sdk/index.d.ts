@@ -72,7 +72,7 @@ export declare class R0 {
   readonly paid: {
     /** One machine check of a model's enclave on a nonce made here ($0.01); `key` pins r0's check-key from the key log. */
     check(model: string, options?: { key?: string }): Promise<{ result: any; verdict: { ok: boolean; signature: boolean; consistent: boolean; mismatches: string[]; key: string; keyPinned?: boolean }; payment: PaidPayment }>;
-    /** A timestamp for one 32-byte hash made on your side ($0.01); its Merkle proof and transaction follow after the next hourly batch. */
+    /** A timestamp for one 32-byte hash made on your side ($0.01); its Merkle proof and transaction follow after the next batch (usually within a minute). */
     notary(hash: string, options?: { key?: string }): Promise<{ result: { note: Record<string, any>; signature: Record<string, string> }; status: { hash: string; outcome: { state: 'anchored' | 'pending' | 'unknown' | 'mismatch'; why?: string; tx?: string; time?: number }; noteValid?: boolean; key?: string }; payment: PaidPayment }>;
     /** A short report on one Base address ($0.05): facts by code at one block, text by a Verified model, its receipt checked here. */
     report(address: string): Promise<{ result: { report: { facts: Record<string, any>; text: string; model: string; provider: string; limits: string }; receipt: Receipt }; verdict: { ok: boolean; match: { ok: boolean; why: string[] }; receipt: { ok: boolean; checks: Check[] } }; payment: PaidPayment }>;

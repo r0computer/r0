@@ -144,7 +144,7 @@ async function checkShared(p: SharePayload): Promise<Result> {
   const checks = [bind.check, ...(reply ? [reply] : []), ...res.checks.filter((c) => c.id !== 'content' && c.id !== 'reasoning')];
   const v = shareVerdict(p, reply ? [...res.checks, reply] : res.checks, bind.check, cfg);
   const { anchorWords } = await import('../../../attest/src/anchorCheck.ts');
-  const onBase = res.anchor ? (res.anchor.state === 'pending' ? 'Not on Base yet: waiting for the next batch (r0 anchors receipts about once an hour).' : `${anchorWords(res.anchor).title}.`) : undefined;
+  const onBase = res.anchor ? (res.anchor.state === 'pending' ? 'Not on Base yet: waiting for the next batch (r0 usually anchors receipts within a minute).' : `${anchorWords(res.anchor).title}.`) : undefined;
   return { p, ...v, checks, onBase, explorer: res.explorer, fromEnclave: reply?.status === 'pass', ...(v.verdict === 'verified' || v.verdict === 'partly' || v.verdict === 'demo' ? { opened: bind.opened } : {}) };
 }
 

@@ -196,7 +196,7 @@ export class R0 {
   readonly paid = {
     /** One machine check of a model's enclave on a nonce made here, verified here; `key` pins r0's check-key. */
     check: (model: string, p: { key?: string } = {}) => wrap((async () => (await import('./paidJobs.ts')).paidCheck({ ...this.payer('a paid check'), model, key: p.key }))()),
-    /** A timestamp for one 32-byte hash made on your side (nothing else is sent); the proof follows the next hourly batch. */
+    /** A timestamp for one 32-byte hash made on your side (nothing else is sent); the proof follows the next batch (usually within a minute). */
     notary: (hash: string, p: { key?: string } = {}) => wrap((async () => (await import('./paidJobs.ts')).paidNotary({ ...this.payer('a timestamp'), hash, key: p.key }))()),
     /** A short report on one Base address: facts by code at one block, text by a Verified model, receipt checked here. */
     report: (address: string) => wrap((async () => (await import('./paidJobs.ts')).paidReport({ ...this.payer('a report'), address }))()),

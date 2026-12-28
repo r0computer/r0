@@ -34,6 +34,9 @@ export interface ChainInfo {
   note: string;
 }
 
+/** What a replacement of a sent transaction needs: its number and the fees it offered (decimal wei strings). */
+export interface Sent { nonce: number; maxFee: string; tip: string }
+
 export interface Deployment { chainId: number; registry: Address; anchor: Address; deployer: Address; network: string; blockNumber?: number; txs?: Record<string, string>; owner?: Address; operator?: Address }
 
 function gweiToWei(v: string | undefined, dflt: bigint): bigint {
@@ -66,6 +69,8 @@ export class Chain {
   /** C1: anchoring waits for a later round while the latest block's base fee is above this (default 0.5 gwei; Base
    *  Sepolia normally sits near 0.001 gwei). R0_ANCHOR_MAX_GWEI overrides it. */
   maxGasWei: bigint = gweiToWei(process.env.R0_ANCHOR_MAX_GWEI, 500_000_000n);
+  /** How long a send waits for its block before the round gives up (the next round looks again or replaces it). */
+  waitMs = 120_000;
 
   /** The sent transaction if the root is onchain already (then nothing has to be sent again). */
   async anchoredTx(root: Hex, sent: Hex): Promise<Hex | undefined> {
@@ -88,18 +93,46 @@ export class Chain {
     return l ? { block: Number(rc.blockNumber), batch: Number(BigInt(l.topics[1])) } : undefined;
   }
 
-  anchorRoot(root: Hex, leaves: number, onSent?: (tx: Hex) => void): Promise<Hex> { return inTurn(() => this.sendAnchor(root, leaves, onSent)); }
-  private async sendAnchor(root: Hex, leaves: number, onSent?: (tx: Hex) => void): Promise<Hex> {
+  /** ANCHOR-1min (2): where a sent transaction is. 'pending' = the node holds it but it is not in a block yet;
+   *  'unknown' = no node knows it (dropped, or not propagated yet). */
+  async txStatus(hash: Hex): Promise<'success' | 'reverted' | 'pending' | 'unknown'> {
+    if (!this.pub) return 'unknown';
+    try { const rc = await this.pub.getTransactionReceipt({ hash }); if (rc) return rc.status === 'success' ? 'success' : 'reverted'; }
+    catch (e: any) { if (!/not.?found|could not be found/i.test(String(e?.name ?? '') + String(e?.message ?? ''))) throw e; }
+    try { const t = await this.pub.getTransaction({ hash }); if (t) return t.blockNumber ? 'success' : 'pending'; }
+    catch (e: any) { if (!/not.?found|could not be found/i.test(String(e?.name ?? '') + String(e?.message ?? ''))) throw e; }
+    return 'unknown';
+  }
+  /** Transactions of the operator key already in blocks (the next free number). */
+  async minedCount(): Promise<number> {
+    if (!this.pub || !this.wallet) return 0;
+    return Number(await this.pub.getTransactionCount({ address: this.wallet.account.address, blockTag: 'latest' }));
+  }
+  /** A send whose block was found in a later round (its own wait had timed out): its real cost replaces the
+   *  reservation (recording the same hash twice counts once). */
+  async recordCost(hash: Hex, what = 'anchor'): Promise<void> {
+    if (this.info.network !== 'base' || !this.pub) return;
+    const rc = await this.pub.getTransactionReceipt({ hash });
+    if (rc) this.guard!.record(hash, costOf(rc), what);
+  }
+  /** Sends that never made it into a block (another transaction with the same number did): their reservations go. */
+  forget(hashes: string[]) { if (this.info.network === 'base') for (const h of hashes) try { this.guard!.release(h); } catch { /* fail closed: still counted */ } }
+
+  /** `replace`: send again with the same transaction number and higher fees, so that only one of the two can land
+   *  (a stuck transaction is replaced, never followed by a second one with the same root). `onSent` gets the hash before
+   *  the broadcast, with what a replacement needs. Resolves to the hash of the transaction that landed. */
+  anchorRoot(root: Hex, leaves: number, onSent?: (tx: Hex, sent?: Sent) => void, replace?: Sent): Promise<Hex> { return inTurn(() => this.sendAnchor(root, leaves, onSent, replace)); }
+  private async sendAnchor(root: Hex, leaves: number, onSent?: (tx: Hex, sent?: Sent) => void, replace?: Sent): Promise<Hex> {
     if (!this.wallet || !this.info.anchor) throw new Error('chain not writable');
     const gas: bigint = (await this.pub!.getBlock({ blockTag: 'latest' })).baseFeePerGas ?? 0n;
     if (gas > this.maxGasWei) { log({ event: 'anchor_wait', reason: 'gas price above cap', chain: this.info.network }); throw new Error('gas price above cap; retry next round'); }
-    const hash = await this.send(this.info.anchor, ANCHOR_ABI, 'anchor', [root, leaves], 'anchor', onSent);
+    const hash = await this.send(this.info.anchor, ANCHOR_ABI, 'anchor', [root, leaves], 'anchor', onSent, replace);
     const rc = await this.settle(hash, 'anchor');
     if (rc?.status === 'reverted') throw new Error('the anchoring transaction was reverted');
     // The library also returns the result of a transaction that replaced this one: only the event with this root counts.
     if (rc?.transactionHash && !rc.logs?.some((x: any) => x.address.toLowerCase() === this.info.anchor!.toLowerCase() && String(x.topics[2]).toLowerCase() === root.toLowerCase())) throw new Error('the anchoring transaction was replaced by another one');
     log({ event: 'anchor', batch: leaves, chain: this.info.network });
-    return hash;
+    return (rc?.transactionHash ?? hash) as Hex;
   }
 
   recordAttestation(a: Parameters<Chain['sendRecord']>[0]): Promise<Hex> { return inTurn(() => this.sendRecord(a)); }
@@ -114,11 +147,23 @@ export class Chain {
 
   /** Sends one call to r0's own contract. On mainnet it is priced first (execution at the max fee + L1 data fee) and
    *  refused when today's limit would be passed; the owner gets a note and the work waits for the next round. */
-  private async send(address: Address, abi: any, functionName: string, args: unknown[], what: string, onSigned?: (tx: Hex) => void): Promise<Hex> {
-    if (this.info.network !== 'base') { const h: Hex = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account!, ...(this.suffix ? { dataSuffix: this.suffix } : {}) }); onSigned?.(h); return h; }
+  private async send(address: Address, abi: any, functionName: string, args: unknown[], what: string, onSigned?: (tx: Hex, sent?: Sent) => void, replace?: Sent): Promise<Hex> {
+    if (this.info.network !== 'base' && !replace) { const h: Hex = await this.wallet.writeContract({ address, abi, functionName, args, chain: undefined, account: this.wallet.account!, ...(this.suffix ? { dataSuffix: this.suffix } : {}) }); onSigned?.(h); return h; }
     const account = this.wallet.account!;
     const data = withSuffix(encodeFunctionData({ abi, functionName, args } as any), this.suffix);
-    const [gas, fees]: [bigint, { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }] = await Promise.all([this.pub.estimateGas({ account, to: address, data }), this.pub.estimateFeesPerGas()]);
+    const [gas, est0]: [bigint, { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint }] = await Promise.all([this.pub.estimateGas({ account, to: address, data, ...(replace ? { blockTag: 'latest' } : {}) }), this.pub.estimateFeesPerGas()]);
+    // A replacement is priced against the last block: in the pending state its own root is already in (some nodes).
+    // A replacement must pay clearly more than the one it replaces (nodes ask for at least 10% on both fees).
+    const bump = (now: bigint | undefined, was: string | undefined) => { const w = was ? BigInt(was) : 0n; const b = w + w / 4n + 1n; return now === undefined || now < b ? b : now; };
+    const fees = replace ? { maxFeePerGas: bump(est0.maxFeePerGas, replace.maxFee), maxPriorityFeePerGas: bump(est0.maxPriorityFeePerGas, replace.tip) } : est0;
+    if (this.info.network !== 'base') {
+      const req = await this.wallet.prepareTransactionRequest({ account, to: address, data, gas: gas + gas / 5n, nonce: replace!.nonce, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
+      const raw: Hex = await this.wallet.signTransaction({ ...req, account });
+      const h = keccak256(raw);
+      onSigned?.(h, { nonce: req.nonce, maxFee: String(req.maxFeePerGas ?? 0n), tip: String(req.maxPriorityFeePerGas ?? 0n) });
+      await this.wallet.sendRawTransaction({ serializedTransaction: raw });
+      return h;
+    }
     const l1: bigint = await estimateL1Fee(this.pub, { account, to: address, data, chain: this.pub.chain } as any).catch(() => 10_000_000_000_000n);
     // The limit is checked against the most the transaction can cost: the gas limit actually sent (estimate + 20%)
     // at the max fee, plus the L1 data fee.
@@ -137,13 +182,13 @@ export class Chain {
     // Sign first, reserve under the signed hash, then broadcast: a crash after the broadcast can no longer leave a
     // sent transaction out of the day's count. A failed broadcast keeps its reservation (it may still have reached a
     // node); the estimate is small and counts only for today.
-    const req = await this.wallet.prepareTransactionRequest({ account, to: address, data, gas: gasLimit, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas });
+    const req = await this.wallet.prepareTransactionRequest({ account, to: address, data, gas: gasLimit, maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas, ...(replace ? { nonce: replace.nonce } : {}) });
     const serializedTransaction: Hex = await this.wallet.signTransaction({ ...req, account });
     const hash = keccak256(serializedTransaction);
     this.guard!.reserve(hash, est);
     // The caller stores the hash before the broadcast too: after a crash it asks the chain about this root instead
     // of sending it again (the contract refuses a root twice, and that refusal would hold back every later batch).
-    onSigned?.(hash);
+    onSigned?.(hash, { nonce: req.nonce, maxFee: String(req.maxFeePerGas ?? 0n), tip: String(req.maxPriorityFeePerGas ?? 0n) });
     const sent: Hex = await this.wallet.sendRawTransaction({ serializedTransaction });
     if (sent.toLowerCase() !== hash.toLowerCase()) throw new Error('the node returned another transaction hash');
     return hash;
@@ -151,8 +196,9 @@ export class Chain {
 
   /** Waits for the transaction; on mainnet its real cost replaces the reservation. */
   private async settle(hash: Hex, what: string) {
-    const rc = await this.pub!.waitForTransactionReceipt({ hash, timeout: 120_000 });
-    if (this.info.network === 'base' && rc) this.guard!.record(hash, costOf(rc), what);
+    const rc = await this.pub!.waitForTransactionReceipt({ hash, timeout: this.waitMs });
+    // A replacement that landed instead of this one is recorded under its own hash.
+    if (this.info.network === 'base' && rc) this.guard!.record(rc.transactionHash ?? hash, costOf(rc), what);
     return rc;
   }
 

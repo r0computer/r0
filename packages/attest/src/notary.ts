@@ -32,7 +32,7 @@ export interface NotaryNote {
   hash: string; notaryHash: string; leaf: string;
   /** when r0's server received the hash (r0's clock; the batch on Base is the proof that does not need r0) */
   receivedAt: string;
-  /** the batch is closed and sent to Base about once an hour; about then */ batchDue: string;
+  /** the batch is closed and sent to Base, usually within a minute; about then */ batchDue: string;
   chainId: number; contract: string;
   proofUrl: string;
   limits: string;
@@ -90,5 +90,5 @@ export async function checkNotary(hash: string, s: AnchorSource): Promise<Notary
     if (!time) return { state: 'mismatch', why: "the contract does not hold the batch r0's list names" };
     return { state: 'anchored', time, chainId: l.chainId, contract, root, proof, leaf, tx: b.tx, ...(Number.isSafeInteger(b.block) ? { block: b.block } : {}) };
   }
-  return { state: 'pending', why: 'not in a batch on the chain yet; batches go out about once an hour' };
+  return { state: 'pending', why: 'not in a batch on the chain yet; batches usually go out within a minute' };
 }

@@ -11,7 +11,7 @@ r0 client.
 Before your prompt leaves your process, the client checks the enclave's hardware report and r0's public key log, then
 encrypts the conversation to that enclave. If a check fails, nothing is sent.
 Every answer to a text conversation comes back with a receipt signed by r0 and by the enclave. r0 records receipts
-on Base about once an hour, so anyone can check them later.
+on Base, usually within a minute, so anyone can check them later.
 
 Payment: test USDC on Base Sepolia (a test network; test USDC has no value) by default. Since 2026-12-26 r0 also
 sells the same things for real USDC on Base mainnet, but only when the client is told to (see "Real USDC on Base").
@@ -93,7 +93,7 @@ Base are in "Real USDC on Base" below.
    report), nothing else. You get every hardware check as passed, warning, not checked or failed, with the raw
    evidence from Intel, AMD and NVIDIA, signed by r0.
 3. Timestamp for one hash, 0.01. You send one 32-byte hash of your work, made on your side; never the file, a text
-   or a name. You get a note signed by r0 at once, then after the next hourly batch the Merkle proof and the
+   or a name. You get a note signed by r0 at once, then after the next batch (usually within a minute) the Merkle proof and the
    transaction on Base. It proves the hash existed by then, not who made the work or that it is good.
 4. Report on one Base address, 0.05. You send one address on Base, nothing else. You get facts read by code from
    Base at one named block and a short text by a verified open model, with its receipt. No price, no advice, no
@@ -177,7 +177,7 @@ without sending text:
     const check = await r0.receipts.verify(res.r0.receipt);
     for (const c of check.checks) console.log(c.status, c.label);
 
-`check.ok` is false when any check failed. A new receipt gets a warning for the record on Base until the next hourly
+`check.ok` is false when any check failed. A new receipt gets a warning for the record on Base until the next
 batch; check again later, or let your human open the file at https://proof.r0.computer/check (it reads the chain in
 their own browser). A receipt holds the conversation: keep it private.
 

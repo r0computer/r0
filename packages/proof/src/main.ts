@@ -30,7 +30,7 @@ async function readOwn() {
   if (performance.now() - ownAt < 10 * 60_000) return;
   ownAt = performance.now();
   try {
-    const f = await fetch(NET.batchesFile, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
+    const f = await fetch(NET.batchesFile, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(20_000) });
     if (!f.ok) return;
     const j = await f.json();
     for (const b of Array.isArray(j?.batches) ? j.batches : []) {
@@ -88,6 +88,56 @@ function setRows(id: string, rows: HTMLElement[], empty: string) {
   box.replaceChildren(...(rows.length ? rows : [h('p', { class: 'empty' }, empty)]));
 }
 
+// ANCHOR-1min (9): with a batch a minute the list goes by UTC day, newest first. Only an open day draws its rows (the
+// newest is open), PAGE at a time; the others show one line each, so the page stays quick on a phone.
+const PAGE = 50;
+const dayOf = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+const dayName = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const dayBoxes = new Map<string, { el: HTMLDetailsElement; sum: HTMLElement; rows: HTMLElement; shown: number; sig: string }>();
+let firstDay = true;
+const rowOf = (b: Batch) => h('div', { class: 'row' },
+  h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : '') + (notaryOf(b) ? `, ${n(notaryOf(b))} notary ${notaryOf(b) === 1 ? 'entry' : 'entries'}` : ''))),
+  h('div', {}, h('div', { class: 'mono' }, short(b.root)), h('div', { class: 'sub' }, `Block ${n(b.block)}, ${utc(b.time)}`)),
+  h('div', { class: 'links' }, out(`${EXPLORER}/tx/${b.tx}`, 'Basescan')));
+function drawDay(d: string, list: Batch[]) {
+  const x = dayBoxes.get(d)!;
+  const sum = `${dayName(d)}: ${n(list.length)} ${list.length === 1 ? 'batch' : 'batches'}, ${receipts(list.reduce((a, b) => a + b.receipts, 0))}`;
+  if (x.sum.textContent !== sum) x.sum.textContent = sum;
+  if (!x.el.open) return;
+  const part = list.slice(0, x.shown);
+  const sig = `${part.map((b) => `${b.batch}:${b.time}:${ownOf(b) ?? ''}:${notaryOf(b)}`).join(',')}|${list.length}`;
+  if (sig === x.sig) return; // do not replace rows someone is reading or has focused
+  x.sig = sig;
+  const more = list.length - part.length;
+  const btn = more > 0 ? h('button', { type: 'button', class: 'more' }, `Show ${n(Math.min(more, PAGE * 4))} more of ${n(more)}`) : undefined;
+  btn?.addEventListener('click', () => {
+    const from = x.shown;
+    x.shown += PAGE * 4; drawDay(d, days2.get(d) ?? list);
+    (x.rows.children[from]?.querySelector('a') as HTMLElement | null)?.focus(); // keyboard: on to the first new row
+  });
+  x.rows.replaceChildren(...part.map(rowOf), ...(btn ? [btn] : []));
+}
+function paintDays(list: Batch[], empty: string) {
+  const box = $('batches');
+  if (!list.length) { if (!box.querySelector('p.empty') || box.textContent !== empty) box.replaceChildren(h('p', { class: 'empty' }, empty)); return; }
+  const days = new Map<string, Batch[]>();
+  for (const b of list) { const d = dayOf(b.time); days.set(d, [...(days.get(d) ?? []), b]); }
+  const order = [...days.keys()].sort().reverse();
+  for (const d of order) if (!dayBoxes.has(d)) {
+    const sum = h('summary', {}), rows = h('div', { class: 'rows' });
+    const el = h('details', { class: 'day' }, sum, rows) as HTMLDetailsElement;
+    if (firstDay) { el.open = true; firstDay = false; }
+    const x = { el, sum, rows, shown: PAGE, sig: '' };
+    dayBoxes.set(d, x);
+    el.addEventListener('toggle', () => { if (el.open) drawDay(d, days2.get(d) ?? []); });
+  }
+  days2 = days;
+  for (const d of order) drawDay(d, days.get(d)!);
+  const want = order.map((d) => dayBoxes.get(d)!.el);
+  if (box.children.length !== want.length || want.some((el, i) => box.children[i] !== el)) box.replaceChildren(...want);
+}
+let days2 = new Map<string, Batch[]>();
+
 function paint() {
   const list = real(), newest = list[0], t = now();
   if (followNewest && newest) picked = newest.batch;
@@ -97,7 +147,7 @@ function paint() {
     $('h-roots').textContent = `The last ${spanName(span)}`;
     const note = $('span-note');
     note.hidden = span === DAY || !(newest || complete());
-    note.textContent = span === DAY ? '' : newest && t - newest.time <= span ? `No receipt batch in the last 24 hours, so the line shows the last ${spanName(span)}. A batch is stored only in an hour when r0 issued receipts.` : `No receipt batch in the last ${spanName(span)}. A batch is stored only in an hour when r0 issued receipts.`;
+    note.textContent = span === DAY ? '' : newest && t - newest.time <= span ? `No receipt batch in the last 24 hours, so the line shows the last ${spanName(span)}. A batch is stored only when r0 issued receipts.` : `No receipt batch in the last ${spanName(span)}. A batch is stored only when r0 issued receipts.`;
     const items = known().filter((b) => t - b.time <= span).map((b) => ({ id: b.batch, age: t - b.time, receipts: b.receipts, root: b.root, keyLog: keyLogOf(b) }));
     if (items.length || complete()) { timeline.update(items, newest?.batch ?? -1, picked, !drawn, span); drawn = true; }
     ($('replay') as HTMLButtonElement).disabled = !items.some((i) => !i.keyLog);
@@ -112,10 +162,7 @@ function paint() {
       : `These totals include r0's own test requests. Batches since 24 December 2026: ${tests(own)} and ${n(counted - own)} other ${counted - own === 1 ? 'request' : 'requests'}${split.length < list.length ? '; older batches keep one total' : ''}.`;
   }
   details();
-  setRows('batches', list.slice(0, 20).map((b) => h('div', { class: 'row' },
-    h('div', {}, h('b', {}, `Batch ${b.batch}`), h('div', { class: 'sub' }, receipts(b.receipts) + (ownOf(b) !== undefined ? `, ${tests(ownOf(b)!)}` : '') + (notaryOf(b) ? `, ${n(notaryOf(b))} notary ${notaryOf(b) === 1 ? 'entry' : 'entries'}` : ''))),
-    h('div', {}, h('div', { class: 'mono' }, short(b.root)), h('div', { class: 'sub' }, `Block ${n(b.block)}, ${utc(b.time)}`)),
-    h('div', { class: 'links' }, out(`${EXPLORER}/tx/${b.tx}`, 'Basescan')))), head && complete() ? 'No batch yet.' : 'Reading the chain…');
+  paintDays(list, head && complete() ? 'No batch yet.' : 'Reading the chain…');
   setRows('enclaves', [...enclaves].reverse().map((e) => h('div', { class: 'row' },
     h('div', {}, h('b', {}, familyOf(e.model)), h('div', { class: 'sub' }, e.model)),
     h('div', {}, h('div', { class: 'mono' }, short(e.measurement)), h('div', { class: 'sub' }, `Intel TDX, ${e.method === 2 ? 'report checked by a contract' : 'report checked by r0'}, recorded ${utc(e.time)}`)),

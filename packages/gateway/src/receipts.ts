@@ -1,5 +1,6 @@
 // Receipt signing + Merkle batching. Stores only receipt hashes (no content, no IPs, no timestamps beyond batch).
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Hex } from 'viem';
 import { json, type Handler } from './types.ts';
@@ -12,7 +13,7 @@ import { log } from './log.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import type { OwnTests } from './ownTests.ts';
 
-export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** transaction sent, result not seen yet */ sent?: string; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number } }
 
 export { buildTree };
 
@@ -29,7 +30,11 @@ export class ReceiptBook {
   /** Per public network: every receipt signed up to then is anchored (on that network or an earlier one). */
   private upTo: Record<string, number> = {};
   /** Set by the server: when the next anchoring round is due. */
-  nextAt: () => number = () => Date.now() + 3600_000;
+  nextAt: () => number = () => Math.ceil((Date.now() + 1) / 60_000) * 60_000;
+  /** Set by the server: the planned time of the next round, stable between calls (for the public list and its ETag). */
+  dueAt: () => number = () => this.nextAt();
+  /** Set by the server: the interval between rounds now (ANCHOR-1min: a minute; longer near the day's spend limit). */
+  every: () => number = () => 60_000;
   /** U-receiptkey: when set, a core's enclave signature must be one fetched from the provider through r0. */
   seenSignatures?: SeenSignatures;
   /** U-count: tells receipts of r0's own test requests apart (ownTests.ts). */
@@ -74,35 +79,81 @@ export class ReceiptBook {
     return 'added';
   }
 
-  /** Closes the pending batch and anchors every unanchored batch if the chain is writable. */
-  async anchor(): Promise<void> {
-    const closed = Date.now();
-    if (this.pending.length) {
+  /** Set by the server: called right after a batch is on the chain (ANCHOR-1min (4): the public list files at once). */
+  onAnchored?: () => void;
+  /** ANCHOR-1min (2): a sent transaction that is still not in a block after this long is replaced. */
+  stuckMs = 120_000;
+
+  /** One round (ANCHOR-1min): at most one transaction. New receipts become a batch only when no earlier batch is still
+   *  waiting, so that receipts made while a transaction is slow go out together in the next one. Resolves to true when
+   *  something changed (and was saved); an empty round changes nothing and writes no file. */
+  async anchor(): Promise<boolean> {
+    const c = this.chain();
+    const open = () => this.batches.find((b) => !(b.anchored && (b.anchored.network === c.info.network || PUBLIC_NETWORKS[b.anchored.network])));
+    let changed = false;
+    if (this.pending.length && !open()) {
       const { root } = buildTree(this.pending);
-      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length });
+      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), closedAt: Date.now(), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length });
       this.pending = [];
       this.pendingOwn.clear();
       this.pendingNotary.clear();
       this.save();
+      changed = true;
     }
-    const c = this.chain();
-    if (!c.writable) return;
-    for (const b of this.batches) {
-      if (b.anchored && (b.anchored.network === c.info.network || PUBLIC_NETWORKS[b.anchored.network])) continue;
-      try {
-        // A restart between sending and the answer must not send the same root twice: the contract refuses that, and
-        // the refused batch would hold back every later one.
-        const done = b.sent && await c.anchoredTx(b.root as Hex, b.sent as Hex);
-        // X402-notary: the count on the chain is receipts only, so notary entries never add to receipt totals
-        const tx = done || await c.anchorRoot(b.root as Hex, b.leaves.length - (b.notary ?? 0), (h) => { b.sent = h; this.save(); });
-        delete b.sent;
-        b.anchored = { network: c.info.network, txHash: tx, chainId: c.info.chainId, contract: c.info.anchor! };
-        this.save();
-      } catch (e: any) { log({ event: 'anchor_error', reason: String(e?.shortMessage ?? e?.message ?? e).slice(0, 80) }); return; }
+    const b = open();
+    if (!c.writable || !b) {
+      // Nothing waits: every receipt signed up to now is on the chain (kept in memory; saved with the next change).
+      if (!b && !this.pending.length && PUBLIC_NETWORKS[c.info.network] && c.writable) this.upTo[c.info.network] = Date.now();
+      return changed;
     }
-    await this.locate();
-    if (PUBLIC_NETWORKS[c.info.network]) this.upTo[c.info.network] = closed;
-    this.save();
+    try {
+      const tx = await this.sendOnce(b, c);
+      if (!tx) { if (changed) this.save(); return changed; } // still on its way: looked at again next round
+      const lost = (b.sentAll ?? []).filter((h) => h !== tx);
+      delete b.sent; delete b.sentAll; delete b.sentAt; delete b.sentWith;
+      b.anchored = { network: c.info.network, txHash: tx, chainId: c.info.chainId, contract: c.info.anchor! };
+      c.forget?.(lost);
+      if (PUBLIC_NETWORKS[c.info.network] && !open()) this.upTo[c.info.network] = b.closedAt ?? Date.parse(b.createdAt + ':00:00Z');
+      this.save();
+      await this.locate();
+      this.onAnchored?.();
+      return true;
+    } catch (e: any) {
+      log({ event: 'anchor_error', reason: String(e?.shortMessage ?? e?.message ?? e).slice(0, 80) });
+      return true;
+    }
+  }
+
+  /** Sends this batch's root, or finds out what became of the transaction sent for it before (also across a restart):
+   *  the same root is never sent twice while an earlier send can still land. Returns the hash that put it on the
+   *  chain, or undefined while that is not known yet. */
+  private async sendOnce(b: Batch, c: Chain): Promise<string | undefined> {
+    const note = (h: string, w?: { nonce: number; maxFee: string; tip: string }) => {
+      b.sent = h; b.sentAll = [...new Set([...(b.sentAll ?? (b.sent && b.sent !== h ? [b.sent] : [])), h])]; b.sentAt = Date.now(); if (w) b.sentWith = w; this.save();
+    };
+    // X402-notary: the count on the chain is receipts only, so notary entries never add to receipt totals
+    const count = b.leaves.length - (b.notary ?? 0);
+    const hashes = b.sentAll ?? (b.sent ? [b.sent] : []);
+    if (!hashes.length) return c.anchorRoot(b.root as Hex, count, note);
+    if (typeof (c as any).txStatus !== 'function') {  // a chain without status reads (old tests): the earlier rule
+      const done = await c.anchoredTx(b.root as Hex, b.sent as Hex);
+      return done || c.anchorRoot(b.root as Hex, count, note);
+    }
+    const seen = await Promise.all(hashes.map(async (h) => [h, await c.txStatus(h as Hex)] as const));
+    const won = seen.find(([, st]) => st === 'success');
+    if (won) { await c.recordCost(won[0] as Hex).catch(() => {}); return won[0]; }
+    if (await c.isAnchored(b.root as Hex)) return undefined; // on the chain, but the node does not show the transaction yet
+    const age = Date.now() - (b.sentAt ?? 0);
+    if (seen.some(([, st]) => st === 'pending')) {
+      if (age < this.stuckMs) return undefined;
+      // Stuck (fee too low after a gas jump): the same number with higher fees, so only one of them can land.
+      if (b.sentWith) { log({ event: 'anchor_replace', chain: c.info.network }); return c.anchorRoot(b.root as Hex, count, note, b.sentWith); }
+      return undefined;
+    }
+    // Every send was reverted, or no node knows them. A fresh send is safe once their number is used by none of them
+    // (then it gets the same number) or the number has been used by another transaction.
+    if (seen.every(([, st]) => st === 'unknown') && age < this.stuckMs) return undefined; // may still be on its way to the node
+    return c.anchorRoot(b.root as Hex, count, note);
   }
 
   /** Where each batch is on the chain, so that others can look it up without searching. Reads only; also run at start,
@@ -124,7 +175,7 @@ export class ReceiptBook {
   list(chainId: number = BASE_SEPOLIA): AnchorList {
     const network = networkOf(chainId) ?? 'base-sepolia';
     const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
-    return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.nextAt(),
+    return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.dueAt(), every: this.every(),
       batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}) })) };
   }
 
@@ -155,7 +206,12 @@ export class ReceiptBook {
       'GET /receipts/batches': async (r) => {
         const c = r.query.get('chain');
         if (c !== null && !networkOf(Number(c))) return json(400, { error: 'chain must be 8453 (Base) or 84532 (Base Sepolia)' });
-        return json(200, this.list(c === null ? BASE_SEPOLIA : Number(c)), { 'cache-control': 'max-age=60', 'access-control-allow-origin': '*' });
+        // ANCHOR-1min (4): never kept on "not yet" by a cache once the batch is out; an unchanged list answers 304.
+        const body = JSON.stringify(this.list(c === null ? BASE_SEPOLIA : Number(c)));
+        const tag = `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`;
+        const h = { 'cache-control': 'no-cache', etag: tag, 'access-control-allow-origin': '*', 'access-control-expose-headers': 'etag' };
+        if (r.headers?.['if-none-match'] === tag) return { status: 304, headers: h };
+        return { status: 200, body: new TextEncoder().encode(body), headers: { 'content-type': 'application/json', ...h } };
       },
       // For copies of r0.mjs from before X2.
       'GET /receipts/proof': async (r) => {

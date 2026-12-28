@@ -90,7 +90,7 @@ const verdict = (p) => p.locator('#verdict').innerText();
   assert.equal(await p.locator('#checks li.ok').count(), 3);
   assert.match(await p.locator('#r-told').innerText(), /^Rule: Sell 10% of the ETH if the price falls below 3,200 while trading volume rises\.\nMarket now: ETH is at 3,184/);
   assert.equal(await p.locator('#r-decided strong').innerText(), 'SELL 10% OF THE ETH');
-  await p.locator('#r-base').filter({ hasText: /^Not yet\. r0 writes receipts to Base about once an hour; the next batch is due in about (19|20) min\.$/ }).waitFor();
+  await p.locator('#r-base').filter({ hasText: /^Not yet\. r0 usually writes receipts to Base within a minute; the next batch is due in about (19|20) min\.$/ }).waitFor();
   const proof = await p.locator('#proof').getAttribute('href');
   assert.match(proof, /^https:\/\/proof\.r0\.computer\/check\/#r=[A-Za-z0-9_-]+$/);
   const shared = JSON.parse(Buffer.from(proof.split('#r=')[1], 'base64url').toString());

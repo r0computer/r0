@@ -67,11 +67,11 @@ import { paidLookup, mainnetPaidLookup } from './x402Paid.ts';
 import { main2Gate, Main2Guard, testSalesLimits, startReconcile, cdpAuthHeaders, MAIN2_ORIGIN, BASE_MAINNET, CDP_FACILITATOR, LIMITS } from './main2.ts';
 import { HTTPFacilitatorClient } from '@x402/core/server';
 import { CodeBook } from './creditCodes.ts';
-import { AnchorSchedule } from './anchorSchedule.ts';
+import { AnchorSchedule, anchorEvery } from './anchorSchedule.ts';
 import { log } from './log.ts';
 import { startLogTrim } from './logTrim.ts';
 import { autoDeploy, describeDeploy } from './testnetDeploy.ts';
-import { SpendGuard, ownerNote, ethText, MAINNET_LOW_BALANCE_WEI } from './spendGuard.ts';
+import { SpendGuard, ownerNote, ethText, MAINNET_LOW_BALANCE_WEI, lowBalance } from './spendGuard.ts';
 import { EngineBlocks } from './engineBlocks.ts';
 import { AgentDemo } from './agentDemo.ts';
 import { BoxDemo } from './boxDemo.ts';
@@ -249,7 +249,7 @@ async function main() {
     publicKey: checkKey, payTo, demo: upstream.mode === 'demo', facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
     main: mainSale, cap: new Main2Guard(path.join(DATA, 'check-sales-ledger.jsonl'), path.join(DATA, 'check-sales-off'), Date.now, JOB_LIMITS, 'Paid checks', 'checks'),
   });
-  // X402-notary: one paid 32-byte hash into the hourly receipt batch (own note key, own limits, stop file .data/notary-sales-off)
+  // X402-notary: one paid 32-byte hash into the next receipt batch (own note key, own limits, stop file .data/notary-sales-off)
   const notarySecret = secretFile('notary-key', () => bytesToHex(randomBytes(32)));
   const notaryKey = bytesToHex(ed25519.getPublicKey(hexToBytes(notarySecret)));
   keylog.add('notary-key', notaryKey, 'signs notary notes (x402)');
@@ -400,12 +400,21 @@ async function main() {
     setInterval(() => checkTestnet().catch(() => {}), Number(process.env.R0_TESTNET_CHECK_MS ?? 3600_000)).unref();
   }
 
-  // C1: one batch per hour keeps testnet gas low (one transaction per batch, none when no receipts were made).
-  const anchorEvery = Number(process.env.R0_ANCHOR_MS ?? 60 * 60_000);
-  const rounds = new AnchorSchedule(path.join(DATA, 'anchor-round.json'), anchorEvery);
+  // ANCHOR-1min (owner, 2026-12-28): one round a minute, at most one transaction per round, none when nothing is new.
+  // On Base mainnet the rounds slow down as the day's spending nears the limit (anchorEvery); a minute again after
+  // 00:00 UTC. The daily limit and the gas price cap stay what they were.
+  const anchorBase = Number(process.env.R0_ANCHOR_MS ?? 60_000);
+  const spentShare = () => {
+    if (chain.info.network !== 'base') return undefined;
+    try { return Number(spend.spentToday()) / Number(spend.limitWei); } catch { return 1; } // unreadable ledger: slowest
+  };
+  const rounds = new AnchorSchedule(path.join(DATA, 'anchor-round.json'), () => anchorEvery(anchorBase, spentShare()));
   receipts.nextAt = () => rounds.nextAt();
+  receipts.dueAt = () => rounds.dueAt();
+  receipts.every = () => rounds.everyMs();
   // proof.r0.computer/batches.json (Base Sepolia, history) and batches-8453.json (Base mainnet, MAIN1): the lists of
-  // anchored receipts as files, for the receipt checker there.
+  // anchored receipts as files, for the receipt checker there. Written when a batch is out (or the interval changes);
+  // an empty round writes nothing. The interval in the file lets a reader work out the real next round.
   const publishList = () => {
     const dir = process.env.R0_PROOF_DIR;
     if (!dir || !PUBLIC_NETWORKS[chain.info.network]) return;
@@ -414,6 +423,7 @@ async function main() {
       catch (e: any) { log({ event: 'batch_list_error', reason: String(e?.code ?? 'write failed') }); }
     }
   };
+  receipts.onAnchored = publishList;
   // MAIN1 step 7: the hot wallet's balance, every hour. Under 0.001 ETH the owner gets a top-up note (once a day);
   // anchoring goes on while it can, and batches it cannot pay for stay queued (never lost).
   const checkBalance = async () => {
@@ -422,19 +432,26 @@ async function main() {
     const me = privateKeyToAccount(mainnetKey).address;
     const wei: bigint = await c.pub.getBalance({ address: me });
     try { fs.writeFileSync(path.join(DATA, 'mainnet.json'), JSON.stringify({ checkedAt: new Date().toISOString(), address: me, balanceEth: ethText(wei), spentTodayEth: ethText(spend.spentToday()) }) + '\n'); } catch { /* status only */ }
-    if (wei < MAINNET_LOW_BALANCE_WEI) {
+    const use = spend.dailyUse();
+    if (lowBalance(wei, use)) {
       ownerNote(OWNER_TODO, 'mainnet-topup', `Top up the Base mainnet hot wallet`
-        + `\n\n${me} holds ${ethText(wei)} ETH on Base mainnet (under ${ethText(MAINNET_LOW_BALANCE_WEI)}). It pays for the hourly receipt anchors`
-        + ` and enclave records (about 0.00003 ETH a day at today's fees). Send Base mainnet ETH to that address. Until then receipts stay queued; none are lost.`);
+        + `\n\n${me} holds ${ethText(wei)} ETH on Base mainnet: under ${ethText(MAINNET_LOW_BALANCE_WEI)}, or under 14 days at the last 7 days' use (${ethText(use)} ETH a day).`
+        + ` It pays for the receipt batches (one a minute while answers come in) and enclave records. Send Base mainnet ETH to that address. Until then receipts stay queued; none are lost.`);
       log({ event: 'mainnet_low_balance', chain: 'base' });
     }
   };
   setTimeout(() => checkBalance().catch(() => {}), 60_000).unref();
   setInterval(() => checkBalance().catch(() => {}), 3600_000).unref();
+  // ANCHOR-1min (5): the key log head goes out only when it changed (keylog.anchor checks), at most once an hour as
+  // before, and never in a round that already sent a receipt batch (one transaction per round).
+  let keylogAt = 0, lastEvery = rounds.everyMs();
   rounds.start(async () => {
-    await receipts.anchor().catch(() => {});   // one after the other: both send from the same key (same nonce)
-    publishList();
-    await keylog.anchor(chain).catch(() => {});
+    const sent = await receipts.anchor().catch(() => true);   // one after the other: both send from the same key
+    let did = sent;
+    if (!sent && Date.now() - keylogAt >= 3600_000) { keylogAt = Date.now(); await keylog.anchor(chain).catch(() => {}); did = true; }
+    const every = rounds.everyMs();
+    if (every !== lastEvery) { lastEvery = every; publishList(); did = true; } // the files say the new interval
+    return did;
   });
   publishList();
   receipts.locate().then(publishList).catch(() => {});

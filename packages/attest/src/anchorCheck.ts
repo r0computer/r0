@@ -29,6 +29,7 @@ export interface AnchorList {
   v: 1; chainId: number; contract: string;
   /** every receipt r0 signed up to this time (unix ms) is in a batch below */ upTo: number;
   /** next round (unix ms) */ nextAt: number;
+  /** ANCHOR-1min: the interval between rounds (ms); with it a list file written a while ago still gives the real next round */ every?: number;
   batches: { leaves: string[]; tx: string; /** where to look; both are checked on the chain */ block?: number; batch?: number; /** U-count: how many of the leaves are r0's own test requests, as r0 says (not on the chain); absent on batches before 2026-12-24 */ own?: number; /** X402-notary: how many leaves are notary entries, not receipts (not counted on the chain) */ notary?: number }[];
 }
 export type AnchorOutcome =
@@ -65,6 +66,14 @@ export function buildTree(leaves: string[]): { root: string; proofs: Map<string,
     level = next;
   }
   return { root: level[0].h, proofs };
+}
+
+/** When the next round really is: a list file is only rewritten when something changed, so its nextAt can lie in the
+ *  past; rounds go on every `every` ms after it. */
+export function nextRound(l: Pick<AnchorList, 'nextAt' | 'every'>, now: number): number {
+  const e = l.every;
+  if (l.nextAt >= now || !(typeof e === 'number' && e >= 1000 && e <= 86_400_000)) return l.nextAt;
+  return l.nextAt + Math.ceil((now - l.nextAt) / e) * e;
 }
 
 export function parseList(x: unknown): AnchorList | undefined {
@@ -122,7 +131,7 @@ export async function checkAnchor(r: Receipt, s: AnchorSource): Promise<AnchorOu
       // Ten minutes of tolerance: the time in the receipt is from the device that got the answer.
       const old = list.upTo - at; // from a day on, a wrong clock no longer explains it
       if (old >= 600_000 && old < 86_400_000) return { state: 'unknown', why: "r0's list does not hold it, although receipts from that time should be there. The clock of the device that got the answer may have been wrong; if it is still missing after the next batch, r0 did not anchor it or the file was changed" };
-      if (!(old >= 86_400_000)) return { state: 'pending', minutes: Math.max(1, Math.min(EVERY_MIN, Math.ceil((list.nextAt - now) / 60_000))) };
+      if (!(old >= 86_400_000)) return { state: 'pending', minutes: Math.max(1, Math.min(EVERY_MIN, Math.ceil((nextRound(list, now) - now) / 60_000))) };
       return { state: 'mismatch', why: 'no batch contains it, although receipts from that time should be anchored' };
     }
     const { root, proofs } = buildTree(b.leaves);
@@ -155,7 +164,7 @@ const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 16).rep
 export function anchorWords(o: AnchorOutcome): { title: string; text: string } {
   switch (o.state) {
     case 'anchored': return { title: `Anchored on ${ANCHOR_CHAINS[o.chainId]?.name ?? 'Base'}${o.batch !== undefined ? ` in batch ${o.batch}, block ${o.block!.toLocaleString('en-US')}` : ''}`, text: `The fingerprint of this receipt is part of a batch stored on ${chainText(o.chainId)} on ${day(o.time)}. The receipt has not changed since then.${o.uncovered ? ' The reasoning in this file is not covered by the receipt, so it could have been changed.' : ''}` };
-    case 'pending': return { title: `Not anchored yet (next batch in about ${o.minutes} min)`, text: 'r0 stores new receipts about once an hour. Check again after that.' };
+    case 'pending': return { title: `Not anchored yet (next batch in about ${o.minutes} min)`, text: 'r0 usually puts new receipts on Base within a minute. Check again after that.' };
     // NIGHT-4h: a file that contradicts itself was never compared with the chain; saying "does not match the chain"
     // made a changed conversation read like a chain fact (also for receipts not anchored yet)
     case 'mismatch': return o.file

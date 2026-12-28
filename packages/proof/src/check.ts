@@ -40,7 +40,7 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>) {
     let o: AnchorOutcome;
     try {
       o = await checkAnchor(r, { rpc: (m, p, id) => readers[id].rpc(m, p), list: async (id) => {
-        const f = await fetch(netOf(id).batchesFile, { credentials: 'omit', signal: AbortSignal.timeout(20_000) });
+        const f = await fetch(netOf(id).batchesFile, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(20_000) }); // ANCHOR-1min: asks the server each time (304 when unchanged), never keeps "not yet"
         if (!f.ok) throw new Error(`status ${f.status}`);
         return f.json();
       } });
@@ -64,7 +64,7 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>) {
   file.addEventListener('change', () => { take(file.files?.[0]); file.value = ''; });
   go.addEventListener('click', () => { if (paste.value.trim()) { name.textContent = 'No file chosen'; check(paste.value); } else show('warn', h('p', {}, 'Choose a receipt file or paste its text first.')); });
   // NIGHT-1: a receipt link from the app (#r=...) is checked at once. The hash stays, so opening the link again later
-  // checks again (a fresh receipt is stored on Base within the hour); it holds only the shareable form.
+  // checks again (a fresh receipt is usually stored on Base within a minute); it holds only the shareable form.
   const fromLink = () => {
     let text: string | undefined;
     try { text = receiptFromHash(location.hash); } catch (e: any) { name.textContent = 'Receipt from the link'; show('warn', h('h3', {}, 'Cannot read this link'), h('p', {}, e.message)); return; }

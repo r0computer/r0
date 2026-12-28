@@ -459,7 +459,7 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
   return (
     <section class="lc-make">
       <h2>Locked</h2>
-      <p class="small">Your plan was locked {r.core.answeredAt.slice(0, 16).replace('T', ' ')} UTC. Its time goes on Base with the next hourly batch. It cannot be changed any more; to change it, start a new plan.</p>
+      <p class="small">Your plan was locked {r.core.answeredAt.slice(0, 16).replace('T', ' ')} UTC. Its time goes on Base with the next batch, usually within a minute. It cannot be changed any more; to change it, start a new plan.</p>
       {preview && <CardView o={preview} draft />}
       <h2>Make the card</h2>
       <p class="small">Before launch, keep it to yourself if you like: until you share a card, only a fingerprint and a time are public. Sharing it before launch shows the name.</p>

@@ -55,6 +55,40 @@ export interface Batch { batch: number; root: string; receipts: number; keyLog: 
 export interface Enclave { id: number; measurement: string; mrtd: string; provider: string; model: string; time: number; method: number; tx?: string }
 
 type Call = { method: string; params: unknown[] };
+
+/** Multicall3: deployed at this address on Base and Base Sepolia (and most chains); it only forwards read calls here. */
+export const MULTICALL3 = '0xca11bde05977b3631167028862be2a173976ca11';
+const MULTI_FROM = 60, MULTI_CHUNK = 250;
+const word = (n: number) => n.toString(16).padStart(64, '0');
+/** aggregate3((address,bool,bytes)[]) with allowFailure false, every call to `to` with 36 bytes of call data. */
+export function encodeAggregate3(to: string, datas: string[]): string {
+  const n = datas.length, tuple = 32 * 6; // target, allowFailure, offset, length, 64 bytes of data
+  let head = '', body = '';
+  datas.forEach((d, i) => {
+    const b = d.slice(2).toLowerCase();
+    if (b.length !== 72) throw new Error('call data of 36 bytes expected');
+    head += word(32 * n + i * tuple);
+    body += to.slice(2).toLowerCase().padStart(64, '0') + word(0) + word(96) + word(36) + b.padEnd(128, '0');
+  });
+  return '0x82ad56cb' + word(32) + word(n) + head + body;
+}
+/** (bool success, bytes returnData)[]: each result word, refused when any call failed or the shape is off. */
+export function decodeAggregate3(x: unknown, n: number): string[] {
+  if (!isHex(x)) throw new Error('not hex');
+  const h = x.slice(2), at = (byte: number) => { const w = h.slice(byte * 2, byte * 2 + 64); if (w.length !== 64) throw new Error('short answer'); return w; };
+  const int = (byte: number) => { const v = Number(BigInt('0x' + at(byte))); if (!Number.isSafeInteger(v) || v > h.length / 2) throw new Error('bad offset'); return v; };
+  const arr = int(0);
+  if (int(arr) !== n) throw new Error('wrong number of results');
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = arr + 32 + int(arr + 32 + i * 32);
+    if (BigInt('0x' + at(t)) !== 1n) throw new Error('a call failed');
+    const d = t + int(t + 32);
+    if (int(d) !== 32) throw new Error('unexpected result length');
+    out.push('0x' + at(d + 32));
+  }
+  return out;
+}
 const hex = (n: number) => '0x' + n.toString(16);
 const isHex = (x: unknown): x is string => typeof x === 'string' && /^0x[0-9a-fA-F]*$/.test(x);
 export const toNum = (x: unknown): number => {
@@ -141,8 +175,20 @@ export class Reader {
     return { block: toNum(blk.number), time: toNum(blk.timestamp), batches: toNum(n), enclaves: toNum(e) };
   }
 
-  /** The time the contract itself stores for each root (0 when it does not know the root). */
+  /** The time the contract itself stores for each root (0 when it does not know the root). ANCHOR-1min (9): with a
+   *  batch a minute a first visit can have thousands of roots to confirm; many are read in one call through Multicall3
+   *  (the same address on every OP-stack chain), one call per root only when that fails. */
   async anchoredAt(roots: string[]): Promise<number[]> {
+    if (roots.length > MULTI_FROM) try {
+      const out: number[] = [];
+      for (let i = 0; i < roots.length; i += MULTI_CHUNK) {
+        const part = roots.slice(i, i + MULTI_CHUNK);
+        const [r] = await this.state([this.call(MULTICALL3, encodeAggregate3(this.net.anchor, part.map((x) => SEL.anchoredAt + x.slice(2))))]);
+        const got = decodeAggregate3(r, part.length);
+        out.push(...got.map(toNum));
+      }
+      return out;
+    } catch { /* one by one below */ }
     const out: number[] = [];
     for (let i = 0; i < roots.length; i += STATE_CHUNK) out.push(...(await this.state(roots.slice(i, i + STATE_CHUNK).map((r) => this.call(this.net.anchor, SEL.anchoredAt + r.slice(2))))).map(toNum));
     return out;

@@ -74,7 +74,7 @@ export async function paidCheck(o: PaidOptions & { model: string; key?: string }
 }
 
 /** A paid timestamp for one 32-byte hash (made on this side; nothing else is sent). The note comes at once; its
- *  Merkle proof and transaction follow after the next hourly batch (`r0 verify-notary` or verifyNotary). */
+ *  Merkle proof and transaction follow after the next batch (usually within a minute) (`r0 verify-notary` or verifyNotary). */
 export async function paidNotary(o: PaidOptions & { hash: string; key?: string }) {
   if (!HEX32.test(String(o.hash))) throw new Error('hash: 0x and 64 hex characters (a 32-byte hash made on your side)');
   const hash = o.hash.toLowerCase();

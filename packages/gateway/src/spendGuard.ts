@@ -38,6 +38,7 @@ export class SpendGuard {
     // Reservations older than a week can no longer count for any day the guard asks about; drop them.
     const cut = this.day(this.now() - 7 * 86_400_000);
     l.open = (l.open ?? []).filter((o) => o.day >= cut);
+    l.entries = compactEntries(l.entries, this.day(this.now() - KEEP_DAYS * 86_400_000));
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
     const tmp = `${this.file}.${process.pid}.new`;
     fs.writeFileSync(tmp, JSON.stringify(l, null, 1) + '\n', { mode: 0o600 });
@@ -72,6 +73,34 @@ export class SpendGuard {
   /** A send that never reached the chain: frees its reservation. */
   release(tx: string) { const l = this.read(); l.open = (l.open ?? []).filter((o) => o.tx !== tx); this.write(l); }
   entries(): Entry[] { return this.read().entries; }
+  /** ANCHOR-1min (6): what the last 7 full UTC days cost on average per day (0 without history). */
+  dailyUse(): bigint {
+    const today = this.day(), from = this.day(this.now() - 7 * 86_400_000);
+    return this.read().entries.filter((e) => e.day >= from && e.day < today).reduce((a, e) => a + BigInt(e.wei), 0n) / 7n;
+  }
+}
+
+/** ANCHOR-1min (3): with a transaction a minute the ledger would grow without end. Days older than KEEP_DAYS become
+ *  one entry each with the day's total (the daily limit only ever asks about today). */
+export const KEEP_DAYS = 14;
+export function compactEntries(entries: Entry[], before: string): Entry[] {
+  const old = new Map<string, { wei: bigint; n: number; at: string }>();
+  const keep: Entry[] = [];
+  for (const e of entries) {
+    if (e.day >= before) { keep.push(e); continue; }
+    const m = /^(\d+) transactions$/.exec(e.what);
+    const o = old.get(e.day) ?? { wei: 0n, n: 0, at: e.at };
+    o.wei += BigInt(e.wei); o.n += e.tx.startsWith('total:') && m ? Number(m[1]) : 1;
+    old.set(e.day, o);
+  }
+  const totals = [...old].sort(([a], [b]) => a.localeCompare(b)).map(([day, o]) => ({ day, tx: `total:${day}`, wei: o.wei.toString(), what: `${o.n} transactions`, at: o.at }));
+  return [...totals, ...keep];
+}
+
+/** ANCHOR-1min (6): the hot wallet needs topping up when it holds less than 14 days at the last 7 days' use, or under
+ *  the fixed floor. */
+export function lowBalance(balanceWei: bigint, dailyUseWei: bigint): boolean {
+  return balanceWei < MAINNET_LOW_BALANCE_WEI || balanceWei < dailyUseWei * 14n;
 }
 
 /** Real cost of a mined OP-stack transaction: execution gas plus the L1 data fee the node reports. */

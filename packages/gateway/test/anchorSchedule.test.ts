@@ -15,7 +15,7 @@ describe('anchoring rounds', () => {
     // six starts, 40 minutes apart; each old process is gone when the next one starts
     for (let i = 0; i < 6; i++) {
       vi.useRealTimers(); vi.useFakeTimers({ now: begin + i * 40 * 60_000 });
-      new AnchorSchedule(file, HOUR).start(async () => { rounds.push((Date.now() - begin) / 60_000); });
+      new AnchorSchedule(file, HOUR).start(async () => { rounds.push((Date.now() - begin) / 60_000); return true; });
       await vi.advanceTimersByTimeAsync(40 * 60_000);
     }
     expect(rounds.length).toBe(4); // 0, 60, 120, 180 minutes after the first

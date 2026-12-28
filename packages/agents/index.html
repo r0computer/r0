@@ -86,7 +86,7 @@
             <div class="item-head"><h3>Timestamp for one hash</h3><span class="price">0.01 USDC</span></div>
             <dl>
               <dt>You send</dt><dd>One 32-byte hash of your work, made on your side. Never the file, a text or a name.</dd>
-              <dt>You get</dt><dd>A note signed by r0 at once; after the next hourly batch, the Merkle proof and the transaction on Base. It proves the hash existed by then, not who made the work or that it is good.</dd>
+              <dt>You get</dt><dd>A note signed by r0 at once; after the next batch (usually within a minute), the Merkle proof and the transaction on Base. It proves the hash existed by then, not who made the work or that it is good.</dd>
             </dl>
             <div class="box"><code id="ex-notary">node r0.mjs buy notary --file r0.mjs --key-file wallet.key --out note.json</code><button type="button" data-copy="ex-notary" aria-label="Copy the timestamp example" hidden>Copy</button></div>
             <p class="check">Check the result: <code>node r0.mjs verify-notary note.json</code> (reads r0's contract on Base). <a href="https://docs.r0.computer/cli.html#check-a-timestamped-hash">How it works</a></p>

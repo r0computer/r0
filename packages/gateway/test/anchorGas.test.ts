@@ -37,6 +37,9 @@ describe('anchoring gas cap', () => {
     const f = fakeChain(1n), dir = fs.mkdtempSync(os.tmpdir() + '/r0g-'), key = generatePrivateKey();
     let onchain = 0n;
     f.c.pub.readContract = async () => onchain;
+    const nf = () => { const e = new Error('Transaction receipt with hash "0xab" could not be found.'); e.name = 'TransactionReceiptNotFoundError'; throw e; };
+    f.c.pub.getTransactionReceipt = async () => (onchain ? { status: 'success' } : nf());
+    f.c.pub.getTransaction = async () => nf();
     f.c.pub.waitForTransactionReceipt = async () => { throw new Error('the gateway stopped here'); };
     const core = (chatId: string): ReceiptCore => ({ v: 1, kind: 'r0-answer-receipt', provider: 'near-ai', model: 'm', measurement: 'aa', quoteHash: 'bb', e2eeKey: 'cc', verifiedAt: 't', answeredAt: 't', chatId, contentHash: contentHash(newSalt(), [{ role: 'user', content: 'q' }], 'a'), requestHash: 'r', responseHash: 's', demo: false });
     const book = new ReceiptBook(dir, key, () => f.c);
@@ -47,6 +50,8 @@ describe('anchoring gas cap', () => {
     f.c.pub.waitForTransactionReceipt = async () => ({ status: 'success' });
     const again = new ReceiptBook(dir, key, () => f.c);
     const b = await again.sign(core('b'));
+    await again.anchor();             // ANCHOR-1min: this round only finds out that the first one landed
+    expect(f.sent).toHaveLength(1);
     await again.anchor();
     expect(f.sent).toHaveLength(2); // only the new batch
     expect(again.proof(a.leaf) as any).toMatchObject({ status: 'anchored', anchored: { txHash: '0xab' } });
@@ -65,7 +70,8 @@ describe('one key, several senders (review 2026-12-21)', () => {
     f.c.pub.waitForTransactionReceipt = async () => log('0x' + '99'.repeat(32));
     await expect(f.c.anchorRoot(root as any, 1)).rejects.toThrow(/replaced/);
     f.c.pub.waitForTransactionReceipt = async () => log(root);
-    await expect(f.c.anchorRoot(root as any, 1)).resolves.toBe('0xab');
+    // ANCHOR-1min: a transaction with our root that landed instead (our replacement, same number) is the one named
+    await expect(f.c.anchorRoot(root as any, 1)).resolves.toBe('0xcd');
   });
   it('sends wait for each other, also after a failure', async () => {
     const f = fakeChain(1n); let open = 0, most = 0, n = 0; f.c.info.registry = f.c.info.anchor;

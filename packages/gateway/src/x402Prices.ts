@@ -3,7 +3,7 @@
 export const PRICES = {
   /** X402-check: one machine check of an enclave (no model is run; r0 pays only the vendor lookups) */
   check: { price: '$0.01', usd: 0.01 },
-  /** X402-notary: one 32-byte hash in the next hourly batch (shares the batch's transaction; gas under the daily cap) */
+  /** X402-notary: one 32-byte hash in the next batch (usually within a minute) (shares the batch's transaction; gas under the daily cap) */
   notary: { price: '$0.01', usd: 0.01 },
   /** X402-report: one short report on a Base contract or address (chain reads + one Verified model call, about 3-6 credits) */
   report: { price: '$0.05', usd: 0.05 },

@@ -7,7 +7,7 @@
 // warn once, in one sentence. Every model call is its own small chat with its own r0 receipt. Locking the plan sends
 // the final record once (for every field: what the AI suggested, what the creator chose, the warning if any, and the
 // receipt of the answer each came from) and the model reads it back; that answer's receipt covers the record and is
-// anchored in the usual hourly batch. Only a fingerprint and a time are on Base.
+// anchored in the next receipt batch. Only a fingerprint and a time are on Base.
 //
 // The card is a link or a file, like a shared answer: r0 stores nothing readable. It holds the lock receipt and the
 // receipts of the answers it cites, each opening only what the card needs: the fixed instructions and the AI's answer

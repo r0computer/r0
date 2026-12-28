@@ -43,7 +43,7 @@ export async function checkLaunch(card: LaunchCard, cfg?: Config): Promise<Launc
   const plan = off.opened.plan;
   checks.push(anchored
     ? { id: 'lcard-anchor', label: "The plan's receipt is anchored on Base", status: 'pass', detail: `in a batch at ${day(anchored)}`, by }
-    : { id: 'lcard-anchor', label: "The plan's receipt is anchored on Base", status: 'warn', detail: 'not yet (r0 anchors receipts about once an hour); the time signed by r0 is used meanwhile', by });
+    : { id: 'lcard-anchor', label: "The plan's receipt is anchored on Base", status: 'warn', detail: 'not yet (r0 usually anchors receipts within a minute); the time signed by r0 is used meanwhile', by });
   let lines: Line[] | undefined, facts: ChainFacts | undefined, created: string | undefined;
   if (card.token) {
     const [{ relayReader }, chain] = await Promise.all([import('../lib/walletInsight.ts'), import('../lib/launchChain.ts')]);

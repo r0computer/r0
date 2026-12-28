@@ -136,3 +136,9 @@ footer { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 16px; paddi
 .result.warn { border-color: var(--warn); }
 .steps { max-width: 72ch; margin: 12px 0 20px; padding-left: 20px; color: #b8b8b8; font-size: 15px; display: grid; gap: 8px; }
 @media (max-width: 479px) { .top nav { gap: 14px; font-size: 14px; } }
+/* ANCHOR-1min (9): the batch list by day */
+details.day { border-top: 1px solid var(--line); }
+details.day > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; padding: 0 2px; font-variant-numeric: tabular-nums; }
+details.day[open] > summary { color: var(--fg); }
+details.day .rows { padding-bottom: 8px; }
+button.more { min-height: 44px; margin: 8px 0; background: none; color: var(--fg); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 14px; font: inherit; cursor: pointer; }

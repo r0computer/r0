@@ -128,3 +128,39 @@ describe('what the device keeps', () => {
     expect(load(s, NETS.base)).toBeUndefined();
   });
 });
+
+describe('many roots in one call (ANCHOR-1min 9)', () => {
+  it('Multicall3 encoding matches the ABI, and its answer is read back exactly', async () => {
+    const { encodeFunctionData, encodeFunctionResult, parseAbi } = await import('viem');
+    const { encodeAggregate3, decodeAggregate3, MULTICALL3 } = await import('../src/chain.ts');
+    const abi = parseAbi(['function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)']);
+    const to = NETS.base.anchor, datas = [1, 2, 3].map((i) => SEL.anchoredAt + root(i).slice(2));
+    expect(encodeAggregate3(to, datas)).toBe(encodeFunctionData({ abi, functionName: 'aggregate3', args: [datas.map((d) => ({ target: to as any, allowFailure: false, callData: d as any }))] }));
+    const ret = encodeFunctionResult({ abi, functionName: 'aggregate3', result: [5, 0, 7].map((t) => ({ success: true, returnData: ('0x' + t.toString(16).padStart(64, '0')) as any })) });
+    expect(decodeAggregate3(ret, 3).map((x) => Number(BigInt(x)))).toEqual([5, 0, 7]);
+    expect(() => decodeAggregate3(ret, 2)).toThrow();
+    const failed = encodeFunctionResult({ abi, functionName: 'aggregate3', result: [{ success: false, returnData: '0x' }] });
+    expect(() => decodeAggregate3(failed, 1)).toThrow();
+    expect(MULTICALL3).toBe('0xca11bde05977b3631167028862be2a173976ca11');
+  });
+  it('a thousand roots take a handful of calls; a node without the multicall falls back to one call per root', async () => {
+    const { encodeFunctionResult, parseAbi } = await import('viem');
+    const abi = parseAbi(['function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)']);
+    let t = 0, calls = 0, multi = 0, refuse = false;
+    const f = async (_: any, o: any) => {
+      const body = JSON.parse(o.body); calls += body.length;
+      return reply(body.map((c: any) => {
+        const data: string = c.params[0].data;
+        if (data.startsWith('0x82ad56cb')) { multi++; if (refuse) return { id: c.id, error: { message: 'execution reverted' } }; const n = Number(BigInt('0x' + data.slice(74, 138))); return { id: c.id, result: encodeFunctionResult({ abi, functionName: 'aggregate3', result: Array.from({ length: n }, () => ({ success: true, returnData: ('0x' + '0'.repeat(63) + '9') as any })) }) }; }
+        return { id: c.id, result: '0x' + '0'.repeat(63) + '9' };
+      }));
+    };
+    const r = new Reader(NETS.base, f as any, NETS.base.nodes, async (ms) => { t += ms; }, () => t);
+    const roots = Array.from({ length: 1000 }, (_, i) => root(i + 1));
+    expect(await r.anchoredAt(roots)).toEqual(roots.map(() => 9));
+    expect(calls).toBe(4);
+    refuse = true; calls = 0;
+    expect(await r.anchoredAt(roots.slice(0, 100))).toEqual(roots.slice(0, 100).map(() => 9));
+    expect(calls).toBeGreaterThanOrEqual(100);
+  });
+});

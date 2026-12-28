@@ -1839,7 +1839,7 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
         <button class={ev ? 'btn ghost' : 'btn'} onClick={() => save(`${small}.json`, (x) => x, 2)}>Download receipt with conversation (private)</button>
         <button class="btn ghost" onClick={() => save(`${small}-hashes.json`, share, 2)}>Download receipt, shareable (hashes only)</button>
       </div>
-      <p class="small muted">Once its batch is stored on Base (about every hour), a downloaded file also carries the proof of that, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>
+      <p class="small muted">Once its batch is stored on Base (usually within a minute), a downloaded file also carries the proof of that, so anyone can check it at <a href="https://proof.r0.computer/check" target="_blank" rel="noopener noreferrer">proof.r0.computer/check</a>.</p>
       <p class="small"><a href="#/verify">Open the verify page</a> to check any receipt, or check a downloaded one from a terminal with the <a href="https://docs.r0.computer/cli.html" target="_blank" rel="noopener noreferrer">r0 command line</a>: <code>node r0.mjs verify receipt.json</code></p>
     </div>
   );

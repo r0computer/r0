@@ -56,7 +56,7 @@ export function CardView(p: CardViewProps) {
         {p.sample ? <span class="tag">Sample</span> : p.draft ? <span class="tag">Your plan</span> : <span class="tag">Launch card</span>}
       </header>
       <p class="lcv-about">{o.plan.about.chosen}</p>
-      <p class="lcv-time small">Planned {day(o.lockedAt)} with {o.model}. {p.anchored ? `Record on Base ${day(p.anchored)}.` : 'Record on Base within the hour.'}</p>
+      <p class="lcv-time small">Planned {day(o.lockedAt)} with {o.model}. {p.anchored ? `Record on Base ${day(p.anchored)}.` : 'Record on Base usually within a minute.'}</p>
       {p.token && <p class="lcv-time small mono">Token {p.token.slice(0, 8)}…{p.token.slice(-6)}{p.created ? `, created ${day(p.created)}` : ''}</p>}
       {!p.token && !p.draft && <p class="lcv-time small">Before launch: no token is named yet.</p>}
       {ignored > 0 && <p class="lcv-sum small">{ignored} AI warning{ignored === 1 ? '' : 's'} not followed.</p>}
@@ -89,7 +89,7 @@ export function CardView(p: CardViewProps) {
         <h3>What this card shows</h3>
         <ul class="small">
           <li>Each suggestion and warning is the AI's own answer, with its own receipt, under fixed instructions. The AI answered the creator's description of the token, which is not shown; a creator can ask many times.</li>
-          <li>The plan record cannot be changed after it was locked: its receipt is signed by r0 and goes on Base in an hourly batch. Nothing else of the plan is on Base.</li>
+          <li>The plan record cannot be changed after it was locked: its receipt is signed by r0 and goes on Base in the next batch, usually within a minute. Nothing else of the plan is on Base.</li>
           <li>It shows only what the creator chose to show. A creator can make several plans and show one; tokens can leave a wallet in ways this card cannot see; a lock contract's own rules are not read.</li>
           <li>The AI's words are not an audit. If another card names the same token, this card can only say which plan has the earlier record.</li>
         </ul>

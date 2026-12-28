@@ -32,8 +32,8 @@ const PROXY_GET = new Set(['/config', '/registry', '/receipts/proof', '/receipts
 const PROXY_POST = new Set(['/credits/buy']);
 /** Like free credits, the free Shielded trial is counted per IP address at r0, so a relay cannot hand it out. */
 export const TRIAL_REFUSED = 'The free Shielded trial is given out by r0 per IP address, so it is not available through a third-party relay. Use an invite code (Settings, under Shielded), or try Shielded on app.r0.computer.';
-const PASS_REQ_HEADERS = ['content-type', 'payment-signature', 'x-payment']; // x402 payment headers only
-const PASS_RES_HEADERS = ['content-type', 'cache-control', 'payment-required', 'payment-response', 'x-payment-response'];
+const PASS_REQ_HEADERS = ['content-type', 'payment-signature', 'x-payment', 'if-none-match']; // x402 payment headers; a conditional read of a public list
+const PASS_RES_HEADERS = ['content-type', 'cache-control', 'etag', 'payment-required', 'payment-response', 'x-payment-response'];
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',

@@ -14,7 +14,7 @@ export const verifyReceipt = (r: Receipt) => check(r, { api: API, read });
 
 /** X2 "Check on Base": only the anchor. r0 is asked for the public lists of all batches, never for this receipt. */
 export const checkOnBase = (r: Receipt) => checkAnchor(r, { rpc: read, list: async (id) => {
-  const res = await fetch(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit' });
+  const res = await fetch(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit', cache: 'no-cache' }); // ANCHOR-1min: never an old copy
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 } });

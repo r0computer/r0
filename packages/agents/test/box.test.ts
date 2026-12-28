@@ -39,7 +39,7 @@ describe('black box device check (BOX-page)', () => {
 
   it('says not yet without a batch path, yes when the contract holds the root, no for a changed record', async () => {
     const r = await makeBoxReceipt();
-    expect((await onBase(r, Date.parse('2026-12-27T23:00:00Z'), fetch, Date.parse('2026-12-27T22:41:30Z'))).text).toBe('Not yet. r0 writes receipts to Base about once an hour; the next batch is due in about 19 min.');
+    expect((await onBase(r, Date.parse('2026-12-27T23:00:00Z'), fetch, Date.parse('2026-12-27T22:41:30Z'))).text).toBe('Not yet. r0 usually writes receipts to Base within a minute; the next batch is due in about 19 min.');
     const leaf = leafOf(r.receiptHash), other = '0x' + '11'.repeat(32);
     const { root, proofs } = buildTree([leaf, other]);
     const anchored = { ...r, anchor: { v: 1 as const, chainId: BASE_MAINNET, contract: ANCHOR_CHAINS[BASE_MAINNET].contract, root, proof: proofs.get(leaf)! } };
