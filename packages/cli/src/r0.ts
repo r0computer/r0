@@ -104,6 +104,18 @@ const MAX_STDIN = 1_000_000;
 /** U-codes: the credits file of `serve` and `mcp` (--pool, or ~/.r0/agent-credits.json). */
 /** Where the blind credits come from for serve, endpoint and chat: a test wallet key file (x402 packs), a credit code
  *  (R0_CODE), a pool file, or the free tier (undefined). A number is an exit code: nothing was sent. */
+/** NIGHT-4an: options r0 serve and r0 endpoint read. Others were ignored without a word: `--host 0.0.0.0` (as Docker
+ *  guides write it) still listened on 127.0.0.1 only, so a mapped port answered nothing and nobody said why. */
+export const SERVE_OPTIONS = ['port', 'key-file', 'pool', 'free', 'token-file', 'receipts', 'strict', 'api', 'config', 'relay', 'plain-ohttp', 'no-pace', 'no-cache-salt', 'json', 'help'];
+const editDistance = (a: string, b: string) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+export function serveOptionProblem(cmd: string, given: string[], port: number): string | undefined {
+  const k = given.find((x) => !SERVE_OPTIONS.includes(x));
+  if (k === undefined) return undefined;
+  if (/^(host|hostname|bind|listen|address|addr|ip|interface)$/i.test(k)) return `r0 ${cmd} has no --${k}: it listens on 127.0.0.1 only, because anyone who can reach it can spend your credits. In Docker, run it in the same container as the program that calls it (which then uses http://127.0.0.1:${port}/v1), or on Linux with docker run --network host. Nothing was started.`;
+  const near = SERVE_OPTIONS.filter((o) => o !== 'help' && editDistance(k, o) <= 2).sort((a, b) => editDistance(k, a) - editDistance(k, b))[0];
+  return `--${k} is not an option of r0 ${cmd}${near ? `: did you mean --${near}?` : '.'} Nothing was started. Its options: ${SERVE_OPTIONS.filter((o) => !['json', 'help', 'config', 'api', 'relay', 'plain-ohttp', 'no-pace', 'no-cache-salt'].includes(o)).map((o) => '--' + o).join(', ')} (r0 help lists all).`;
+}
+
 async function creditSource(flags: Record<string, string | boolean>, net: Record<string, unknown>, out: (l: string) => void): Promise<{ tokens?: import('./agent.ts').TokenSource } | number> {
   const { x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
   const codePool = poolOf(TokenPool);
@@ -321,6 +333,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       const { serve, TokenPool } = await import('./agent.ts');
       const port = typeof flags.port === 'string' ? Number(flags.port) : 8790;
       if (!Number.isInteger(port) || port < 0 || port > 65535) { out('--port must be a port number'); return 2; }
+      const odd = serveOptionProblem(cmd, Object.keys(flags), port);
+      if (odd) { out(odd); return 2; }
       const src = await creditSource(flags, net, out);
       if (typeof src === 'number') return src;
       const tokens = src.tokens;

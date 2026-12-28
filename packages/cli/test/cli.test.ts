@@ -97,6 +97,18 @@ describe('r0 command line', () => {
     expect(text).toMatch(/Receipt failed a check/);
   });
 
+  it('NIGHT-4an: r0 serve and r0 endpoint stop on an option they do not read (--host was ignored and it still listened on 127.0.0.1)', async () => {
+    const h = await run('serve', '--host', '0.0.0.0', '--free');
+    expect(h.code).toBe(2);
+    expect(h.text).toBe('r0 serve has no --host: it listens on 127.0.0.1 only, because anyone who can reach it can spend your credits. In Docker, run it in the same container as the program that calls it (which then uses http://127.0.0.1:8790/v1), or on Linux with docker run --network host. Nothing was started.');
+    const b = await run('endpoint', '--bind', '0.0.0.0:9000');
+    expect(b.code).toBe(2); expect(b.text).toMatch(/^r0 endpoint has no --bind: it listens on 127\.0\.0\.1 only/);
+    const t = await run('serve', '--recipts', 'r.jsonl', '--free');
+    expect(t.code).toBe(2); expect(t.text).toMatch(/^--recipts is not an option of r0 serve: did you mean --receipts\? Nothing was started\. Its options: --port, --key-file, --pool, --free, --token-file, --receipts, --strict \(r0 help lists all\)\.$/);
+    const u = await run('serve', '--verbose', '--free');
+    expect(u.text).toMatch(/^--verbose is not an option of r0 serve\. Nothing was started\./);
+  });
+
   it('NIGHT-4al: verify reads the receipts file r0 serve --receipts and r0 endpoint write (one {at, model, receipt} per line), a single such line, and lines of bare receipts', async () => {
     const good = JSON.parse(fs.readFileSync(receiptFile, 'utf8')), bad = JSON.parse(fs.readFileSync(tamperedFile, 'utf8'));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-jsonl-'));
