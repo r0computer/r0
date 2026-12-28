@@ -101,10 +101,12 @@ function keepEntries(entries: KeyLogEntry[]): void {
   storeImportant(ENTRIES_KEY, JSON.stringify({ v: 1, entries })); // full or private mode: download in full next time
 }
 
+const loadSig = () => import('../../../attest/src/ethSig.ts');
+
 async function run(c: Config, retry = true, useCache = true, viaR0 = false): Promise<Check> {
   const o = ohttp(c, retry, viaR0);
-  // U5: the signature code downloads while the log is fetched, not after (on a slow phone link it was the longest step).
-  const viemP = traced('keylog load viem', import('viem')); viemP.catch(() => {});
+  // U5: the signature code downloads while the log is fetched, not after. NIGHT-1ah: a small module, not all of viem.
+  const sigP = traced('keylog load signature check', loadSig()); sigP.catch(() => {});
   let head: KeyLogHead, entries: KeyLogEntry[] = [], fromCopy = 0;
   try {
     const h = await ohttpJson(o, 'GET', '/keylog/head');
@@ -125,12 +127,12 @@ async function run(c: Config, retry = true, useCache = true, viaR0 = false): Pro
     cache = { at: Date.now(), check };
     return check;
   }
+  const { verifyEthMessage } = await sigP;
   let previous: SeenHead | undefined;
   try { previous = JSON.parse(localStorage.getItem(SEEN) ?? 'null') ?? undefined; } catch { previous = undefined; }
-  const { verifyMessage } = await viemP;
   const res = await traced('keylog check ' + entries.length + ' entries', checkKeyLog({
     head, entries, expectSigner: c.receiptSigner, uses: usesFor(c, await appRoot()), previous,
-    verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),
+    verifySig: async (message, signature, address) => verifyEthMessage(address, message, signature), // NIGHT-1ah: not all of viem
   }));
   if (!res.ok && fromCopy) { // maybe the kept entries (decided per run: another check may have removed the copy already)
     try { localStorage.removeItem(ENTRIES_KEY); } catch { /* */ }
@@ -157,10 +159,10 @@ async function run(c: Config, retry = true, useCache = true, viaR0 = false): Pro
 }
 
 async function runDevices(c: Config, o: ReturnType<typeof ohttp>, head: KeyLogHead, entries: KeyLogEntry[]): Promise<Check | undefined> {
-  const { verifyMessage } = await import('viem');
+  const { verifyEthMessage } = await loadSig();
   try {
     return await devicesCheck({ head, entries, signer: c.receiptSigner,
-      verifySig: (message, signature, address) => verifyMessage({ address: address as `0x${string}`, message, signature: signature as `0x${string}` }),
+      verifySig: async (message, signature, address) => verifyEthMessage(address, message, signature), // NIGHT-1ah: not all of viem
       proof: async (first, second) => { const r = await ohttpJson(o, 'GET', `/keylog/consistency?first=${first}&second=${second}`); if (r.status !== 200) throw new Error(`status ${r.status}`); return r.data?.proof; } });
   } catch { return undefined; }
 }

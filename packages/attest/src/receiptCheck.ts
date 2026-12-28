@@ -53,11 +53,11 @@ export const isReceipt = (r: any): r is Receipt => !!r && typeof r === 'object' 
 export async function verifyReceiptLocal(r: Receipt, receiptSigner?: string, receiptPqKeyId?: string, me = 'your device'): Promise<Check[]> {
   const checks: Check[] = [];
   const add = (id: string, label: string, status: Check['status'], detail?: string, by = me) => checks.push({ id, label, status, detail, by });
-  const { verifyMessage } = await import('viem');
+  const { verifyEthMessage } = await import('./ethSig.ts'); // NIGHT-1ah: a small module, not all of viem
   const rh = receiptHash(r.core);
   add('hash', 'Receipt fields are unchanged (hash matches)', rh === r.receiptHash ? 'pass' : 'fail', rh);
   let sigOk = false;
-  try { sigOk = await verifyMessage({ address: r.r0.signer as any, message: { raw: rh as any }, signature: r.r0.signature as any }); } catch { /* */ }
+  try { sigOk = verifyEthMessage(r.r0.signer, { raw: rh }, r.r0.signature); } catch { /* */ }
   const knownSigner = receiptSigner?.toLowerCase() === r.r0.signer.toLowerCase();
   // SA-receiptfile: without r0's current key (config unreachable) a valid signature only shows that someone signed it.
   add('r0sig', 'Signed by the r0 receipt key', sigOk ? (knownSigner ? 'pass' : 'warn') : 'fail',
@@ -129,14 +129,14 @@ export async function verifyReceipt(r: Receipt, o: { api: string; me?: string; f
     const signer: string | undefined = cfg?.receiptSigner ?? (checks.find((c) => c.id === 'r0sig')?.status !== 'fail' ? r.r0.signer : undefined);
     let h: any, net = true;
     try {
-      const { verifyMessage } = await import('viem');
+      const { verifyEthMessage } = await import('./ethSig.ts');
       const res = await f(API + '/keylog/head', { credentials: 'omit' });
       if (res.ok === false) throw new Error(`HTTP ${res.status}`); // busy or down: not an answer about the log
       net = false;
       h = await res.json().catch(() => undefined);
       const signerOk = !!signer && !!h && typeof h.signer === 'string' && String(h.signer).toLowerCase() === signer.toLowerCase()
         && Number.isSafeInteger(h.size) && typeof h.root === 'string' && /^[0-9a-f]{64}$/.test(h.root)
-        && await verifyMessage({ address: h.signer, message: headMessage(h), signature: h.signature }).catch(() => false);
+        && typeof h.signature === 'string' && verifyEthMessage(h.signer, headMessage(h), h.signature);
       if (!signer) add('checkedlog', CHECKED_LOG_LABEL, 'warn', 'could not load r0\'s signing key to check today\'s log head');
       else if (!signerOk) add('checkedlog', CHECKED_LOG_LABEL, 'fail', 'today\'s log head is not signed by r0\'s receipt key');
       else if (kl.size > h.size) add('checkedlog', CHECKED_LOG_LABEL, 'fail', `receipt saw ${kl.size} entries, the log now has ${h.size}: the log shrank`);
