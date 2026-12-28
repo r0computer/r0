@@ -44,7 +44,9 @@ export function SwapChip({ draft, onOpen, mainnet, untyped }: { draft: string; o
   useEffect(() => {
     let live = true;
     setFill({});
-    const t = setTimeout(() => { readOrder(draft, !!mainnet).then((x) => { if (live) setGot({ text: draft, r: x }); }); import('../lib/tradeOrder.ts').then((m) => live && setO(() => m)); }, 150);
+    // NIGHT-1ah: the order code (with the wallet and swap libraries under it) loads only for a draft that may be an
+    // order; it loaded 150 ms after every chat opened, and on a slow phone it queued ahead of the first check and credits.
+    const t = setTimeout(() => { readOrder(draft, !!mainnet).then((x) => { if (live) setGot({ text: draft, r: x }); }); if (mayBeOrder(draft)) import('../lib/tradeOrder.ts').then((m) => live && setO(() => m)); }, 150);
     return () => { live = false; clearTimeout(t); };
   }, [draft, mainnet]);
   if (!r) return null;
