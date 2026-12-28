@@ -75,6 +75,10 @@ export const composeHash = (json) => createHash('sha256').update(json).digest('h
 
 if (process.argv[1] && process.argv[1].endsWith('phala-relay.mjs')) {
   const bundle = path.join(root, 'dist/relay/r0-relay.mjs');
+  if ((!fs.existsSync(bundle) || process.argv.includes('--build')) && !fs.existsSync(path.join(root, 'node_modules/esbuild'))) {
+    console.error('phala-relay: the relay is built from the repo with its locked tools: run `npm ci` in the repo first, then this again.');
+    process.exit(2);
+  }
   if (!fs.existsSync(bundle) || process.argv.includes('--build')) execFileSync('node', ['scripts/bundle-node.mjs', 'packages/relay/src/relay.ts', 'dist/relay/r0-relay.mjs'], { cwd: root, stdio: 'inherit' });
   const yaml = composeYaml(fs.readFileSync(bundle, 'utf8'));
   const json = appCompose(yaml);
