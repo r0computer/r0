@@ -12,6 +12,21 @@ import os from 'node:os';
 export function homeShort(p: string, home = os.homedir()): string {
   return home && (p === home || p.startsWith(home + path.sep)) ? '~' + p.slice(home.length) : p;
 }
+/** NIGHT-3ae: a folder that is not a project: the home folder, a folder that holds home folders (/home, /Users,
+ *  C:\\Users) or the top of a drive. Started there (a new user opens a terminal and pastes the npx line), r0 code could
+ *  read every file in it, documents, shell history and cloud logins included, and send them to the model. */
+export function broadFolder(root: string, home = os.homedir()): 'home' | 'top' | undefined {
+  const real = (p: string) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const r = real(root), h = home ? real(home) : '';
+  const same = (a: string, b: string) => (process.platform === 'win32' || process.platform === 'darwin' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  if (h && same(r, h)) return 'home';
+  if (path.dirname(r) === r) return 'top'; // / or C:\\
+  if (h && same(r, path.dirname(h))) return 'top'; // /home, /Users, C:\\Users
+  return undefined;
+}
+export const BROAD_NOTE = (kind: 'home' | 'top') => `This is ${kind === 'home' ? 'your home folder' : 'the top of this computer\'s folders'}, not a project. r0 code may read any file in it
+(secret-looking files only after a yes) and send what it reads to the model.
+Better: /quit, then cd into a project folder and start again, or name it: npx @r0computer/code ./my-project`;
 import { diffLines } from './diff.ts';
 
 export interface Ask { (q: { kind: 'write' | 'command' | 'secret' | 'mcp'; title: string; detail: string }): Promise<boolean> }
@@ -52,7 +67,7 @@ const MAX_READ = 200_000, MAX_OUT = 30_000, MAX_LIST = 400;
 export const SEARCH_MS = 8_000;
 const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', '.next', 'target', '__pycache__', '.venv', 'venv']);
 /** Files that usually hold secrets: read only after a yes. */
-export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?|\.envrc|\.dev\.vars(\..*)?|kubeconfig(\.[a-z]+)?|\.s3cfg|\.boto|.*\.kdbx|service[-_]?account.*\.json|\.docker[\\/]config\.json)$|(^|[\\/])(\.?secrets?|\.ssh|\.gnupg|\.kube|\.aws)[\\/]/i; // both separators (Windows); NIGHT-3e: direnv, wrangler, kube, docker, cloud keys, .ssh/.gnupg/.aws folders
+export const SECRETISH = /(^|[\\/])(\.env(\..*)?|.*\.env|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|\.npmrc|\.pypirc|\.netrc|credentials(\.json)?|\.git-credentials|\.pgpass|\.htpasswd|\.dockercfg|.*\.tfstate(\.backup)?|.*\.tfvars|\.?secrets?(\.[a-z]+)?|.*\.secrets?|\.envrc|\.dev\.vars(\..*)?|kubeconfig(\.[a-z]+)?|\.s3cfg|\.boto|.*\.kdbx|service[-_]?account.*\.json|\.docker[\\/]config\.json)$|(^|[\\/])\.[a-z_]*history$|(^|[\\/])(\.?secrets?|\.ssh|\.gnupg|\.kube|\.aws|\.azure|\.password-store|\.config[\\/](gh|gcloud|hub)|\.ethereum[\\/]keystore|\.foundry[\\/]keystores)[\\/]/i; // both separators (Windows); NIGHT-3e: direnv, wrangler, kube, docker, cloud keys, .ssh/.gnupg/.aws folders; NIGHT-3ae: shell and REPL histories (typed passwords, tokens), gh/gcloud/azure logins, pass, wallet keystores
 
 export const TOOLS: ToolDef[] = [
   { name: 'list_files', readOnly: true, description: 'List files and folders under a folder of the project (relative path, default "."). Skips .git, node_modules, build output and what git ignores.', parameters: { type: 'object', properties: { path: { type: 'string' }, depth: { type: 'integer', minimum: 1, maximum: 6 } } } },

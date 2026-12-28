@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isContextError, contextErrorText } from './fit.ts';
-import { Workspace, runShell, homeShort, type Ask } from './tools.ts';
+import { Workspace, runShell, homeShort, broadFolder, BROAD_NOTE, type Ask } from './tools.ts';
 export { homeShort };
 import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice, parseAdd } from './mcp.ts';
@@ -225,6 +225,12 @@ export async function runCli(o: CliOptions): Promise<void> {
   say(isShielded(agent.model) ? `Model ${agent.model}, ${yellow('Shielded')}: its provider reads what is sent (you are asked once first).` : `Model ${agent.model}, ${green('Verified')}: checked in hardware, encrypted on this computer.`);
   if (o.credits?.kind === 'free') say(`Free: ${o.credits.perDay ?? 20} credits a day, enough for about 3 small tasks. No sign-up.`);
   say('It asks before every file change and every command. /help lists commands, /quit leaves.');
+  // NIGHT-3ae: started in the home folder or at the top of the disk, ask before anything is read or sent
+  const broad = broadFolder(ws.root);
+  if (broad) {
+    say(''); say(yellow(BROAD_NOTE(broad)));
+    if (!/^(y|yes)$/i.test(((await answer(bold('Go on in this folder anyway? [y/N] '))) ?? '').trim())) { say('Nothing was read or sent.'); rl.close(); return; }
+  }
   if (o.verify && !isShielded(agent.model)) {
     out.write(dim('Checking the enclave...'));
     const v = await Promise.race([o.verify(agent.model), new Promise<VerifyResult>((ok) => setTimeout(() => ok({ state: 'slow', provider: '' }), 30_000).unref())]);
