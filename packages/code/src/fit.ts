@@ -52,6 +52,24 @@ export function fitMessages(messages: Msg[], keepFrom: number, budget: number, e
     if (m.role !== 'tool' || i === lastTool || typeof m.content !== 'string' || isStub(m.content) || m.content.length <= STUB_KEEP + 120) continue;
     const before = size(m); m.content = stubOf(m.content); chars -= before - size(m); shortened++;
   }
+  // 1b. NIGHT-3am: the model's own older tool calls. write_file carries the whole file in its arguments; long string
+  // arguments become a short note (oldest first, the newest call whole), the JSON stays valid and keeps the path.
+  const lastCall = messages.map((m) => m.role === 'assistant' && !!(m as any).tool_calls?.length).lastIndexOf(true);
+  for (let i = 0; i < messages.length && chars > budget; i++) {
+    const m = messages[i] as any;
+    if (m.role !== 'assistant' || i === lastCall || !Array.isArray(m.tool_calls)) continue;
+    for (const c of m.tool_calls) {
+      if (chars <= budget) break;
+      const a = c?.function?.arguments;
+      if (typeof a !== 'string' || a.length <= STUB_KEEP + 200) continue;
+      let o: unknown; try { o = JSON.parse(a); } catch { continue; }
+      if (!o || typeof o !== 'object') continue;
+      let changed = false;
+      for (const [k, v] of Object.entries(o as Record<string, unknown>)) if (typeof v === 'string' && v.length > STUB_KEEP && !v.startsWith('[Left out to fit')) { (o as any)[k] = `[Left out to fit the model's context: ${v.length} characters. It began: ${wellFormed(v.slice(0, 120))}…]`; changed = true; }
+      if (!changed) continue;
+      const before = size(m); c.function.arguments = JSON.stringify(o); chars -= before - size(m); shortened++;
+    }
+  }
   // 2. the oldest whole exchanges (a user message and everything up to the next one), never the current task
   const start = messages[0]?.role === 'system' ? 1 : 0;
   while (chars > budget) {
