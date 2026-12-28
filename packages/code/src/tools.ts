@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 
 /** The folder as ~/... when it is inside the home folder (shorter, and no user name on screen). */
 export function homeShort(p: string, home = os.homedir()): string {
@@ -148,6 +149,22 @@ export class Workspace {
   /** Undo stack: each entry is the files one change touched, with their content before (null: did not exist). */
   readonly history: { what: string; files: { file: string; before: string | null; after?: string }[] }[] = [];
   constructor(root: string, readonly ask: Ask, readonly opts: { autoApprove?: boolean; timeoutMs?: number; searchMs?: number } = {}) { this.root = fs.realpathSync(root); }
+  /** NIGHT-3ai: each file's content (SHA-256) as r0 code last read, wrote or put back; write_file of a file that changed
+   *  since then (saved in the user's editor, changed by a command or /format) would replace it from older text. */
+  private known = new Map<string, string>();
+  private remember(f: string, content?: Buffer | string | null) {
+    try {
+      if (content === null || (content === undefined && !fs.existsSync(f))) { this.known.delete(f); return; }
+      if (content === undefined && fs.statSync(f).size > 50_000_000) { this.known.delete(f); return; }
+      this.known.set(f, createHash('sha256').update(content ?? fs.readFileSync(f)).digest('hex'));
+    } catch { this.known.delete(f); }
+  }
+  /** NIGHT-3ai: true when r0 code read or wrote f before and its content is different now. */
+  changedSinceRead(f: string): boolean {
+    const k = this.known.get(f);
+    if (!k) return false;
+    try { return fs.statSync(f).size <= 50_000_000 && createHash('sha256').update(fs.readFileSync(f)).digest('hex') !== k; } catch { return false; }
+  }
 
   /** The absolute path inside the root, or an error. Follows symbolic links of existing parts. */
   resolve(p: unknown): string {
@@ -267,6 +284,7 @@ export class Workspace {
     if (!(await this.secretOk(f))) return 'The user did not allow reading this file.';
     const st = fs.statSync(f);
     if (st.isDirectory()) return this.list(this.rel(f), 1);
+    this.remember(f);
     // Only the start of a big file is read (a log of several GB would otherwise fill the memory first).
     const fd = fs.openSync(f, 'r'), buf = Buffer.alloc(Math.min(st.size, MAX_READ * 4));
     let got = 0; try { got = fs.readSync(fd, buf, 0, buf.length, 0); } finally { fs.closeSync(fd); }
@@ -356,12 +374,16 @@ export class Workspace {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     try { replaceFile(f, after); }
     catch (e: any) { return `${this.rel(f)} could not be written (${e?.code ?? e?.message ?? e}${e?.code === 'ENOSPC' ? ': the disk is full' : ''}). The file is unchanged. Nothing was written.`; }
+    this.remember(f, after);
     this.history.push({ what: `${what} ${this.rel(f)}`, files: [{ file: f, before, after }] });
     return `Done: ${what.toLowerCase()} ${this.rel(f)}.`;
   }
   async write(p: unknown, content: string) {
     const f = this.resolve(p);
     if (!fs.existsSync(f)) return this.change(f, content, 'Create');
+    // NIGHT-3ai: the model read the file, then the user saved it in an editor (or a command or /format changed it): the
+    // whole new text comes from the older version, so the user's change would go, and with autoApprove nobody is asked.
+    if (this.changedSinceRead(f)) return `Not written: ${this.rel(f)} changed on disk after r0 code last read it (saved in an editor, or changed by a command or /format), so replacing the whole file from the older text would throw that change away. Nothing was written. Read the file again, then use edit_file for the part that changes, or write the whole file from its current text.`;
     const lazy = typeof content === 'string' ? placeholderLine(content, fs.statSync(f).size <= 50_000_000 ? fs.readFileSync(f, 'utf8') : '') : undefined;
     if (lazy) return `Not written: the new text of ${this.rel(f)} has a placeholder line instead of code ("${lazy.trim().slice(0, 80)}"), so writing it would delete what that line stands for. Nothing was written. Use edit_file for the part that changes, or write the whole file with every line.`;
     // NIGHT-3c: replacing a file that uses Windows line ends with text in plain newlines keeps its CRLF (else the
@@ -439,7 +461,7 @@ export class Workspace {
       if (moved.length) return `Not undone: ${moved.map((x) => this.rel(x.file)).join(', ')} changed after r0 code wrote ${moved.length === 1 ? 'it' : 'them'} (by you, a command or /format). Undo would throw those later changes away. Nothing was put back. /undo force puts back the version from before "${h.what}" anyway.`;
     }
     this.history.pop();
-    for (const { file, before } of h.files) { if (before === null) fs.rmSync(file, { force: true }); else replaceFile(file, before); }
+    for (const { file, before } of h.files) { if (before === null) fs.rmSync(file, { force: true }); else replaceFile(file, before); this.remember(file, before); }
     return `Undone: ${h.what}.`;
   }
 }
