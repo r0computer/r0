@@ -197,7 +197,31 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     }
     if (cmd === 'verify') {
       if (!pos[0]) { out(USAGE); return 2; }
-      const file = JSON.parse(fs.readFileSync(pos[0], 'utf8'));
+      // NIGHT-4al: the receipts file r0 serve --receipts and r0 endpoint write holds one {at, model, receipt} per line
+      // (lines of bare receipts too): every receipt is checked. A single such line is one receipt.
+      const text = fs.readFileSync(pos[0], 'utf8');
+      const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+      const unwrap = (x: any) => (x && typeof x === 'object' && !x.core && !x.kind && !x.record && x.receipt && typeof x.receipt === 'object' ? x.receipt : x);
+      if (lines.length > 1 && lines.every((l) => l.startsWith('{'))) {
+        let list: any[];
+        try { list = lines.map((l) => unwrap(JSON.parse(l))); } catch { list = []; }
+        if (list.length) {
+          const results: { ok: boolean; model?: string; answeredAt?: string; receiptHash?: string; checks: Check[] }[] = [];
+          for (const r of list) {
+            try { const v = await verifyReceiptFile(r, { ...net }); results.push({ ok: !v.checks.some((c) => c.status === 'fail'), model: r.core?.model, answeredAt: r.core?.answeredAt, receiptHash: r.receiptHash, checks: v.checks }); }
+            catch (e: any) { results.push({ ok: false, checks: [{ id: 'read', label: 'Read the receipt', status: 'fail', detail: e?.message ?? String(e), by: 'this computer' } as Check] }); }
+          }
+          const bad = results.filter((x) => !x.ok).length;
+          if (json) { out(JSON.stringify({ ok: !bad, receipts: results }, null, 1)); return bad ? 1 : 0; }
+          results.forEach((x, i) => {
+            out(`${x.ok ? MARK.pass : MARK.fail} receipt ${i + 1}: ${x.model ?? 'unreadable'}${x.answeredAt ? `, answered ${x.answeredAt}` : ''}`);
+            if (!x.ok) printChecks(x.checks.filter((c) => c.status === 'fail'), out);
+          });
+          out(bad ? `${bad} of ${results.length} receipts failed a check.` : `All ${results.length} receipts are valid.`);
+          return bad ? 1 : 0;
+        }
+      }
+      const file = unwrap(JSON.parse(text));
       if (file?.kind === 'r0-chat-proof') {
         // A chat's audit file: every answer's receipt, evidence and binding.
         if (!isChatProof(file)) { out('error: incomplete audit file'); return 1; }

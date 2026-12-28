@@ -22,7 +22,7 @@ export const CHECK_DOC: Record<string, string> = {
   e2ee: 'how-it-works.html#models', pq: 'security.html#post-quantum-protection', 'ohttp-key': 'how-it-works.html#2-encrypt',
   demo: 'how-it-works.html#demo-mode', simulated: 'how-it-works.html#demo-mode',
   // receipts and proofs
-  hash: R, enclave: R, content: R, reasoning: 'receipts.html#reasoning', checked: R, checkedlog: R, r0sig: R,
+  hash: R, read: R, enclave: R, content: R, reasoning: 'receipts.html#reasoning', checked: R, checkedlog: R, r0sig: R,
   r0pq: 'receipts.html#post-quantum-signature', anchor: 'receipts.html#onchain-records',
   evidence: 'receipts.html#full-proof', bundle: 'receipts.html#full-proof', shown: 'receipts.html#shared-answers', 'lcard-bind': 'receipts.html#shared-answers', 'lcard-system': 'receipts.html#shared-answers', 'lcard-readback': 'receipts.html#shared-answers', 'lcard-cite': 'receipts.html#shared-answers', 'lcard-turns': 'receipts.html#shared-answers', reply: 'receipts.html#proof-that-the-enclave-wrote-the-words',
   // the app itself and the key log

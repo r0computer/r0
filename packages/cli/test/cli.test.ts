@@ -97,6 +97,24 @@ describe('r0 command line', () => {
     expect(text).toMatch(/Receipt failed a check/);
   });
 
+  it('NIGHT-4al: verify reads the receipts file r0 serve --receipts and r0 endpoint write (one {at, model, receipt} per line), a single such line, and lines of bare receipts', async () => {
+    const good = JSON.parse(fs.readFileSync(receiptFile, 'utf8')), bad = JSON.parse(fs.readFileSync(tamperedFile, 'utf8'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-jsonl-'));
+    const line = (r: any) => JSON.stringify({ at: '2026-12-28T17:30:00.000Z', model: r.core.model, receipt: r });
+    const one = path.join(dir, 'one.json'); fs.writeFileSync(one, line(good) + '\n');
+    const a = await run('verify', one);
+    expect(a.code).toBe(0); expect(a.text).toMatch(/Receipt is valid/);
+    const all = path.join(dir, 'receipts.jsonl'); fs.writeFileSync(all, [line(good), line(bad), JSON.stringify(good)].join('\n') + '\n');
+    const b = await run('verify', all);
+    expect(b.code).toBe(1);
+    expect(b.text).toMatch(/receipt 1:[^]*receipt 2:[^]*\[FAIL\][^]*receipt 3:/);
+    expect(b.text).toMatch(/1 of 3 receipts failed a check/);
+    const j = JSON.parse((await run('verify', all, '--json')).text);
+    expect(j.receipts.map((x: any) => x.ok)).toEqual([true, false, true]);
+    const ok2 = path.join(dir, 'ok.jsonl'); fs.writeFileSync(ok2, [line(good), line(good)].join('\n'));
+    expect((await run('verify', ok2)).text).toMatch(/All 2 receipts are valid/);
+  });
+
   it('verify-share (U-verifyshare): a shared answer with the enclave reply passes from a file and a link; changed text fails, nothing printed', async () => {
     const wire: Uint8Array[] = []; let key: any;
     const r: any = await sdkChat({ api: API, fetchImpl: f, question: 'share me', tap: { wire: (c) => wire.push(c.slice()), key: (k) => { key = k; } } });

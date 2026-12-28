@@ -160,6 +160,11 @@ describe('X3 client', () => {
       if (typeof e === 'string') { expect(e).toBe('failed'); continue; } // has the shape of a receipt: its checks fail
       expect(e).toBeInstanceOf(R0Error); expect(e.type).toBe('invalid_request_error'); expect(e.message).toMatch(/not an r0 receipt|is not JSON/); // NIGHT-4x: text is read as JSON first
     }
+    // NIGHT-4al: a line of the receipts file ({ at, model, receipt }) is read as its receipt (here one whose checks fail)
+    const shaped = { core: {}, receiptHash: '0x1', r0: { signer: '0x1', signature: '0x1' }, r0pq: {} };
+    const how = (x: any) => r0.receipts.verify(x).then((r) => (r.ok ? 'passed' : 'failed'), (e) => e.message);
+    expect(await how(JSON.stringify({ at: 'now', model: 'm', receipt: shaped }))).toBe(await how(shaped));
+    expect(await how(shaped)).toBe('failed');
     await expect(r0.models.verify('no/such-model')).rejects.toBeInstanceOf(R0Error);
     // r0 down or busy: an error, never an empty list
     for (const down of [async () => { throw new TypeError('fetch failed'); }, async () => Response.json({ error: 'busy' }, { status: 503 }), async () => new Response('<html>', { status: 200 })] as any[]) {
