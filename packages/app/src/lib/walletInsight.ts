@@ -252,11 +252,24 @@ export function risksOf(chains: ChainReport[]): string[] {
     const zero = new Map<string, Set<string>>();
     for (const t of c.activity ?? []) if (t.amount === 0n) zero.set(t.other, (zero.get(t.other) ?? new Set()).add(t.tokenName));
     for (const [a, toks] of zero) out.push(`${n}: transfers of 0 ${[...toks].join(' / ')} with ${a}. Nothing moved: a transfer of nothing is a known scam trick (address poisoning) that puts a look-alike address in your history so you copy it next time. Never copy an address from your transaction history.`);
+    // NIGHT-2aj: the same trick with a speck of a real token received (0.000001 USDC): worth nothing, and not something
+    // people send each other.
+    const speck = new Map<string, Set<string>>();
+    for (const t of c.activity ?? []) if (t.dir === 'in' && isSpeck(t)) speck.set(t.other, (speck.get(t.other) ?? new Set()).add(`${formatUnits(t.amount, t.decimals)} ${t.tokenName}`));
+    for (const [a, got] of speck) out.push(`${n}: received only ${[...got].join(' and ')} from ${a}. An amount that small is worth nothing and is a known scam trick (address poisoning): it puts an address in your history that looks like one you use, so you copy it next time. Never copy an address from your transaction history.`);
     for (const [a, b] of lookAlikePairs(c.activity ?? [])) out.push(`${n}: ${a} and ${b} look alike (same first and last characters) but are different addresses, and both are in this history. One of them is most likely a scammer's look-alike (address poisoning). Compare every character, and never copy an address from your transaction history.`);
   }
   return out;
 }
 
+/** NIGHT-2aj: a received amount worth under about a cent: under 0.01 of a dollar coin, under 0.000005 of an ETH or a BTC
+ *  token. 0 is the NIGHT-2ah case. */
+const DOLLARS = new Set(['USDC', 'USDbC', 'DAI', 'USDT']);
+export function isSpeck(t: Pick<Transfer, 'amount' | 'decimals' | 'tokenName'>): boolean {
+  if (t.amount <= 0n) return false;
+  const unit = 10n ** BigInt(t.decimals);
+  return DOLLARS.has(t.tokenName) ? t.amount * 100n < unit : t.tokenName === 'cbBTC' ? t.amount * 10_000_000n < unit : t.amount * 200_000n < unit;
+}
 /** Same first 4 and last 4 hex characters, different address: what a wallet screen shows of an address. */
 const looksLike = (a: string, b: string) => { const x = a.toLowerCase(), y = b.toLowerCase(); return x !== y && x.slice(0, 6) === y.slice(0, 6) && x.slice(-4) === y.slice(-4); };
 function lookAlikePairs(activity: Transfer[]): [string, string][] {
@@ -315,7 +328,7 @@ export function insightText(x: Insight): string {
       const twins = new Set(lookAlikePairs(c.activity).flat().map((a) => a.toLowerCase()));
       for (const t of c.activity) {
         const ago = Math.max(1, Math.round((Number(c.block! - t.block) * BLOCK_SECS[c.chain]) / 3600));
-        L.push(`- ${t.dir === 'out' ? 'sent' : 'received'} ${formatUnits(t.amount, t.decimals)} ${t.tokenName} ${t.dir === 'out' ? 'to' : 'from'} ${t.other}${nm(t.other)} (block ${t.block}, about ${ago >= 48 ? Math.round(ago / 24) + ' days' : ago + (ago === 1 ? ' hour' : ' hours')} ago)${t.amount === 0n ? ' (nothing moved: see the checks below)' : ''}${twins.has(t.other.toLowerCase()) ? ' (LOOK-ALIKE of another address in this list: see the checks below)' : ''}`);
+        L.push(`- ${t.dir === 'out' ? 'sent' : 'received'} ${formatUnits(t.amount, t.decimals)} ${t.tokenName} ${t.dir === 'out' ? 'to' : 'from'} ${t.other}${nm(t.other)} (block ${t.block}, about ${ago >= 48 ? Math.round(ago / 24) + ' days' : ago + (ago === 1 ? ' hour' : ' hours')} ago)${t.amount === 0n ? ' (nothing moved: see the checks below)' : t.dir === 'in' && isSpeck(t) ? ' (a speck: see the checks below)' : ''}${twins.has(t.other.toLowerCase()) ? ' (LOOK-ALIKE of another address in this list: see the checks below)' : ''}`);
       }
       if (c.activityCut) L.push(`- and ${c.activityCut} older transfers in the same period, not listed`);
     }

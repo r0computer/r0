@@ -64,3 +64,27 @@ describe('NIGHT-2ai: NFT permissions are named as not checked', () => {
     expect(t).toMatch(/Not checked: NFT permissions \(approve all[^\n]*approval checker you trust/);
   });
 });
+
+// NIGHT-2aj: the same poisoning with a speck of real USDC received instead of 0.
+describe('NIGHT-2aj: a speck of a token received is flagged', () => {
+  it('0.000001 USDC in from an address is flagged, with the address in full', () => {
+    const x = report(chain([{ dir: 'in', ...usdc, amount: 1n, other: FAKE, block: 29_999_900n }]));
+    expect(x.risks.some((r) => r.includes('0.000001 USDC') && r.includes(FAKE) && /address poisoning/.test(r))).toBe(true);
+    expect(insightText(x)).toMatch(/received 0\.000001 USDC from 0x1234ffff[^\n]*a speck/);
+  });
+  it('ordinary small payments and tiny amounts sent out are not flagged', () => {
+    const x = report(chain([
+      { dir: 'in', ...usdc, amount: 10_000n, other: OTHER, block: 29_999_900n }, // 0.01 USDC
+      { dir: 'out', ...usdc, amount: 1n, other: REAL, block: 29_999_800n },
+      { dir: 'in', tokenName: 'WETH', decimals: 18, amount: 10n ** 13n, other: OTHER, block: 29_999_700n }, // 0.00001 ETH
+    ]));
+    expect(x.risks).toEqual([]);
+  });
+  it('a speck of WETH or cbBTC counts too', () => {
+    const x = report(chain([
+      { dir: 'in', tokenName: 'WETH', decimals: 18, amount: 10n ** 9n, other: FAKE, block: 29_999_900n },
+      { dir: 'in', tokenName: 'cbBTC', decimals: 8, amount: 1n, other: OTHER, block: 29_999_800n },
+    ]));
+    expect(x.risks.filter((r) => /a speck|received only/.test(r))).toHaveLength(2);
+  });
+});
