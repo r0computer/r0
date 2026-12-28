@@ -33,7 +33,7 @@ export function charBudget(context: number | undefined, maxOutput: number): numb
 export const stubOf = (content: string) => `[Output left out to fit the model's context. It began: ${content.slice(0, STUB_KEEP)}${content.length > STUB_KEEP ? '…' : ''}] Run the tool again if you need it.`;
 const isStub = (c: unknown) => typeof c === 'string' && c.startsWith('[Output left out to fit');
 
-export type Fit = { shortened: number; dropped: number; /** messages taken out (keepFrom moves back by this) */ removed: number; chars: number; fits: boolean };
+export type Fit = { shortened: number; dropped: number; /** messages taken out (keepFrom moves back by this) */ removed: number; chars: number; fits: boolean; /** NIGHT-3ak: newest outputs cut to fit */ cut?: number };
 
 /** Fits `messages` (changed in place) into `budget` characters together with `extra` (the tool list). `keepFrom` is the
  *  index of the current task's user message. */
@@ -57,11 +57,30 @@ export function fitMessages(messages: Msg[], keepFrom: number, budget: number, e
     chars -= gone.reduce((n, m) => n + size(m) + 1, 0);
     dropped++;
   }
-  return { shortened, dropped, removed, chars, fits: chars <= budget };
+  // 3. NIGHT-3ak: the newest tool output alone can be more than the model reads (a big file on a 16k model). It is cut
+  // to the room left, at a line end, with a note; otherwise the request is refused, and again after /clear.
+  let cut = 0;
+  if (chars > budget && lastTool !== -1) {
+    const i = messages.map((m) => m.role).lastIndexOf('tool'), m = messages[i];
+    if (m && typeof m.content === 'string') {
+      const room = weigh(m.content) - (chars - budget) - 400; // the note and JSON escapes
+      if (room > 0) {
+        let n = 0, k = 0;
+        for (; k < m.content.length; k++) { const c = m.content.charCodeAt(k); n += c < 0x80 ? 1 : c < 0x800 ? 2 : 4; if (n > room) break; }
+        const nl = m.content.lastIndexOf('\n', k);
+        const keep = m.content.slice(0, nl > k / 2 ? nl : k);
+        const lines = keep.split('\n').length;
+        const before = size(m);
+        m.content = `${keep}\n[Output cut to fit the model's context after ${lines} line${lines === 1 ? '' : 's'}. For a file, read the rest with a line range from line ${lines + 1}; for a command, narrow its output.]`;
+        chars -= before - size(m); cut++;
+      }
+    }
+  }
+  return { shortened, dropped, removed, chars, fits: chars <= budget, cut };
 }
 
 export function fitNote(f: Fit, model: string): string {
-  const parts = [f.shortened ? `${f.shortened} older tool output${f.shortened === 1 ? ' was' : 's were'} shortened` : '', f.dropped ? `the ${f.dropped} oldest exchange${f.dropped === 1 ? ' was' : 's were'} left out` : ''].filter(Boolean);
+  const parts = [f.shortened ? `${f.shortened} older tool output${f.shortened === 1 ? ' was' : 's were'} shortened` : '', f.dropped ? `the ${f.dropped} oldest exchange${f.dropped === 1 ? ' was' : 's were'} left out` : '', f.cut ? 'the newest tool output was cut' : ''].filter(Boolean);
   return `The conversation is getting longer than ${model} can read at once: ${parts.join(' and ')}. The model may read a file again. /clear starts a new conversation (files are kept).`;
 }
 
