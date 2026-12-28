@@ -27,6 +27,7 @@ const T = parseAbi(['function transfer(address,uint256)']);
 const feed = (usd) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const sims = []; let receipts = 0, ethBal = 10n ** 18n, txCount = 10;
+const SAFE = '0x' + '5afe'.repeat(10);
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
@@ -49,7 +50,7 @@ const node = http.createServer((req, res) => {
           const d = decodeFunctionData({ abi: T, data: call.data });
           return ok([{ calls: [{ status: '0x1', returnData: '0x' + '0'.repeat(63) + '1', logs: [{ address: USDC, topics: [TRANSFER, pad(call.from), pad(d.args[0])], data: '0x' + d.args[1].toString(16).padStart(64, '0') }] }] }]);
         }
-        case 'eth_getCode': return ok(p[0].toLowerCase() === USDC ? '0x6080' : '0x');
+        case 'eth_getCode': return ok(p[0].toLowerCase() === USDC || (p[0].toLowerCase() === SAFE && req.url.startsWith('/eth')) ? '0x6080' : '0x'); // NIGHT-2am: SAFE is a contract on Ethereum only
         case 'eth_getTransactionCount': return ok('0x' + txCount.toString(16));
         case 'eth_getTransactionReceipt': receipts++; return ok({ status: '0x1', transactionHash: p[0] });
       }
@@ -131,6 +132,12 @@ try {
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     await sheet.getByText(/"\u0430" \(U\+0430\)\. Letters from other alphabets can look exactly like a-z.*Nothing was sent\./).waitFor({ timeout: 30000 });
     assert.equal(await p.getByRole('button', { name: 'Send from my wallet' }).count(), 0);
+    // NIGHT-2am: a smart wallet on Ethereum with nothing at that address on Base: warned first, the user still decides
+    await p.locator('#send-to').fill(SAFE);
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await sheet.getByText(/Careful: this address is a smart wallet \(a contract, such as a Safe\) on Ethereum, but there is no wallet at this address on Base yet\./).waitFor({ timeout: 30000 });
+    if (name === 'mobile') await p.screenshot({ path: `${out}/b2-ethonly-${name}.png`, caret: 'initial' });
+    await sheet.getByRole('button', { name: 'Change', exact: true }).click(); // back to the form; nothing sent
     assert.equal((await sends()).length, 0);
 
     // 2. Ada from the address book, 150 USDC: above the limit, stopped before the wallet is asked

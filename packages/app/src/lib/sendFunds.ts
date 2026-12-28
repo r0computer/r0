@@ -128,6 +128,13 @@ export async function resolveRecipient(read: Reader, input: string, book: { addr
     const code = typeof c?.result === 'string' ? c.result : undefined;
     if (code === undefined) notes.push('r0 could not check whether this address is a contract.');
     else if (code !== '0x' && !/^0xef0100[0-9a-f]{40}$/i.test(code)) notes.push('This address is a contract, not a plain wallet. Smart wallets and exchange deposit addresses can be contracts: send only if the recipient gave you exactly this address.');
+    else if (code === '0x') {
+      // NIGHT-2am: a smart wallet on Ethereum (a Safe, often what an ENS name points to) does not always exist at the
+      // same address on Base; a transfer there can be lost for good (nothing on Base can move it). Said first.
+      const [e] = await read('ethereum', [{ method: 'eth_getCode', params: [r.address, 'latest'] }]).catch(() => [] as { result?: unknown }[]);
+      const onEth = typeof e?.result === 'string' ? e.result : undefined;
+      if (onEth && onEth !== '0x' && !/^0xef0100[0-9a-f]{40}$/i.test(onEth)) notes.unshift(ETH_ONLY_CONTRACT);
+    }
   }
   const names = await lookupNames(read, [r.address]).catch(() => ({} as Record<string, import('./names.ts').Name>));
   const n = names[lc(r.address)];
@@ -135,6 +142,9 @@ export async function resolveRecipient(read: Reader, input: string, book: { addr
   else if (n) r.knownName = n.name;
   return r;
 }
+
+/** NIGHT-2am: the address is a contract (a smart wallet such as a Safe) on Ethereum and nothing on Base. */
+export const ETH_ONLY_CONTRACT = 'Careful: this address is a smart wallet (a contract, such as a Safe) on Ethereum, but there is no wallet at this address on Base yet. A smart wallet on Ethereum does not always exist at the same address on Base, and what is sent there may be lost for good. Send only if the recipient confirms that this address receives on Base.';
 
 /** NIGHT-2g: contracts r0 itself knows on Base (the listed tokens and the swap contracts), by address. */
 export function fixedContract(a: string): string | undefined {
