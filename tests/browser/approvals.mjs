@@ -17,6 +17,7 @@ const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Mat
 const ME = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
 const USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
 const ROUTER = '0x' + 'aa'.repeat(20), PHISH = '0x' + 'bb'.repeat(20);
+const LOOK = '0xaaaa' + 'f'.repeat(32) + 'aaaa'; // NIGHT-2ah: a look-alike of ROUTER, put in the history by a 0 USDC transfer
 const APPROVAL = toEventSelector('Approval(address,address,uint256)'), TRANSFER = toEventSelector('Transfer(address,address,uint256)');
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const MAX = '0x' + 'f'.repeat(64), ZERO = '0x' + '0'.repeat(64);
@@ -45,7 +46,8 @@ const node = http.createServer((req, res) => {
             { address: USDC, blockNumber: '0x10', topics: [APPROVAL, pad(ME), pad(PHISH)], data: MAX },
             { address: USDC, blockNumber: '0x11', topics: [APPROVAL, pad(ME), pad(ROUTER)], data: MAX },
           ]);
-          if (f.topics[0] === TRANSFER) return ok([{ address: USDC, blockNumber: '0x' + (HEAD - 100).toString(16), transactionHash: '0x' + '12'.repeat(32), logIndex: '0x0', topics: [TRANSFER, pad(ME), pad(ROUTER)], data: '0x' + (3_000_000).toString(16) }]);
+          if (f.topics[0] === TRANSFER) return ok([{ address: USDC, blockNumber: '0x' + (HEAD - 100).toString(16), transactionHash: '0x' + '12'.repeat(32), logIndex: '0x0', topics: [TRANSFER, pad(ME), pad(ROUTER)], data: '0x' + (3_000_000).toString(16) },
+            { address: USDC, blockNumber: '0x' + (HEAD - 50).toString(16), transactionHash: '0x' + '13'.repeat(32), logIndex: '0x0', topics: [TRANSFER, pad(ME), pad(LOOK)], data: '0x0' }]);
           return ok([]);
         }
         case 'eth_call': {
@@ -90,6 +92,9 @@ try {
     assert.match(t, new RegExp(`unlimited USDC on Base to ${PHISH}[^\\n]*plain address`, 'i'));
     assert.match(t, new RegExp(`2 USDC on Base to ${ROUTER}[^\\n]*source published`, 'i'));
     assert.match(t, /Check[\s\S]*0xbbbb/);
+    // NIGHT-2ah: the 0 USDC transfer to a look-alike of an address this account paid is flagged on screen, both in full
+    assert.match(t, new RegExp(`transfers of 0 USDC with ${LOOK}[^\\n]*address poisoning`, 'i'));
+    assert.match(t, new RegExp(`(${LOOK} and ${ROUTER}|${ROUTER} and ${LOOK}) look alike`, 'i'));
     // W-suite B1 is off unless the gateway says walletActions: no Revoke button, the "soon" line stays
     assert.equal(await p.getByRole('button', { name: /^Revoke/ }).count(), 0, 'Revoke shown while switched off');
     await p.getByText('Revoke: soon.').waitFor();

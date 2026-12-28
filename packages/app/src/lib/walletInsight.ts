@@ -243,8 +243,23 @@ export function risksOf(chains: ChainReport[]): string[] {
     if (c.approvalsCut) out.push(`${n}: ${c.approvalsCut} more approvals were found than this report lists. Use an approval checker you trust to see all of them.`);
     if (c.unread.length) out.push(`${n}: this report is incomplete. Could not be read: ${c.unread.join(', ')}. Read it again before relying on it.`);
     if (c.isContract) out.push(`${n}: this address is a contract (for example a smart wallet or a multisig), not a plain key account.`);
+    // NIGHT-2ah: address poisoning. A scammer moves 0 (or a speck of) a token between this account and an address
+    // that starts and ends like one it really pays, so that a copy from the history picks the scammer's address.
+    const zero = new Map<string, Set<string>>();
+    for (const t of c.activity ?? []) if (t.amount === 0n) zero.set(t.other, (zero.get(t.other) ?? new Set()).add(t.tokenName));
+    for (const [a, toks] of zero) out.push(`${n}: transfers of 0 ${[...toks].join(' / ')} with ${a}. Nothing moved: a transfer of nothing is a known scam trick (address poisoning) that puts a look-alike address in your history so you copy it next time. Never copy an address from your transaction history.`);
+    for (const [a, b] of lookAlikePairs(c.activity ?? [])) out.push(`${n}: ${a} and ${b} look alike (same first and last characters) but are different addresses, and both are in this history. One of them is most likely a scammer's look-alike (address poisoning). Compare every character, and never copy an address from your transaction history.`);
   }
   return out;
+}
+
+/** Same first 4 and last 4 hex characters, different address: what a wallet screen shows of an address. */
+const looksLike = (a: string, b: string) => { const x = a.toLowerCase(), y = b.toLowerCase(); return x !== y && x.slice(0, 6) === y.slice(0, 6) && x.slice(-4) === y.slice(-4); };
+function lookAlikePairs(activity: Transfer[]): [string, string][] {
+  const addrs = [...new Map(activity.map((t) => [t.other.toLowerCase(), t.other])).values()];
+  const pairs: [string, string][] = [];
+  for (let i = 0; i < addrs.length; i++) for (let j = i + 1; j < addrs.length; j++) if (looksLike(addrs[i], addrs[j])) pairs.push([addrs[i], addrs[j]]);
+  return pairs;
 }
 
 export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -293,9 +308,10 @@ export function insightText(x: Insight): string {
       const days = (c.activityBlocks! * BLOCK_SECS[c.chain]) / 86400;
       L.push(`Recent transfers of the listed tokens in the last ${c.activityBlocks!.toLocaleString('en')} blocks (about ${days >= 2 ? Math.round(days) + ' days' : Math.round(days * 24) + ' hours'})${c.activityPartial ? ' (incomplete: some blocks could not be read)' : ''}, newest first. ETH sent directly is not in this list (it leaves no log):`);
       if (!c.activity.length) L.push('- none found');
+      const twins = new Set(lookAlikePairs(c.activity).flat().map((a) => a.toLowerCase()));
       for (const t of c.activity) {
         const ago = Math.max(1, Math.round((Number(c.block! - t.block) * BLOCK_SECS[c.chain]) / 3600));
-        L.push(`- ${t.dir === 'out' ? 'sent' : 'received'} ${formatUnits(t.amount, t.decimals)} ${t.tokenName} ${t.dir === 'out' ? 'to' : 'from'} ${t.other}${nm(t.other)} (block ${t.block}, about ${ago >= 48 ? Math.round(ago / 24) + ' days' : ago + (ago === 1 ? ' hour' : ' hours')} ago)`);
+        L.push(`- ${t.dir === 'out' ? 'sent' : 'received'} ${formatUnits(t.amount, t.decimals)} ${t.tokenName} ${t.dir === 'out' ? 'to' : 'from'} ${t.other}${nm(t.other)} (block ${t.block}, about ${ago >= 48 ? Math.round(ago / 24) + ' days' : ago + (ago === 1 ? ' hour' : ' hours')} ago)${t.amount === 0n ? ' (nothing moved: see the checks below)' : ''}${twins.has(t.other.toLowerCase()) ? ' (LOOK-ALIKE of another address in this list: see the checks below)' : ''}`);
       }
       if (c.activityCut) L.push(`- and ${c.activityCut} older transfers in the same period, not listed`);
     }
@@ -315,7 +331,7 @@ export function insightText(x: Insight): string {
 /** Adds a risk when the address imitates one of the user's own, or one of its spenders does. */
 export async function addImitations(x: Insight, own: { address: string; label: string }[]): Promise<void> {
   const { imitates, imitationText } = await import('./addressBook.ts');
-  for (const a of new Set([x.address, ...x.chains.flatMap((c) => c.approvals.map((p) => p.spender))].map((s) => s.toLowerCase()))) {
+  for (const a of new Set([x.address, ...x.chains.flatMap((c) => [...c.approvals.map((p) => p.spender), ...(c.activity ?? []).map((t) => t.other)])].map((s) => s.toLowerCase()))) {
     const hit = imitates(a, own);
     if (hit) x.risks.unshift(imitationText(a, hit));
   }
