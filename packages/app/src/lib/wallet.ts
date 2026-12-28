@@ -8,7 +8,7 @@ import * as vault from './vault.ts';
 import { relayRpc, relayTransport } from './chainRelay.ts';
 import { loadConfig } from './api.ts';
 import { connectBaseAccount, signWithBaseAccount } from './baseAccount.ts'; // not loaded on demand: Safari opens a window only while the click is fresh
-import { walletAccount, ensureChain } from './walletAsk.ts';
+import { walletAccount, ensureChain, WalletError } from './walletAsk.ts';
 import { browserEth } from './browserWallet.ts';
 
 export type PayWallet =
@@ -213,6 +213,29 @@ export function mainnetPayRefusal(w: PayWallet | undefined): string | undefined 
   return 'Credits bought with real USDC on Base are paid only from a wallet app you control (a browser wallet such as MetaMask, Rabby or the Coinbase Wallet app). Wallets kept on this device and passkey accounts are for test money only. Connect a browser wallet in Account. Nothing was paid.';
 }
 
+/** NIGHT-2ae: a phone wallet asked to sign a payment lets the user switch accounts on the same screen; it then signs
+ *  with the other account and the payment service refuses with a code word (invalid_exact_evm_signature). The signature
+ *  is checked here first: a plain 65-byte signature that recovers to another address is stopped before anything is
+ *  sent. A contract account (smart wallet, delegated account) signs in its own way, so an address with code, a longer
+ *  signature or a failed recovery is let through as before. Returns the sentence to show, or undefined. */
+export async function otherSigner(m: any, signature: string, address: string, hasCode: () => Promise<boolean>): Promise<string | undefined> {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) return undefined;
+  const { recoverTypedDataAddress } = await import('viem');
+  const got = await recoverTypedDataAddress({ ...m, signature } as any).catch(() => undefined);
+  if (!got || got.toLowerCase() === address.toLowerCase()) return undefined;
+  if (await hasCode().catch(() => true)) return undefined;
+  return `Your wallet signed with another account (${got}), not ${address}. Switch the wallet back to ${address}, or tap "Use" for the other account in Account, then buy again. Nothing was paid.`;
+}
+/** Signs with a browser wallet and stops a signature from another account (otherSigner). */
+function checkedSign(wc: any, address: `0x${string}`): (m: any) => Promise<`0x${string}`> {
+  return async (m: any) => {
+    const sig = await wc.signTypedData({ ...m, account: address });
+    const no = await otherSigner(m, sig, address, async () => { const code = await wc.getCode({ address }); return !!code && code !== '0x'; });
+    if (no) throw new WalletError(no);
+    return sig;
+  };
+}
+
 /** The signer x402 needs (address, EIP-712 typed-data signing, contract reads) for the chosen wallet. `net` 'main'
  *  (MAIN2-c, off): Base mainnet, browser wallets only (mainnetPayRefusal). */
 export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): Promise<{ address: `0x${string}`; signTypedData: (m: any) => Promise<`0x${string}`>; readContract: (a: any) => Promise<unknown> }> {
@@ -228,7 +251,7 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
     await ensureChain(eth, 8453); // plain sentence on every refusal; the payment is never signed on another network
     // the wallet's own node reads the token (no RPC origin is allowed by the page's policy)
     const wc = createWalletClient({ account: address, chain: base, transport: custom(eth) }).extend(publicActions);
-    return { address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: address }), readContract: (a: any) => wc.readContract(a) };
+    return { address, signTypedData: checkedSign(wc, address), readContract: (a: any) => wc.readContract(a) };
   }
   if (w.kind === 'smart') {
     // P4e: the passkey signs (one prompt per payment). Before the first payment the account is not deployed yet, so the
@@ -264,5 +287,5 @@ export async function x402Signer(w: PayWallet, net: 'test' | 'main' = 'test'): P
   // the network if the wallet does not know it, and a plain sentence on every refusal; never signed on another network.
   await ensureChain(eth, 84532);
   const wc = createWalletClient({ account: address, chain: baseSepolia, transport: custom(eth) }).extend(publicActions);
-  return { address, signTypedData: (m: any) => wc.signTypedData({ ...m, account: address }), readContract: (a: any) => wc.readContract(a) };
+  return { address, signTypedData: checkedSign(wc, address), readContract: (a: any) => wc.readContract(a) };
 }
