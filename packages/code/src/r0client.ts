@@ -82,7 +82,7 @@ export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelCl
     async complete(p, signal): Promise<Reply> {
       const c = await r0.chat.completions.create({ model: p.model, messages: p.messages, tools: p.tools, tool_choice: 'auto', max_tokens: opts.maxTokens ?? 4096 }, { signal });
       const m = c?.choices?.[0]?.message ?? {};
-      return { content: m.content ?? null, tool_calls: m.tool_calls, verification: c?.r0?.verification && { state: c.r0.verification.state, provider: c.r0.verification.provider }, ...(isShielded(p.model) ? {} : { proof: requestCheck(c?.r0) }), credits: isShielded(p.model) ? 0 : (await price())[p.model] };
+      return { content: m.content ?? null, tool_calls: m.tool_calls, ...(c?.choices?.[0]?.finish_reason === 'length' ? { cut: true } : {}), verification: c?.r0?.verification && { state: c.r0.verification.state, provider: c.r0.verification.provider }, ...(isShielded(p.model) ? {} : { proof: requestCheck(c?.r0) }), credits: isShielded(p.model) ? 0 : (await price())[p.model] };
     },
   };
 }

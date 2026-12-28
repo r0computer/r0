@@ -7,7 +7,7 @@ import { charBudget, fitMessages, fitNote, weigh, wellFormed } from './fit.ts';
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export type Msg = { role: 'system' | 'user'; content: string } | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] } | { role: 'tool'; tool_call_id: string; content: string };
-export interface Reply { content: string | null; tool_calls?: ToolCall[]; verification?: { state: string; provider: string }; /** CODE-proof: the enclave check of this request */ proof?: RequestCheck; credits?: number }
+export interface Reply { content: string | null; tool_calls?: ToolCall[]; verification?: { state: string; provider: string }; /** CODE-proof: the enclave check of this request */ proof?: RequestCheck; credits?: number; /** NIGHT-3an: the reply stopped at the output limit (finish_reason 'length') */ cut?: boolean }
 export interface ModelClient { /** NIGHT-3h: the model's context in tokens and the answer's token limit, when known */ context?(model: string): Promise<{ context?: number; maxOutput: number }>; complete(p: { model: string; messages: Msg[]; tools: { type: 'function'; function: { name: string; description: string; parameters: Record<string, unknown> } }[] }, signal?: AbortSignal): Promise<Reply> }
 export type Event =
   | { type: 'text'; text: string }
@@ -73,9 +73,13 @@ export class Agent {
       const calls = (r.tool_calls ?? []).filter((c) => c?.function?.name);
       this.messages.push({ role: 'assistant', content: r.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
       if (r.content) on({ type: 'text', text: r.content });
-      if (!calls.length) return;
+      // NIGHT-3an: an answer that stopped at the output limit ended as if it were whole
+      if (!calls.length) { if (r.cut) on({ type: 'note', text: `The answer stopped at the model's output limit${lim ? ` (${lim.maxOutput} tokens)` : ''}. Say "go on" for the rest.` }); return; }
       for (const c of calls) {
-        const result = await this.runTool(c.function.name, c.function.arguments);
+        const result = await this.runTool(c.function.name, c.function.arguments, r.cut ? lim?.maxOutput ?? 0 : undefined);
+        // NIGHT-3an: arguments that are not JSON stay out of the history (some providers refuse every later request
+        // whose history holds them); the model has the error and its own text
+        if (typeof c.function.arguments === 'string' && c.function.arguments && !parses(c.function.arguments)) c.function.arguments = '{}';
         on({ type: 'tool', name: c.function.name, args: c.function.arguments, result });
         this.messages.push({ role: 'tool', tool_call_id: c.id, content: wellFormed(result.slice(0, 60_000)) });
       }
@@ -83,18 +87,25 @@ export class Agent {
     on({ type: 'stop', reason: `stopped after ${MAX_STEPS} steps; say "go on" to continue` });
   }
 
-  async runTool(name: string, rawArgs: string): Promise<string> {
+  /** cut: the reply stopped at the output limit (the limit in tokens, 0 when unknown) */
+  async runTool(name: string, rawArgs: string, cut?: number): Promise<string> {
     this.ws.note = undefined;
-    const r = await this.runToolInner(name, rawArgs);
+    const r = await this.runToolInner(name, rawArgs, cut);
     const note = this.ws.note; this.ws.note = undefined;
     // NIGHT-3g: a refusal with the user's own words: the model should follow them, not try the same again
     return note ? `${r} The user said instead: "${note}". Do what the user said; if it is unclear, ask.` : r;
   }
 
-  private async runToolInner(name: string, rawArgs: string): Promise<string> {
+  private async runToolInner(name: string, rawArgs: string, cut?: number): Promise<string> {
     let args: any;
     // Some providers send the arguments as an object instead of a JSON string.
-    try { args = rawArgs && typeof rawArgs === 'object' ? rawArgs : rawArgs ? JSON.parse(rawArgs) : {}; } catch { return 'Error: the arguments were not valid JSON. Send them again as JSON.'; }
+    try { args = rawArgs && typeof rawArgs === 'object' ? rawArgs : rawArgs ? JSON.parse(rawArgs) : {}; }
+    catch (e) {
+      // NIGHT-3an: a call cut off at the output limit (a big write_file) was told only to send its JSON again, so the
+      // model sent the same call, cut off at the same place, until the step limit
+      if (cut !== undefined || endsEarly(String(rawArgs), (e as Error).message)) return cutOff(name, cut);
+      return 'Error: the arguments were not valid JSON. Send them again as JSON.';
+    }
     try {
       if (name.startsWith('mcp__')) {
         if (this.mode === 'plan') return 'Refused: plan mode allows only reading the project. Write the plan instead.';
@@ -107,4 +118,13 @@ export class Agent {
       return await this.ws.call(name, args);
     } catch (e) { return `Error: ${(e as Error).message}`; }
   }
+}
+
+/** the JSON error is at its very end: the text stopped, it was not written wrong */
+export const endsEarly = (raw: string, msg: string) => /end of (JSON|data)|Unterminated/i.test(msg) || Number(/position (\d+)/.exec(msg)?.[1] ?? -1) >= raw.trimEnd().length;
+const parses = (s: string) => { try { JSON.parse(s); return true; } catch { return false; } };
+
+/** NIGHT-3an: what the model is told about a call cut off at its output limit */
+export function cutOff(name: string, limit?: number): string {
+  return `Error: this ${name} call was cut off at the model's output limit${limit ? ` (${limit} tokens)` : ''}, so its arguments are incomplete. Nothing was run or written. Do not send the same call again: it would be cut off at the same place.${/write|edit/.test(name) ? ' Write a big file in parts: write_file with a first part well under the limit, then add the rest with edit_file, one part per call.' : ' Send a shorter call.'}`;
 }
