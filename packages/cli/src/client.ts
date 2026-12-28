@@ -51,7 +51,8 @@ export interface Chunk { id: string; object: 'chat.completion.chunk'; created: n
 const NO_CREDITS_CODE = 'insufficient_credits';
 export class R0Error extends Error {
   /** NIGHT-4n: a finer reason when r0 gives one: 'insufficient_credits' (no credits left: buy or claim more; status
-   *  402), 'model_not_found' (status 404), 'aborted' / 'timeout' (NIGHT-4s: stopped by the caller's own signal). */
+   *  402), 'model_not_found' (status 404), 'aborted' / 'timeout' (NIGHT-4s: stopped by the caller's own signal),
+   *  'free_credits_used_up' (NIGHT-4ae: the free tier is used up for today; status 429). */
   readonly code?: string;
   constructor(message: string, readonly type: string, readonly status?: number, code?: string) { super(message); this.name = 'R0Error'; if (code) this.code = code; }
 }

@@ -344,13 +344,24 @@ describe('NIGHT-4e: free tier used up on the command line', () => {
     const h = agentHandler({ api: API, fetchImpl: usedUp(f), freeHint: 'agent-api.html#start-it' });
     const r = await post(h, { messages: [{ role: 'user', content: 'hi' }] });
     expect(r.status).toBe(429);
-    const m: string = ((await r.json()) as any).error.message;
+    const e0 = ((await r.json()) as any).error, m: string = e0.message;
+    expect(e0.code).toBe('free_credits_used_up'); // NIGHT-4ae: a program can tell it from other refusals
     expect(m).toMatch(/^Today's free credits are used up/);
     expect(m).toContain('R0_CODE');
     expect(m).toContain('--key-file FILE');
     expect(m).toContain('https://docs.r0.computer/agent-api.html#start-it');
     const s = await (await post(h, { stream: true, messages: [{ role: 'user', content: 'hi' }] })).text();
     expect(s).toContain('R0_CODE');
+    expect(JSON.parse(s.split('\n\n')[0].slice(6)).error.code).toBe('free_credits_used_up');
+  });
+
+  it('NIGHT-4ae: free for everyone used up has the same code; other 429s have none', async () => {
+    const say = (msg: string, status = 429) => ((u: any, i: any) => String(u).endsWith('/credits/free') ? Promise.resolve(Response.json({ error: msg }, { status })) : f(u, i)) as typeof fetch;
+    const all = await (await post(agentHandler({ api: API, fetchImpl: say("Today's free credits for everyone are used up. They reset at 00:00 UTC. You can also use a code or buy credits.") }), { messages: [{ role: 'user', content: 'hi' }] })).json() as any;
+    expect(all.error).toMatchObject({ type: 'r0_error', code: 'free_credits_used_up' });
+    expect(all.error.message).toMatch(/for everyone are used up/);
+    const busy = await post(agentHandler({ api: API, fetchImpl: say('busy', 503) }), { messages: [{ role: 'user', content: 'hi' }] });
+    expect(((await busy.json()) as any).error.code).toBeUndefined();
   });
 
   it('no hint with paid credits, for other errors, or without freeHint (the SDK adds its own)', async () => {

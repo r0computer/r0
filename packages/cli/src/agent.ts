@@ -366,6 +366,10 @@ const err = (status: number, message: string, type = 'invalid_request_error', co
  *  retried it twice with backoff (they retry 5xx and 429, not 402). */
 export const NO_CREDITS = 'insufficient_credits';
 const noCredits = (m: string) => Object.assign(new Error(m), { code: NO_CREDITS });
+/** NIGHT-4ae: the free tier used up for today (this address, or everyone) is status 429 with its own code, so a program can
+ *  switch to a code or credits instead of reading the sentence; it was 429 r0_error with no code, like any other refusal. */
+export const FREE_USED_UP_CODE = 'free_credits_used_up';
+const freeGone = (e: any, m: string) => e?.status === 429 && /free credits/i.test(m) && /used up/i.test(m);
 
 /** NIGHT-4z: the request fields r0 reads (and the usual ones of OpenAI's clients that it lets through). */
 const FIELDS = ['model', 'messages', 'max_tokens', 'max_completion_tokens', 'stream', 'stream_options', 'temperature', 'top_p', 'presence_penalty',
@@ -528,7 +532,7 @@ export function agentHandler(o: ServeOptions) {
         // r0 being down: a 502 made OpenAI's own clients retry it twice with backoff before showing the error
         if (notListed(e)) return new Response(JSON.stringify({ error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
         if (e?.code === NO_CREDITS) return err(402, m, 'r0_error', NO_CREDITS);
-        return err(e?.status === 429 ? 429 : 502, m, 'r0_error');
+        return err(e?.status === 429 ? 429 : 502, m, 'r0_error', freeGone(e, m) ? FREE_USED_UP_CODE : undefined);
       }
     }
 
@@ -549,7 +553,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : {}) } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : freeGone(e, m) ? { code: FREE_USED_UP_CODE } : {}) } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },

@@ -111,7 +111,8 @@ can be paid from r0's own hosts.
 - `r0.receipts.verifyShieldedRecord(fileText, { question, answer })` (soon: the sealed Shielded path is not running yet): a Shielded record, signed by r0's forwarder enclave. Checks its signature, its build in r0's key log and its hash on Base; with the exact messages sent (placeholders included) and the answer, both hashes. It says this text went to the provider and this answer came back, unchanged, at this time. It does not prove which model wrote the answer, and the provider read the text.
 - `R0Error` with `type`: `r0_verification_failed` (a check failed, **nothing was sent**), `invalid_request_error` or
   `r0_error`; and `code` where r0 knows more: `insufficient_credits` (status 402: no credits left and none can be
-  bought) or `model_not_found` (404). A call you stop with `{ signal }` (an AbortController or `AbortSignal.timeout(ms)`)
+  bought), `free_credits_used_up` (429: the free tier is used up for today; pass `code` or credits instead of `free: true`)
+  or `model_not_found` (404). A call you stop with `{ signal }` (an AbortController or `AbortSignal.timeout(ms)`)
   throws `name` `AbortError`, `type` `aborted`, `code` `aborted` or `timeout`, also in the middle of a stream: do not retry it as an r0 failure.
 
 Full guide: https://docs.r0.computer/build.html
