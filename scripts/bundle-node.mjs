@@ -24,7 +24,8 @@ const forks = {
 };
 const noNode = { name: 'no-node', setup(b) { b.onResolve({ filter: /^node:/ }, (a) => ({ path: a.path, namespace: 'no-node' })); b.onLoad({ filter: /.*/, namespace: 'no-node' }, () => ({ contents: 'module.exports = {}', loader: 'js' })); } };
 const res = await build({ metafile: all, entryPoints: [entry], outfile, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning', plugins: [...(browser ? [noNode] : []), forks],
-  ...(browser ? { platform: 'browser', target: 'es2022', minify: true, legalComments: 'eof' } : all ? { banner: { js: "import { createRequire as __r0cr } from 'node:module'; const require = __r0cr(import.meta.url);" } } : {}) });
+  // REVIEW-B: __R0_BROWSER__ drops Node-only extras from the web file (Shielded's word lists, about 400 KB)
+  ...(browser ? { platform: 'browser', target: 'es2022', minify: true, legalComments: 'eof', define: { __R0_BROWSER__: 'true' } } : all ? { banner: { js: "import { createRequire as __r0cr } from 'node:module'; const require = __r0cr(import.meta.url);" } } : {}) });
 
 // --all ships third-party code inside one file: write every bundled package's licence next to it
 // (<out>.LICENSES.txt), and refuse licences outside MIT / Apache-2.0 / BSD / ISC / MPL-2.0.

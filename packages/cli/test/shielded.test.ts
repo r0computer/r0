@@ -88,6 +88,13 @@ describe('S1-dev: Shielded in the SDK', () => {
     expect(JSON.stringify(res)).not.toMatch(/verified|end-to-end/i);
   });
 
+  it('REVIEW-B: a name without a cue in mid-sentence is swapped too, as in the app', async () => {
+    const r0 = client(e);
+    await r0.chat.completions.create({ model: HAIKU, messages: [{ role: 'user', content: 'Sarah owes her supplier Tunde money for the cement. Draft a reminder.' }] });
+    const up = JSON.stringify(e.sent[e.sent.length - 1].messages);
+    expect(up).not.toMatch(/Tunde|Sarah/); expect(up).toMatch(/supplier \[PERSON_2\] money/);
+  });
+
   it('streaming: the answer comes back with the values restored, also when a placeholder is split over two pieces', async () => {
     const r0 = client(e);
     let text = '', last: any;

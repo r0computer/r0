@@ -21,7 +21,7 @@ describe('NIGHT-4k browser file size', () => {
 
   it('leaves out word lists, other chains and unused viem code', async () => {
     const r = await build({ metafile: true, write: false, entryPoints: [path.join(src, 'browser.ts')], outfile: '/tmp/r0-night4k.mjs', bundle: true, format: 'esm',
-      platform: 'browser', target: 'es2022', minify: true, plugins: [noNode], logLevel: 'error' });
+      platform: 'browser', target: 'es2022', minify: true, plugins: [noNode], logLevel: 'error', define: { __R0_BROWSER__: 'true' } }); // as scripts/bundle-node.mjs --browser
     const out = Object.values(r.metafile!.outputs).find((o) => o.entryPoint)!;
     const names = Object.keys(out.inputs).filter((k) => out.inputs[k].bytesInOutput > 0);
     expect(names.filter((k) => /bip39\/esm\/wordlists\/(?!english)/.test(k))).toEqual([]);

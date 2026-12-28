@@ -4,13 +4,14 @@
 // swap, lib/shield.ts) and put back in the answer here. Paid with program tickets (blind, from the invite code; r0
 // cannot link a message to the code). Never called verified or end-to-end: answers say "Shielded: the model's provider
 // reads this" and carry no receipt.
-import { findPersonal, shield, unshield, unshieldStream, emptyMap, type ShieldMap, type ShieldKind } from '../../app/src/lib/shield.ts';
+import { findPersonal, shield, unshield, unshieldStream, emptyMap, loadShieldWords, type ShieldMap, type ShieldKind } from '../../app/src/lib/shield.ts';
 import { shieldedChat, shieldedTickets } from '../../attest/src/shieldedChat.ts';
 import { prepareToken, issuerKeyId, PROGRAM_TICKET_ORIGIN } from '../../attest/src/credits.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { config, relayOpts, verifyKeyLog, type Options } from './sdk.ts';
 import type { TokenPool } from './agent.ts';
 
+declare const __R0_BROWSER__: boolean | undefined; // set by scripts/bundle-node.mjs --browser
 export const SHIELDED_PREFIX = 'shielded/';
 /** The label every Shielded answer carries. */
 export const SHIELDED_LABEL = "Shielded: the model's provider reads this";
@@ -87,6 +88,8 @@ export async function shieldedCompletion(o: Options & ShieldedSetup & { tickets:
   if (!m) throw Object.assign(new Error(`${p.model} is not a listed Shielded model`), { status: 404 });
   if (p.tools && !(sh.programs.tools ?? []).includes(p.model)) throw Object.assign(new Error(`${m.name} does not take tools in Shielded mode`), { status: 400 });
   for (const x of p.messages) if (x.content !== undefined && x.content !== null && typeof x.content !== 'string') throw Object.assign(new Error('Shielded models take text only here: images and other parts cannot be swapped on this computer, so they are not sent'), { status: 400 });
+  // REVIEW-B: names without a cue, as in the app (word lists, loaded once). Not in the SDK's web file, which stays small.
+  if (!(typeof __R0_BROWSER__ !== 'undefined' && __R0_BROWSER__)) await loadShieldWords();
   const { messages, map, swapped } = shieldRequest(p.messages);
   const answer = unshieldStream(map), think = unshieldStream(map);
   const calls: { id: string; name: string; args: string }[] = [];
