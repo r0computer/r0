@@ -11,7 +11,17 @@ export const CHARS_PER_TOKEN = 3.2;
 /** r0's gateway takes at most 1.5 MB of encrypted body; NEAR's envelope is hex (two characters a byte). */
 export const MAX_BODY_CHARS = 700_000;
 export const STUB_KEEP = 300;
-const size = (x: unknown) => JSON.stringify(x).length;
+/** NIGHT-3aj: what a text weighs in "characters of English": the budget counts 3.2 of them a token and one a byte of
+ *  r0's body. A character outside ASCII is 2 or more bytes in UTF-8; Cyrillic, Greek, Arabic or Hebrew (2 bytes) is
+ *  about 2 characters a token, Chinese, Japanese, Korean and the rest of the plane (3 bytes) up to about 1 token each
+ *  (counted as 4), an emoji (4 bytes, two halves here) 1 to 3 tokens. Counting them as 1 made such projects outgrow
+ *  the model unseen. */
+export function weigh(s: string): number {
+  let n = s.length;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c >= 0x80) n += c < 0x800 ? 1 : 3; }
+  return n;
+}
+const size = (x: unknown) => weigh(JSON.stringify(x));
 export const roughTokens = (chars: number) => Math.ceil(chars / CHARS_PER_TOKEN);
 
 /** Characters that fit: the model's context minus its answer and a tenth for the rough count, and the body limit. */

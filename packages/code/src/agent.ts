@@ -3,7 +3,7 @@
 import { TOOLS, type Workspace } from './tools.ts';
 import type { McpHub } from './mcp.ts';
 import type { RequestCheck } from './proof.ts';
-import { charBudget, fitMessages, fitNote } from './fit.ts';
+import { charBudget, fitMessages, fitNote, weigh } from './fit.ts';
 
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export type Msg = { role: 'system' | 'user'; content: string } | { role: 'assistant'; content: string | null; tool_calls?: ToolCall[] } | { role: 'tool'; tool_call_id: string; content: string };
@@ -62,7 +62,7 @@ export class Agent {
       if (signal?.aborted) { if (step === 0) drop(); else this.lastEnd = 'partial'; on({ type: 'stop', reason: 'stopped by you' }); return; }
       // NIGHT-3h: fitted to the model before every request; said once per task
       const tools = this.tools();
-      if (lim) { const f = fitMessages(this.messages, mark, charBudget(lim.context, lim.maxOutput), JSON.stringify(tools).length); mark -= f.removed; if ((f.shortened || f.dropped) && !noted) { noted = true; on({ type: 'note', text: fitNote(f, this.model) }); } }
+      if (lim) { const f = fitMessages(this.messages, mark, charBudget(lim.context, lim.maxOutput), weigh(JSON.stringify(tools))); mark -= f.removed; if ((f.shortened || f.dropped) && !noted) { noted = true; on({ type: 'note', text: fitNote(f, this.model) }); } }
       let r: Reply;
       try { r = await this.client.complete({ model: this.model, messages: this.messages, tools }, signal); }
       catch (e) { if (step === 0) drop(); else this.lastEnd = 'partial'; throw e; }
