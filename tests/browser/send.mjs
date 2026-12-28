@@ -4,6 +4,8 @@
 // Checks: a look-alike of a saved address is blocked (no Send button, no wallet request); above 100 USD stops before
 // the wallet is asked; Send waits for the "I compared the full address" tick; a signed send to the saved entry is
 // exactly USDC.transfer(entry, amount) on Base, the receipt is read and "Sent" shown; the form is locked while it runs.
+// NIGHT-2ad: the page dies while the wallet is open and the wallet sends anyway: the next review card says so and holds
+// Send until "I checked my wallet".
 // Usage: node tests/browser/send.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
@@ -24,7 +26,7 @@ const AGG = parseAbi(['function latestRoundData() view returns (uint80, int256, 
 const T = parseAbi(['function transfer(address,uint256)']);
 const feed = (usd) => encodeFunctionResult({ abi: AGG, functionName: 'latestRoundData', result: [1n, BigInt(Math.round(usd * 1e8)), 0n, BigInt(Math.floor(Date.now() / 1000) - 60), 1n] });
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
-const sims = []; let receipts = 0, ethBal = 10n ** 18n;
+const sims = []; let receipts = 0, ethBal = 10n ** 18n, txCount = 10;
 const node = http.createServer((req, res) => {
   let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
     res.setHeader('content-type', 'application/json');
@@ -48,6 +50,7 @@ const node = http.createServer((req, res) => {
           return ok([{ calls: [{ status: '0x1', returnData: '0x' + '0'.repeat(63) + '1', logs: [{ address: USDC, topics: [TRANSFER, pad(call.from), pad(d.args[0])], data: '0x' + d.args[1].toString(16).padStart(64, '0') }] }] }]);
         }
         case 'eth_getCode': return ok(p[0].toLowerCase() === USDC ? '0x6080' : '0x');
+        case 'eth_getTransactionCount': return ok('0x' + txCount.toString(16));
         case 'eth_getTransactionReceipt': receipts++; return ok({ status: '0x1', transactionHash: p[0] });
       }
       return { jsonrpc: '2.0', id: c.id, error: { message: 'unexpected ' + c.method } };
@@ -70,7 +73,7 @@ try {
         if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [W.acct];
         if (method === 'eth_chainId') return W.chain;
         if (method === 'wallet_switchEthereumChain') { W.chain = params[0].chainId; return null; }
-        if (method === 'eth_sendTransaction') { if (W.slow) await new Promise((ok) => setTimeout(ok, W.slow)); return '0x' + 'cd'.repeat(32); }
+        if (method === 'eth_sendTransaction') { if (W.hold) return new Promise(() => {}); if (W.slow) await new Promise((ok) => setTimeout(ok, W.slow)); return '0x' + 'cd'.repeat(32); }
         throw Object.assign(new Error('unsupported ' + method), { code: 4200 });
       } };
     }, [ME]);
@@ -220,6 +223,51 @@ try {
     await sheet.getByText('Saved as "Bea" in your address book. Next time, pick it from there.').waitFor();
     await sheet.getByRole('tab', { name: 'Address book' }).click();
     await sheet.getByText('Bea', { exact: true }).waitFor();
+    // NIGHT-2ad: the page is gone (reloaded) while the wallet is open; the wallet sends it anyway. Back in r0, the next
+    // review card says that send may have gone through and holds Send until the user checked the wallet.
+    await sheet.getByRole('tab', { name: 'Send' }).click();
+    await p.locator('#send-book').click();
+    await p.getByRole('option', { name: /^Bea/ }).click();
+    await p.locator('#send-amount').fill('5');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await card.waitFor({ timeout: 30000 });
+    await card.getByLabel('I compared the full address with the one the recipient gave me').check();
+    await p.evaluate(() => { window.__wallet.hold = true; });
+    await go.click();
+    await sheet.getByText(/Confirm it in your wallet: 5 USDC to 0x90F7…b906/).waitFor({ timeout: 30000 });
+    await p.waitForFunction(() => window.__wallet.calls.some((c) => c.method === 'eth_sendTransaction' && /^0xa9059cbb0+90f79bf6/i.test(c.params[0].data) && window.__wallet.hold));
+    const nBefore = (await sends()).length;
+    await p.reload();
+    txCount = 11; // the wallet sent it after the page was gone
+    const unlock = p.getByRole('button', { name: 'Unlock' });
+    await Promise.race([unlock.waitFor({ timeout: 30000 }).then(() => unlock.click()), p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 })]);
+    await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 60000 });
+    await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await sheet.waitFor();
+    await sheet.getByRole('tab', { name: 'Send' }).click();
+    await p.locator('#send-book').click();
+    await p.getByRole('option', { name: /^Bea/ }).click();
+    await p.locator('#send-amount').fill('5');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    const warn = card.locator('.swap-asked');
+    await warn.waitFor({ timeout: 30000 });
+    assert.match(await warn.innerText(), /r0 asked your wallet for "5 USDC to 0x90F7…b906 on Base", and r0 was closed before the wallet answered\. This account has sent a transaction since then, so that send may have gone through\. Check your wallet's activity list and your balance before you send again\./);
+    await card.getByLabel('I compared the full address with the one the recipient gave me').check();
+    assert.equal(await go.isDisabled(), true, 'Send must wait until the user checked');
+    await p.screenshot({ path: `${out}/b2-asked-${name}.png`, caret: 'initial' });
+    await auditOrThrow(p, `send asked ${name}`, { dialog: '[role=dialog]' });
+    await warn.getByRole('button', { name: 'I checked my wallet' }).click();
+    await warn.waitFor({ state: 'detached' });
+    assert.equal(await go.isDisabled(), false);
+    assert.equal((await sends()).length, 0, 'a send went out from the reopened page by itself'); // (fresh page: its own call log)
+    assert.ok(nBefore >= 1);
+    // after "I checked": the next review has no note
+    await p.locator('#send-amount').fill('4');
+    await sheet.getByRole('button', { name: 'Review', exact: true }).click();
+    await card.getByText('Send 4 USDC on Base').waitFor({ timeout: 30000 });
+    await p.waitForTimeout(800);
+    assert.equal(await card.locator('.swap-asked').count(), 0);
+    txCount = 10;
     r[name] = 'ok';
     await ctx.close();
   }

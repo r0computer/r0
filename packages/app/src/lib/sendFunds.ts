@@ -14,6 +14,7 @@ import { pastedAddress } from './pastedAddress.ts';
 import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
 import { imitates } from './addressBook.ts';
 import { REPLACED_NOTE, slowNote, watchTx } from './txWatch.ts';
+import { noteAsked } from './openTrade.ts';
 import { type Eth, WalletError, walletAccount, ensureChain, stillSame, stillWaiting, TX_WAIT_NOTE, isDeclined, walletCode, afterTxError, txHashOf, NO_HASH, txRefusal } from './walletAsk.ts';
 
 export const CHAIN_ID = 8453;
@@ -279,6 +280,9 @@ export async function sendFunds(eth: Eth, read: Reader, p: { asset: Asset; amoun
     if (!sim.ok) throw new Error(`The send was tried on a copy of Base first and ${sim.why}. Nothing was sent.`);
     if (o.open && !o.open()) throw new Error('Closed. Nothing was sent.');
     await stillSame(eth, from, CHAIN_ID, 'Nothing was sent.');
+    // NIGHT-2ad (before the user is told to confirm): on a phone the page may be gone while the wallet app sends; the note (cleared by the form when the
+    // send ends in the page) makes the next send card wait until the user checked the wallet (as Swap, NIGHT-2f)
+    await noteAsked(onBase(read), { account: from, chainId: CHAIN_ID, what: `${amt} to ${p.to.address.slice(0, 6)}…${p.to.address.slice(-4)} on Base`, kind: 'send' });
     step('sign', `Confirm it in your wallet: ${amt} to ${p.to.address.slice(0, 6)}…${p.to.address.slice(-4)}. Check that the wallet shows the same full address.`);
     // NIGHT-2e: the recipient's balance before, so a sped-up send (new hash) can still be seen arriving
     const before = await balanceOf(read, p.asset, p.to.address).catch(() => undefined);

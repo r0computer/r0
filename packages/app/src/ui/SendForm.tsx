@@ -23,6 +23,8 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const [note, setNote] = useState('');
   const [err, setErr] = useState('');
   const [done, setDone] = useState<{ text: string; hash: string; ok: boolean }>();
+  // NIGHT-2ad: a send or trade asked of this wallet by a page that was closed before the wallet answered, and sent since
+  const [asked, setAsked] = useState<import('../lib/openTrade.ts').Asked & { text: string }>();
   const run = useRef(0);
   /** NIGHT-2y: the amount came from All: another asset clears it (500 USDC must not become 500 ETH) */
   const fromAll = useRef(false);
@@ -31,7 +33,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   useEffect(() => { if (rev) cardRef.current?.focus(); }, [rev]);
   const eth = useBrowserEth() as import('../lib/walletAsk.ts').Eth | undefined;
   useEffect(() => { import('../lib/addressBook.ts').then((b) => b.known()).then(setBook).catch(() => {}); return () => { run.current = -1; }; }, []);
-  const changed = () => { run.current++; setRev(undefined); setChecked(false); setErr(''); setNote(''); setDone(undefined); setBusy(false); };
+  const changed = () => { run.current++; setAsked(undefined); setRev(undefined); setChecked(false); setErr(''); setNote(''); setDone(undefined); setBusy(false); };
   const read = () => reader ?? relayReader(cfg);
 
   async function review(e?: Event) {
@@ -49,6 +51,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
       const usd = await S.usdValue(read(), asset, amt).catch(() => undefined);
       if (id !== run.current) return;
       setRev({ to: r, amount: amt, text: `${S.formatAmount(amt, S.ASSETS[asset].decimals)} ${asset}`, usd, max: S.MAX_USD, again: S.sentBefore(r.address) });
+      if (eth) void lookAsked(id);
     } catch (x: any) { if (id === run.current) setErr(x?.message ?? String(x)); }
     finally { if (id === run.current) setBusy(false); }
   }
@@ -67,6 +70,17 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
     finally { if (id === run.current) setBusy(false); }
   }
 
+  /** NIGHT-2ad: the wallet's account without a prompt (eth_accounts); a note left by a dead page shows above Send */
+  async function lookAsked(id: number) {
+    try {
+      const [a] = (await eth!.request({ method: 'eth_accounts' })) as string[];
+      if (typeof a !== 'string') return;
+      const O = await import('../lib/openTrade.ts'), r = read();
+      const n = await O.askedSince((c) => r('base', c), a, 8453);
+      if (id === run.current) setAsked(n && { ...n, text: O.askedText(n) });
+    } catch { /* no note: nothing blocks */ }
+  }
+
   async function send() {
     if (!rev || !eth || busy) return;
     const id = run.current;
@@ -78,7 +92,14 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
       S.rememberSend({ to: rev.to.address, asset, amount: rev.amount, at: Date.now(), hash: r.hash, state: r.state, arrived: r.state === 'replaced' ? r.arrived : undefined });
       setDone({ text: S.sendResultText(r, rev.text), hash: r.hash, ok: r.state === 'done' || (r.state === 'replaced' && r.arrived === true) }); setNote('');
     } catch (x: any) { if (id === run.current) { setErr(x?.message ?? String(x)); setNote(''); } }
-    finally { if (id === run.current) setBusy(false); }
+    finally {
+      if (id === run.current) {
+        setBusy(false);
+        // the send ended inside the page: r0 showed what happened, the note goes
+        const a = await (eth!.request({ method: 'eth_accounts' }) as Promise<string[]>).catch(() => [] as string[]);
+        if (typeof a[0] === 'string') void import('../lib/openTrade.ts').then((O) => O.clearAsked(a[0], 8453));
+      }
+    }
   }
 
   const S = rev?.to;
@@ -113,7 +134,8 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
             </ul>
             {!done && <>
               <label class="check"><input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked((e.target as HTMLInputElement).checked)} /> I compared the full address with the one the recipient gave me</label>
-              {eth ? <div class="row"><button class="btn" type="button" disabled={!checked || busy} onClick={send}><Icon name="send" size={14} />{busy ? 'Sending\u2026' : 'Send from my wallet'}</button>
+              {asked && <div class="swap-asked small warn-text" role="alert"><p>{asked.text}</p><button type="button" class="btn ghost" onClick={() => { void import('../lib/openTrade.ts').then((O) => O.clearAsked(asked.account, asked.chainId)); setAsked(undefined); }}>I checked my wallet</button></div>}
+              {eth ? <div class="row"><button class="btn" type="button" disabled={!checked || busy || !!asked} onClick={send}><Icon name="send" size={14} />{busy ? 'Sending\u2026' : 'Send from my wallet'}</button>
                 <button class="btn ghost" type="button" disabled={busy} onClick={changed}>Change</button></div>
                 : <p class="small">To send, open r0 in your wallet app's browser. Nothing was sent.</p>}
             </>}

@@ -14,16 +14,22 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['mob
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  // This test machine's IP may have used its daily free credits: that 429 is expected and is the only one tolerated.
+  // The two credit claims are answered 429 in the browser (below): those are the only 429s tolerated.
   const limited = [];
   p.on('response', (r) => { if (r.status() === 429) limited.push(new URL(r.url()).pathname); });
   let modelPosts = 0;
   p.on('request', (r) => { if (r.method() === 'POST' && /chat\/completions/.test(r.url())) modelPosts++; });
+  // NIGHT-1ai: the public free tier and the Shielded trial are never asked: both claims are answered here, as refused.
+  const CLAIMS = ['/api/credits/free', '/api/credits/shielded-trial'];
+  for (const c of CLAIMS) await p.route('**' + c, (r) => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"test: not asked"}' }));
   await p.goto(url);
   await p.getByText('Skip intro').click();
   await p.getByText('Device key only').click();
   await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 120000 });
   await p.locator('.badge').click();
+  // NIGHT-1ai: since the plain check rows (U-find), each row's technical label sits in its folded 'Details'.
+  await p.locator('.sheet').waitFor();
+  await p.evaluate(() => document.querySelectorAll('.sheet details').forEach((d) => { d.open = true; }));
   const eng = p.getByText("Inference software is not on r0's list of known-vulnerable builds");
   await eng.first().waitFor({ timeout: 30000 });
   await eng.first().scrollIntoViewIfNeeded();
@@ -39,7 +45,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['mob
   const row = p.getByText('Containers next to the model: pinned at boot', { exact: false }).first();
   await row.scrollIntoViewIfNeeded();
   await p.screenshot({ path: `${out}/containers-${name}.png`, fullPage: false, caret: 'initial' });
-  const free429 = limited.length > 0 && limited.every((x) => x === '/api/credits/free');
+  const free429 = limited.length > 0 && limited.every((x) => CLAIMS.includes(x));
   assert.deepEqual(errors.filter((e) => !(free429 && /status of 429/.test(e))), []);
   assert.equal(modelPosts, 0);
   res[name] = 'ok';

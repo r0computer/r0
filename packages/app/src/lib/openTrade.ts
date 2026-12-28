@@ -10,7 +10,9 @@
 import type { TxRead } from './txWatch.ts';
 import * as vault from './vault.ts';
 
-export type Asked = { account: string; chainId: number; nonce: number; what: string; at: string };
+/** kind: NIGHT-2ad, Send keeps the same note ('send'); absent means a trade. One note per account and network, so a
+ *  send card also warns about a trade a dead page left, and the other way round. */
+export type Asked = { account: string; chainId: number; nonce: number; what: string; at: string; kind?: 'send' };
 type Store = { get(k: string): Promise<Asked | undefined>; put(k: string, v: Asked): Promise<void>; del(k: string): Promise<void> };
 const vaultStore: Store = { get: (k) => vault.get<Asked>(k), put: (k, v) => vault.put(k, v), del: (k) => vault.del(k) };
 let store: Store = vaultStore;
@@ -29,10 +31,10 @@ async function nonceOf(read: TxRead, account: string): Promise<number | undefine
 }
 
 /** Called right before the wallet is asked. Without a count from the network nothing is noted (and nothing blocks). */
-export async function noteAsked(read: TxRead, a: { account: string; chainId: number; what: string }, now = Date.now()): Promise<void> {
+export async function noteAsked(read: TxRead, a: { account: string; chainId: number; what: string; kind?: 'send' }, now = Date.now()): Promise<void> {
   const nonce = await nonceOf(read, a.account);
   if (nonce === undefined) return;
-  await store.put(keyOf(a.account, a.chainId), { account: a.account.toLowerCase(), chainId: a.chainId, nonce, what: a.what, at: new Date(now).toISOString() }).catch(() => {});
+  await store.put(keyOf(a.account, a.chainId), { account: a.account.toLowerCase(), chainId: a.chainId, nonce, what: a.what, at: new Date(now).toISOString(), ...(a.kind ? { kind: a.kind } : {}) }).catch(() => {});
 }
 
 /** After a step the page saw confirmed: the account's own transactions so far are known to r0. */
@@ -62,6 +64,7 @@ export async function askedSince(read: TxRead, account: string, chainId: number,
 
 export function askedText(a: Asked, locale?: string): string {
   const when = new Date(a.at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-  return `On ${when} r0 asked your wallet for "${a.what}", and r0 was closed before the wallet answered. This account has sent a transaction since then, so that trade may have gone through. Check your wallet's activity list and your balance before you trade again.`;
+  const [it, again] = a.kind === 'send' ? ['send', 'send again'] : ['trade', 'trade again'];
+  return `On ${when} r0 asked your wallet for "${a.what}", and r0 was closed before the wallet answered. This account has sent a transaction since then, so that ${it} may have gone through. Check your wallet's activity list and your balance before you ${again}.`;
 }
 export const ASKED_OK = 'I checked my wallet';
