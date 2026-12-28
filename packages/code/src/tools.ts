@@ -406,7 +406,10 @@ export class Workspace {
     if (dir !== undefined) return `Not run, and the user was not asked: every command starts in the project folder, so "${command.trim()}" on its own changes nothing for the next command. Put it in the same command, for example: ${dir ? `cd ${dir} && ` : 'cd FOLDER && '}npm test`;
     // NIGHT-3af: `cat .env`, `env` or `echo $GITHUB_TOKEN` were asked like any command, while read_file asks with a
     // warning for the same file; the question now says it, and such a command is asked even with autoApprove
-    const careful = secretCommandNote(command, (t) => { try { return fs.existsSync(path.resolve(this.root, t)); } catch { return false; } });
+    const there = (t: string) => { try { return fs.existsSync(path.resolve(this.root, t.replace(/^~(?=[\\/]|$)/, os.homedir()))); } catch { return false; } };
+    // NIGHT-3ah: a command whose loss /undo cannot bring back (rm, git reset --hard, push --force, > onto a file) says so
+    // above it, with the files git shows as not committed, and is asked even with autoApprove
+    const careful = secretCommandNote(command, there) + lossNote(command, there, () => gitUncommitted(this.root));
     if ((careful || !this.opts.autoApprove) && !(await this.ask({ kind: 'command', title: 'Run this command?', detail: `${careful}${command}\n(in ${homeShort(this.root)})` }))) return 'The user did not allow this command. It was not run.';
     return runShell(command, this.root, this.opts.timeoutMs ?? 120_000, this.signal);
   }
@@ -474,6 +477,64 @@ export function secretCommandNote(command: string, exists: (word: string) => boo
   if (vars.size) parts.push(`prints ${list([...vars])}, ${vars.size === 1 ? 'a name that looks' : 'names that look'} like a secret`);
   if (!parts.length) return '';
   return `Careful: this command ${parts.join('; it also ')}. Whatever it prints goes to the model. Allow it only if you asked for this.\n`;
+}
+
+/** NIGHT-3ah: a plain warning line for a command whose loss /undo cannot bring back: it deletes files (rm, del,
+ *  Remove-Item, find -delete), throws away work git has not committed (reset --hard, checkout/restore of files, clean
+ *  -f, stash drop/clear, branch -D), rewrites history on a remote (push --force) or replaces a file that exists with
+ *  `>`. Such commands were asked like `npm test`, and a quick "y" lost a day's work. `exists` tells whether a path is
+ *  a file in the project; `uncommitted` lists what git shows as not committed ('' for anything else). */
+export function lossNote(command: string, exists: (p: string) => boolean = () => false, uncommitted: () => string[] = () => []): string {
+  const del: string[] = [], gitLoss: string[] = [], pushes: string[] = [], replaced: string[] = [];
+  let untrackedOnly = true;
+  const shortCmd = (s: string) => (s.length > 60 ? s.slice(0, 60) + '…' : s);
+  const unq = (w: string) => w.replace(/^(['"])(.*)\1$/, '$2');
+  for (const raw of command.split(/\|\||&&|[|;&\n]/)) {
+    const seg = raw.trim();
+    const words = seg.split(/\s+/).filter(Boolean).map(unq);
+    while (words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]) || /^(sudo|exec|command|time|nohup|xargs|doas)$/.test(words[0]))) words.shift();
+    while (words.length && /^-/.test(words[0])) words.shift(); // xargs -0 rm
+    const [cmd = '', ...args] = words, name = cmd.toLowerCase().replace(/\.exe$/, ''), plain = args.filter((a) => !/^[-\/][A-Za-z]/.test(a) || /^\/[^A-Za-z]|^\/[A-Za-z0-9_.-]+\//.test(a));
+    if (['rm', 'unlink', 'shred', 'del', 'erase', 'remove-item', 'ri'].includes(name) || ((name === 'rd' || name === 'rmdir') && args.some((a) => /^\/s$/i.test(a)))) {
+      if (plain.length || name === 'rm') del.push(shortCmd(seg));
+    } else if (name === 'find' && args.some((a) => a === '-delete' || a === '-exec' && /\brm\b/.test(seg))) del.push(shortCmd(seg));
+    else if (name === 'git') {
+      const g = [...args];
+      while (g.length && /^-/.test(g[0])) { const o = g.shift()!; if ((o === '-C' || o === '-c') && g.length) g.shift(); }
+      const [sub = '', ...ga] = g, has = (re: RegExp) => ga.some((a) => re.test(a));
+      const lose = () => { gitLoss.push(shortCmd(seg)); if (sub !== 'clean') untrackedOnly = false; };
+      if (sub === 'reset' && has(/^--(hard|merge|keep)$/)) lose();
+      else if (sub === 'checkout' && (has(/^(--|\.|-f|--force|:\/)$/) || ga.some((a) => !/^-/.test(a) && exists(a)))) lose();
+      else if (sub === 'restore' && (!has(/^(--staged|-S)$/) || has(/^(--worktree|-W)$/)) && ga.some((a) => !/^-/.test(a))) lose();
+      else if (sub === 'clean' && has(/^(-[a-z]*f[a-z]*|--force)$/i) && !has(/^(-[a-z]*n[a-z]*|--dry-run)$/i)) lose();
+      else if (sub === 'stash' && /^(drop|clear)$/.test(ga[0] ?? '')) lose();
+      else if (sub === 'branch' && (has(/^-[a-zA-Z]*D[a-zA-Z]*$/) || (has(/^(-d|--delete)$/) && has(/^(-f|--force)$/)))) lose();
+      else if (sub === 'push' && (has(/^(-f|--force|--force-with-lease(=.*)?|--force-if-includes|--mirror|--delete|-d)$/) || ga.some((a) => /^\+[^\s]/.test(a) || /^:[^\s]/.test(a)))) pushes.push(shortCmd(seg));
+    }
+    for (const m of seg.matchAll(/(?:^|[^>&0-9<])(?:&)?>(?![>&|])\s*("[^"]+"|'[^']+'|[^\s;|&<>]+)/g)) {
+      const t = unq(m[1]);
+      if (!/^\/dev\/|^nul$|^\$null$|^&/i.test(t) && exists(t)) replaced.push(t);
+    }
+  }
+  if (!del.length && !gitLoss.length && !pushes.length && !replaced.length) return '';
+  const lines: string[] = [];
+  if (del.length) lines.push(`Careful: this command deletes files (${del.join('; ')}). /undo cannot bring them back.`);
+  if (gitLoss.length) {
+    let u: string[] = []; try { u = uncommitted(); } catch { /* not a git folder, or git missing */ }
+    const shownU = u.length ? ` git shows ${u.length} file${u.length === 1 ? '' : 's'} with work not committed: ${u.slice(0, 5).join(', ')}${u.length > 5 ? ` (and ${u.length - 5} more)` : ''}.` : '';
+    lines.push(`Careful: this command throws away ${untrackedOnly ? 'files git does not track' : 'changes not committed to git'} (${gitLoss.join('; ')}). Neither git nor /undo can bring them back.${shownU}`);
+  }
+  if (pushes.length) lines.push(`Careful: this command overwrites or deletes history on the remote (${pushes.join('; ')}). Commits others pushed there can be lost.`);
+  if (replaced.length) lines.push(`Careful: this command replaces what ${[...new Set(replaced)].slice(0, 3).join(', ')} hold${replaced.length === 1 ? 's' : ''} now. /undo cannot bring it back.`);
+  return lines.join('\n') + '\nAllow it only if you asked for this.\n';
+}
+/** NIGHT-3ah: files with work git has not committed (modified, added, untracked), relative to the project; [] when it is
+ *  not a git folder. Read-only, short time limit. */
+export function gitUncommitted(root: string): string[] {
+  try {
+    const o = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: root, timeout: 3000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: commandEnv() });
+    return o.split('\n').filter((l) => l.length > 3).map((l) => l.slice(3).replace(/^"(.*)"$/, '$1'));
+  } catch { return []; }
 }
 
 /** NIGHT-3d: r0's own secrets (credit code, Shielded invite) stay out of the commands the model runs: their output goes
