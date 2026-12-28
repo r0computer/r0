@@ -26,7 +26,7 @@ export function broadFolder(root: string, home = os.homedir()): 'home' | 'top' |
 }
 export const BROAD_NOTE = (kind: 'home' | 'top') => `This is ${kind === 'home' ? 'your home folder' : 'the top of this computer\'s folders'}, not a project. r0 code may read any file in it
 (secret-looking files only after a yes) and send what it reads to the model.
-Better: /quit, then cd into a project folder and start again, or name it: npx @r0computer/code ./my-project`;
+Better: answer n, cd into a project folder and start again there, or name one: npx @r0computer/code ./my-project`;
 import { diffLines } from './diff.ts';
 
 export interface Ask { (q: { kind: 'write' | 'command' | 'secret' | 'mcp'; title: string; detail: string }): Promise<boolean> }

@@ -35,7 +35,7 @@ describe('NIGHT-3ae: a folder that is not a project', () => {
         input.write('/quit\n');
         await run;
         expect(text).toContain("This is your home folder, not a project. r0 code may read any file in it");
-        expect(text).toContain('npx @r0computer/code ./my-project');
+        expect(text).toContain('Better: answer n, cd into a project folder and start again there, or name one: npx @r0computer/code ./my-project');
         expect(text).toContain('Go on in this folder anyway? [y/N]');
         if (sent) expect(seen.length).toBe(1); else { expect(seen.length).toBe(0); expect(text).toContain('Nothing was read or sent.'); }
       } finally { process.env.HOME = old; if (oldW === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = oldW; }
