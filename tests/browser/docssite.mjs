@@ -64,5 +64,22 @@ if (browserName === 'chromium') {
   const names = await p.locator('.code button').evaluateAll((bs) => bs.map((x) => x.getAttribute('aria-label')));
   assert.ok(names.length > 5 && new Set(names).size > names.length / 2 && names.every((n) => /^Copy: \S/.test(n)), `copy button names: ${names.slice(0, 4)}`);
 }
+// NIGHT-52d: "Increase contrast" on the device. The Contents button's border was 1.3:1 on black and the link underline
+// (the only thing that tells a link from text here) 2.8:1; with the setting both are at least 3:1.
+{
+  const edges = async (contrast) => {
+    const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, contrast })).newPage();
+    await p.goto(at('cli.html'));
+    return p.evaluate(() => {
+      const L = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const cr = (c) => (L(c) + 0.05) / 0.05; // on black
+      const link = [...document.querySelectorAll('main a')].find((a) => a.textContent.trim() && !a.classList.contains('anchor'));
+      return { menu: cr(getComputedStyle(document.getElementById('menu')).borderTopColor), link: cr(getComputedStyle(link).textDecorationColor) };
+    });
+  };
+  const std = await edges('no-preference'), more = await edges('more');
+  assert.ok(std.menu < 3, `standard look unchanged (Contents border ${std.menu.toFixed(2)}:1)`);
+  assert.ok(more.menu >= 3 && more.link >= 3, `with Increase contrast: Contents border ${more.menu.toFixed(2)}:1, link underline ${more.link.toFixed(2)}:1`);
+}
 await b.close();
 console.log(`ok: ${pages.length} pages, ${samples} code blocks (${browserName})`);
