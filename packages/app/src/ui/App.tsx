@@ -390,7 +390,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
             <p class="small muted choice-note">Your Ethereum wallet signs a fixed message; the signature never leaves this device.</p></>}
       {e && <p class="error">{e}</p>}
       {!other ? <button class="link muted" aria-expanded="false" onClick={() => { setOther(true); joinOnStart = true; }}>I already use r0 on another device</button>
-        : <p class="small callout" role="note">Each device has its own lock: choose one above. Then r0 opens Sync, where you type the sync code from your other device (there: Settings, Sync, Show sync code). Your chats, folders and personas come over; credits stay on the device that has them.</p>}
+        : <p class="small callout" role="note">Each device has its own lock: choose one above. Then r0 opens Sync, where you type the sync code from your other device (there: Settings, Sync, Show sync code). Your chats, folders, personas and address book come over. Credits and wallets kept in r0 do not sync: on the other device, a backup that includes credits (Settings, Back up) moves them here.</p>}
       <p class="small muted">If you lose the key, your history cannot be recovered, by you or by us. <a href="#/intro">Replay intro</a> · <a href="#/how">How it works</a> · <a href="#/verify">Verify a receipt</a></p>
     </div>
   );
@@ -1664,7 +1664,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} main2On={!!cfg.main2?.key} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
-      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} joinSync={joinSync} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onConnections={() => setSheet('connections')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} joinSync={joinSync} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onConnections={() => setSheet('connections')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onBalance={() => void refresh()} onSynced={showSynced} /></Sheet>}
       {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
       {sheet === 'connections' && <Sheet title="Connected assistants" onClose={() => setSheet('')}><ConnectionsSheet cfg={cfg} onChange={refresh} /></Sheet>}
       {sheet === 'memory' && <Sheet title="Memory" onClose={() => { setSheet(''); setMemSeed(undefined); }}><MemorySheet seed={memSeed} onChanged={loadMemCount} /></Sheet>}
@@ -1810,7 +1810,7 @@ function ShieldCredits({ cfg, busy, setBusy }: { cfg: Config; busy: boolean; set
   );
 }
 
-function Settings({ cfg, joinSync, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onConnections, onChanged, onSynced }: { cfg: Config; joinSync?: boolean; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onConnections: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
+function Settings({ cfg, joinSync, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onConnections, onChanged, onBalance, onSynced }: { cfg: Config; joinSync?: boolean; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onConnections: () => void; onChanged: () => void; /** NIGHT-54b: credits left this device; the open chat stays */ onBalance: () => void; onSynced: (r: sync.SyncRound) => void }) {
   const [armed, setArmed] = useState(false);
   const [m, setM] = useState<string>();
   useEffect(() => { vault.getMeta().then((x) => setM(x?.method)); }, []);
@@ -1865,7 +1865,7 @@ function Settings({ cfg, joinSync, onLock, onDeletedAll, onPanic, onPersonas, on
       <KeepStorage />
       <DefaultTimer />
       <SyncSettings cfg={cfg} onSynced={onSynced} startJoin={joinSync} />
-      <LazyBackup onChanged={onChanged} />
+      <LazyBackup onChanged={onChanged} onBalance={onBalance} />
       <ImportChats model={cfg?.models[0]?.id ?? ''} onChanged={onChanged} />
       <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
       <button class="btn ghost danger" onClick={async () => { if (confirm(`Delete all chats on this device? This cannot be undone.${(await sync.info()) ? ` ${sync.DELETES_TRAVEL} To keep them there, turn sync off first.` : ''}`)) { await chats.removeAll(); onDeletedAll(); onChanged(); } }}>Delete all chats</button>
@@ -2003,7 +2003,7 @@ function SyncSettings({ cfg, onSynced, startJoin }: { cfg: Config; onSynced: (r:
     <div class="sync">
       <h3>Sync between your devices</h3>
       {!s ? <>
-        <p class="small muted">Your chats, folders and personas, end-to-end encrypted with a sync code that only your devices know. r0 stores ciphertext it cannot read, reached only through the relay. Disappearing chats, incognito chats and credits never sync.</p>
+        <p class="small muted">Your chats, folders, personas, address book and memory notes, end-to-end encrypted with a sync code that only your devices know. r0 stores ciphertext it cannot read, reached only through the relay. Disappearing chats, incognito chats, credits and wallets kept in r0 never sync; to move credits, make a backup that includes them (below) and restore it on the other device.</p>
         <div class="row">
           <button class="btn ghost" disabled={!!busy} onClick={() => go('Turning on…', async () => { await sync.enable(); setMode('show'); await sync.run(cfg); })}>Turn on sync</button>
           <button class="btn ghost" disabled={!!busy} aria-expanded={mode === 'join'} onClick={() => { setMode(mode === 'join' ? '' : 'join'); setErr(''); }}>I have a code from another device</button>
@@ -2355,8 +2355,8 @@ function WalletSheet(p: WalletSheetProps) {
 
 /** The backup block of Settings, loaded when Settings opens (the backup code stays off the first screen). */
 let BackupBox: typeof import('./Backup.tsx').Backup | undefined;
-function LazyBackup({ onChanged }: { onChanged: () => void }) {
+function LazyBackup({ onChanged, onBalance }: { onChanged: () => void; onBalance: () => void }) {
   const [, setReady] = useState(!!BackupBox);
   useEffect(() => { if (!BackupBox) void import('./Backup.tsx').then((x) => { BackupBox = x.Backup; setReady(true); }); }, []);
-  return BackupBox ? <BackupBox onChanged={onChanged} /> : <div class="backup small muted">Loading…</div>;
+  return BackupBox ? <BackupBox onChanged={onChanged} onBalance={onBalance} /> : <div class="backup small muted">Loading…</div>;
 }

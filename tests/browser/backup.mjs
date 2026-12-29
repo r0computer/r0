@@ -73,6 +73,17 @@ const dl2 = A.p.waitForEvent('download');
 await A.p.getByRole('link', { name: /^Save again/ }).click();
 assert.equal(fs.readFileSync(await (await dl2).path(), 'utf8'), fs.readFileSync(file, 'utf8'), 'Save again gave another file');
 await A.p.screenshot({ path: `${out}/58-backup-saved-desktop.png` });
+// NIGHT-54b: credits do not sync; after the file is saved, they can be removed here so they live on one device only.
+const move = A.p.getByRole('button', { name: new RegExp(`^Remove the ${balA} credits? in this file from this device$`) });
+await move.waitFor();
+await A.p.getByText(/Moving these credits to another device\? Restore this file there first/).waitFor();
+await move.click(); // the confirm dialog is accepted
+await A.p.getByText(new RegExp(`Removed ${balA} credits? from this device\\. They are in the backup file`)).waitFor({ timeout: 10000 });
+assert.equal(await move.count(), 0, 'the remove button stayed after removing');
+await A.p.keyboard.press('Escape');
+await A.p.waitForFunction(() => /^0\b|\b0 credits/.test(document.querySelector('.acct-row')?.getAttribute('data-credits') ?? ''), null, { timeout: 10000 });
+r.moved = balA;
+await settings(A.p);
 const text = fs.readFileSync(file, 'utf8');
 for (const s of ['orchard', 'bicycle', 'lighthouse']) assert.ok(!text.includes(s), 'plaintext in backup: ' + s);
 assert.equal(JSON.parse(text).kind, 'r0-vault-backup');

@@ -75,6 +75,19 @@ function pocket(P: Pocket) {
     });
   }
 
+  /** NIGHT-54b: removes these tokens from this device (credits moved to another device with a backup file).
+   *  Returns how many were still here; tokens spent here since the backup are not counted. */
+  function removeTokens(c: Config, t: string[]): Promise<number> {
+    return locked(async () => {
+      const w = await load(c);
+      const gone = new Set(t);
+      const keep = w.tokens.filter((x) => !gone.has(x));
+      const n = w.tokens.length - keep.length;
+      if (n) { w.tokens = keep; await vault.put(P.vault, w); }
+      return n;
+    });
+  }
+
   /** quiet: an incognito message; the spend is not written to usage history (review 97c), so no time or model of it stays. */
   function take(c: Config, n: number, model?: string, quiet = false): Promise<string[]> {
     return locked(async () => {
@@ -320,12 +333,12 @@ function pocket(P: Pocket) {
     await locked(async () => vault.put(BUY_KEY, [...(await buys()), p]));
     return oneAtATime(P.vault + '-buy', () => finishBuy(c, p, true));
   }
-  return { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, doubtOpen, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode };
+  return { balance, usage, clearUsage, snapshot, importTokens, removeTokens, take, afterFailure, checkDoubt, doubtOpen, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode };
 }
 
 /** The Verified pocket (free, test-bought and code credits). */
 export const verified = pocket(VERIFIED);
-export const { balance, usage, clearUsage, snapshot, importTokens, take, afterFailure, checkDoubt, doubtOpen, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = verified;
+export const { balance, usage, clearUsage, snapshot, importTokens, removeTokens, take, afterFailure, checkDoubt, doubtOpen, giveBack, freeOpen, claimFree, resumeBuy, buy, redeemCode, resumeCode } = verified;
 /** S1f: bought Shielded credits. Shielded models accept only these; the free tier never gives them. */
 export const shielded = pocket(SHIELDED);
 /** MAIN2 (off): buying needs a mainnet wallet signer (MAIN2-c); balance and spending work like the others. */

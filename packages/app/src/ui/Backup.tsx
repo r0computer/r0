@@ -17,7 +17,7 @@ export function creditList(v: number, s: number, b: number): string {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0] ?? '';
 }
 
-export function Backup({ onChanged }: { onChanged: () => void }) {
+export function Backup({ onChanged, onBalance }: { onChanged: () => void; onBalance?: () => void }) {
   const cfg = cachedConfig();
   const [mode, setMode] = useState<'' | 'save' | 'restore'>('');
   const [pass, setPass] = useState('');
@@ -32,7 +32,8 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
   const [bBal, setBBal] = useState(0); // NIGHT-1aj: credits bought with USDC on Base
   // U-savefile: the file is saved by a tap on a real link after encrypting. Encrypting takes seconds, after which the
   // browser no longer counts the first tap (Safari then refused or asked, and the old 5 s link was gone).
-  const [ready, setReady] = useState<{ url: string; name: string; size: number; summary: string; saved?: boolean }>();
+  const [ready, setReady] = useState<{ url: string; name: string; size: number; summary: string; saved?: boolean; /** NIGHT-54b: the credits in the file, to remove here once they are moved */ moved?: { v: string[]; s: string[]; b: string[] } }>();
+  const [removing, setRemoving] = useState(false);
   const drop = () => setReady((r) => { if (r) URL.revokeObjectURL(r.url); return undefined; });
   useEffect(() => drop, []);
   // S1g: bought Shielded credits go into the backup with the Verified ones (their own key; never synced, like Verified credits)
@@ -56,7 +57,8 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
       const blob = new Blob([JSON.stringify(f)], { type: 'application/json' });
       const summary = `${body.chats.length} chat${body.chats.length === 1 ? '' : 's'}${body.credits ? `, ${nCredits(body.credits.tokens.length)}` : ''}${body.shieldedCredits ? `, ${body.shieldedCredits.tokens.length} Shielded credit${body.shieldedCredits.tokens.length === 1 ? '' : 's'}` : ''}${body.baseCredits ? `, ${body.baseCredits.tokens.length} credit${body.baseCredits.tokens.length === 1 ? '' : 's'} paid with USDC on Base` : ''}${skipped ? `; ${skipped} disappearing chat${skipped === 1 ? '' : 's'} left out` : ''}`;
       setPass(''); setShow(false); setMode(''); drop();
-      setReady({ url: URL.createObjectURL(blob), name: `r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, size: blob.size, summary });
+      const moved = { v: body.credits?.tokens ?? [], s: body.shieldedCredits?.tokens ?? [], b: body.baseCredits?.tokens ?? [] };
+      setReady({ url: URL.createObjectURL(blob), name: `r0-backup-${new Date().toISOString().slice(0, 10)}.r0backup.json`, size: blob.size, summary, ...(moved.v.length + moved.s.length + moved.b.length ? { moved } : {}) });
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
   }
   async function restore() {
@@ -119,9 +121,30 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
         <p class="small" role="status">{ready.saved ? `Backup file handed to your browser: ${ready.summary}. If it is not in your downloads, save it again.` : `Encrypted backup ready: ${ready.summary}.`}</p>
         <a class="btn" href={ready.url} download={ready.name} onClick={() => setReady({ ...ready, saved: true })}>{ready.saved ? 'Save again' : 'Save backup file'} ({sizeLabel(ready.size)})</a>
         <p class="small muted">Keep the passphrase: without it nobody, including r0, can open the file.</p>
+        {ready.moved && ready.saved && <MoveCredits moved={ready.moved} busy={removing} onRemove={async () => {
+          const m = ready.moved!, n = m.v.length + m.s.length + m.b.length;
+          if (!cfg || !confirm(`Remove the ${n} credit${n === 1 ? '' : 's'} in this backup from this device? Only the backup file keeps them then: if the file or its passphrase is lost, they are gone.`)) return;
+          setRemoving(true); setErr('');
+          try {
+            const k = (await credits.removeTokens(cfg, m.v)) + (m.s.length ? await credits.shielded.removeTokens(cfg, m.s) : 0) + (m.b.length ? await credits.mainnet.removeTokens(cfg, m.b) : 0);
+            setReady({ ...ready, moved: undefined });
+            setMsg(k ? `Removed ${k} credit${k === 1 ? '' : 's'} from this device. They are in the backup file: restore it on your other device to use them there.` : 'None of these credits were left on this device (they were spent here after the backup).');
+            onBalance?.();
+          } catch (e: any) { setErr(e.message); } finally { setRemoving(false); }
+        }} />}
       </div>}
       {err && <p class="error" role="alert">{err}</p>}
       {msg && <p class="small note-ok" role="status">{msg}</p>}
     </div>
   );
+}
+
+/** NIGHT-54b: credits do not sync. To use them on another device the backup carries them; removing them here afterwards
+ *  makes that a move, so the same credit is not shown (and then refused) on two devices. */
+function MoveCredits({ moved, busy, onRemove }: { moved: { v: string[]; s: string[]; b: string[] }; busy: boolean; onRemove: () => void }) {
+  const n = moved.v.length + moved.s.length + moved.b.length;
+  return <div class="move-credits">
+    <p class="small">Moving these credits to another device? Restore this file there first (Settings, Restore from a backup), then remove them here, so they are spent on one device only.</p>
+    <button class="btn ghost" disabled={busy} onClick={onRemove}>{busy ? 'Removing…' : `Remove the ${n} credit${n === 1 ? '' : 's'} in this file from this device`}</button>
+  </div>;
 }
