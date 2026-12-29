@@ -18,7 +18,7 @@ export function SvagChip({ cfg, draft, attached, disabled, onAttach, onNote }: {
   const [list, setList] = useState<import('../lib/svag.ts').SvagToken[]>([]);
   const [own, setOwn] = useState<string>();
   const [m, setM] = useState<{ hits: import('../lib/svag.ts').SvagHit[]; needWallet: boolean }>({ hits: [], needWallet: false });
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string>();
   const [told, setTold] = useState<string>();
   const run = useRef(0);
   // The list is loaded when the message box appears (every 6 hours through the relay), never while typing.
@@ -37,23 +37,26 @@ export function SvagChip({ cfg, draft, attached, disabled, onAttach, onNote }: {
   }, [draft, list, own, lib]);
   useEffect(() => { if (!draft.trim()) setTold(undefined); }, [draft]);
   if (!on || disabled || !lib) return null;
-  const hit = m.hits.find((h) => !attached.includes(lib.svagRecordName(h)));
+  const open = m.hits.filter((h) => !attached.includes(lib.svagRecordName(h)));
+  const hit = open[0];
+  // one chip; only a ticker SVAG lists more than once shows each of its tokens (at most three), so nothing is guessed
+  const shown = hit?.pick ? open.filter((h) => h.pick && h.label.split(' ')[0] === hit.label.split(' ')[0]).slice(0, 3) : hit ? [hit] : [];
   if (!hit && !m.needWallet && !told) return null;
   async function ask(h: import('../lib/svag.ts').SvagHit) {
-    setBusy(true);
+    setBusy(h.q);
     try {
       const a = await lib!.fetchSvag(cfg, h.q);
       if (!onAttach({ name: lib!.svagRecordName(h), text: lib!.svagText(h, a), summary: lib!.svagSummary(h, a), kind: 'svag' })) return;
       setTold(lib!.firstSvagTap() ? lib!.WHO_SEES : undefined);
     } catch (e: any) { onNote(e?.message || 'SVAG could not be reached right now. Your message can still be sent without its record.'); }
-    finally { setBusy(false); }
+    finally { setBusy(undefined); }
   }
   return (
     <div class="stock-chips svag-chips">
-      {hit && <button class="chip stock-chip svag-chip" disabled={busy} onClick={() => ask(hit)}
-        title={`Sends only ${hit.kind === 'creator' ? 'this X account' : 'this address'} (${hit.q}) through r0's relay; r0's server asks SVAG. Nothing else from your message.`}>
-        <Icon name="search" size={13} />{busy ? `Asking SVAG about ${hit.label}…` : `Ask SVAG about ${hit.label}${hit.own ? ' (your wallet in r0)' : ''}`}
-      </button>}
+      {shown.map((h) => <button key={h.q} class="chip stock-chip svag-chip" disabled={!!busy} onClick={() => ask(h)}
+        title={`Sends only ${h.kind === 'creator' ? 'this X account' : 'this address'} (${h.q}) through r0's relay; r0's server asks SVAG. Nothing else from your message.`}>
+        <Icon name="search" size={13} />{busy === h.q ? `Asking SVAG about ${h.label}…` : `Ask SVAG about ${h.label}${h.own ? ' (your wallet in r0)' : ''}`}
+      </button>)}
       {!hit && m.needWallet && <p class="small muted svag-need" role="status">To ask SVAG what a wallet has earned, add the wallet address to your message.</p>}
       {told && <p class="small muted stock-told" role="status">{told}</p>}
     </div>

@@ -104,8 +104,8 @@ export function usesOf(chat: Pick<Chat, 'persona' | 'memory' | 'messages' | 'inc
   if (chat.persona?.prompt) u.push('persona');
   if (usable(chat) && memoryBlock(chat.memory ?? [])) u.push('notes');
   const docs = chat.messages.filter((m) => m.role === 'user').flatMap(docsOf);
-  if (docs.some((d) => !d.name.startsWith('stock '))) u.push('document');
-  if (docs.some((d) => d.name.startsWith('stock '))) u.push('record');
+  if (docs.some((d) => !d.name.startsWith('stock ') && !d.name.startsWith('svag '))) u.push('document');
+  if (docs.some((d) => d.name.startsWith('stock ') || d.name.startsWith('svag '))) u.push('record'); // keldrin (K1) and SVAG records
   if (chat.messages.some((m) => m.role === 'user' && imagesOf(m).length)) u.push('image');
   if (search?.queries.length) u.push('search');
   return u;
