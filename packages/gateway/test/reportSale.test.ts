@@ -5,7 +5,7 @@ import path from 'node:path';
 import { encodeAbiParameters } from 'viem';
 import { encodePaymentSignatureHeader, decodePaymentRequiredHeader } from '@x402/core/http';
 import { gatherReportFacts, pinned } from '../src/chainReport.ts';
-import { reportSaleRoutes, parseReportInput, RunCounter, sdkWriter, type Writer } from '../src/reportSale.ts';
+import { reportSaleRoutes, parseReportInput, RunCounter, sdkWriter, reportModels, REPORT_MODELS, type Writer } from '../src/reportSale.ts';
 import { Main2Guard } from '../src/main2.ts';
 import { reportFactsText, reportMessages, reportMatchesReceipt, reportTextProblem } from '../../attest/src/chainReport.ts';
 import { enc } from '../../attest/src/bytes.ts';
@@ -168,6 +168,14 @@ describe('X402-report: paid with one x402 call', () => {
     expect(seen).toHaveLength(1);
     expect(fac.calls.filter((c) => c === 'settle')).toHaveLength(1);
     expect(((await routes['GET /report']({} as any)) as any).body).toMatchObject({ reportsLeftToday: 0, testNetwork: true, price: '$0.05' });
+  });
+  it('REPORT-models: the offer names only the writer models r0 lists now', async () => {
+    expect(reportModels()).toEqual(REPORT_MODELS);
+    expect(reportModels(() => ['Qwen/Qwen3.6-35B-A3B-FP8', 'other/model'])).toEqual(['Qwen/Qwen3.6-35B-A3B-FP8']);
+    expect(reportModels(() => [])).toEqual([]);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-report-models-'));
+    const routes = reportSaleRoutes({ read: node().read, write: (async () => ({ ok: false, why: 'x' })) as any, runs: new RunCounter(path.join(dir, 'runs.json')), payTo: PAY_TO, dir, cap: undefined as any, listed: () => ['Qwen/Qwen3.8-27B'] } as any);
+    expect(((await routes['GET /report']({} as any)) as any).body.models).toEqual(['Qwen/Qwen3.8-27B']);
   });
   it('takes one address and nothing else', () => {
     expect(parseReportInput(enc.encode(JSON.stringify({ address: ADDR })))).toEqual({ address: ADDR });

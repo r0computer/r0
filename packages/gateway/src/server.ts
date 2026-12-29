@@ -275,6 +275,7 @@ async function main() {
       return Promise.all(pend.map((p, i) => p.finalize(resps[i])));
     } }),
     payTo, facilitatorUrl: process.env.R0_X402_FACILITATOR, lookup: paidLookup(), dir: path.join(DATA, 'x402-jobs'),
+    listed: () => upstream.models().map((m) => m.id), // REPORT-models: the offer names only models r0 lists now
     main: mainSale, cap: new Main2Guard(path.join(DATA, 'report-sales-ledger.jsonl'), path.join(DATA, 'report-sales-off'), Date.now, JOB_LIMITS, 'Paid reports', 'reports'),
   });
 

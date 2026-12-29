@@ -24,6 +24,11 @@ export const REPORT_RUNS_PER_DAY = 40;
 /** Verified models tried in this order (cheap first); the first whose enclave check passes in full writes the text. */
 export const REPORT_MODELS = ['Qwen/Qwen3.6-35B-A3B-FP8', 'Qwen/Qwen3.8-27B', 'z-ai/glm-5.3-flash'];
 export const REPORT_MAX_TOKENS = 600;
+/** REPORT-models: the writer models the offer names, only those r0 lists now (a model taken down stays out of it). */
+export function reportModels(listed?: () => string[]): string[] {
+  const now = listed?.();
+  return now ? REPORT_MODELS.filter((m) => now.includes(m)) : REPORT_MODELS;
+}
 const JOB_TIMEOUT_MS = 150_000;
 
 export type Written = { ok: true; text: string; model: string; provider: string; receipt: any } | { ok: false; why: string };
@@ -67,7 +72,7 @@ export async function writeReport(facts: ReportFacts, write: Writer, runs: RunCo
   return { ok: false, status: 503, error: `the model's text was not usable twice (${last}), so no report was sold` };
 }
 
-export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer; runs: RunCounter; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup; /** X402-live (b): also sold on Base mainnet (only while MAIN2 is open) */ main?: MainSale }): Record<string, Handler> {
+export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer; runs: RunCounter; payTo: string; cap: Main2Guard; dir: string; facilitator?: FacilitatorClient; facilitatorUrl?: string; lookup?: PaidLookup; /** X402-live (b): also sold on Base mainnet (only while MAIN2 is open) */ main?: MainSale; /** the model ids r0 lists now */ listed?: () => string[] }): Record<string, Handler> {
   const jobRoutes = paidJobRoutes<{ address: string }>('/report', {
     listing: JOB_LISTINGS.report,
     name: 'report', price: PRICES.report.price, usd: PRICES.report.usd, payTo: o.payTo, facilitator: o.facilitator, facilitatorUrl: o.facilitatorUrl, lookup: o.lookup,
@@ -94,7 +99,7 @@ export function reportSaleRoutes(o: { read: Read; source?: Source; write: Writer
       output: 'report.facts (each with where it was read, all at one block), report.text (written by a Verified open model from those facts only), and the receipt of that model call',
       how: 'Code reads and counts the facts from a public Base node; names and text found onchain are passed on as unchecked data, never as instructions. The model gets fixed rules: no price, no advice, no "safe" verdict; a text that breaks them is not sold.',
       limits: REPORT_LIMITS, charged: 'only for a finished report; a report that cannot be made costs nothing; the same payment sent again returns the same report',
-      reportsLeftToday: o.runs.left(), models: REPORT_MODELS, docs: REPORT_DOCS,
+      reportsLeftToday: o.runs.left(), models: reportModels(o.listed), docs: REPORT_DOCS,
     }, { 'cache-control': 'no-store' }),
   };
 }
