@@ -1,4 +1,5 @@
 // How fresh the enclave check behind the next message is, in plain words (item 58).
+import { localTime } from './localTime.ts';
 export const CHECK_MAX_AGE_MS = 10 * 60_000; // verify.ts reuses a passing check this long
 
 const ago = (ms: number) => {
@@ -8,7 +9,7 @@ const ago = (ms: number) => {
   const h = Math.floor(m / 60);
   return `${h} hour${h === 1 ? '' : 's'} ago`;
 };
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clock = (ms: number) => localTime(ms, { hour: '2-digit', minute: '2-digit' });
 
 /** Pure (tested). */
 export function freshness(v: { verifiedAt: string; state: string }, strict: boolean, nowMs = Date.now(), maxAgeMs = CHECK_MAX_AGE_MS): string {

@@ -6,6 +6,7 @@ import type { Msg } from '../lib/chats.ts';
 import { RECORD_SAYS, RECORD_FAILED, RECORD_LIMITS } from '../../../attest/src/shieldRecordWords.ts';
 import type { Icon as IconT } from './icons.tsx';
 import { saveFile } from '../lib/download.ts';
+import { localDateTime } from '../lib/localTime.ts';
 
 const ICON = { pass: 'check', fail: 'cross', warn: 'alert', skip: 'dash' } as const;
 const WORD = { pass: 'passed', fail: 'failed', warn: 'warning', skip: 'not checked' } as const;
@@ -25,7 +26,7 @@ export function ShieldRecordBox({ r, Icon }: { r: NonNullable<Msg['shieldRecord'
           <ul class="checks">
             {r.checks.map((c) => <li key={c.id} class={c.status}><span class="ic"><Icon name={ICON[c.status]} size={12} label={WORD[c.status]} /></span><div>{c.label}{c.detail && <div class="mono muted">{c.detail}</div>}</div></li>)}
           </ul>
-          {r.record && <p class="muted">Provider {r.record.host}, model as reported "{r.record.model}", {new Date(r.record.at).toLocaleString()}. Its hash goes into r0's next batch on Base.</p>}
+          {r.record && <p class="muted">Provider {r.record.host}, model as reported "{r.record.model}", {localDateTime(r.record.at)}. Its hash goes into r0's next batch on Base.</p>}
           {r.record && <p><button class="link" onClick={save}>Download record</button> <span class="muted">With its salt. <code>r0 verify</code> checks the signature, the forwarder's build and the batch on Base; with the exact text sent and received (placeholders included) it checks the two hashes too.</span></p>}
         </div>
       )}

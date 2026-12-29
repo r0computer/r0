@@ -16,6 +16,7 @@ import { loadEvidence, evidenceFileName } from '../lib/evidence.ts';
 import { recheckState, type RecheckResult } from '../lib/revocation.ts';
 import type { Evidence } from '../../../attest/src/evidence.ts';
 import { saveFile } from '../lib/download.ts';
+import { localDateTime } from '../lib/localTime.ts';
 
 const ICON: Record<string, IconName> = { pass: 'check', fail: 'cross', warn: 'alert', skip: 'dash' };
 const WORD: Record<string, string> = { pass: 'passed', fail: 'failed', warn: 'warning', skip: 'not checked' };
@@ -90,7 +91,7 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
           {m.relay && <p class="small relay-used">Relay: {relayLabel(m.relay.via ?? 'r0')}.</p>}
           {m.relay?.via === 'enclave' && <RelayCodeLines check={lastRelayCheck()} />}
           {relaySeen(m.relay) && <p class="small relay-seen">{relaySeen(m.relay)}</p>}
-          <p class="small muted">Attestation checked by your device {m.verify ? new Date(m.verify.verifiedAt).toLocaleString() : ''}. Receipt checked just now on this device, with no network request.</p>
+          <p class="small muted">Attestation checked by your device {m.verify ? localDateTime(m.verify.verifiedAt) : ''}. Receipt checked just now on this device, with no network request.</p>
           {ev ? <p class="small evidence"><button class="link" onClick={saveEv}>Download attestation evidence</button> <span class="muted">The enclave report and the Intel and NVIDIA material this check used, so anyone can redo it later, offline. It contains no chat text.</span></p>
             : ev === null && m.verify?.nonce ? <p class="small muted evidence">The raw evidence for this check is no longer kept on this device (the newest 20 are kept; incognito chats keep none).</p> : null}
         </section>

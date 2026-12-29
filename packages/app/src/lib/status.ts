@@ -1,6 +1,7 @@
 // Status page data: 30-minute buckets for the last 24 hours and plain-language summaries.
 export interface StatusPoint { t: string; state: 'verified' | 'degraded' | 'failed' | 'demo' | 'unreachable'; m?: string; why?: string }
 import { CHANGE_LABEL, type ChangeField } from '../../../attest/src/facts.ts';
+import { localTime } from './localTime.ts';
 export { CHANGE_LABEL, type ChangeField };
 export interface StatusChange { t: string; what: ChangeField; from: string; to: string }
 /** Item 150: a deploy-log event of one enclave instance (from r0's watch). */
@@ -62,7 +63,7 @@ export function buckets(points: StatusPoint[], now: number, n = 48, size = 30 * 
   }
   return out.map((b, i) => {
     const from = new Date(start + i * size), to = new Date(start + (i + 1) * size);
-    const span = `${from.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}–${to.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const span = `${localTime(from, { hour: '2-digit', minute: '2-digit' })}–${localTime(to, { hour: '2-digit', minute: '2-digit' })}`;
     if (!b.worst) return { cls: 'none', title: `${span}: no check` };
     const w = stateWord(b.worst.state);
     return { cls: w.cls, title: `${span}: ${w.word}${b.worst.why ? ` (${b.worst.why})` : ''}` };

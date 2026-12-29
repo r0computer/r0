@@ -9,6 +9,7 @@
 // says they checked their wallet. Read-only: one eth_getTransactionCount per check, through the relay.
 import type { TxRead } from './txWatch.ts';
 import * as vault from './vault.ts';
+import { localDateTime } from './localTime.ts';
 
 /** kind: NIGHT-2ad, Send keeps the same note ('send'); absent means a trade. One note per account and network, so a
  *  send card also warns about a trade a dead page left, and the other way round. */
@@ -63,7 +64,7 @@ export async function askedSince(read: TxRead, account: string, chainId: number,
 }
 
 export function askedText(a: Asked, locale?: string): string {
-  const when = new Date(a.at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
+  const when = localDateTime(a.at, { dateStyle: 'medium', timeStyle: 'short' }, locale);
   const [it, again] = a.kind === 'send' ? ['send', 'send again'] : ['trade', 'trade again'];
   return `On ${when} r0 asked your wallet for "${a.what}", and r0 was closed before the wallet answered. This account has sent a transaction since then, so that ${it} may have gone through. Check your wallet's activity list and your balance before you ${again}.`;
 }

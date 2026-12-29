@@ -9,6 +9,7 @@ import { checkDoc, checkWhy } from '../../../attest/src/checkDocs.ts';
 import { freshness } from '../lib/freshness.ts';
 import { strictMode } from '../lib/strict.ts';
 import { plainTitle, plainNote, plainSummary, degradedLabel, onlyNotes, cap, countLine, BUG_LIMIT, BUG_LIMIT_DOC } from '../lib/plainChecks.ts';
+import { localDateTime } from '../lib/localTime.ts';
 
 /** Link from a check line to the docs section that explains it. */
 /** Only https links from a check are shown (today they all come from local checks; this keeps it so). */
@@ -120,7 +121,7 @@ function row(c: Row) {
 }
 
 const shortFact = (s: string) => (s.length > 44 ? `${s.slice(0, 20)}…${s.slice(-10)}` : s);
-const day = (iso: string) => new Date(iso).toLocaleString();
+const day = (iso: string) => localDateTime(iso);
 
 /** When this device last checked the enclave, and when it will check again (updates every 30 s). */
 function Freshness({ v }: { v: Verified }) {
@@ -207,7 +208,7 @@ export function VerifySheet({ v, cfg, onReverify, busy, same = 1, pick }: { v?: 
           {id.e2eeKey && <><dt>Encryption key</dt><dd class="mono">{id.e2eeKey}</dd></>}
           {id.quoteHash && <><dt>Quote hash</dt><dd class="mono">{id.quoteHash}</dd></>}
           {id.codeRefs?.length ? <><dt>Deployed code (latest)</dt><dd class="mono small">{id.codeRefs.map((c) => `${c.commit.slice(0, 10)} ${c.file} [${c.services.join(',')}]`).join('\n')}</dd></> : null}
-          <dt>Verified</dt><dd>{new Date(v!.verifiedAt).toLocaleString()} by your device, fresh nonce {v!.nonce.slice(0, 12)}…</dd>
+          <dt>Verified</dt><dd>{localDateTime(v!.verifiedAt)} by your device, fresh nonce {v!.nonce.slice(0, 12)}…</dd>
           <dt>Onchain record</dt>
           <dd>
             {v!.registry?.explorer ? <a href={v!.registry.explorer} target="_blank" rel="noopener noreferrer">Registry record #{v!.registry.recordId} on {v!.registry.network === 'base' ? 'Base' : 'Base Sepolia (testnet)'}</a>

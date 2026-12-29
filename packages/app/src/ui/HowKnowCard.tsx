@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { stateLabel } from './Badge.tsx';
 import { lastReceipt, type LastReceipt } from '../lib/lastReceipt.ts';
+import { localDateTime } from '../lib/localTime.ts';
 
 export function HowKnowCard({ v, modelName, shielded, incognito, onVerify, onReceipt, onClose }: {
   v?: Parameters<typeof stateLabel>[0]; modelName: string; /** APP-words: a Shielded model is picked: no enclave, no receipt */ shielded?: boolean; incognito?: boolean;
@@ -39,7 +40,7 @@ export function HowKnowCard({ v, modelName, shielded, incognito, onVerify, onRec
         <button class="link" onClick={onClose}>Close</button>
       </div>
       {last === null && <p class="small muted">{incognito ? 'No receipt on this device yet.' : 'No receipt on this device yet: your first answer will have one.'}</p>}
-      {last && <p class="small muted">Last receipt: {last.msg.model ?? 'model'} in "{last.chatTitle}", {new Date(last.msg.at).toLocaleString()}.</p>}
+      {last && <p class="small muted">Last receipt: {last.msg.model ?? 'model'} in "{last.chatTitle}", {localDateTime(last.msg.at)}.</p>}
       </>}
     </section>
   );

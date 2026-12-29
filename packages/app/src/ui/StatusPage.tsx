@@ -11,6 +11,7 @@ import { API, publicGet, cachedConfig, loadConfig, providerName, type Config } f
 import { verifyModel, verifyProvider, type Verified } from '../lib/verify.ts';
 import { buckets, summary, stateWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget, type Variant } from '../lib/status.ts';
 import { advisoryLinks } from '../../../attest/src/intelTcb.ts';
+import { localDateTime } from '../lib/localTime.ts';
 
 const ago = (iso?: string) => {
   if (!iso) return 'not yet';
@@ -58,7 +59,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
       {changes.length > 0 ? (
         <details class="small changes">
           <summary>{changes.length === 1 ? '1 change' : `${changes.length} changes`} in software or Intel's verdict in the last 7 days</summary>
-          <ul>{changes.map((c) => <li key={c.t + c.what}><span class="muted">{new Date(c.t).toLocaleString()}</span> {c.text}</li>)}</ul>
+          <ul>{changes.map((c) => <li key={c.t + c.what}><span class="muted">{localDateTime(c.t)}</span> {c.text}</li>)}</ul>
         </details>
       ) : <p class="small muted">No change in software or Intel's verdict seen in the last 7 days.</p>}
       {(t.variants?.length ?? 0) > 1 && <Variants vs={t.variants!} />}
@@ -66,7 +67,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
         <details class="small changes">
           <summary>{logs.length === 1 ? '1 deploy log event' : `${logs.length} deploy log events`} in the last 7 days</summary>
           <p class="muted">What the provider starts after boot is not in the boot measurement. It is in a deploy log that the enclave signs in its quote; r0 follows that log for each enclave instance. Entries are shown as the provider wrote them; r0 does not review them.</p>
-          <ul>{logs.map((c, i) => <li key={i}><span class="muted">{new Date(c.t).toLocaleString()}</span> {c.text}{c.detail.length > 0 && <ul class="mono">{c.detail.map((d, i) => <li key={i}>{d}</li>)}</ul>}</li>)}</ul>
+          <ul>{logs.map((c, i) => <li key={i}><span class="muted">{localDateTime(c.t)}</span> {c.text}{c.detail.length > 0 && <ul class="mono">{c.detail.map((d, i) => <li key={i}>{d}</li>)}</ul>}</li>)}</ul>
         </details>
       ) : t.instances ? <p class="small muted">No new deploy log entry on the {t.instances === 1 ? 'enclave instance' : `${t.instances} enclave instances`} r0 compared in the last 7 days.</p> : null}
       {!!t.uncompared && <p class="small muted">{t.uncompared === 1 ? 'The deploy log of 1 enclave instance was' : `The deploy logs of ${t.uncompared} enclave instances were`} too long to compare (more than 20,000 entries).</p>}
@@ -82,7 +83,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
           <caption class="sr-only">Checks of {t.name}, newest first</caption>
           <thead><tr><th scope="col">Time (your clock)</th><th scope="col">Result</th><th scope="col">Measurement</th><th scope="col">Note</th></tr></thead>
           <tbody>{[...t.points].reverse().slice(0, 48).map((p) => (
-            <tr key={p.t}><td>{new Date(p.t).toLocaleString()}</td><td>{stateWord(p.state).word}</td><td class="mono">{p.m ?? ''}</td><td>{p.why ?? ''}</td></tr>
+            <tr key={p.t}><td>{localDateTime(p.t)}</td><td>{stateWord(p.state).word}</td><td class="mono">{p.m ?? ''}</td><td>{p.why ?? ''}</td></tr>
           ))}</tbody>
         </table>
       )}
@@ -92,7 +93,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
 
 /** U-variants: a model served by several enclaves with different measured software, each one with when r0 saw it. */
 function Variants({ vs }: { vs: Variant[] }) {
-  const when = (t: string) => new Date(t).toLocaleString();
+  const when = (t: string) => localDateTime(t);
   return (
     <details class="small changes variants">
       <summary>Runs on {vs.length} enclave variants (last 7 days)</summary>
@@ -193,7 +194,7 @@ function PastChecks({ cfg }: { cfg: Config }) {
       <h2 id="pc-h">Your earlier answers</h2>
       <p class="small">This device keeps the attestation evidence of {kept === 1 ? 'its latest check' : kept ? `its newest ${kept} checks` : 'its newest checks'}. Once a day it judges {kept === 1 ? 'it' : 'them'} again as of today, with fresh Intel data and r0's current list of blocked inference builds. If an enclave that answered you was later revoked, its answers are flagged here and in their checks.</p>
       {st?.checkedAt
-        ? <p class="small" role="status">Last re-check {new Date(st.checkedAt).toLocaleString()}: {n('ok')} still pass, {n('revoked')} no longer pass, {n('unchecked')} not checked.</p>
+        ? <p class="small" role="status">Last re-check {localDateTime(st.checkedAt)}: {n('ok')} still pass, {n('revoked')} no longer pass, {n('unchecked')} not checked.</p>
         : <p class="small muted">{kept ? 'Not re-checked yet.' : 'No evidence kept yet: it is kept from your next answer on.'}</p>}
       {revoked.length > 0 && <ul class="checks">{revoked.map(([nonce, r]) => <li key={nonce} class="fail"><span class="ic"><Icon name="cross" size={12} label="failed" /></span><div><div>Check {nonce.slice(0, 8)}… no longer passes</div><div class="mono small muted">{r.reason}</div></div></li>)}</ul>}
       {kept > 0 && <button class="btn small" disabled={busy} onClick={async () => { setBusy(true); try { setSt(await recheckDue(cfg, true)); } finally { setBusy(false); } }}>{busy ? 'Checking…' : 'Re-check now'}</button>}

@@ -145,6 +145,7 @@ import { endedText, msgHeading } from '../lib/answerAnnounce.ts';
 import { focusLost, keepFocusIn } from '../lib/focusLost.ts';
 import { installState, installNow, onInstallChange } from '../lib/installApp.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
+import { localDateTime, localTime } from '../lib/localTime.ts';
 
 function useHash() {
   const [h, setH] = useState(location.hash);
@@ -1887,7 +1888,7 @@ function ReceiptView({ r, nonce }: { r: Receipt; nonce?: string }) {
       <dl class="kv">
         <dt>Model</dt><dd>{r.core.model}{r.core.demo ? ' (demo)' : ''}</dd>
         <dt>Enclave measurement</dt><dd class="mono">{r.core.measurement}</dd>
-        <dt>Answered</dt><dd>{new Date(r.core.answeredAt).toLocaleString()}</dd>
+        <dt>Answered</dt><dd>{localDateTime(r.core.answeredAt)}</dd>
         <dt>Receipt hash</dt><dd class="mono">{r.receiptHash}</dd>
         <dt>Enclave signature</dt><dd>{r.core.enclaveSig ? 'yes' : 'no'}</dd>
       </dl>
@@ -1963,7 +1964,7 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
           <button class="btn" disabled={!!busy || !code.trim()} onClick={() => go('Joining…', async () => { await sync.enable(code, cfg); setCode(''); setMode(''); const r = await sync.run(cfg); if (r) onSynced(r); })}>{busy || 'Join and sync'}</button>
         </div>}
       </> : <>
-        <p class="small" role="status">Sync is on{s.lastAt ? <>; last sync {new Date(s.lastAt).toLocaleTimeString()}{last ? ` (${last.applied} received, ${last.pushed} sent)` : ''}</> : ''}.{s.lastError ? <span class="error"> Last attempt failed: {s.lastError}</span> : ''}</p>
+        <p class="small" role="status">Sync is on{s.lastAt ? <>; last sync {localTime(s.lastAt)}{last ? ` (${last.applied} received, ${last.pushed} sent)` : ''}</> : ''}.{s.lastError ? <span class="error"> Last attempt failed: {s.lastError}</span> : ''}</p>
         {last?.tooLarge.length ? <p class="small muted">{last.tooLarge.length} chat{last.tooLarge.length === 1 ? ' is' : 's are'} too large to sync and stay{last.tooLarge.length === 1 ? 's' : ''} on this device only.</p> : null}
         {last?.noRoom?.length ? <p class="small warn-text" role="status">The synced copy is full (25 MB). {last.noRoom.length} chat{last.noRoom.length === 1 ? ' is' : 's are'} not up to date on your other devices. Deleting chats with pictures or documents makes room.</p> : null}
         <div class="row">

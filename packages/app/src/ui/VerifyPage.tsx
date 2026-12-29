@@ -9,6 +9,7 @@ import type { Check, VerificationResult } from '../../../attest/src/types.ts';
 import type { Evidence } from '../../../attest/src/evidence.ts';
 import { auditSummary, type AnswerResult } from '../../../attest/src/chatProof.ts';
 import { parseCheckedList, validChecked, type Receipt } from '../../../attest/src/receipt.ts';
+import { localDateTime } from '../lib/localTime.ts';
 
 export function VerifyPage() {
   const [res, setRes] = useState<Awaited<ReturnType<typeof verifyReceipt>>>();
@@ -67,7 +68,7 @@ export function VerifyPage() {
           <p class="small">Each answer: its receipt, the attestation evidence behind it (checked offline, as at the time of the answer) and that the two belong together. Answers whose evidence was no longer kept are checked by receipt only.</p>
           <ol class="audit-list">{audit.answers.map((a) => (
             <li key={a.index} class={a.ok ? 'pass' : 'fail'}>
-              <details><summary>{a.ok ? 'Valid' : 'Failed'}: {a.model}, {new Date(a.answeredAt).toLocaleString()}{a.receiptOnly ? ' (receipt only: evidence not kept)' : ''}</summary>
+              <details><summary>{a.ok ? 'Valid' : 'Failed'}: {a.model}, {localDateTime(a.answeredAt)}{a.receiptOnly ? ' (receipt only: evidence not kept)' : ''}</summary>
                 <Checks checks={[...a.receipt, ...(a.bind ? [a.bind] : []), ...(a.attestation?.checks ?? [])]} />
               </details>
             </li>
@@ -77,7 +78,7 @@ export function VerifyPage() {
       {ev && (
         <div class="evidence-result">
           <h2>{ev.bind && ev.bind.status === 'fail' ? 'Evidence does not match the receipt' : ev.v.state === 'failed' ? 'Evidence failed a check' : ev.v.state === 'demo' ? 'Evidence checks out (demo enclave)' : 'Evidence checks out'}</h2>
-          <p class="small">Model <b>{ev.e.model}</b> · provider {ev.e.provider} · checked {new Date(ev.e.capturedAt).toLocaleString()} · nonce <span class="mono">{ev.e.nonce.slice(0, 16)}…</span></p>
+          <p class="small">Model <b>{ev.e.model}</b> · provider {ev.e.provider} · checked {localDateTime(ev.e.capturedAt)} · nonce <span class="mono">{ev.e.nonce.slice(0, 16)}…</span></p>
           {ev.bind && <Checks checks={[ev.bind]} />}
           <Checks checks={ev.v.checks} />
           {ev.v.identity?.measurement && <p class="small mono">measurement {ev.v.identity.measurement}</p>}
@@ -88,7 +89,7 @@ export function VerifyPage() {
       {res && r && (
         <div>
           <h2>{res.ok ? 'Receipt is valid' : 'Receipt failed a check'}</h2>
-          <p class="small">Model <b>{r.core.model}</b> · provider {r.core.provider} · answered {new Date(r.core.answeredAt).toLocaleString()}</p>
+          <p class="small">Model <b>{r.core.model}</b> · provider {r.core.provider} · answered {localDateTime(r.core.answeredAt)}</p>
           <Checks checks={res.checks} />
           {validChecked(r.core.checked) && (
             <details class="checked-list"><summary class="small">Checks recorded before sending ({r.core.checked.state})</summary>

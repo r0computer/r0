@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import * as credits from '../lib/credits.ts';
 import { perDay, perModel, spentToday, type UsageEntry } from '../lib/usage.ts';
+import { localDate, localDateTime } from '../lib/localTime.ts';
 
 const KIND: Record<UsageEntry['kind'], string> = { spend: 'Answer', refund: 'Returned', free: 'Free credits', buy: 'Bought', code: 'From a code' };
 
@@ -15,7 +16,7 @@ export function Usage({ bal, modelName }: { bal: number; modelName: (id?: string
   const week = days.reduce((s, d) => s + d.spent, 0);
   const models = perModel(list.filter((e) => Date.parse(e.at) > Date.now() - 7 * 86400_000));
   const max = Math.max(1, ...days.map((d) => d.spent));
-  const label = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
+  const label = (d: string) => localDate(d + 'T12:00:00', { weekday: 'short' });
   const H = 72;
   return (
     <section class="usage" aria-label="Usage on this device">
@@ -49,7 +50,7 @@ export function Usage({ bal, modelName }: { bal: number; modelName: (id?: string
       {list.length > 0 ? <>
         <details class="uhist small"><summary>Recent activity</summary>
           <ul>{list.slice(-30).reverse().map((e, i) => (
-            <li key={i}><span>{new Date(e.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+            <li key={i}><span>{localDateTime(e.at, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
               <span>{KIND[e.kind]}{e.search ? ' (web search)' : ''}{e.model ? ` · ${modelName(e.model)}` : ''}</span>
               <span class="num">{e.kind === 'spend' ? '−' : '+'}{e.credits}</span></li>
           ))}</ul>
