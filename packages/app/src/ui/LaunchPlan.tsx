@@ -428,7 +428,17 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
       if (!eth) throw new Error('This browser has no wallet. Sign the message in your wallet app and paste the signature.');
       // FIX-wallet4100: one permission prompt more on 4100, plain errors
       const { walletPersonalSign } = await import('../lib/walletAsk.ts');
-      setSig((await walletPersonalSign(eth, message, { want: plan.wallet, wrong: (a) => `This browser's wallet is ${a}, not the plan's launch wallet ${plan.wallet}. Switch accounts in the wallet, or sign in the launch wallet's app and paste the signature.` })).sig);
+      const { sig: got } = await walletPersonalSign(eth, message, { want: plan.wallet, wrong: (a) => `This browser's wallet is ${a}, not the plan's launch wallet ${plan.wallet}. Switch accounts in the wallet, or sign in the launch wallet's app and paste the signature.` });
+      // NIGHT-43b: a wallet can switch accounts while its prompt is open and sign with the other one. Check the
+      // signature here (the same check a viewer runs), so the creator hears it at once and what to do, not after Make.
+      // A failed lookup leaves it to the check under Make.
+      const [{ relayReader }, chain] = await Promise.all([import('../lib/walletInsight.ts'), import('../lib/launchChain.ts')]);
+      const s = await chain.signedByPlanWallet(relayReader(cfg), plan, tk, r.receiptHash, got).catch(() => ({ ok: true }) as { ok: boolean; why?: string });
+      if (!s.ok) {
+        const by = await chain.messageSigner(message, got);
+        throw new Error(`${by ? `The wallet signed with ${by}, not` : 'The signature is not from'} the plan's launch wallet ${plan.wallet}. Nothing was sent. Switch to ${plan.wallet} in the wallet, then tap Sign again.`);
+      }
+      setSig(got);
     } catch (e: any) { setWErr(e?.message ?? String(e)); } finally { setAsking(false); }
   }
   async function make() {
@@ -444,7 +454,7 @@ function MakeCard({ cfg, st }: { cfg: Config; st: St }) {
       const { checkLaunch } = await import('./LaunchCard.tsx');
       const res = await checkLaunch(card, cfg);
       const bad = res.checks.find((c) => c.status === 'fail');
-      if (bad) throw new Error(`${bad.label}: ${bad.detail}.`);
+      if (bad) throw new Error(`${bad.label}: ${bad.detail}.${bad.id === 'lcard-sig' ? ` Sign the message above again with ${plan.wallet}, or paste a signature from it.` : ''}`);
       const frag = await encodeCard(card);
       const file = new Blob([JSON.stringify(card)], { type: 'application/json' });
       const link = frag.length <= MAX_CARD_LINK ? `${location.origin}/${frag}` : undefined;

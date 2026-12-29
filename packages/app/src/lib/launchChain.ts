@@ -138,6 +138,11 @@ export async function readToken(read: Reader, token: string, plan: Plan): Promis
 
 /** Who signed the card's token line: the plan's wallet, as an ordinary key (EIP-191) or as a smart wallet (ERC-1271,
  *  deployed wallets only). */
+/** The ordinary (EOA) account that signed a text message, lower case, or undefined when it is not such a signature. */
+export async function messageSigner(message: string, sig: string): Promise<string | undefined> {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) return undefined;
+  try { return lc(await recoverMessageAddress({ message, signature: sig as Hex })); } catch { return undefined; }
+}
 export async function signedByPlanWallet(read: Reader, plan: Plan, token: string, planReceipt: string, sig: string): Promise<{ ok: boolean; how?: string; why?: string }> {
   const message = signText(token, planReceipt);
   if (/^0x[0-9a-fA-F]{130}$/.test(sig)) {

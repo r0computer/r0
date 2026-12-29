@@ -92,7 +92,7 @@ try {
   const A = await ctxOf('creator');
   // NIGHT-2: a browser wallet on the creator's phone that can decline, stay silent or be on another account
   let walletAcct = creator, walletFault = '';
-  await A.ctx.exposeBinding('__lcSign', async (_s, hex) => walletAcct.signMessage({ message: { raw: hex } }));
+  await A.ctx.exposeBinding('__lcSign', async (_s, hex) => (walletFault === 'switched' ? other : walletAcct).signMessage({ message: { raw: hex } })); // NIGHT-43b: the account changes while the prompt is open
   await A.ctx.exposeBinding('__lcWallet', async () => ({ addr: walletAcct.address, fault: walletFault }));
   await A.ctx.addInitScript(() => {
     globalThis.__r0WalletWaitMs = 1500;
@@ -200,6 +200,11 @@ try {
   await A.p.locator('.lc-sign').getByText('Waiting for your wallet. Open the wallet app to sign or decline.').waitFor();
   assert.ok(await signBtn.isDisabled(), 'sign button open while the wallet is asked');
   await under.filter({ hasText: /^The wallet has not answered for 3 seconds\./ }).waitFor({ timeout: 10000 });
+  // NIGHT-43b: the wallet answers with the launch wallet, then signs with another account: said at once, nothing kept
+  walletFault = 'switched';
+  await signBtn.click();
+  await under.filter({ hasText: `The wallet signed with ${other.address.toLowerCase()}, not the plan's launch wallet ${creator.address.toLowerCase()}. Nothing was sent. Switch to ${creator.address.toLowerCase()} in the wallet, then tap Sign again.` }).waitFor({ timeout: 30000 });
+  assert.equal(await A.p.locator('#lc-sig').inputValue(), '', 'a signature from another account was kept');
   walletFault = '';
   await signBtn.click();
   await A.p.waitForFunction(() => /^0x[0-9a-f]{130}$/i.test(document.querySelector('#lc-sig')?.value ?? ''));
@@ -209,7 +214,7 @@ try {
   await A.p.locator('.lc-make .error').waitFor({ timeout: 60000 });
   assert.match(await A.p.locator('.lc-make .error').innerText(), /someone else's token/);
   await signFor(HONEST, other);
-  await A.p.locator('.lc-make .error').filter({ hasText: /not from the plan's wallet/ }).waitFor({ timeout: 60000 });
+  await A.p.locator('.lc-make .error').filter({ hasText: new RegExp(`not from the plan's wallet\\. Sign the message above again with ${creator.address.toLowerCase()}, or paste a signature from it\\.$`) }).waitFor({ timeout: 60000 });
   await signFor(OLD);
   await A.p.locator('.lc-make .error').filter({ hasText: /made after launch/ }).waitFor({ timeout: 60000 });
   await signFor(HONEST);

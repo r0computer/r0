@@ -140,7 +140,7 @@ export function TrackMakePage() {
     try {
       const c: TrackCard = { v: 1, kind: 'r0-track', list: { id: L.id, root: L.root }, wallet: w, tag: made.tag, proof: proofToB64(made.proof), sig: newSig.trim().toLowerCase() };
       parseTrackCard(JSON.stringify(c));
-      if (!(await newWalletSigned(c))) throw new Error(`The signature is not from the new wallet ${short(w)} over the card text above.`);
+      if (!(await newWalletSigned(c))) throw new Error(`The signature is not from the new wallet ${short(w)} over the card text above. Sign it again with ${short(w)}, or paste a signature from it.`);
       const frag = encodeTrackCard(c);
       setCard({ file: new Blob([JSON.stringify(c)], { type: 'application/json' }), ...(frag.length <= MAX_LINK ? { link: `${location.origin}/${frag}` } : {}) });
     } catch (e: any) { setErr(e?.message ?? String(e)); }
