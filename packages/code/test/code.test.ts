@@ -318,6 +318,14 @@ describe('cli', () => {
       if (v.state === 'verified') expect(text).toMatch(/enclave verified \(near-ai\) · Qwen/);
     }
   });
+  it('NIGHT-40c: a reason that ends in a full stop is not followed by a second one', async () => {
+    const input = new PassThrough(), output = new PassThrough(); let text = '';
+    output.on('data', (b) => (text += b));
+    const run = runCli({ root: tmp(), client: script([]), input, output, verify: async () => ({ state: 'failed', provider: '', reason: 'r0 does not list that model now (r0.models.list() in the SDK).' }) });
+    input.write('/quit\n'); await run;
+    expect(text).toContain('in the SDK). Nothing is sent unless');
+    expect(text).not.toContain('SDK)..');
+  });
   it('C-launch: with a code or saved credits there is no free line; reset time and saved credit count', async () => {
     const d = tmp();
     const input = new PassThrough(), output = new PassThrough(); let text = '';

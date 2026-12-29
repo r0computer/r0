@@ -242,7 +242,7 @@ export async function runCli(o: CliOptions): Promise<void> {
     else if (v.state === 'degraded') { agent.verification = { state: v.state, provider: v.provider }; say(yellow(`Enclave partly verified (${v.provider})${at}: the check passed with a warning. /proof shows every check; --strict refuses these.`)); }
     else if (v.state === 'slow' || v.state === 'unknown') say(dim('Enclave not checked yet: it is checked before the first request.'));
     else if (v.state === 'unreachable') say(yellow(`Enclave not checked: ${shown(v.reason ?? 'r0 could not be reached').replace(/\.?$/, '.').slice(0, 240)} Nothing is sent until a check passes.`));
-    else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200)}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.${v.full ? ' /proof shows every check.' : ''}`));
+    else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200).replace(/[.\s]+$/, '')}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.${v.full ? ' /proof shows every check.' : ''}`));
   }
   say(dim('Try: explain this project'));
   // NIGHT-3: Ctrl+C during a turn stops it (the request is cancelled, an open Allow? prompt counts as no, nothing more is
