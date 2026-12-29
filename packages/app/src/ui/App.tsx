@@ -142,7 +142,7 @@ import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
 import { answerEnded, noticeOn, noticeSupported, setNotice } from '../lib/doneNotice.ts';
 import { endedText, msgHeading } from '../lib/answerAnnounce.ts';
-import { focusLost } from '../lib/focusLost.ts';
+import { focusLost, keepFocusIn } from '../lib/focusLost.ts';
 import { installState, installNow, onInstallChange } from '../lib/installApp.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
@@ -231,10 +231,11 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   useSwipeClose(ref, phone, onClose);
   const [touch] = useState(() => !phone && matchMedia('(pointer: coarse)').matches); // tablets have a Back button too
   useBackClose(touch, onClose);
+  useEffect(() => ref.current ? keepFocusIn(ref.current, () => ref.current?.querySelector<HTMLElement>('.sheet-title')) : undefined, []);
   return (
     <div class="sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div class="sheet" role="dialog" aria-modal="true" aria-label={title} ref={ref} tabIndex={-1}>
-        <div class="sheet-head"><span class="grab" aria-hidden="true" /><h2 class="sheet-title">{title}</h2><button class="x" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>
+        <div class="sheet-head"><span class="grab" aria-hidden="true" /><h2 class="sheet-title" tabIndex={-1}>{title}</h2><button class="x" onClick={onClose} aria-label="Close"><Icon name="close" /></button></div>
         <div class="sheet-body">{children}</div>
       </div>
     </div>

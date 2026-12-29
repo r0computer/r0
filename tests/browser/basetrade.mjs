@@ -135,7 +135,7 @@ try {
   const ap = decodeFunctionData({ abi: ERC20, data: prm.calls[0].data });
   assert.equal(ap.functionName, 'approve'); assert.equal(ap.args[0].toLowerCase(), ROUTER); assert.equal(ap.args[1], 100_000_000n, 'approval is not exact');
   assert.equal(prm.calls[1].to.toLowerCase(), ROUTER);
-  await sheet.getByText('Confirmed on the network.').waitFor();
+  await sheet.locator('.swap-steps').getByText('Confirmed on the network.').waitFor();
   await sheet.locator('.swap-details summary').click();
   assert.match(await sheet.innerText(), /Coinbase sees the trade, and its window sees your IP address/);
   await p.screenshot({ path: `${out}/basetrade-done-390.png`, fullPage: true, caret: 'initial' });

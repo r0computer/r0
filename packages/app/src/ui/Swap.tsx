@@ -1,6 +1,7 @@
 // W7: swap from chat, Base Sepolia (test network) only. The chip reads a swap from what the user typed; the sheet shows
 // a quote and a confirmation card; the user signs each transaction in their own browser wallet. r0 and the model never
 // sign, never send, never choose the amount, and give no buy or sell advice.
+import { stepSay } from '../lib/stepSay.ts';
 import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
@@ -497,6 +498,8 @@ export function SwapSheet({ cfg, intent, note, onExplain, onAccount }: { cfg: Co
       {err && <p class="error" role="alert">{err}</p>}
       {steps && <ol class="swap-steps small">{steps.map((s) => <li class={`st-${s.state}`}>{s.what}: <b>{s.state === 'done' ? 'confirmed' : s.state === 'failed' ? 'failed' : s.state === 'mining' ? 'sent' : s.state === 'sign' ? 'waiting for your wallet' : 'next'}</b>{s.note && <> · {s.note}</>}{s.hash && <> · <a href={EXPLORER[NET] + s.hash} target="_blank" rel="noopener noreferrer">view</a></>}</li>)}</ol>}
       {finished && <p class="small" role="status">Done. To swap again, write a new request in the message box.</p>}
+      {/* NIGHT-49b: always in the page, so its changes are read out */}
+      <p class="sr-only" role="status">{stepSay(steps)}</p>
       <div class="row swap-actions">
         {short && payTok && !finished
           ? N.test

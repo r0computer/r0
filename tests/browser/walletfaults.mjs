@@ -165,7 +165,7 @@ try {
   await tap();
   await alert(new RegExp(NOHASH.source + ' Step 2 of 2 was not sent\\.$'), '5b-null-hash');
   assert.equal(await sends(), 5);
-  await sheet.getByText('No transaction hash from the wallet.').waitFor();
+  await sheet.locator('.swap-steps').getByText('No transaction hash from the wallet.').waitFor();
   assert.equal(await sheet.locator('a[href*="/tx/null"], a[href$="/tx/"], a[href*="/tx/undefined"]').count(), 0);
   // 5c. the trade step answered with '0x': the approval stays done, the trade is marked, nothing is watched
   await set({ noHashAt: 7, noHash: '0x' });
