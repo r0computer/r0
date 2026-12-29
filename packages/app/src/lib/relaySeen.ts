@@ -21,7 +21,7 @@ export function relaySeen(r: RelayView | undefined, operator = 'r0'): string | u
   const who = operator === 'r0' ? 'r0 runs this relay and also the gateway, so keeping your IP address apart from your messages relies on r0. An independent relay: soon'
     : `this relay is run by ${operator}, not r0`;
   // PHALA-relay: the enclave relay never reads the address (Phala's network carries the connection and sees it)
-  const head = r.via === 'enclave' ? "What the relay saw (it runs in an enclave at Phala Cloud and r0 deploys it; Phala's network sees your IP address, the relay and r0's servers do not)"
+  const head = r.via === 'enclave' ? "What the relay saw (it runs in an enclave at Phala Cloud and r0 deploys it; Phala's network sees your IP address, and our relay can't log it with your chats)"
     : `What the relay saw (it also sees your IP address; ${who})`;
   return `${head}: your request as ${n(r.requestBytes)} bytes, padded to a size class, and the answer as encrypted pieces (${list}; ${n(r.responseBytes)} bytes in all) ${secs}. It could read neither.${cls}${pace}${fs}`;
 }

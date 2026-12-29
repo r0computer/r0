@@ -75,7 +75,11 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   const used = p.locator('.vpanel .relay-used').last();
   await used.waitFor();
   assert.equal(await used.innerText(), 'Relay: Enclave relay at Phala Cloud (r0 deploys it; its code hash is approved on Base).');
-  await used.scrollIntoViewIfNeeded();
+  // PHALA-relay2: the same delay contract lines in the answer's panel
+  const panel = p.locator('.vpanel').last();
+  await panel.getByText('Relay code last changed 3 January 2027.').waitFor();
+  assert.match(await panel.locator('.relay-waiting').innerText(), /^New relay code is waiting\. It can start on 5 January, 14:00 UTC\. Transaction Compose diff$/);
+  await panel.locator('.relay-waiting').scrollIntoViewIfNeeded();
   await p.screenshot({ path: `${out}/phalarelay-panel-${w}.png`, caret: 'initial' });
   await p.getByText('Hide checks').last().click().catch(() => {});
 

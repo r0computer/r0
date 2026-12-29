@@ -1,6 +1,7 @@
 import { dirOf } from '../lib/bidi.ts';
 import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, useR0ThisSession, setRelayChecker, ensureRelay, lastRelayCheck, NOT_ANSWERING, USE_R0_ONCE, ENCLAVE_RELAY_WORDS, R0_RELAY_WORDS, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
-import { relayChangedLine, relayWaitingLines, baseTxLink, type RelayCheck } from '../../../attest/src/relayWords.ts';
+import type { RelayCheck } from '../../../attest/src/relayWords.ts';
+import { RelayCodeLines } from './RelayCodeLines.tsx';
 // PHALA-relay: the enclave relay's check loads only when the enclave relay is chosen
 setRelayChecker((c) => import('../lib/relayCheck.ts').then((m) => m.checkEnclaveRelay(c)));
 setSealedLoader(() => import('../lib/sealTurn.ts')); // PHALA-shield
@@ -2112,17 +2113,6 @@ function RelaySetting({ cfg }: { cfg: Config }) {
   </>);
 }
 
-/** PHALA-relay2: "Relay code last changed 3 January 2027" and, while something waits, "New relay code is waiting. It
- *  can start on 5 January, 14:00 UTC" with the transaction and the compose diff. Read from r0's delay contract on Base. */
-export function RelayCodeLines({ check }: { check: RelayCheck | undefined }) {
-  const changed = relayChangedLine(check?.delay);
-  const waiting = relayWaitingLines(check?.delay);
-  if (!changed && !waiting.length) return null;
-  return (<div class="relay-code">
-    {changed && <p class="small">{changed}.</p>}
-    {waiting.map((w) => <p class="small relay-waiting" role="status">{w.text}.{w.tx && <> <a href={baseTxLink(w.tx)} target="_blank" rel="noopener noreferrer">Transaction</a></>}{w.source && <> <a href={w.source} target="_blank" rel="noopener noreferrer">Compose diff</a></>}</p>)}
-  </div>);
-}
 
 function StrictToggle() {
   const [on, setOn] = useState(strictMode());

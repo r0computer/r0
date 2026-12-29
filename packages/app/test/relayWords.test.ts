@@ -20,6 +20,8 @@ const FORBIDDEN: RegExp[] = [
   /\b(we|r0|r0's servers?)\s+(never|do(es)? not|don't|can't|cannot)\s+see\s+(your|the|any)\s+IP/i,
   /\b(we|r0|r0's \w+|the gateway|our \w+)\s+never\s+sees?\s+(your|the|any)\s+IP/i,
   /\bno r0 server sees\b/i,
+  /\br0's servers do not\)/i, // a split sentence: "Phala sees your IP address, the relay and r0's servers do not)"
+  /\b(the relay|r0's servers?) (and r0's servers? )?(do|does) not\b[^.]{0,20}\bIP/i,
   /\bIP[- ]hiding\b/i,
   /\bhides? your IP\b/i,
   /\b(we|r0)\s+(never|cannot|can't)\s+(know|learn|log)\s+(your|the)\s+IP/i,
