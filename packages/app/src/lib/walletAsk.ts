@@ -4,6 +4,8 @@
 // permission again (wallet_requestPermissions), reads eth_accounts again and retries the signature once. Never a loop,
 // and never a transaction: for those the user taps again after the permission prompt.
 
+import { shownTimer } from './shownTime.ts';
+
 export type Eth = { request: (a: { method: string; params?: unknown[] }) => Promise<any> };
 
 /** The EIP-1193 code of a wallet error, also when a wallet nests it (data.originalError, error, cause). */
@@ -85,11 +87,12 @@ export function noAnswer(ms = walletWaitMs()): WalletError {
 }
 
 async function ask(eth: Eth, method: string, params?: unknown[], waitMs = walletWaitMs()): Promise<any> {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, no) => { t = setTimeout(() => no(noAnswer(waitMs)), waitMs); });
+  let stop = () => {};
+  // NIGHT-51b: only time r0 is on screen counts (the user may be in the wallet app answering)
+  const late = new Promise<never>((_, no) => { stop = shownTimer(waitMs, () => no(noAnswer(waitMs))); });
   try { return await Promise.race([eth.request(params ? { method, params } : { method }), late]); }
   catch (e: any) { if (e && typeof e === 'object' && !(e instanceof WalletError) && walletCode(e) === undefined) try { e.walletRaw = true; } catch { /* frozen */ } throw e; }
-  finally { clearTimeout(t); }
+  finally { stop(); }
 }
 
 /** NIGHT-2aa: the hash a wallet answered eth_sendTransaction with, or undefined. Some in-app wallets resolve a closed
@@ -104,8 +107,7 @@ export const NO_HASH = 'The wallet closed without giving a transaction hash, so 
 /** For a transaction (never given up on, a late answer may still send it): calls `note` once the wallet has been
  *  quiet for half the wait, so the screen can say where to look. Returns a function that cancels the note. */
 export function stillWaiting(note: () => void, ms = walletWaitMs() / 2): () => void {
-  const t = setTimeout(note, ms);
-  return () => clearTimeout(t);
+  return shownTimer(ms, note);
 }
 export const TX_WAIT_NOTE = 'Still waiting for your wallet. Open the wallet app to confirm or decline it there. Closing this card does not cancel a request the wallet already has.';
 

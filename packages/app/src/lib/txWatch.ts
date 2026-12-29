@@ -8,6 +8,9 @@
 // Read-only calls only (eth_getTransactionReceipt, eth_getTransactionByHash, eth_getTransactionCount), all on the
 // relay's allow list.
 
+import { shownDeadline } from './shownTime.ts';
+type Deadline = ReturnType<typeof shownDeadline>;
+
 export type TxRead = (calls: { method: string; params: unknown[] }[]) => Promise<{ result?: unknown; error?: string }[]>;
 
 export type TxWatch =
@@ -31,8 +34,12 @@ const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const qty = (v: unknown): bigint | undefined => (typeof v === 'string' && /^0x[0-9a-fA-F]+$/.test(v) ? BigInt(v) : undefined);
 
 export async function watchTx(read: TxRead, hash: string, from: string, o: WatchOpts = {}): Promise<TxWatch> {
-  const end = Date.now() + (o.waitMs ?? 180_000);
-  const slowAt = Date.now() + (o.slowMs ?? Infinity);
+  // NIGHT-51b: waits count visible time only (a frozen background page must not run them out unseen)
+  const end = shownDeadline(o.waitMs ?? 180_000), slowAt = shownDeadline(o.slowMs ?? Infinity);
+  try { return await watchTxLoop(read, hash, from, o, end, slowAt); } finally { end.stop(); slowAt.stop(); }
+}
+
+async function watchTxLoop(read: TxRead, hash: string, from: string, o: WatchOpts, end: Deadline, slowAt: Deadline): Promise<TxWatch> {
   let nonce: bigint | undefined, known = false, used = 0, slow = false;
   for (;;) {
     const calls = [{ method: 'eth_getTransactionReceipt', params: [hash] }];
@@ -52,9 +59,9 @@ export async function watchTx(read: TxRead, hash: string, from: string, o: Watch
       used = count !== undefined && count > nonce ? used + 1 : 0;
       if (used >= 3) return { state: 'replaced', hash };
     }
-    if (Date.now() >= end) return { state: 'unseen', hash, known };
+    if (end.passed()) return { state: 'unseen', hash, known };
     if (o.open && !o.open()) return { state: 'unseen', hash, known };
-    if (!slow && Date.now() >= slowAt) { slow = true; o.onSlow?.(); }
+    if (!slow && slowAt.passed()) { slow = true; o.onSlow?.(); }
     await sleep(o.pollMs ?? 2000);
   }
 }
@@ -124,8 +131,11 @@ export interface CallsOpts extends WatchOpts {
 const okReceipt = (x: any) => x?.status === '0x1' || x?.status === 1 || x?.status === 'success';
 
 export async function watchCalls(request: (a: { method: string; params: unknown[] }) => Promise<any>, id: string, o: CallsOpts = {}): Promise<CallsWatch> {
-  const end = Date.now() + (o.waitMs ?? 15 * 60_000);
-  const slowAt = Date.now() + (o.slowMs ?? Infinity);
+  const end = shownDeadline(o.waitMs ?? 15 * 60_000), slowAt = shownDeadline(o.slowMs ?? Infinity);
+  try { return await watchCallsLoop(request, id, o, end, slowAt); } finally { end.stop(); slowAt.stop(); }
+}
+
+async function watchCallsLoop(request: (a: { method: string; params: unknown[] }) => Promise<any>, id: string, o: CallsOpts, end: Deadline, slowAt: Deadline): Promise<CallsWatch> {
   let told = false, misses = 0, slow = false, hashes: string[] = [];
   for (;;) {
     const r = await request({ method: 'wallet_getCallsStatus', params: [id] }).catch(() => undefined);
@@ -149,9 +159,9 @@ export async function watchCalls(request: (a: { method: string; params: unknown[
       // the wallet forgot the id or cannot report: has the trade's effect landed? (every 5th try, reads go through the relay)
       if ((await o.landed().catch(() => undefined)) === true) return { state: 'done', hashes };
     }
-    if (Date.now() >= end) return { state: 'unseen', hashes, told };
+    if (end.passed()) return { state: 'unseen', hashes, told };
     if (o.open && !o.open()) return { state: 'unseen', hashes, told };
-    if (!slow && Date.now() >= slowAt) { slow = true; o.onSlow?.(); }
+    if (!slow && slowAt.passed()) { slow = true; o.onSlow?.(); }
     await sleep(o.pollMs ?? 2000);
   }
 }

@@ -5,6 +5,7 @@
 //   NIGHT-2aa: a wallet that closes with null / '0x' instead of a hash, or with no id for a batch.
 //   NIGHT-2ac: a wallet that refuses with the node's reason (no ETH for the fee, a trade that would revert).
 //   NIGHT-2af: approval + trade in one prompt that the wallet reports as not sent (400) or reverted (500).
+//   NIGHT-51b: a network switch the user answers in the wallet app after longer than r0's wait, while r0 is hidden.
 //   R0_RPC_BASE_SEPOLIA=http://127.0.0.1:18545 R0_RPC_BASE=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/walletfaults.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
@@ -56,6 +57,11 @@ try {
   // A fake wallet whose faults the test sets in window.__wallet.f before each tap.
   await ctx.addInitScript(([me, other]) => {
     globalThis.__r0WalletWaitMs = 3000;
+    // NIGHT-51b: the page's visibility as a phone reports it while the user is in the wallet app
+    let vis = 'visible';
+    Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get: () => vis });
+    Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get: () => vis === 'hidden' });
+    window.__setVis = (v) => { vis = v; document.dispatchEvent(new Event('visibilitychange')); };
     const W = window.__wallet = { calls: [], chain: '0x2105', acct: me, f: {} };
     const code = (c, m) => Object.assign(new Error(m), { code: c });
     window.ethereum = { request: async ({ method, params }) => {
@@ -67,6 +73,7 @@ try {
       if (method === 'wallet_switchEthereumChain') {
         if (f.refuseSwitch) throw code(4001, 'User rejected the request.');
         if (f.unknown && !W.added) throw code(4902, 'Unrecognized chain ID');
+        if (f.away) return new Promise((ok) => { W.release = () => { W.chain = params[0].chainId; ok(null); }; });
         W.chain = params[0].chainId; return null;
       }
       if (method === 'wallet_addEthereumChain') { W.added = params[0]; return null; }
@@ -222,6 +229,33 @@ try {
   assert.equal(await sheet.locator('.error[role=alert]').count(), 0, 'an old error stayed on a finished swap');
   await sheet.getByText('Done. To swap again').waitFor();
   await p.screenshot({ path: `${out}/walletfault-6-done.png`, fullPage: true, caret: 'initial' });
+
+  // 7. NIGHT-51b: the network switch opens the wallet app, r0's page is hidden, and the user answers after longer than
+  // r0's wait (3 s here, 60 s in the app): before, r0 had already said 'The wallet has not answered' and thrown the
+  // answer away; now only the time r0 is on screen counts and the swap goes on
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  await set({ away: true }, { chain: '0x2105' });
+  await open();
+  const before = await sends();
+  await tap();
+  await p.waitForFunction(() => window.__wallet.calls.some((c) => c.method === 'wallet_switchEthereumChain' && window.__wallet.release));
+  await p.evaluate(() => window.__setVis('hidden'));
+  await p.waitForTimeout(6000);
+  await p.evaluate(() => { window.__setVis('visible'); window.__wallet.release(); });
+  await sheet.getByText('Done. To swap again').waitFor({ timeout: 30000 }).catch(async (e) => { console.log('sheet:', await sheet.innerText()); throw e; });
+  assert.equal(await sheet.locator('.error[role=alert]').count(), 0, 'an error after the user answered in the wallet app');
+  assert.equal(await sends(), before + 2);
+  console.log('7-answered-in-wallet-app: done');
+  // 7b. a wallet that never answers still gets the stop once r0 has been on screen for the wait
+  await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+  await set({ silent: 'eth_requestAccounts' }, { chain: '0x14a34' });
+  await open();
+  await tap();
+  await p.evaluate(() => window.__setVis('hidden'));
+  await p.waitForTimeout(5000);
+  assert.equal(await sheet.locator('.error[role=alert]').count(), 0, 'the wait ran out while r0 was hidden');
+  await p.evaluate(() => window.__setVis('visible'));
+  await alert(/^The wallet has not answered for 3 seconds\./, '7b-no-answer-after-return');
   assert.deepEqual(errors, []);
   console.log('walletfaults ok');
 } finally { await b.close(); node.close(); }

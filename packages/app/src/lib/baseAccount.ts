@@ -6,6 +6,7 @@
 // Protocol: the window says PopupLoaded; both sides exchange P-256 keys; every request and answer after that is
 // AES-256-GCM under the shared key. The user confirms each request in that window: nothing is signed without it.
 import { drop, keep } from './unfinished.ts';
+import { shownTimer } from './shownTime.ts';
 
 export const WALLET_ORIGIN = 'https://keys.coinbase.com';
 /** W-wallet-create (5), K1-wen (2): said plainly where the wallet is made (trade card, Account), never only in Details:
@@ -106,12 +107,13 @@ export async function walletSession(given: Req[] | (() => Promise<Req[]>), env: 
   const post = (m: unknown) => win.postMessage(m, WALLET_ORIGIN); // the browser drops it when another site is open there
   env.host.addEventListener('message', onMessage as EventListener);
   const poll = setInterval(() => { if (win.closed) stop(new Error(CLOSED)); }, 500);
-  const slow = setTimeout(() => stop(new Error('Coinbase Wallet did not answer. Check your connection and try again. Nothing was signed.')), env.loadMs ?? 60_000);
+  // NIGHT-51b: on a phone the wallet window is a tab in front of r0; only the time r0 is on screen counts
+  const slow = shownTimer(env.loadMs ?? 60_000, () => stop(new Error('Coinbase Wallet did not answer. Check your connection and try again. Nothing was signed.')));
   const open = `wallet-window-${crypto.randomUUID()}`;
   keep(open, true, () => stop(new Error(LOCKED))); // a lock or a wipe closes the window (dropAll)
   try {
     const loaded = await next((m) => m.event === 'PopupLoaded');
-    clearTimeout(slow); // from here on the user is signing in, reading and deciding: no time limit
+    slow(); // from here on the user is signing in, reading and deciding: no time limit
     post({ requestId: loaded.id, data: { version: SDK.version, sdkName: SDK.name, metadata: { appName: 'r0', appLogoUrl: '', appChainIds: [CHAIN_ID] }, preference: { telemetry: false }, location: `${env.origin}/` } });
     const own = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']) as CryptoKeyPair;
     const sender = hex(new Uint8Array(await crypto.subtle.exportKey('spki', own.publicKey)));
@@ -142,7 +144,7 @@ export async function walletSession(given: Req[] | (() => Promise<Req[]>), env: 
     }
     return out;
   } finally {
-    clearInterval(poll); clearTimeout(slow); drop(open);
+    clearInterval(poll); slow(); drop(open);
     env.host.removeEventListener('message', onMessage as EventListener);
     if (!win.closed) win.close();
   }
