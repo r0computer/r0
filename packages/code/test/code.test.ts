@@ -9,7 +9,7 @@ import { Workspace, SECRETISH, type Ask } from '../src/tools.ts';
 import { diffLines } from '../src/diff.ts';
 import { Agent, type ModelClient, type Reply } from '../src/agent.ts';
 import { McpHub, mcpNotice, parseAdd } from '../src/mcp.ts';
-import { runCli, type CliOptions, findFormatter, shown, untilReset, FREE_USED_UP, homeShort, allowAnswer } from '../src/cli.ts';
+import { runCli, type CliOptions, findFormatter, shown, untilReset, FREE_USED_UP, homeShort, allowAnswer, tryHint } from '../src/cli.ts';
 import { CODING_MODELS } from '../src/r0client.ts';
 import { savedCount } from '../src/r0client.ts';
 
@@ -317,6 +317,15 @@ describe('cli', () => {
       expect(text).toContain(want);
       if (v.state === 'verified') expect(text).toMatch(/enclave verified \(near-ai\) · Qwen/);
     }
+  });
+  it('NIGHT-41c: the first hint fits the folder (empty, only dotfiles, or a project)', () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'r0code-empty-'));
+    expect(tryHint(d)).toBe("This folder is empty. Try: make a small Python script that prints today's date");
+    fs.mkdirSync(path.join(d, '.git'));
+    expect(tryHint(d)).toContain('This folder is empty');
+    fs.writeFileSync(path.join(d, 'calc.py'), 'x = 1\n');
+    expect(tryHint(d)).toBe('Try: explain this project');
+    expect(tryHint(path.join(d, 'missing'))).toBe('Try: explain this project');
   });
   it('NIGHT-40c: a reason that ends in a full stop is not followed by a second one', async () => {
     const input = new PassThrough(), output = new PassThrough(); let text = '';

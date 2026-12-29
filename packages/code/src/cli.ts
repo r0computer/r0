@@ -29,6 +29,13 @@ export function shown(s: string, exact = false): string {
   });
 }
 
+/** NIGHT-41c: the first hint fits the folder: an empty one (only dotfiles such as .git) has no project to explain. */
+export function tryHint(root: string): string {
+  let names: string[] = [];
+  try { names = fs.readdirSync(root).filter((n) => !n.startsWith('.')); } catch { /* unreadable: the usual hint */ return 'Try: explain this project'; }
+  return names.length ? 'Try: explain this project' : 'This folder is empty. Try: make a small Python script that prints today\'s date';
+}
+
 export const HELP = `Type what you want done in this folder. r0 code asks before every file change and every command.
   /plan          plan mode: the model may only read, then proposes a plan
   /act           act mode (default): changes and commands, each after your yes
@@ -244,7 +251,7 @@ export async function runCli(o: CliOptions): Promise<void> {
     else if (v.state === 'unreachable') say(yellow(`Enclave not checked: ${shown(v.reason ?? 'r0 could not be reached').replace(/\.?$/, '.').slice(0, 240)} Nothing is sent until a check passes.`));
     else say(red(`Enclave check did not pass${v.reason ? `: ${shown(v.reason).slice(0, 200).replace(/[.\s]+$/, '')}` : ''}. Nothing is sent unless a fresh check passes; /model picks another model.${v.full ? ' /proof shows every check.' : ''}`));
   }
-  say(dim('Try: explain this project'));
+  say(dim(tryHint(ws.root)));
   // NIGHT-3: Ctrl+C during a turn stops it (the request is cancelled, an open Allow? prompt counts as no, nothing more is
   // sent) and comes back to the prompt; at the prompt it leaves. In a terminal readline reads Ctrl+C itself and never
   // raises the process signal, so both are wired to this.
