@@ -13,8 +13,16 @@ import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING, type Verify
 import { proofLines, proofFile, localTime, type FullCheck } from './proof.ts';
 
 export const VERSION = '0.2.20';
-const tty = process.stdout.isTTY;
-const col = (c: number, s: string) => (tty ? `\x1b[${c}m${s}\x1b[0m` : s);
+/** NIGHT-49c: what this terminal may be sent. Colours only on a terminal without NO_COLOR (any non-empty value, as
+ *  no-color.org says); a line is cleared in place only on a terminal that is not TERM=dumb (Emacs shell, many speech
+ *  set-ups): there the clear code was printed as text, and NO_COLOR or TERM=dumb did not stop the colour codes. */
+export function termCaps(env: NodeJS.ProcessEnv = process.env, isTTY = !!process.stdout.isTTY): { color: boolean; erase: boolean } {
+  const dumb = isTTY && /^dumb$/i.test(env.TERM ?? '');
+  return { color: isTTY && !dumb && !env.NO_COLOR, erase: isTTY && !dumb };
+}
+const caps = termCaps();
+const tty = caps.erase;
+const col = (c: number, s: string) => (caps.color ? `\x1b[${c}m${s}\x1b[0m` : s);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
 
 /** Text from the model, files, commands or tools, made safe to print: terminal control characters (which could move
