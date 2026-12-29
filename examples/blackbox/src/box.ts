@@ -105,7 +105,7 @@ export async function onBase(r: Receipt, n: Net): Promise<AnchorOutcome> {
 export function baseWords(o: AnchorOutcome): string {
   switch (o.state) {
     case 'anchored': return `yes, ${o.batch !== undefined ? `batch ${o.batch}, ` : ''}${when(new Date(o.time * 1000).toISOString())}${o.chainId !== BASE_MAINNET ? ` (${chainText(o.chainId)})` : ''}`;
-    case 'pending': return `not yet (r0 anchors about once an hour; next batch in about ${o.minutes} min)`;
+    case 'pending': return `not yet (the next batch goes to Base in about ${o.minutes} min)`;
     case 'mismatch': return `NO: ${o.why}`;
     default: return `could not tell: ${anchorWords(o).text.split('. ')[0]}`;
   }
