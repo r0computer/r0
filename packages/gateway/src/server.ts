@@ -86,7 +86,6 @@ import { bytesToHex, hexToBytes, randomBytes } from '../../attest/src/bytes.ts';
 import { encodeVkey, SIG_ED25519 } from '../../attest/src/note.ts';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { freeBoostFromEnv } from './freeBoost.ts';
-import { siteDaily } from './siteDaily.ts';
 
 const HOME = os.homedir();
 const SECRETS = process.env.R0_SECRETS ?? path.join(HOME, 'work/.secrets');
@@ -430,7 +429,6 @@ async function main() {
   // proof.r0.computer/batches.json (Base Sepolia, history) and batches-8453.json (Base mainnet, MAIN1): the lists of
   // anchored receipts as files, for the receipt checker there. Written when a batch is out (or the interval changes);
   // an empty round writes nothing. The interval in the file lets a reader work out the real next round.
-  const siteHook = process.env.R0_PROOF_DIR ? siteDaily(process.env.R0_PROOF_DIR, { stateFile: path.join(DATA, 'site-daily.txt') }) : () => false;
   const publishList = () => {
     const dir = process.env.R0_PROOF_DIR;
     if (!dir || !PUBLIC_NETWORKS[chain.info.network]) return;
@@ -438,8 +436,6 @@ async function main() {
       try { fs.writeFileSync(path.join(dir, `.${name}.new`), JSON.stringify(receipts.list(id)) + '\n', { mode: 0o644 }); fs.renameSync(path.join(dir, `.${name}.new`), path.join(dir, name)); }
       catch (e: any) { log({ event: 'batch_list_error', reason: String(e?.code ?? 'write failed') }); }
     }
-    // SITE-fix: once a UTC day, r0.computer's home page is built again from this list (off unless R0_SITE_DAILY=1)
-    if (siteHook()) log({ event: 'site_daily_started' });
   };
   receipts.onAnchored = publishList;
   // MAIN1 step 7: the hot wallet's balance, every hour. Under 0.001 ETH the owner gets a top-up note (once a day);

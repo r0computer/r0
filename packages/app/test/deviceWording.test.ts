@@ -56,7 +56,7 @@ describe('U-device: "device", not "browser", for the user\'s own machine', () =>
     expect(hits([...files(path.join(PKG, 'app', 'src'), /\.(tsx?|json)$/), ...files(path.join(PKG, 'attest', 'src'), /\.(tsx?|json)$/), ...files(path.join(PKG, 'proof', 'src'), /\.(tsx?|json)$/)])).toEqual([]);
   });
   it('site and docs (when the site folder is there)', () => {
-    expect(hits([...files(path.join(SITE, 'docs-src'), /\.md$/), ...files(SITE, /^content\.py$/).slice(0, 1), ...files(path.join(SITE, 'pages-static'), /\.html$/)])).toEqual([]);
+    expect(hits([...files(path.join(SITE, 'docs-src'), /\.md$/), ...files(path.join(SITE, 'r0-clean', 'dist'), /\.(html|js)$/)])).toEqual([]);
   });
   it('the check finds what it is for', () => {
     const t = (s: string) => BAD.some((re) => re.test(s));
