@@ -23,7 +23,9 @@ export function termCaps(env: NodeJS.ProcessEnv = process.env, isTTY = !!process
 }
 const caps = termCaps();
 const tty = caps.erase;
-const col = (c: number, s: string) => (caps.color ? `\x1b[${c}m${s}\x1b[0m` : s);
+/** NIGHT-52c: a reset inside (a coloured word in a faint line) opens the outer style again, so the rest of the line keeps it. */
+export const paint = (on: boolean) => (c: number, s: string) => (on ? `\x1b[${c}m${s.replaceAll('\x1b[0m', `\x1b[0m\x1b[${c}m`)}\x1b[0m` : s);
+const col = paint(caps.color);
 const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = (s: string) => col(2, s), bold = (s: string) => col(1, s), yellow = (s: string) => col(33, s);
 
 /** Text from the model, files, commands or tools, made safe to print: terminal control characters (which could move
@@ -183,14 +185,16 @@ export async function runCli(o: CliOptions): Promise<void> {
   const ask: Ask = async (q) => {
     if (ctrl?.signal.aborted) return false;
     say('');
-    say(bold(yellow(shown(q.title))));
+    // NIGHT-52c: the question's title in bold in the terminal's own text colour: bold yellow is drawn as bright yellow by
+    // many terminals (macOS Terminal, iTerm2, xterm), about 1.3:1 on a light background
+    say(bold(shown(q.title)));
     if (q.kind === 'write') say(shown(q.detail).split('\n').map((l) => (l.startsWith('+') && !l.startsWith('+++') ? green(l) : l.startsWith('-') && !l.startsWith('---') ? red(l) : l.startsWith('@@') ? dim(l) : l)).join('\n'));
     else say(shown(q.detail, q.kind === 'command'));
     const a = ((await answer(bold('Allow? [y/N, or say what to do instead] '))) ?? '').trim();
     const v = allowAnswer(a);
     if (v === 'yes') return true;
     // NIGHT-3g: anything else than y or n is a no with the user's reason, which goes to the model with the refusal
-    if (v === 'note' && !ctrl?.signal.aborted) { ws.note = a.slice(0, 2000); say(dim('Not allowed. Your words go to the model with the refusal.')); }
+    if (v === 'note' && !ctrl?.signal.aborted) { ws.note = a.slice(0, 2000); say('Not allowed. Your words go to the model with the refusal.'); }
     return false;
   };
   const ws = new Workspace(o.root, ask);
@@ -271,7 +275,7 @@ export async function runCli(o: CliOptions): Promise<void> {
   // raises the process signal, so both are wired to this.
   const onSig = () => {
     if (ctrl) {
-      if (!ctrl.signal.aborted) { ctrl.abort(); say(dim('\n(stopping: nothing more is sent)')); }
+      if (!ctrl.signal.aborted) { ctrl.abort(); say('\n(stopping: nothing more is sent)'); }
       cancelRead?.();
     } else { say(''); rl.close(); }
   };
@@ -348,14 +352,15 @@ export async function runCli(o: CliOptions): Promise<void> {
       try {
         await agent.turn(t, (e) => {
           if (e.type === 'text') { if (e.text.trim()) say('\n' + shown(e.text.trim())); }
-          else if (e.type === 'tool') say(dim(shown(`· ${e.name} ${e.args.length > 120 ? e.args.slice(0, 120) + '…' : e.args} -> ${e.result.split('\n')[0].slice(0, 120)}`)));
+          // NIGHT-52c: what was run, read or changed is read in full, so not faint (terminals draw faint text at about 3.7:1)
+          else if (e.type === 'tool') say(shown(`· ${e.name} ${e.args.length > 120 ? e.args.slice(0, 120) + '…' : e.args} -> ${e.result.split('\n')[0].slice(0, 120)}`));
           else if (e.type === 'stop') say(yellow(shown(e.reason)));
           else if (e.type === 'note') say(yellow(e.text));
         }, ctrl.signal);
       } catch (e) {
         say(ctrl.signal.aborted ? red('Stopped.') : isContextError(e) ? red(contextErrorText(agent.model)) : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
       } finally { ctrl = undefined; ws.signal = undefined; }
-      if (agent.lastEnd !== 'done') say(dim(endNote(agent.lastEnd, ws.history.length > 0)));
+      if (agent.lastEnd !== 'done') say(endNote(agent.lastEnd, ws.history.length > 0));
       say(dim(status()));
       const l = freeLeft();
       if (l !== undefined && l <= 3 && !warnedLow) { warnedLow = true; say(yellow(l === 0 ? `No free credits left today. They come back at 00:00 UTC (in ${untilReset()}).` : `Only ${l} free credit${l === 1 ? '' : 's'} left today (each step costs about 1).`)); }
