@@ -35,7 +35,7 @@ import { replayEvidence, validEvidence, recorder, type Evidence } from '../../at
 import { verifyEar, type EarClaims } from '../../attest/src/ear.ts';
 import { verifyMachineCheck, type SignedMachineCheck } from '../../attest/src/machineCheck.ts';
 import { reportMatchesReceipt, type ChainReport } from '../../attest/src/chainReport.ts';
-import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
+import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_FAILED, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
 import { checkLeaf, checkNotary, isNotaryNote, isHash32, notaryNoteValid, type SignedNotaryNote } from '../../attest/src/notary.ts';
 import { directRpc, BASE_MAINNET as ANCHOR_MAINNET } from '../../attest/src/anchorCheck.ts';
 import { twoSources, callOf, PUBLIC_BASE_RPC } from '../../attest/src/twoSources.ts';
@@ -489,7 +489,8 @@ export async function verifyShieldRecord(file: { record: ShieldRecord; salt?: st
     rpc: (m, p, id) => (id === ANCHOR_MAINNET ? mainnet : sepolia)(m, p),
     list: async (id) => { const res = await f(`${API}/receipts/batches?chain=${id}`, { credentials: 'omit' }); if (res.ok === false) throw new Error(`HTTP ${res.status}`); return res.json(); },
   });
-  return { record: r, ok: c.ok && anchor.state !== 'mismatch', checks: c.checks, keyLogRead: !!logged, anchor, says: RECORD_SAYS, limits: RECORD_LIMITS };
+  const ok = c.ok && anchor.state !== 'mismatch';
+  return { record: r, ok, checks: c.checks, keyLogRead: !!logged, anchor, says: ok ? RECORD_SAYS : RECORD_FAILED, limits: RECORD_LIMITS }; // NIGHT-45d: a failed record makes no claim
 }
 
 /** r0's signed attestation results (EAR JWTs) from its status watcher, each checked against the EAR key in /config.

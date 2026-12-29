@@ -7,7 +7,7 @@ import { netOf, type Reader } from './chain.ts';
 import { h, out } from './dom.ts';
 import { utc } from './format.ts';
 import { receiptFromHash } from '../../attest/src/receiptLink.ts';
-import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
+import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_FAILED, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
 import { checkLeaf } from '../../attest/src/notary.ts';
 
 /** PHALA-shield: a Shielded record file ({record, salt}, from the app), or undefined for anything else. */
@@ -93,7 +93,7 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>, op
     const base = o.state === 'anchored' ? `Yes: ${utc(o.time)}${o.chainId !== CURRENT_CHAIN ? ' (Base Sepolia, a test network)' : ''}.` : o.state === 'pending' ? 'Not yet: batches usually go out within a minute.' : o.state === 'mismatch' ? `No: ${o.why}.` : `Could not tell just now: ${o.why}.`;
     show(!signed || o.state === 'mismatch' ? 'bad' : o.state === 'anchored' ? 'ok' : 'warn',
       h('h3', {}, signed ? 'Shielded record' : 'This Shielded record does not check'),
-      h('p', {}, RECORD_SAYS), h('p', { class: 'note-line' }, RECORD_LIMITS),
+      ...(signed && o.state !== 'mismatch' ? [h('p', {}, RECORD_SAYS), h('p', { class: 'note-line' }, RECORD_LIMITS)] : [h('p', {}, RECORD_FAILED)]), // NIGHT-45d
       h('dl', { class: 'kv rows' },
         h('dt', {}, 'Signed by the forwarder'), h('dd', {}, signed ? 'Yes: the signature matches the key in the record.' : 'No: the signature does not match.'),
         h('dt', {}, 'Provider'), h('dd', {}, `${String(rec.host).slice(0, 100)}, model as reported "${String(rec.model).slice(0, 128)}"`),

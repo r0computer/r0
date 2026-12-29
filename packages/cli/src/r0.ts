@@ -277,7 +277,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         const a2 = v.anchor;
         if (a2.state === 'anchored') out(`${MARK.pass} Its hash is in a batch on ${chainText(a2.chainId)} since ${new Date(a2.time * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC\n         root ${a2.root}, transaction ${a2.tx}`);
         else out(`${MARK[a2.state === 'pending' ? 'warn' : 'fail']} ${a2.state === 'pending' ? 'Its hash is not in a batch on the chain yet (batches usually go out within a minute)' : `${a2.state === 'unknown' ? 'Could not check the chain' : 'Does not match'}: ${a2.why}`}`);
-        out(`${v.says} ${v.limits}`);
+        out(v.ok ? `${v.says} ${v.limits}` : v.says); // NIGHT-45d: says is RECORD_FAILED then
         return v.ok ? 0 : 1;
       }
       const r = file;

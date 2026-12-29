@@ -70,7 +70,8 @@ export declare class R0 {
     /** A Shielded record file (from SDK 0.3.48; the sealed Shielded path is not running yet): the forwarder enclave's
      *  signature, its build in r0's key log and the record's hash on Base; with `question` (the exact messages sent,
      *  placeholders included) and `answer`, both hashes. It says the text went to the provider and the answer came back
-     *  unchanged; it does not prove which model wrote the answer, and the provider read the text. */
+     *  unchanged; it does not prove which model wrote the answer, and the provider read the text. `says` holds that
+     *  sentence only when `ok`; for a failed record it says the record proves nothing about the answer. */
     verifyShieldedRecord(input: string | { record: Record<string, any>; salt?: string }, options?: { question?: { role: string; content: string }[]; answer?: string }): Promise<{ ok: boolean; checks: { id: string; label: string; status: 'pass' | 'fail' | 'warn' | 'skip'; detail?: string }[]; keyLogRead: boolean; anchor: { state: 'anchored' | 'pending' | 'unknown' | 'mismatch'; why?: string; tx?: string; time?: number; chainId?: number }; record: Record<string, any>; says: string; limits: string }>;
   };
   /** r0's x402 shelf on the Base Sepolia test network (test USDC; with network 'base', real USDC on Base, sold since

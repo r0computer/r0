@@ -84,4 +84,4 @@ export function sameModel(asked: string, reported: string): boolean {
   return a === b || b.startsWith(a + '-20');
 }
 
-export { RECORD_SAYS, RECORD_LIMITS } from './shieldRecordWords.ts';
+export { RECORD_SAYS, RECORD_FAILED, RECORD_LIMITS } from './shieldRecordWords.ts';

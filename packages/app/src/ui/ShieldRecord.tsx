@@ -3,7 +3,7 @@
 // model. The checks were run on this device when the answer arrived (shieldSealedChat.ts).
 import { useState } from 'preact/hooks';
 import type { Msg } from '../lib/chats.ts';
-import { RECORD_SAYS, RECORD_LIMITS } from '../../../attest/src/shieldRecordWords.ts';
+import { RECORD_SAYS, RECORD_FAILED, RECORD_LIMITS } from '../../../attest/src/shieldRecordWords.ts';
 import type { Icon as IconT } from './icons.tsx';
 import { saveFile } from '../lib/download.ts';
 
@@ -21,7 +21,7 @@ export function ShieldRecordBox({ r, Icon }: { r: NonNullable<Msg['shieldRecord'
       </button>
       {open && (
         <div class="sh-record-body">
-          <p>{RECORD_SAYS} <span class="muted">{RECORD_LIMITS}</span></p>
+          {r.ok ? <p>{RECORD_SAYS} <span class="muted">{RECORD_LIMITS}</span></p> : <p>{RECORD_FAILED}</p>/* NIGHT-45d: a failed record makes no claim */}
           <ul class="checks">
             {r.checks.map((c) => <li key={c.id} class={c.status}><span class="ic"><Icon name={ICON[c.status]} size={12} label={WORD[c.status]} /></span><div>{c.label}{c.detail && <div class="mono muted">{c.detail}</div>}</div></li>)}
           </ul>

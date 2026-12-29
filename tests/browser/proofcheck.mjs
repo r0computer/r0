@@ -65,7 +65,8 @@ async function run(width, height, path) {
   await file({ record: rec, salt: hex(9) }, 'r0-shielded-record-x.json'); const rt = await title(/^Shielded record/);
   assert.match(rt, /This text went to the provider and this answer came back, unchanged, at this time\.[\s\S]*does not prove which model wrote the answer[\s\S]*Signed by the forwarder\s*Yes[\s\S]*model as reported "acme\/m1-20260101"[\s\S]*On Base\s*Yes/);
   assert.equal(await result.getAttribute('class'), 'result ok');
-  await paste({ record: { ...rec, model: 'acme/m1' }, salt: hex(9) }); await title(/This Shielded record does not check/);
+  await paste({ record: { ...rec, model: 'acme/m1' }, salt: hex(9) }); const bt = await title(/This Shielded record does not check/);
+  assert.match(bt, /This one failed a check, so it says nothing about this answer\./); assert.doesNotMatch(bt, /answer came back, unchanged, at this time/); // NIGHT-45d
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
   if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/check-${width}.png`, fullPage: path !== '' });
   await paste({ ...good, core: { ...good.core, model: 'other' } }); assert.match(await title(/This file was changed/), /changed after r0 signed it[\s\S]*the chain was not read/); // NIGHT-4h
