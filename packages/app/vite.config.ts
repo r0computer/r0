@@ -183,6 +183,8 @@ export function cspOrigins(env: Record<string, string | undefined>): string[] {
     if (!v) continue;
     const u = new URL(v);
     if (k === 'VITE_R0_ENCLAVE_RELAY' && (u.origin !== v.replace(/\/+$/, '') || (u.protocol !== 'https:' && !/^(127\.0\.0\.1|localhost)$/.test(u.hostname)))) throw new Error('VITE_R0_ENCLAVE_RELAY must be a bare https origin');
+    // PHALA-relay2: Phala's gateway opens the connection; a relay address of r0's own could see addresses
+    if (k === 'VITE_R0_ENCLAVE_RELAY' && !/^(127\.0\.0\.1|localhost)$/.test(u.hostname) && !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.phala\.network$/.test(u.hostname)) throw new Error('VITE_R0_ENCLAVE_RELAY must be a Phala gateway address under phala.network');
     out.push(u.origin);
   }
   return out;

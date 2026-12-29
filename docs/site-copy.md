@@ -2,7 +2,7 @@
 
 ## Hero
 
-**Private AI you can verify.**
+**Verifiable privacy for AI.**
 Your browser checks the AI's verified enclave before you type, then encrypts every message to it. We can't read your chats, and you don't have to take our word for it.
 
 [Open the app →](https://app.r0.computer)  ·  No account. History stays on your device.
@@ -12,7 +12,7 @@ Small print under the button: _Open models only (Qwen, GLM, DeepSeek). Pay per m
 ## How it works
 
 1. **Verify.** Before anything is sent, your browser fetches a fresh hardware attestation from the model's enclave (Intel TDX + NVIDIA confidential GPUs). It checks Intel's and NVIDIA's signatures, checks that the enclave is not in debug mode, replays the boot measurements, and checks that the encryption key belongs to that enclave. The badge turns to **Verified enclave**. Tap it to see every check.
-2. **Encrypt.** Your message is encrypted to the enclave's key in your browser. It travels through an IP-hiding relay (Oblivious HTTP), so the part of r0 that handles your request never sees your IP address.
+2. **Encrypt.** Your message is encrypted to the enclave's key in your browser. It travels through a relay (Oblivious HTTP). The relay sees your IP address but not the message; the gateway behind it gets the message encrypted, without your IP address. Today r0 runs both.
 3. **Answer.** Only the enclave can decrypt. The answer streams back encrypted, chunk by chunk, and each answer is signed by the enclave.
 4. **Keep nothing.** History is encrypted on your device with your passkey or wallet. Disappearing chats delete themselves.
 5. **Pay privately.** Credits are blind-signed tokens: we can check a token is valid, but not which purchase it came from.
@@ -27,7 +27,7 @@ Small print under the button: _Open models only (Qwen, GLM, DeepSeek). Pay per m
 | AI provider outside the enclave | ✘ (encrypted) | ✘ |
 | Model inside the enclave | ✔ | ✘ |
 
-_Today the relay and gateway are both run by r0. We plan to move the relay to an independent operator._
+_Today the relay and gateway are both run by r0. Soon: a relay in an enclave at Phala Cloud. Our relay can't log your IP address with your chats. Phala's gateway opens this connection, so Phala's network sees your IP address. A web page cannot see which certificate it got. The SDK and the command line can, and they check it. Opening the app and free credits reach r0 directly, and while few people use it, r0 could match requests to people by their time. Later: a relay run by someone outside r0._
 
 ## FAQ
 

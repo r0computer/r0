@@ -7,12 +7,16 @@
 // If the enclave relay does not answer or fails its check, nothing is sent and nothing falls back in silence: the app
 // says "The enclave relay is not answering" and offers r0's relay for this session with one tap (not in strict mode).
 import type { Config } from './api.ts';
-import { RELAY_RECHECK_MS, relayFailWords, type RelayCheck } from '../../../attest/src/relayWords.ts';
+import { RELAY_RECHECK_MS, relayFailWords, isPhalaOrigin, type RelayCheck } from '../../../attest/src/relayWords.ts';
 import type { EnclaveRelayInfo } from '../../../attest/src/relayEnclave.ts';
 
 /** The one enclave relay origin this build allows (its CSP connect-src names exactly this origin). Empty: none. */
 export const BUILD_RELAY_ORIGIN: string = (import.meta.env?.VITE_R0_ENCLAVE_RELAY as string | undefined) ?? '';
 export const NOT_ANSWERING = 'The enclave relay is not answering';
+/** PHALA-relay2: the words for each relay (docs/site-copy.md has the same; test/relayWords.test.ts keeps them in step).
+ *  The strongest claim allowed is "our relay can't log your IP with your chats", never that r0 never sees it. */
+export const ENCLAVE_RELAY_WORDS = "r0 deploys this relay in an enclave at Phala Cloud. Our relay can't log your IP address with your chats. Phala's gateway opens this connection, so Phala's network sees your IP address. A web page cannot see which certificate it got. The SDK and the command line can, and they check it. Opening the app and free credits reach r0 directly, and while few people use this relay, r0 could match requests to them by time. Your device checks the relay before its first message and every 10 minutes.";
+export const R0_RELAY_WORDS = "r0's own relay: r0 sees your IP address and an encrypted message, never both the message and who sent it to the model.";
 export const USE_R0_ONCE = "Use r0's relay for this session";
 
 const PREF = 'r0-relay';
@@ -27,7 +31,7 @@ const listeners = new Set<(e: RelayDown | undefined) => void>();
 /** The relay is offered only when /config names it and this build's CSP allows exactly that origin. */
 export function enclaveOffered(c: Config | undefined, buildOrigin = BUILD_RELAY_ORIGIN): EnclaveRelayInfo | undefined {
   const e = c?.enclaveRelay;
-  return e && buildOrigin && e.origin === buildOrigin ? e : undefined;
+  return e && buildOrigin && e.origin === buildOrigin && isPhalaOrigin(e.origin, true) ? e : undefined;
 }
 export function relayPref(c: Config | undefined): RelayKind {
   let v: string | null = null;

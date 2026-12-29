@@ -17,8 +17,15 @@ export async function checkEnclaveRelay(c: Config, o: { fetchImpl?: typeof fetch
     if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
     return String(x.result);
   };
+  const read = async (method: string, params: unknown[]): Promise<any> => {
+    const r = await ohttpJson<{ results?: { result?: unknown; error?: string }[]; error?: string }>(viaR0, 'POST', '/chain/read', { chain: 'base', calls: [{ method, params }] });
+    const x = r.data?.results?.[0];
+    if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
+    return x.result;
+  };
+  // A web page goes through Phala's gateway and cannot see which certificate it got, so there is no connKey here.
   return checkRelayEnclave({
-    info: c.enclaveRelay!, logged, call, fetchImpl: o.fetchImpl,
+    info: c.enclaveRelay!, logged, call, read, fetchImpl: o.fetchImpl,
     fetchCollateral: relayedFetcher((quote) => ohttpJson(viaR0, 'POST', '/attest/collateral', { quote })),
     // Demo builds only (the local simulator has no hardware); a release build never accepts a simulated relay.
     allowSimulated: o.allowSimulated ?? (c.mode === 'demo' && import.meta.env?.VITE_R0_RELAY_SIMULATED === '1'),

@@ -5,7 +5,9 @@
 //   verifyAppBuild({ origin, root })     every file of the served web app against its build manifest
 //   status()                             r0's own 30-minute attestation history
 import { checkRelayEnclave, relayFailWords, RELAY_RECHECK_MS, type RelayCheck, type EnclaveRelayInfo } from '../../attest/src/relayEnclave.ts';
+import { isPhalaOrigin, relayChangedLine, relayWaitingLines, baseTxLink } from '../../attest/src/relayWords.ts';
 import { strictReason } from '../../attest/src/strict.ts';
+import type { PinnedTls } from '../../attest/src/pinnedFetch.node.ts';
 import { ToolCallReader, receiptMessages, withCalls, type ToolCall, type ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import { ohttpJson, relayedNras, fetchReport, gatewayKeyFor, type OhttpClientOpts, type ChatMessage, type Sampling } from '../../attest/src/client.ts';
 import { verifyNearReport, newNonce } from '../../attest/src/near.ts';
@@ -55,7 +57,8 @@ export interface Options { api?: string; fetchImpl?: typeof fetch; tlsProbe?: (h
   /** C-launch: told how many free credits this address has left today, each time free credits are claimed. */ onFreeLeft?: (left: number) => void
   /** PHALA-relay: send through the relay r0 deploys in an enclave at Phala Cloud (checked before the first request and
    *  every 10 minutes: quote, code hash in the key log and allowed by r0's app contract on Base, owner wallet). */ enclaveRelay?: boolean;
-  /** Tests and local runs only: accept the local simulator (no hardware). */ allowSimulatedRelay?: boolean; /** no hint to use r0's relay instead */ strict?: boolean }
+  /** Tests and local runs only: accept the local simulator (no hardware). */ allowSimulatedRelay?: boolean;
+  /** Tests only: the pinned TLS client for the enclave relay's pass-through port (made here when left out). */ enclaveTls?: PinnedTls; /** no hint to use r0's relay instead */ strict?: boolean }
 
 /** Node, Deno and Bun; false in a web page. */
 export const NODE = !!(globalThis as any).process?.versions?.node;
@@ -64,15 +67,38 @@ export const NODE = !!(globalThis as any).process?.versions?.node;
 export function enclaveInfo(c: any): EnclaveRelayInfo {
   const e = c?.enclaveRelay;
   if (!e?.origin) throw Object.assign(new Error('r0 does not offer the enclave relay yet, so nothing was sent. Run without --relay enclave to use r0\'s relay.'), { notSent: true });
+  // PHALA-relay2: only Phala's addresses (a server of r0's in between could see this computer's address); this
+  // computer's own loopback address is allowed for local tests (nothing leaves the machine)
+  if (!isPhalaOrigin(e.origin, true) || (e.tlsOrigin !== undefined && !isPhalaOrigin(e.tlsOrigin, true))) throw Object.assign(new Error(`r0 named an enclave relay address that is not Phala's (${String(e.tlsOrigin ?? e.origin).slice(0, 80)}), so nothing was sent. Run without --relay enclave to use r0's relay.`), { notSent: true });
   return e;
 }
 const relayChecks = new Map<string, RelayCheck>(); // per API and relay (the SDK makes a fresh options object per call)
+const relayTls = new Map<string, PinnedTls>();
+const relayKey = (o: Options, c: any) => `${o.api ?? DEFAULT_API} ${enclaveInfo(c).origin} ${o.allowSimulatedRelay ? "sim" : ""}`;
+/** PHALA-relay2: in Node the SDK talks to the relay's pass-through port, where TLS ends in the enclave, and checks the
+ *  key of its own connection. A web page (or a test with its own fetch) uses Phala's gateway and cannot. */
+async function enclaveTlsFor(o: Options, c: any): Promise<PinnedTls | undefined> {
+  if (o.enclaveTls) return o.enclaveTls;
+  if (!NODE || o.fetchImpl) return undefined;
+  const k = relayKey(o, c);
+  let t = relayTls.get(k);
+  if (!t) { t = (await import('../../attest/src/pinnedFetch.node.ts')).pinnedTls(); relayTls.set(k, t); }
+  return t;
+}
+/** Where requests to the enclave relay go: the pass-through port with the pinned client (Node), or Phala's gateway. */
+function enclaveRoute(o: Options, c: any): { origin: string; fetchImpl?: typeof fetch } {
+  const info = enclaveInfo(c);
+  if (!o.enclaveTls && (!NODE || o.fetchImpl)) return { origin: info.origin, fetchImpl: o.fetchImpl };
+  // made (and checked) by ensureEnclaveRelay before the first request; until then it refuses everything but the check
+  return { origin: info.tlsOrigin ?? info.origin, fetchImpl: (async (u: any, i?: RequestInit) => (await enclaveTlsFor(o, c))!.fetch(u, i)) as typeof fetch };
+}
 /** Before a request through the enclave relay: a passed check younger than 10 minutes, else a fresh one. The check's
  *  own reads (key log, Base, Intel collateral) go through r0's relay; nothing is sent through the enclave before it passes. */
 export async function ensureEnclaveRelay(o: Options, c: any): Promise<RelayCheck> {
-  const key = `${o.api ?? DEFAULT_API} ${enclaveInfo(c).origin} ${o.allowSimulatedRelay ? "sim" : ""}`;
+  const key = relayKey(o, c);
   const old = relayChecks.get(key);
-  if (old?.ok && Date.now() - old.at < RELAY_RECHECK_MS) return old;
+  const tls = await enclaveTlsFor(o, c);
+  if (old?.ok && Date.now() - old.at < RELAY_RECHECK_MS && (!tls || tls.pinned() === old.tlsKey)) return old;
   const plain: Options = { ...o, enclaveRelay: false };
   const ro = relayOpts(plain, c, false);
   let logged: string[] | undefined;
@@ -83,11 +109,39 @@ export async function ensureEnclaveRelay(o: Options, c: any): Promise<RelayCheck
     if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
     return String(x.result);
   };
-  const check = await checkRelayEnclave({ info: enclaveInfo(c), logged, call, fetchImpl: o.fetchImpl, allowSimulated: o.allowSimulatedRelay,
+  const read = async (method: string, params: unknown[]) => {
+    const r = await ohttpJson(ro, 'POST', '/chain/read', { chain: 'base', calls: [{ method, params }] });
+    const x = r.data?.results?.[0];
+    if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
+    return x.result;
+  };
+  const info = enclaveInfo(c);
+  if (tls && !info.tlsOrigin) throw Object.assign(new Error(`r0 names no pass-through address for the enclave relay, so this computer cannot check the relay's TLS key. Nothing was sent.${o.strict ? '' : " Run without --relay enclave to use r0's relay."}`), { notSent: true });
+  tls?.pin(undefined);
+  const check = await checkRelayEnclave({ info: tls ? { ...info, origin: info.tlsOrigin! } : info, logged, call, read, fetchImpl: tls ? tls.fetch : o.fetchImpl, allowSimulated: o.allowSimulatedRelay,
+    ...(tls ? { connKey: () => tls.seen() } : {}),
     fetchCollateral: relayedFetcher((quote) => ohttpJson(ro, 'POST', '/attest/collateral', { quote })) });
+  if (check.ok && tls) tls.pin(check.tlsKey);
   relayChecks.set(key, check);
   if (!check.ok) throw Object.assign(new Error(`The enclave relay is not answering (${relayFailWords(check)}). Nothing was sent.${o.strict ? '' : " Run without --relay enclave to use r0's relay."}`), { notSent: true, check });
   return check;
+}
+
+/** PHALA-relay2: check the enclave relay now (sends no message) and say what r0's delay contract shows: "Relay code
+ *  last changed …" and any "New relay code is waiting. It can start on …" with the transaction and the compose diff. */
+export async function relayCheckNow(o: Options): Promise<{ ok: boolean; check?: RelayCheck; lines: string[]; error?: string }> {
+  const c = await config(o);
+  let check: RelayCheck | undefined, error: string | undefined;
+  try { check = await ensureEnclaveRelay({ ...o, enclaveRelay: true }, c); } catch (e: any) { check = e?.check; error = e?.message ?? String(e); }
+  return { ok: !!check?.ok, check, lines: relayCodeLines(check), ...(error ? { error } : {}) };
+}
+/** The same lines as the app shows, as plain text. */
+export function relayCodeLines(check: RelayCheck | undefined): string[] {
+  const out: string[] = [];
+  const changed = relayChangedLine(check?.delay);
+  if (changed) out.push(changed + '.');
+  for (const w of relayWaitingLines(check?.delay)) out.push(`${w.text}.${w.tx ? ` Transaction: ${baseTxLink(w.tx)}` : ''}${w.source ? ` Compose diff: ${w.source}` : ''}`);
+  return out;
 }
 
 async function readCert(o: Options): Promise<{ cert?: CertInfo; why?: string; failed?: boolean }> {
@@ -118,7 +172,7 @@ export async function config(o: Options) {
  *  keys are found in r0's public key log (item 75); the check itself never retries, so it cannot loop. */
 export const relayOpts = (o: Options, c: any, retry = true): OhttpClientOpts => ({
   ...(o.enclaveRelay ? { beforeSend: async () => { await ensureEnclaveRelay(o, c); } } : {}),
-  relayUrl: o.enclaveRelay ? enclaveInfo(c).origin + '/api/relay' : o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live', fetchImpl: o.fetchImpl,
+  relayUrl: o.enclaveRelay ? enclaveRoute(o, c).origin + '/api/relay' : o.relayUrl ?? (o.api ?? DEFAULT_API) + '/relay', plain: o.plainOhttp, gatewayKeyConfig: c.gatewayKeyConfig, gatewayKeyConfigs: c.gatewayKeyConfigs, gatewayKeysExt: c.gatewayKeysExt, requireLifetimes: c.mode === 'live', requirePq: c.mode === 'live', fetchImpl: o.enclaveRelay ? enclaveRoute(o, c).fetchImpl : o.fetchImpl,
   onKeyRejected: retry ? async () => {
     if (o.savedConfig) throw new Error('the saved configuration\'s relay key is no longer accepted (r0 replaces it every day), so nothing was sent. Save a fresh one with "r0 save-config FILE", ideally at another time or from another network.');
     const n = await config(o);

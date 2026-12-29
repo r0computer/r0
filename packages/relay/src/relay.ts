@@ -9,9 +9,11 @@
 // app's "Verify this app" screen against the published root hash). Nothing is logged except counts.
 // Zero dependencies: node:http only. Usage: see docs/relay.md.
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { bootTls } from './selfCert.ts';
 
 export interface RelayOptions {
   /** r0 gateway API base, e.g. https://app.r0.computer/api */
@@ -220,11 +222,20 @@ export function createRelay(o: RelayOptions) {
   return { handle, counts };
 }
 
-export function startRelay(o: RelayOptions & { port: number; host: string }) {
+/** `tls`: PHALA-relay2, a second listener where TLS ends in this process (Phala's pass-through "s" port) with the key
+ *  made at boot. Same routes; the SDK and the command line come in here and check the key against the quote. */
+export function startRelay(o: RelayOptions & { port: number; host: string; tls?: { port: number; key: string; cert: string } }) {
   const r = createRelay(o);
   const srv = http.createServer((req, res) => { r.handle(req, res); });
   srv.requestTimeout = 330_000;
   srv.listen(o.port, o.host);
+  if (o.tls) {
+    const t = https.createServer({ key: o.tls.key, cert: o.tls.cert, minVersion: 'TLSv1.3' }, (req, res) => { r.handle(req, res); });
+    t.requestTimeout = 330_000;
+    t.listen(o.tls.port, o.host);
+    srv.once('close', () => t.close());
+    (srv as any).tlsServer = t;
+  }
   const t = setInterval(() => o.log?.({ event: 'relay_counts', ...r.counts }), 3600_000); t.unref();
   return srv;
 }
@@ -273,10 +284,10 @@ export function checkAppDir(dir: string): { root: string; files: number } {
   return { root, files: paths.length };
 }
 
-/** report_data for the enclave relay's quote: SHA-512("r0-relay-enclave-v1" || nonce || compose). The same formula as
- *  attest/src/relayEnclave.ts (the relay keeps node:crypto only, so the code inlined in the compose file stays small). */
-export function relayReportDataNode(nonceHex: string, composeHex: string): string {
-  return createHash('sha512').update(Buffer.concat([Buffer.from('r0-relay-enclave-v1'), Buffer.from(nonceHex, 'hex'), Buffer.from(composeHex, 'hex')])).digest('hex');
+/** report_data for the enclave relay's quote: SHA-512("r0-relay-enclave-v2" || nonce || compose || TLS key hash). The
+ *  same formula as attest/src/relayEnclave.ts (the relay keeps node:crypto only, so its bundle stays small). */
+export function relayReportDataNode(nonceHex: string, composeHex: string, tlsKeyHex: string): string {
+  return createHash('sha512').update(Buffer.concat([Buffer.from('r0-relay-enclave-v2'), Buffer.from(nonceHex, 'hex'), Buffer.from(composeHex, 'hex'), Buffer.from(tlsKeyHex, 'hex')])).digest('hex');
 }
 
 /** One call to the dstack guest agent on its unix socket (POST JSON, JSON answer). */
@@ -297,7 +308,7 @@ export function dstackCall(socketPath: string, method: string, body: unknown): P
 type Ev = { imr: number; event_type: number; digest: string; event: string; event_payload: string };
 /** The quote for one nonce from the dstack guest agent, with its event log. The compose hash is the one the dstack OS
  *  measured at boot (RTMR3 event "compose-hash"), never one set by hand. */
-export function dstackAttestation(socketPath: string) {
+export function dstackAttestation(socketPath: string, tlsKey: string) {
   let compose: string | undefined;
   return async (nonce: string) => {
     if (!compose) {
@@ -306,15 +317,15 @@ export function dstackAttestation(socketPath: string) {
       compose = log.find((e) => e.imr === 3 && e.event === 'compose-hash')?.event_payload;
       if (!compose || !/^[0-9a-f]{64}$/.test(compose)) throw new Error('no compose-hash event in the boot log');
     }
-    const q = await dstackCall(socketPath, 'GetQuote', { report_data: relayReportDataNode(nonce, compose) });
+    const q = await dstackCall(socketPath, 'GetQuote', { report_data: relayReportDataNode(nonce, compose, tlsKey) });
     const eventLog: Ev[] = typeof q.event_log === 'string' ? JSON.parse(q.event_log) : q.event_log;
-    return { v: 1 as const, kind: 'r0-relay-enclave' as const, tee: 'tdx' as const, compose, quote: String(q.quote).replace(/^0x/, ''), eventLog };
+    return { v: 2 as const, kind: 'r0-relay-enclave' as const, tee: 'tdx' as const, compose, tlsKey, quote: String(q.quote).replace(/^0x/, ''), eventLog };
   };
 }
 
 /** Local simulator: the same document with tee "simulated" and no quote. The device never treats it as checked. */
-export function simulatedAttestation(compose: string) {
-  return async (nonce: string) => ({ v: 1 as const, kind: 'r0-relay-enclave' as const, tee: 'simulated' as const, compose, reportData: relayReportDataNode(nonce, compose) });
+export function simulatedAttestation(compose: string, tlsKey: string) {
+  return async (nonce: string) => ({ v: 2 as const, kind: 'r0-relay-enclave' as const, tee: 'simulated' as const, compose, tlsKey, reportData: relayReportDataNode(nonce, compose, tlsKey) });
 }
 
 export const USAGE = `r0-relay: a relay for r0 (docs: https://docs.r0.computer/relay.html)
@@ -329,7 +340,8 @@ X-Forwarded-For), R0_APP_ORIGIN (https://app.r0.computer, where mirror copies fr
 
 Enclave relay (PHALA-relay, inside a dstack CVM): R0_RELAY_ENCLAVE=1 turns off every use of the client address and
 uses R0_RELAY_GLOBAL (6000 requests a minute in all), R0_RELAY_STREAMS (400 open at once), R0_RELAY_CORS
-(https://app.r0.computer), R0_RELAY_TOKEN (from an encrypted secret), R0_DSTACK_SOCKET (/var/run/dstack.sock).
+(https://app.r0.computer), R0_RELAY_TOKEN (from an encrypted secret), R0_DSTACK_SOCKET (/var/run/dstack.sock),
+R0_RELAY_TLS_PORT (8443: TLS ends here with a key made at boot, named in every quote; Phala's "s" port passes it on).
 R0_RELAY_SIMULATED=<compose sha256> runs it without hardware for local tests (every document says "simulated").`;
 
 /** The command line, as a function so tests can run it. Returns the exit code for a finished command, or the server. */
@@ -353,6 +365,7 @@ export async function relayCli(argv: string[], env: Record<string, string | unde
   const gateway = env.R0_GATEWAY || 'https://app.r0.computer/api';
   const enclave = env.R0_RELAY_ENCLAVE === '1';
   let encl: Partial<RelayOptions> = {};
+  let tls: { port: number; key: string; cert: string; spkiSha256: string } | undefined;
   if (enclave) {
     if (env.R0_TRUST_PROXY === '1' || env.R0_APP_DIR) { err('R0_RELAY_ENCLAVE=1 never reads client addresses and serves no app copy: unset R0_TRUST_PROXY and R0_APP_DIR.'); return 2; }
     const sim = env.R0_RELAY_SIMULATED;
@@ -360,15 +373,18 @@ export async function relayCli(argv: string[], env: Record<string, string | unde
     const num = (k: string, d: number) => { const v = env[k] ?? String(d); return /^\d+$/.test(v) && Number(v) >= 1 ? Number(v) : NaN; };
     const globalPerMin = num('R0_RELAY_GLOBAL', 6000), maxStreams = num('R0_RELAY_STREAMS', 400);
     if (Number.isNaN(globalPerMin) || Number.isNaN(maxStreams)) { err('R0_RELAY_GLOBAL and R0_RELAY_STREAMS must be whole numbers, 1 or more.'); return 2; }
+    const tlsPortText = env.R0_RELAY_TLS_PORT || '8443';
+    if (!/^\d+$/.test(tlsPortText) || Number(tlsPortText) > 65535 || (Number(tlsPortText) !== 0 && Number(tlsPortText) === port)) { err(`R0_RELAY_TLS_PORT=${tlsPortText} must be a port number other than PORT.`); return 2; }
+    tls = { port: Number(tlsPortText), ...bootTls() };
     encl = { noClientIp: true, globalPerMin, maxStreams, corsOrigin: env.R0_RELAY_CORS || 'https://app.r0.computer', upstreamToken: env.R0_RELAY_TOKEN || undefined,
-      attestation: sim ? simulatedAttestation(sim) : dstackAttestation(env.R0_DSTACK_SOCKET || '/var/run/dstack.sock') };
+      attestation: sim ? simulatedAttestation(sim, tls.spkiSha256) : dstackAttestation(env.R0_DSTACK_SOCKET || '/var/run/dstack.sock', tls.spkiSha256) };
   }
   const srv = startRelay({
-    gateway, appDir: env.R0_APP_DIR || undefined, host, port, limitPerMin: Number(limitText), trustProxy: env.R0_TRUST_PROXY === '1', ...encl,
+    gateway, appDir: env.R0_APP_DIR || undefined, host, port, limitPerMin: Number(limitText), trustProxy: env.R0_TRUST_PROXY === '1', ...encl, ...(tls ? { tls } : {}),
     log: (x) => out(JSON.stringify({ t: new Date().toISOString().slice(0, 16), ...x })),
   });
   return await new Promise<number | http.Server>((done) => {
-    srv.once('listening', () => { out(JSON.stringify({ event: 'relay_start', host, port: (srv.address() as any).port, gateway, app: app ? { root: app.root, files: app.files } : false, ...(enclave ? { enclave: env.R0_RELAY_SIMULATED ? 'simulated' : 'tdx', token: !!env.R0_RELAY_TOKEN } : {}) })); done(srv); });
+    srv.once('listening', () => { out(JSON.stringify({ event: 'relay_start', host, port: (srv.address() as any).port, gateway, app: app ? { root: app.root, files: app.files } : false, ...(enclave ? { enclave: env.R0_RELAY_SIMULATED ? 'simulated' : 'tdx', token: !!env.R0_RELAY_TOKEN, tlsPort: tls!.port, tlsKey: tls!.spkiSha256 } : {}) })); done(srv); });
     srv.once('error', (e: any) => {
       err(e.code === 'EADDRINUSE' ? `Port ${port} on ${host} is already in use (another relay?). Stop it, or pick another one with PORT=...`
         : e.code === 'EACCES' ? `Not allowed to listen on port ${port}: ports below 1024 need extra rights. Use PORT=8080 behind your TLS proxy.`

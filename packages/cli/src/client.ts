@@ -5,7 +5,7 @@
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
 import { agentHandler, plainError, notListedText, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
-import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, verifyShieldRecord, type Options } from './sdk.ts';
+import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, verifyShieldRecord, relayCheckNow, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
@@ -182,6 +182,9 @@ export class R0 {
     /** Fresh attestation of a model's enclave, checked in this process. Costs nothing and sends no text. */
     verify: (model: string) => wrap(verifyEnclave({ ...this.base(), model })),
   };
+  /** PHALA-relay2: the enclave relay's check now (no message sent), with r0's delay contract lines: "Relay code last
+   *  changed …", "New relay code is waiting. It can start on …". */
+  readonly relay = { check: () => relayCheckNow(this.base()) };
   readonly receipts = {
     /** Signatures, conversation and the record on Base (Base Sepolia for receipts anchored until 2026-12-21). */
     verify: async (input: Receipt | string) => {
@@ -223,7 +226,7 @@ export class R0 {
     if (!this.o.privateKey && !this.o.wallet) throw new R0Error(`${what} is paid with x402: give privateKey or wallet (Base Sepolia test USDC). Nothing was paid`, 'invalid_request_error');
     return { ...this.base(), privateKey: this.o.privateKey, wallet: this.o.wallet, rpc: this.o.rpc, rpcBase: this.o.rpcBase, network: this.o.network };
   }
-  private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe, enclaveRelay: this.o.enclaveRelay, allowSimulatedRelay: this.o.allowSimulatedRelay, strict: this.o.strict }; }
+  private base(): Options { return { api: this.o.api ?? DEFAULT_API, fetchImpl: this.o.fetchImpl, relayUrl: this.o.relayUrl, plainOhttp: this.o.plainOhttp, tlsProbe: this.o.tlsProbe, enclaveRelay: this.o.enclaveRelay, allowSimulatedRelay: this.o.allowSimulatedRelay, enclaveTls: (this.o as any).enclaveTls, strict: this.o.strict }; }
 }
 
 /** The events of a streamed answer. Leaving the loop early stops the request. An error in the stream is thrown. */

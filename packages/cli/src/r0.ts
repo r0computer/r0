@@ -45,6 +45,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { verifyShare } from './sdk.ts';
 import { statusLines } from './statusText.ts';
+import { relayCheckNow } from './sdk.ts';
 import { fetchConfig, ctCerts, verifyDownload, syncDelete, chat, verifyReceiptFile, verifyEnclave, verifyAppBuild, verifyKeyLog, checkRelayKeys, compareKeyLogHead, encodeHead, witnessRound, verifyEvidenceFile, verifyCheckFile, verifyNotary, verifyShieldRecord, verifyReportFile, statusEar, status, DEFAULT_API } from './sdk.ts';
 import { earFromVerification, signEar, earPublicKey } from '../../attest/src/ear.ts';
 import { isBundle, checkBundleEvidence } from '../../attest/src/proofBundle.ts';
@@ -76,6 +77,7 @@ const USAGE = `usage:
   r0 verify-report <report.json>   (a paid report on a Base address: its receipt, and that the facts and text are what it covers)
   r0 verify-enclave ... --save-evidence FILE
   r0 status
+  r0 relay-check [--relay enclave] [--json]   (the enclave relay at Phala Cloud: its checks, when its code last changed and what waits, from r0's delay contract on Base)
   r0 models
   r0 serve [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--token-file FILE] [--receipts FILE] [--strict]   (OpenAI-compatible endpoint on 127.0.0.1; R0_SHIELDED_INVITE=r0i-... adds Shielded models, used only when named)
   r0 endpoint [--port 8790] (--key-file FILE | --pool FILE | --free | R0_CODE set) [--strict]   (r0 serve for coding tools: a local key, receipts kept on this computer)
@@ -472,6 +474,15 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         if (compare) out(`compare: ${compare.status}: ${compare.detail}`);
       }
       return log.ok && compare && ['same', 'older', 'newer'].includes(compare.status) ? 0 : 1;
+    }
+    if (cmd === 'relay-check') {
+      // PHALA-relay2: the enclave relay's check, with what r0's delay contract shows (no message is sent)
+      const r = await relayCheckNow({ ...net, enclaveRelay: true });
+      if (flags.json === true) { out(JSON.stringify({ ok: r.ok, checks: r.check?.checks ?? [], delay: r.check?.delay, lines: r.lines, error: r.error })); return r.ok ? 0 : 1; }
+      if (r.check) printChecks(r.check.checks, out);
+      for (const l of r.lines) out(l);
+      out(r.ok ? 'enclave relay checked' : (r.error ?? 'the enclave relay failed its check'));
+      return r.ok ? 0 : 1;
     }
     if (cmd === 'save-config') {
       // Review 127: one direct request now; later runs with --relay --config FILE make none.

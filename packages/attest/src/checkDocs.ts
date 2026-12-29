@@ -32,7 +32,7 @@ export const CHECK_DOC: Record<string, string> = {
   'keys-ext-format': 'cli.html#check-the-relay-keys', 'keys-ext-config': 'cli.html#check-the-relay-keys', 'keys-ext-json': 'cli.html#check-the-relay-keys', 'keys-ext-now': 'cli.html#check-the-relay-keys', 'keys-ext-max': 'cli.html#check-the-relay-keys', 'keys-ext-log': 'cli.html#check-the-relay-keys',
   keylog: APP + 'public-key-log', checkpoint: APP + 'public-key-log', witness: APP + 'witnesses', devices: APP + 'compare-with-someone-else',
   // PHALA-relay: the enclave relay's own checks
-  owner: 'relay-kit.html#how-your-device-checks-it',
+  owner: 'relay-kit.html#updates-no-quiet-code-change', announced: 'relay-kit.html#updates-no-quiet-code-change', 'relay-tls': 'relay-kit.html#who-opens-the-connection',
   // PHALA-shield: the Shielded record's own checks (signature, key, code and model share ids with the checks above)
   shape: 'shielded.html#shielded-record', model: 'shielded.html#shielded-record', request: 'shielded.html#shielded-record', question: 'shielded.html#shielded-record', answer: 'shielded.html#shielded-record',
 };

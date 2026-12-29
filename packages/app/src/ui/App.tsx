@@ -1,5 +1,6 @@
 import { dirOf } from '../lib/bidi.ts';
-import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, useR0ThisSession, setRelayChecker, NOT_ANSWERING, USE_R0_ONCE, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
+import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, useR0ThisSession, setRelayChecker, ensureRelay, lastRelayCheck, NOT_ANSWERING, USE_R0_ONCE, ENCLAVE_RELAY_WORDS, R0_RELAY_WORDS, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
+import { relayChangedLine, relayWaitingLines, baseTxLink, type RelayCheck } from '../../../attest/src/relayWords.ts';
 // PHALA-relay: the enclave relay's check loads only when the enclave relay is chosen
 setRelayChecker((c) => import('../lib/relayCheck.ts').then((m) => m.checkEnclaveRelay(c)));
 setSealedLoader(() => import('../lib/sealTurn.ts')); // PHALA-shield
@@ -1687,7 +1688,7 @@ function Credits({ cfg, bal, onChange, modelName, onAccount }: { cfg: Config; ba
       {msg && <p class="small" role="status">{msg}</p>}
       {shieldedModels(cfg).length > 0 && cfg.shielded?.creditKey && <ShieldCredits cfg={cfg} busy={busy} setBusy={setBusy} />}
       <h3>Why your payments can't be linked to your chats</h3>
-      <p class="small">Credits are blind-signed tokens (Privacy Pass). Your device hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens never sees your IP address.</p>
+      <p class="small">Credits are blind-signed tokens (Privacy Pass). Your device hides each token before r0 signs it, so the token you later spend looks nothing like anything r0 saw when you paid. Chats are sent through a relay, so the gateway that redeems tokens gets them without your IP address. Today r0 runs the relay too.</p>
     </div>
   );
 }
@@ -2098,15 +2099,29 @@ function TextSize() {
 function RelaySetting({ cfg }: { cfg: Config }) {
   const [v, setV] = useState<RelayKind>(relayPref(cfg));
   const [down, setDown] = useState<RelayDown | undefined>();
-  useEffect(() => onRelayDown(setDown), []);
+  const [check, setCheck] = useState<RelayCheck | undefined>(lastRelayCheck());
+  useEffect(() => onRelayDown((e) => { setDown(e); setCheck(lastRelayCheck()); }), []);
+  // PHALA-relay2: with the enclave relay chosen, check it now, so its code history shows here
+  useEffect(() => { if (v === 'enclave' && activeRelay(cfg) === 'enclave') ensureRelay(cfg, strictMode()).then(setCheck, () => setCheck(lastRelayCheck())); }, [v]);
   return (<>
     <Select label="Relay" value={v} options={[{ value: 'r0', label: 'r0' }, { value: 'enclave', label: 'Enclave at Phala' }]} onChange={(x) => { setRelayPref(x as RelayKind); setV(x as RelayKind); }} />
-    <p class="small muted">{v === 'enclave'
-      ? "r0 deploys this relay; it runs in an enclave at Phala Cloud. Its code is open and its hash is approved on Base. Phala's network sees your IP address and cannot read the message; r0's servers do not see the IP address of a chat request. Opening the app and taking free credits still reach r0 directly. Your device checks the relay before its first message and every 10 minutes."
-      : "r0's own relay: r0 sees your IP address and an encrypted message, never both the message and who sent it to the model."}</p>
+    <p class="small muted">{v === 'enclave' ? ENCLAVE_RELAY_WORDS : R0_RELAY_WORDS}</p>
+    {v === 'enclave' && <RelayCodeLines check={check} />}
     {v === 'enclave' && activeRelay(cfg) === 'r0' && <p class="small" role="status">For this session your messages go through r0's relay, as you chose.</p>}
     {down && <p class="small error" role="alert">{down.message}</p>}
   </>);
+}
+
+/** PHALA-relay2: "Relay code last changed 3 January 2027" and, while something waits, "New relay code is waiting. It
+ *  can start on 5 January, 14:00 UTC" with the transaction and the compose diff. Read from r0's delay contract on Base. */
+export function RelayCodeLines({ check }: { check: RelayCheck | undefined }) {
+  const changed = relayChangedLine(check?.delay);
+  const waiting = relayWaitingLines(check?.delay);
+  if (!changed && !waiting.length) return null;
+  return (<div class="relay-code">
+    {changed && <p class="small">{changed}.</p>}
+    {waiting.map((w) => <p class="small relay-waiting" role="status">{w.text}.{w.tx && <> <a href={baseTxLink(w.tx)} target="_blank" rel="noopener noreferrer">Transaction</a></>}{w.source && <> <a href={w.source} target="_blank" rel="noopener noreferrer">Compose diff</a></>}</p>)}
+  </div>);
 }
 
 function StrictToggle() {

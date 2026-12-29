@@ -1,6 +1,7 @@
 // PHALA-relay part 1: the enclave relay on the local dstack stand-in (no Phala, no account, no money).
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +24,8 @@ import { newNonce } from '../../attest/src/near.ts';
 import { b64url, b64urlDecode } from '../../attest/src/bytes.ts';
 import { verifyRelayEnclave, checkRelayEnclave, relayReportData, relayFailWords, SEL_ALLOWED, SEL_OWNER, OWNER_WALLET, type EnclaveRelayInfo } from '../../attest/src/relayEnclave.ts';
 import { composeYaml, appCompose, composeHash } from '../../../scripts/phala-relay.mjs';
+import { fakeRelayChain } from '../../attest/test/fakeRelayChain.mjs';
+import { pinnedTls, OTHER_KEY } from '../../attest/src/pinnedFetch.node.ts';
 
 const SECRET = 'meet me at the north gate at nine';
 const TOKEN = 'enclave-only-token-' + 'x'.repeat(24);
@@ -31,15 +34,11 @@ const APP = '0x' + 'ab'.repeat(20);
 const ORIGIN = 'http://127.0.0.1:1';
 const info: EnclaveRelayInfo = { origin: ORIGIN, appContract: APP, chainId: 8453, owner: OWNER_WALLET };
 const passDcap = async () => ({ ok: true, status: 'UpToDate', advisories: [] });
-const word = (b: boolean) => '0x' + (b ? '1' : '0').padStart(64, '0');
-const chain = (o: { allowed?: boolean; owner?: string } = {}) => async (to: string, data: string) => {
-  expect(to).toBe(APP);
-  if (data === '0x' + SEL_ALLOWED + COMPOSE) return word(o.allowed ?? true);
-  if (data.startsWith('0x' + SEL_ALLOWED)) return word(false);
-  if (data === '0x' + SEL_OWNER) return '0x' + (o.owner ?? OWNER_WALLET).slice(2).toLowerCase().padStart(64, '0');
-  throw new Error('unexpected call ' + data);
-};
-const base = { info, logged: [COMPOSE], fetchCollateral: async () => ({}), call: chain(), dcap: passDcap };
+const TLSKEY = createHash('sha256').update('test tls key').digest('hex');
+/** Base as the device reads it: the app contract, owned by r0's delay contract (real runtime code). */
+const fake = (o: Partial<Parameters<typeof fakeRelayChain>[0]> = {}) => fakeRelayChain({ app: APP, compose: COMPOSE, ...o });
+const chain = (o: Partial<Parameters<typeof fakeRelayChain>[0]> = {}) => { const f = fake(o); return { call: async (t: string, d: string) => f.call(t, d), read: async (m: string, p: unknown[]) => f.read(m, p) }; };
+const base = { info, logged: [COMPOSE], fetchCollateral: async () => ({}), ...chain(), dcap: passDcap };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'r0-dstack-'));
 const sock = (n: string) => path.join(tmp, n + '.sock');
@@ -48,16 +47,17 @@ afterAll(async () => { for (const s of stops) await s(); fs.rmSync(tmp, { recurs
 
 describe('enclave relay attestation on the dstack stand-in', () => {
   let attest: (n: string) => Promise<any>;
-  beforeAll(async () => { stops.push(await startDstackSim(sock('ok'), { compose: COMPOSE, appId: APP })); attest = dstackAttestation(sock('ok')); });
+  beforeAll(async () => { stops.push(await startDstackSim(sock('ok'), { compose: COMPOSE, appId: APP })); attest = dstackAttestation(sock('ok'), TLSKEY); });
 
   it('the relay takes the compose hash from the boot log and binds the nonce: every check passes', async () => {
     const nonce = newNonce();
     const doc = await attest(nonce);
-    expect(doc).toMatchObject({ v: 1, kind: 'r0-relay-enclave', tee: 'tdx', compose: COMPOSE });
-    expect(relayReportDataNode(nonce, COMPOSE)).toBe(relayReportData(nonce, COMPOSE)); // relay and device agree
+    expect(doc).toMatchObject({ v: 2, kind: 'r0-relay-enclave', tee: 'tdx', compose: COMPOSE, tlsKey: TLSKEY });
+    expect(relayReportDataNode(nonce, COMPOSE, TLSKEY)).toBe(relayReportData(nonce, COMPOSE, TLSKEY)); // relay and device agree
     const r = await verifyRelayEnclave(doc, nonce, base);
-    expect(r.checks.map((c) => `${c.id}:${c.status}`)).toEqual(['keylog:pass', 'intel:pass', 'debug:pass', 'binding:pass', 'eventlog:pass', 'compose:pass', 'app:pass', 'contract:pass', 'owner:pass']);
-    expect(r).toMatchObject({ ok: true, simulated: false, summary: 'Enclave relay checked' });
+    expect(r.checks.map((c) => `${c.id}:${c.status}`)).toEqual(['keylog:pass', 'intel:pass', 'debug:pass', 'binding:pass', 'eventlog:pass', 'compose:pass', 'app:pass', 'contract:pass', 'owner:pass', 'announced:pass']);
+    expect(r).toMatchObject({ ok: true, simulated: false, summary: 'Enclave relay checked', tlsKey: TLSKEY });
+    expect(r.delay).toMatchObject({ lastChanged: 1_798_934_400, waiting: [], changes: [] });
   });
 
   it('a document for another nonce (a replay) fails the binding', async () => {
@@ -76,25 +76,91 @@ describe('enclave relay attestation on the dstack stand-in', () => {
 
   it('a code hash missing from the key log, unknown to the contract, or a log that could not be read: fail', async () => {
     const nonce = newNonce(), doc = await attest(nonce);
-    for (const o of [{ logged: ['00'.repeat(32)] }, { logged: undefined }, { call: chain({ allowed: false }) }]) {
+    for (const o of [{ logged: ['00'.repeat(32)] }, { logged: undefined }, chain({ allowed: false })]) {
       const r = await verifyRelayEnclave(doc, nonce, { ...base, ...o });
       expect(r.ok).toBe(false);
       expect(relayFailWords(r)).toMatch(/key log|contract/);
     }
   });
 
-  it('a contract not owned by the owner wallet fails, also when /config names that other owner', async () => {
+  it('a delay contract not owned by the owner wallet fails, also when /config names that other owner', async () => {
     const nonce = newNonce(), doc = await attest(nonce);
     const other = '0x' + '12'.repeat(20);
-    for (const o of [{ call: chain({ owner: other }) }, { call: chain({ owner: other }), info: { ...info, owner: other } }]) {
+    for (const o of [chain({ owner: other }), { ...chain({ owner: other }), info: { ...info, owner: other } }]) {
       const r = await verifyRelayEnclave(doc, nonce, { ...base, ...o });
       expect(r.checks.find((c) => c.id === 'owner')!.status).toBe('fail');
     }
   });
 
+  it('PHALA-relay2: the app contract must be owned by the published delay contract (48 hours, this app, this code)', async () => {
+    const nonce = newNonce(), doc = await attest(nonce);
+    const cases: [Partial<Parameters<typeof fakeRelayChain>[0]>, RegExp][] = [
+      [{ appOwner: OWNER_WALLET }, /not r0's published delay contract/], // owned by the wallet directly: one quiet transaction could change the code
+      [{ code: 'ff'.repeat(100) }, /not r0's published delay contract/], // some other contract
+      [{ delaySeconds: 3600 }, /shorter than 48 hours/],
+    ];
+    for (const [o, why] of cases) {
+      const r = await verifyRelayEnclave(doc, nonce, { ...base, ...chain(o) });
+      const c = r.checks.find((x) => x.id === 'owner')!;
+      expect(c.status).toBe('fail');
+      expect(c.detail).toMatch(why);
+      expect(r.ok).toBe(false);
+    }
+    // no way to read the code: fail, not pass
+    const r = await verifyRelayEnclave(doc, nonce, { ...base, read: undefined });
+    expect(r.checks.find((x) => x.id === 'owner')!.status).toBe('fail');
+  });
+
+  it('PHALA-relay2: code allowed without its 48 hours in the delay contract fails', async () => {
+    const nonce = newNonce(), doc = await attest(nonce);
+    for (const o of [{ announcedAt: 1_798_934_400 - 3600 }, { allowedAt: 0 }]) {
+      const r = await verifyRelayEnclave(doc, nonce, { ...base, ...chain(o) });
+      expect(r.checks.find((x) => x.id === 'announced')!.status).toBe('fail');
+      expect(r.ok).toBe(false);
+    }
+  });
+
+  it('PHALA-relay2: waiting code and changes are read, with the transaction and the compose diff', async () => {
+    const nonce = newNonce(), doc = await attest(nonce);
+    const next = createHash('sha256').update('next compose').digest('hex');
+    const src = 'https://github.com/r0computer/r0/compare/abc...def#diff-app-compose';
+    const owner = '0xf2fde38b' + '00'.repeat(12) + '12'.repeat(20);
+    const r = await verifyRelayEnclave(doc, nonce, { ...base, ...chain({ waiting: [{ hash: next, readyAt: 1_799_157_600, block: 777, tx: '0x' + 'cd'.repeat(32), source: src }], changes: [{ data: owner, readyAt: 1_799_200_000 }] }) });
+    expect(r.ok).toBe(true); // waiting code is shown, not a failure
+    expect(r.delay!.waiting).toEqual([{ hash: next, readyAt: 1_799_157_600, tx: '0x' + 'cd'.repeat(32), source: src }]);
+    expect(r.delay!.changes).toEqual([{ what: "A move of r0's app contract to a new owner", readyAt: 1_799_200_000 }]);
+    // a source outside r0's GitHub is not linked
+    const r2 = await verifyRelayEnclave(doc, nonce, { ...base, ...chain({ waiting: [{ hash: next, readyAt: 1_799_157_600, block: 777, source: 'https://evil.example/diff' }] }) });
+    expect(r2.delay!.waiting[0].source).toBeUndefined();
+  });
+
+  it('PHALA-relay2: the TLS key of the connection must be the key in the quote (SDK and command line)', async () => {
+    const nonce = newNonce(), doc = await attest(nonce);
+    const good = await verifyRelayEnclave(doc, nonce, { ...base, connKey: () => TLSKEY });
+    expect(good.checks.find((c) => c.id === 'relay-tls')!.status).toBe('pass');
+    for (const k of ['00'.repeat(32), undefined]) {
+      const r = await verifyRelayEnclave(doc, nonce, { ...base, connKey: () => k });
+      expect(r.checks.find((c) => c.id === 'relay-tls')!.status).toBe('fail');
+      expect(r.ok).toBe(false);
+    }
+    // a web page cannot see the certificate: no tls line at all (the app says so in words)
+    expect((await verifyRelayEnclave(doc, nonce, base)).checks.some((c) => c.id === 'relay-tls')).toBe(false);
+    // the key is bound in the quote: a document naming another key fails the binding
+    const r = await verifyRelayEnclave({ ...doc, tlsKey: '11'.repeat(32) }, nonce, { ...base, connKey: () => '11'.repeat(32) });
+    expect(r.checks.find((c) => c.id === 'binding')!.status).toBe('fail');
+  });
+
+  it('an old v1 relay (no TLS key) is refused', async () => {
+    const nonce = newNonce(), doc = await attest(nonce);
+    const r = await verifyRelayEnclave({ ...doc, v: 1, tlsKey: undefined } as any, nonce, base);
+    expect(r.ok).toBe(false);
+    expect(r.checks[0].detail).toMatch(/old relay/);
+  });
+
   it('another app id at boot (someone else\'s deployment of the same code) fails', async () => {
     const nonce = newNonce(), doc = await attest(nonce);
-    const r = await verifyRelayEnclave(doc, nonce, { ...base, info: { ...info, appContract: '0x' + 'cd'.repeat(20) }, call: async (_t, d) => chain()(APP, d) });
+    const f = fake();
+    const r = await verifyRelayEnclave(doc, nonce, { ...base, info: { ...info, appContract: '0x' + 'cd'.repeat(20) }, call: async (t, d) => f.call(t === '0x' + 'cd'.repeat(20) ? APP : t, d) });
     expect(r.checks.find((c) => c.id === 'app')!.status).toBe('fail');
   });
 
@@ -102,11 +168,11 @@ describe('enclave relay attestation on the dstack stand-in', () => {
     stops.push(await startDstackSim(sock('debug'), { compose: COMPOSE, appId: APP, debug: true }));
     stops.push(await startDstackSim(sock('badlog'), { compose: COMPOSE, appId: APP, badLog: true }));
     let nonce = newNonce();
-    let r = await verifyRelayEnclave(await dstackAttestation(sock('debug'))(nonce), nonce, base);
+    let r = await verifyRelayEnclave(await dstackAttestation(sock('debug'), TLSKEY)(nonce), nonce, base);
     expect(r.checks.find((c) => c.id === 'debug')!.status).toBe('fail');
     nonce = newNonce();
     // the changed log names another compose hash first, so the relay itself refuses to bind to it
-    const a = dstackAttestation(sock('badlog'));
+    const a = dstackAttestation(sock('badlog'), TLSKEY);
     const doc = await a(nonce);
     r = await verifyRelayEnclave(doc, nonce, base);
     expect(r.ok).toBe(false);
@@ -114,7 +180,7 @@ describe('enclave relay attestation on the dstack stand-in', () => {
 
   it('a simulated relay is never a pass in a release, and is labelled when allowed locally', async () => {
     const nonce = newNonce();
-    const doc = await simulatedAttestation(COMPOSE)(nonce);
+    const doc = await simulatedAttestation(COMPOSE, TLSKEY)(nonce);
     const r = await verifyRelayEnclave(doc as any, nonce, base);
     expect(r).toMatchObject({ ok: false, simulated: true });
     const l = await verifyRelayEnclave(doc as any, nonce, { ...base, allowSimulated: true });
@@ -139,7 +205,7 @@ describe('enclave relay in front of the gateway', () => {
       enclaveRelay: { tokenSha256: createHash('sha256').update(TOKEN).digest('hex'), limitPerMin: 1000 } } as any);
     gwFetch = inProcessFetch(app.handle, 'phala-gateway-ip');
     const spy = (async (u: any, init: any = {}) => { seen.push({ url: String(u), headers: { ...(init.headers ?? {}) } }); return gwFetch(u, init); }) as typeof fetch;
-    relay = createRelay({ gateway: 'http://gw/api', fetchImpl: spy, noClientIp: true, globalPerMin: 40, maxStreams: 3, corsOrigin: 'https://app.r0.computer', upstreamToken: TOKEN, attestation: dstackAttestation(sock('gw')), log: (x) => relayLogs.push(x) });
+    relay = createRelay({ gateway: 'http://gw/api', fetchImpl: spy, noClientIp: true, globalPerMin: 40, maxStreams: 3, corsOrigin: 'https://app.r0.computer', upstreamToken: TOKEN, attestation: dstackAttestation(sock('gw'), TLSKEY), log: (x) => relayLogs.push(x) });
     srv = http.createServer((q, s) => { relay.handle(q, s); });
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
@@ -255,25 +321,49 @@ describe('enclave relay settings', () => {
     expect(err.join('\n')).toMatch(/never reads client addresses[\s\S]*compose hash[\s\S]*whole numbers/);
   });
 
-  it('starts in simulated mode and says so', async () => {
+  it('starts in simulated mode and says so; TLS ends in the relay with a key made at boot, named in every quote', async () => {
     const out: string[] = [];
-    const srv = await relayCli([], { R0_RELAY_ENCLAVE: '1', R0_RELAY_SIMULATED: COMPOSE, PORT: '0', R0_RELAY_TOKEN: TOKEN }, (s) => out.push(s), () => {}) as http.Server;
+    const srv = await relayCli([], { R0_RELAY_ENCLAVE: '1', R0_RELAY_SIMULATED: COMPOSE, PORT: '0', R0_RELAY_TLS_PORT: '0', R0_RELAY_TOKEN: TOKEN }, (s) => out.push(s), () => {}) as http.Server;
     const port = (srv.address() as AddressInfo).port;
+    const tlsSrv = (srv as any).tlsServer as https.Server;
+    if (!tlsSrv.listening) await new Promise((r) => tlsSrv.once('listening', r));
+    const tlsPort = (tlsSrv.address() as AddressInfo).port;
     const nonce = newNonce();
     const d = await (await fetch(`http://127.0.0.1:${port}/attestation?nonce=${nonce}`)).json();
-    srv.close();
-    expect(JSON.parse(out[0])).toMatchObject({ event: 'relay_start', enclave: 'simulated', token: true });
+    const start = JSON.parse(out[0]);
+    expect(start).toMatchObject({ event: 'relay_start', enclave: 'simulated', token: true, tlsKey: d.tlsKey });
     expect(out.join('\n')).not.toContain(TOKEN);
-    expect(d).toMatchObject({ tee: 'simulated', compose: COMPOSE, reportData: relayReportData(nonce, COMPOSE) });
+    expect(d).toMatchObject({ v: 2, tee: 'simulated', compose: COMPOSE, reportData: relayReportData(nonce, COMPOSE, d.tlsKey) });
+    // the pass-through port: the key of this very connection is the one in the quote
+    const t = pinnedTls();
+    const n2 = newNonce();
+    const d2 = await (await t.fetch(`https://127.0.0.1:${tlsPort}/attestation?nonce=${n2}`)).json();
+    expect(t.seen()).toBe(d2.tlsKey);
+    expect(d2.tlsKey).toBe(d.tlsKey);
+    // before the check only the attestation may go out; with a pin, the same key passes and another key sends nothing
+    await expect(t.fetch(`https://127.0.0.1:${tlsPort}/api/config`)).rejects.toThrow(/not checked yet/);
+    t.pin(d2.tlsKey);
+    expect((await t.fetch(`https://127.0.0.1:${tlsPort}/api/health`)).status).toBeGreaterThan(0);
+    const sentBefore = t.sent;
+    t.pin('00'.repeat(32));
+    await expect(t.fetch(`https://127.0.0.1:${tlsPort}/api/relay`, { method: 'POST', body: new Uint8Array([1, 2, 3]) })).rejects.toThrow(OTHER_KEY);
+    expect(t.sent).toBe(sentBefore);
+    srv.close();
   });
 
   it('gateway: the relay is described by env, its token kept only as a hash and compared in constant time', () => {
     const h = createHash('sha256').update(TOKEN).digest('hex');
-    const s = enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ origin: 'https://relay.example/', appContract: APP, chainId: 8453, owner: OWNER_WALLET }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE.toUpperCase(), R0_ENCLAVE_RELAY_TOKEN_SHA256: h })!;
-    expect(s).toEqual({ info: { origin: 'https://relay.example', appContract: APP, chainId: 8453, owner: OWNER_WALLET }, composes: [COMPOSE], tokenSha256: h, limitPerMin: 6000 });
+    const PH = 'https://0123abcd-8080.dstack-base-prod7.phala.network', PHS = 'https://0123abcd-8443s.dstack-base-prod7.phala.network';
+    const s = enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ origin: PH + '/', tlsOrigin: PHS, appContract: APP, chainId: 8453, owner: OWNER_WALLET }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE.toUpperCase(), R0_ENCLAVE_RELAY_TOKEN_SHA256: h })!;
+    expect(s).toEqual({ info: { origin: PH, tlsOrigin: PHS, appContract: APP, chainId: 8453, owner: OWNER_WALLET }, composes: [COMPOSE], tokenSha256: h, limitPerMin: 6000 });
+    // PHALA-relay2: a relay address not under phala.network (a server that could see addresses) is refused
+    for (const bad of ['https://relay.example', 'https://relay.r0.computer', 'https://phala.network.evil.example', 'https://evilphala.network', 'https://phala.network']) {
+      expect(() => enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ ...s.info, origin: bad }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE })).toThrow(/phala\.network/);
+      expect(() => enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ ...s.info, tlsOrigin: bad }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE })).toThrow(/phala\.network/);
+    }
     expect(enclaveRelayFromEnv({})).toBeUndefined();
     expect(enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ ...s.info }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE, R0_RELAY_ON: '1' })!.info.default).toBe(true);
-    expect(() => enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ ...s.info, origin: 'http://relay.example' }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE })).toThrow(/https/);
+    expect(() => enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify({ ...s.info, origin: 'http://0123abcd-8080.dstack-base-prod7.phala.network' }), R0_ENCLAVE_RELAY_COMPOSE: COMPOSE })).toThrow(/https/);
     expect(() => enclaveRelayFromEnv({ R0_ENCLAVE_RELAY: JSON.stringify(s.info), R0_ENCLAVE_RELAY_COMPOSE: 'nope' })).toThrow(/compose/);
     expect(isEnclaveRelay(h, TOKEN)).toBe(true);
     expect(isEnclaveRelay(h, TOKEN + 'x')).toBe(false);

@@ -49,9 +49,17 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await sel.click();
   assert.deepEqual(await p.getByRole('option').allInnerTexts(), ['r0', 'Enclave at Phala']);
   await p.getByRole('option', { name: 'Enclave at Phala' }).click();
-  const words = p.getByRole('dialog', { name: 'Settings' }).getByText(/r0 deploys this relay; it runs in an enclave at Phala Cloud/);
+  const dlg = p.getByRole('dialog', { name: 'Settings' });
+  const words = dlg.getByText(/r0 deploys this relay in an enclave at Phala Cloud/);
   await words.waitFor();
-  assert.match(await words.innerText(), /Phala's network sees your IP address and cannot read the message; r0's servers do not see the IP address of a chat request\. Opening the app and taking free credits still reach r0 directly\./);
+  assert.match(await words.innerText(), /Our relay can't log your IP address with your chats\. Phala's gateway opens this connection, so Phala's network sees your IP address\. A web page cannot see which certificate it got\. The SDK and the command line can, and they check it\. Opening the app and free credits reach r0 directly/);
+  // PHALA-relay2: what r0's delay contract shows, read on Base by the check that runs when the relay is chosen
+  await dlg.getByText('Relay code last changed 3 January 2027.').waitFor({ timeout: 30000 });
+  const waiting = dlg.locator('.relay-waiting');
+  assert.match(await waiting.innerText(), /^New relay code is waiting\. It can start on 5 January, 14:00 UTC\. Transaction Compose diff$/);
+  assert.equal(await waiting.getByRole('link', { name: 'Transaction' }).getAttribute('href'), 'https://basescan.org/tx/0x' + 'c4'.repeat(32));
+  assert.equal(await waiting.getByRole('link', { name: 'Compose diff' }).getAttribute('href'), 'https://github.com/r0computer/r0/compare/relay-v1...relay-v2');
+  await waiting.scrollIntoViewIfNeeded();
   await auditOrThrow(p, `relay setting ${w}`);
   await p.screenshot({ path: `${out}/phalarelay-setting-${w}.png`, caret: 'initial' });
   await p.keyboard.press('Escape');

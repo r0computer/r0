@@ -1,7 +1,7 @@
 // PHALA-relay: which relay the app uses, the check before use, and no silent fallback.
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
-const ORIGIN = 'https://relay.example';
+const ORIGIN = 'https://0123abcd-8080.dstack-base-prod7.phala.network';
 vi.stubEnv('VITE_R0_ENCLAVE_RELAY', ORIGIN);
 const store = new Map<string, string>(), session = new Map<string, string>();
 const st = (m: Map<string, string>) => ({ getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) });
@@ -23,6 +23,8 @@ describe('relay choice', () => {
     expect(rc.BUILD_RELAY_ORIGIN).toBe(ORIGIN);
     expect(rc.enclaveOffered(cfg())).toEqual(info);
     expect(rc.enclaveOffered(cfg({ ...info, origin: 'https://other.example' }))).toBeUndefined();
+    // PHALA-relay2: even a build made for it never uses a relay address outside phala.network
+    expect(rc.enclaveOffered(cfg({ ...info, origin: 'https://relay.r0.computer' }), 'https://relay.r0.computer')).toBeUndefined();
     expect(rc.enclaveOffered(cfg(null))).toBeUndefined();
     expect(rc.enclaveOffered(cfg(), '')).toBeUndefined();
   });
@@ -93,6 +95,8 @@ describe('relay choice', () => {
     expect(cspOrigins({})).toEqual([]);
     expect(cspOrigins({ VITE_R0_ENCLAVE_RELAY: ORIGIN })).toEqual([ORIGIN]);
     expect(() => cspOrigins({ VITE_R0_ENCLAVE_RELAY: 'http://relay.example' })).toThrow(/https/);
+    // PHALA-relay2: not under phala.network: the build stops
+    for (const bad of ['https://relay.example', 'https://relay.r0.computer', 'https://phala.network.example.com']) expect(() => cspOrigins({ VITE_R0_ENCLAVE_RELAY: bad })).toThrow(/phala\.network/);
     expect(() => cspOrigins({ VITE_R0_ENCLAVE_RELAY: ORIGIN + '/api' })).toThrow(/origin/);
   });
 });
