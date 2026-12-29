@@ -35,7 +35,7 @@ describe('r0 chat with a test wallet key (AGENTS-PAGE)', () => {
     const spy = vi.spyOn(process.stderr, 'write').mockImplementation((s: any) => { lines.push(String(s)); return true; });
     try {
       expect(await main(['chat', '--key-file', path.join(dir, 'empty.key'), '--api', API, 'hi'], (s) => lines.push(s), g.f)).toBe(2);
-      expect(lines.join('\n')).toMatch(/must hold a hex private key/);
+      expect(lines.join('\n')).toMatch(/must hold only a hex private key/);
       expect(await main(['chat', '--pool', path.join(dir, 'none.json'), '--api', API, 'hi'], (s) => lines.push(s), g.f)).toBe(2);
       expect(lines.join('\n')).toMatch(/none\.json does not exist: no credits there\. Nothing was sent\./);
       expect(g.fac.calls).toEqual([]);

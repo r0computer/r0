@@ -35,6 +35,7 @@
 // Options: --api URL (default https://app.r0.computer/api), --json. Exit code 1 if any check fails (with --strict, also
 // on any warning: verify-enclave exits 1, chat sends nothing).
 // Also importable: import { verifyEnclave, verifyReceiptFile, verifyAppBuild, status } from './r0.mjs'
+import { pastedKey, keyProblem, pastedHash, HEX_KEY } from './pasted.ts';
 import { stallFetch } from './stallFetch.ts';
 import { strictReason } from '../../attest/src/strict.ts';
 import { chainText } from '../../attest/src/anchorCheck.ts';
@@ -132,8 +133,8 @@ async function creditSource(flags: Record<string, string | boolean>, net: Record
   if (keyFile) {
     const st = fs.statSync(keyFile);
     if (st.mode & 0o077) out(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
-    const k = fs.readFileSync(keyFile, 'utf8').trim();
-    if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { out(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+    const kt = fs.readFileSync(keyFile, 'utf8'), k = pastedKey(kt); // NIGHT-53d: quotes around it (a .env habit) are dropped
+    if (!HEX_KEY.test(k)) { out(`${keyFile} must hold only a hex private key (64 hex characters, with or without 0x; test network only): ${keyProblem(kt)}`); return 2; }
     const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
     fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
     const pool = new TokenPool(poolFile, fs);
@@ -413,8 +414,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       let tokens;
       if (keyFile) {
         if (fs.statSync(keyFile).mode & 0o077) say(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
-        const k = fs.readFileSync(keyFile, 'utf8').trim();
-        if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { say(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+        const kt = fs.readFileSync(keyFile, 'utf8'), k = pastedKey(kt); // NIGHT-53d: quotes around it (a .env habit) are dropped
+        if (!HEX_KEY.test(k)) { say(`${keyFile} must hold only a hex private key (64 hex characters, with or without 0x; test network only): ${keyProblem(kt)}`); return 2; }
         const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
         fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
         const pool = new TokenPool(poolFile, fs);
@@ -563,8 +564,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
       if (!keyFile) { out('Give --key-file FILE: a Base Sepolia test wallet key that holds test USDC (it signs one payment for this job, nothing else).'); return 2; }
       if (fs.statSync(keyFile).mode & 0o077) out(`warning: ${keyFile} can be read by other users of this machine; chmod 600 it`);
-      const k = fs.readFileSync(keyFile, 'utf8').trim();
-      if (!/^(0x)?[0-9a-fA-F]{64}$/.test(k)) { out(`${keyFile} must hold a hex private key (test network only)`); return 2; }
+      const kt = fs.readFileSync(keyFile, 'utf8'), k = pastedKey(kt); // NIGHT-53d: quotes around it (a .env habit) are dropped
+      if (!HEX_KEY.test(k)) { out(`${keyFile} must hold only a hex private key (64 hex characters, with or without 0x; test network only): ${keyProblem(kt)}`); return 2; }
       const privateKey = (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`;
       let input = arg;
       if (job === 'notary' && typeof flags.file === 'string') {
@@ -607,7 +608,11 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'verify-notary') {
       const a = pos[0];
       if (!a) { out('usage: r0 verify-notary <0x hash | note.json> [--key HEX]'); return 2; }
-      const arg = /^0x[0-9a-fA-F]{64}$/.test(a) ? a : JSON.parse(fs.readFileSync(a, 'utf8'));
+      // NIGHT-53d: a hash as pasted (spaces around it, 0X, capitals); otherwise a note file, said plainly when missing
+      const h = pastedHash(a);
+      if (!h && !fs.existsSync(a)) { out(/^\s*0x/i.test(a) ? `${JSON.stringify(a.trim().slice(0, 80))} is not a hash: 0x and 64 hex characters (${a.trim().replace(/^0x/i, '').length} after 0x here)` : `there is no file ${a} (looked from ${process.cwd()}); give the 0x hash or the note file that r0 buy notary saved`); return 2; }
+      let arg: any = h;
+      if (!h) try { arg = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { out(`${a} is not a note file (not JSON): give the 0x hash or the note file that r0 buy notary saved`); return 2; }
       const v = await verifyNotary(arg, { ...net, key: typeof flags.key === 'string' ? flags.key : undefined });
       if (json) { out(JSON.stringify(v, null, 1)); return v.outcome.state === 'anchored' && v.noteValid !== false ? 0 : 1; }
       if (v.note) out(`${MARK[v.noteValid ? 'pass' : 'fail']} Note signed by the key ${v.key}: r0 received ${v.hash} at ${v.note.receivedAt} (r0's clock)`);
@@ -733,7 +738,9 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     out(USAGE);
     return cmd && cmd !== 'help' && !flags.help ? 2 : 0;
   } catch (e: any) {
-    out(`error: ${(await import('./agent.ts')).plainError(e)}`);
+    // NIGHT-53d: a file named on the command line that is not there (a typo, another folder) said plainly
+    if (e?.syscall === 'open' && typeof e?.path === 'string' && (e.code === 'ENOENT' || e.code === 'EISDIR' || e.code === 'EACCES')) out(`error: ${e.code === 'ENOENT' ? `there is no file ${e.path} (looked from ${process.cwd()})` : e.code === 'EISDIR' ? `${e.path} is a folder; give a file` : `${e.path} cannot be read by this user (permissions)`}`);
+    else out(`error: ${(await import('./agent.ts')).plainError(e)}`);
     const doc = errorDoc(String(e?.message ?? e)); // item 78
     if (doc) out(`what this means: ${doc}`);
     return 1;

@@ -30,7 +30,8 @@ type Book = Record<string, Invite>; // sha256(code) hex -> invite
 
 export const codeHash = (code: string) => createHash('sha256').update(normalCode(code)).digest('hex');
 /** Codes are shown in groups of 4 (r0i-XXXX-XXXX-...); case, spaces and dashes do not matter when typed back. */
-export function normalCode(code: string): string { return code.toUpperCase().replace(/^R0I/, '').replace(/[^A-Z2-7]/g, ''); }
+// NIGHT-53d: everything up to the last R0I is the prefix (spaces, quotes, 'R0_SHIELDED_INVITE=' pasted with it)
+export function normalCode(code: string): string { const u = code.toUpperCase(), i = u.lastIndexOf('R0I'); return (i < 0 ? u : u.slice(i + 3)).replace(/[^A-Z2-7]/g, ''); }
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 /** A new code: 130 random bits in base32, grouped. */
 export function newCode(): string {

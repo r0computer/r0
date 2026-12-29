@@ -10,6 +10,7 @@ import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
 import type { Receipt } from '../../attest/src/receipt.ts';
 import { isReceipt } from '../../attest/src/receiptCheck.ts';
+import { pastedKey, keyProblem, HEX_KEY } from './pasted.ts';
 import { identityLine } from '../../attest/src/identityLine.ts';
 
 /** U-identity-c: the line goes first in the first system message (one leading system message suits every template). */
@@ -109,14 +110,16 @@ export class R0 {
     if (!o || [o.privateKey, o.wallet, o.free, o.credits, o.tokens, o.code].filter(Boolean).length !== 1) throw new R0Error('give exactly one of privateKey, wallet, code, credits, tokens or free: true' + (misnamed ? `. ${misnamed}` : ''), 'invalid_request_error');
     if (misnamed) throw new R0Error(misnamed, 'invalid_request_error');
     if (o.free && inPage()) throw new R0Error("the free tier does not work in web pages (a website could use up its visitors' free credits); give a wallet or tokens", 'invalid_request_error');
-    if (o.shieldedInvite !== undefined && (typeof o.shieldedInvite !== 'string' || !/^r0i-/i.test(o.shieldedInvite.trim()))) throw new R0Error('shieldedInvite must be an invite code (r0i-...)', 'invalid_request_error');
+    if (o.shieldedInvite !== undefined && (typeof o.shieldedInvite !== 'string' || !/^r0i-/i.test(pastedKey(o.shieldedInvite)))) throw new R0Error('shieldedInvite must be an invite code (r0i-...)', 'invalid_request_error');
     if (typeof o.creditsFile === 'string' && !NODE) throw new R0Error('creditsFile needs a file system; give creditsStore instead', 'invalid_request_error');
     if (o.credits && o.credits !== true && !(Array.isArray(o.credits) && o.credits.length && o.credits.every((x) => typeof x === 'string'))) throw new R0Error('credits must be a list of credits, or true for the ones already saved', 'invalid_request_error');
     if (o.network !== undefined && o.network !== 'base-sepolia' && o.network !== 'base') throw new R0Error("network must be 'base-sepolia' or 'base'", 'invalid_request_error');
     if (o.network !== undefined && !o.privateKey && !o.wallet) throw new R0Error('network applies to privateKey or wallet only (the wallet that pays for credits)', 'invalid_request_error');
     if (o.privateKey) {
-      if (!/^(0x)?[0-9a-fA-F]{64}$/.test(o.privateKey)) throw new R0Error('privateKey must be 64 hex characters, with or without 0x', 'invalid_request_error'); // never repeats the value
-      this.o = { ...this.o, privateKey: (o.privateKey.startsWith('0x') ? o.privateKey : '0x' + o.privateKey) as `0x${string}` };
+      // NIGHT-53d: a key read from a file without .trim(), or copied with its quotes, is the same key
+      const k = typeof o.privateKey === 'string' ? pastedKey(o.privateKey) : '';
+      if (!HEX_KEY.test(k)) throw new R0Error(`privateKey must be 64 hex characters, with or without 0x; ${typeof o.privateKey === 'string' ? keyProblem(o.privateKey) : 'it is not a string'}`, 'invalid_request_error'); // never repeats the value
+      this.o = { ...this.o, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}` };
     }
   }
 
@@ -153,7 +156,7 @@ export class R0 {
   private handle(r: Request): Promise<Response> {
     this.handler ??= Promise.all([this.source(), this.o.shieldedInvite ? this.shieldedPool() : undefined]).then(([tokens, shPool]) => {
       const { privateKey: _k, wallet: _w, free: _f, code: _code, credits: _cr, creditsFile: _c, creditsStore: _cs, rpc: _r, rpcBase: _rb, network: _n, tokens: _t, onBuy: _ob, identityHint: _ih, shieldedInvite, shieldedTicketsFile: _stf, ...rest } = this.o;
-      return agentHandler({ ...rest, tokens, ...(shieldedInvite && shPool ? { shielded: { invite: shieldedInvite.trim(), pool: shPool } } : {}) });
+      return agentHandler({ ...rest, tokens, ...(shieldedInvite && shPool ? { shielded: { invite: pastedKey(shieldedInvite), pool: shPool } } : {}) });
     });
     return this.handler.then((h) => h(r));
   }

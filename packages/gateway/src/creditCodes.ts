@@ -25,7 +25,8 @@ type Book = Record<string, CreditCode>; // sha256(normal code) hex -> code
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 /** Case, spaces and dashes do not matter when typed back; the r0c- prefix is optional. */
-export function normalCode(code: string): string { return code.toUpperCase().replace(/^\s*R0C/, '').replace(/[^A-Z2-7]/g, ''); }
+// NIGHT-53d: same normal form as attest normalCreditCode (everything up to the last R0C is the prefix: quotes, 'R0_CODE=')
+export function normalCode(code: string): string { const u = code.toUpperCase(), i = u.lastIndexOf('R0C'); return (i < 0 ? u : u.slice(i + 3)).replace(/[^A-Z2-7]/g, ''); }
 export const codeHash = (code: string) => createHash('sha256').update('r0 credit code\n' + normalCode(code)).digest('hex');
 /** 26 base32 characters = 130 random bits, shown in groups of 4. */
 export function newCode(): string {

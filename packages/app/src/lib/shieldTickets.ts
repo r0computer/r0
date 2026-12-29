@@ -25,7 +25,7 @@ export const NO_INVITE = 'Shielded models are invite-only. Add your invite code 
 export const LIMIT = 'Your invite code has used its tickets for today. More are given from midnight UTC. Nothing was sent.';
 
 /** Same shape as the gateway's check (shieldedTickets.ts normalCode). */
-export function normalCode(code: string): string { return code.toUpperCase().replace(/^\s*R0I/, '').replace(/[^A-Z2-7]/g, ''); }
+export function normalCode(code: string): string { const u = code.toUpperCase(), i = u.lastIndexOf('R0I'); return (i < 0 ? u : u.slice(i + 3)).replace(/[^A-Z2-7]/g, ''); } // NIGHT-53d
 export function looksLikeCode(code: string): boolean { const n = normalCode(code).length; return n >= 20 && n <= 40; }
 
 const locked = <T>(f: () => Promise<T>) => oneAtATime('shield-tickets', f);

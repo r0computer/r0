@@ -9,7 +9,7 @@ export interface CreditsStore { load(): string | null | undefined; save(text: st
 export interface Payer { address: `0x${string}`; signTypedData(typedData: any): Promise<`0x${string}`> }
 export interface TokenSource { take(n: number): Promise<string[]>; left(): number; failed?(tokens: string[], error: unknown): void }
 export interface R0Options {
-  /** Base Sepolia test wallet key: 64 hex characters, with or without 0x (as read from a file). Give exactly one of privateKey, wallet, code, credits, tokens or free. */ privateKey?: string;
+  /** Base Sepolia test wallet key: 64 hex characters, with or without 0x (as read from a file; spaces, a line end or quotes around it are dropped). Give exactly one of privateKey, wallet, code, credits, tokens or free. */ privateKey?: string;
   wallet?: Payer;
   /** The public free tier, for programs. Not in web pages. */ free?: boolean;
   /** With free: told how many free credits this address has left today, each time free credits are claimed. */ onFreeLeft?: (left: number) => void;
