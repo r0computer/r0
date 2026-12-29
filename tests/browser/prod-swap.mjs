@@ -42,13 +42,13 @@ try {
   assert.equal(await p.locator('.swap-chip').count(), 0, 'a question showed a trade chip');
   await box.fill('2 dolarlik eth al');
   await p.locator('.swap-chip').getByText(/swap of 2 USDC for ETH/).waitFor();
-  await box.press('Enter');
+  await box.press('Control+Enter'); // NIGHT-1n: Return is a new line on a touch phone
   await sheet.locator('.swap-short').getByText(/^2 USDC → about [0-9.]+ ETH$/).waitFor({ timeout: 45000 });
   await sheet.getByText('Dollars are paid in USDC.').waitFor();
   await p.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
   await box.fill('sell half my usdc');
   await p.locator('.swap-ask').getByText('Sell half of your USDC for which token?').waitFor();
-  await box.press('Enter');
+  await box.press('Control+Enter'); // NIGHT-1n: Return is a new line on a touch phone
   await p.getByText(/Nothing was sent to the model/).first().waitFor();
   assert.equal(await p.locator('.msg.user').count(), 0, 'an order reached the chat');
   await p.screenshot({ path: `${out}/wtrade-chat-prod-ask-390.png`, caret: 'initial' });

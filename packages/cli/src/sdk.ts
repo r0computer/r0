@@ -130,9 +130,12 @@ export async function ensureEnclaveRelay(o: Options, c: any): Promise<RelayCheck
 
 /** PHALA-relay2: check the enclave relay now (sends no message) and say what r0's delay contract shows: "Relay code
  *  last changed …" and any "New relay code is waiting. It can start on …" with the transaction and the compose diff. */
+export const RELAY_NOT_OFFERED_CHECK = 'r0 does not offer the enclave relay yet, so there is nothing to check. Requests use r0\'s own relay until it starts.';
 export async function relayCheckNow(o: Options): Promise<{ ok: boolean; check?: RelayCheck; lines: string[]; error?: string }> {
   const c = await config(o);
   let check: RelayCheck | undefined, error: string | undefined;
+  // NIGHT-42d: nothing to check yet; the chat refusal ('Run without --relay enclave ...') named an option not given here
+  if (!c?.enclaveRelay?.origin) return { ok: false, lines: [], error: RELAY_NOT_OFFERED_CHECK };
   try { check = await ensureEnclaveRelay({ ...o, enclaveRelay: true }, c); } catch (e: any) { check = e?.check; error = e?.message ?? String(e); }
   return { ok: !!check?.ok, check, lines: relayCodeLines(check), ...(error ? { error } : {}) };
 }

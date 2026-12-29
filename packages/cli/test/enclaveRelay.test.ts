@@ -155,6 +155,12 @@ describe('SDK through the enclave relay', () => {
     try {
       const r0 = new R0({ free: true, api: API, fetchImpl: both, enclaveRelay: true } as any);
       await expect(r0.chat.completions.create({ messages: ask } as any)).rejects.toThrow(/r0 does not offer the enclave relay yet, so nothing was sent/);
+      // NIGHT-42d: relay-check and relay.check() say there is nothing to check, without naming --relay enclave
+      const r = await new R0({ free: true, api: API, fetchImpl: both } as any).relay.check();
+      expect(r).toMatchObject({ ok: false, lines: [], error: "r0 does not offer the enclave relay yet, so there is nothing to check. Requests use r0's own relay until it starts." });
+      const out: string[] = [];
+      expect(await main(['relay-check', '--api', API], (s) => out.push(s), both)).toBe(1);
+      expect(out.join('\n')).toBe("r0 does not offer the enclave relay yet, so there is nothing to check. Requests use r0's own relay until it starts.");
     } finally { offer = true; }
   });
 

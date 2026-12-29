@@ -22,7 +22,11 @@ try {
   await sheet.getByRole('button', { name: 'Create wallet' }).waitFor();
   const t = await sheet.innerText();
   assert.doesNotMatch(t, /\bsoon\b/i);
-  assert.match(t, /if you lose that, r0 cannot help/); assert.match(t, /Coinbase sees this wallet, and its window sees your IP address/);
+  // K1-wen (2): two short lines on the card; what happens when the passkey is lost, and who sees what, under "How this works"
+  assert.match(t, /(Face ID|A passkey) opens a Base Account\.\nCoinbase runs it, r0 never has the key\./);
+  await sheet.locator('.wallet-how summary').click();
+  await sheet.getByText(/If you lose the passkey and its sync, you lose access to this wallet and what is in it\. r0 cannot restore it, because r0 never has the key/).waitFor();
+  await sheet.getByText(/Coinbase sees this wallet, and its window sees your IP address\./).waitFor();
   await sheet.getByRole('button', { name: 'I already have a wallet' }).waitFor();
   await p.screenshot({ path: `${out}/prod-basetrade-390.png`, caret: 'initial' });
   const [win] = await Promise.all([ctx.waitForEvent('page'), sheet.getByRole('button', { name: 'Create wallet' }).click()]);
