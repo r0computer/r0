@@ -13,7 +13,7 @@ Payment: test USDC on Base Sepolia (no value) by default; with `network: 'base'`
 npm install @r0computer/sdk
 ```
 
-Node.js 22 or newer, or a current browser. No dependencies: everything is in one file per platform.
+Requirements: Node.js 22 or newer, or a current browser. On an older Node.js the client stops at once with one plain error (code `node_too_old`), and nothing is sent. No dependencies: everything is in one file per platform.
 
 ## Quick start
 

@@ -59,7 +59,7 @@ export declare class R0 {
     create(params: CompletionParams & { stream?: false }, options?: { signal?: AbortSignal }): Promise<Completion>;
   } };
   readonly models: { /** `{ shielded: true }`: the Shielded models instead (never mixed in). */ list(options?: { shielded?: boolean }): Promise<{ object: 'list'; data: Model[] }>; verify(model: string): Promise<Verification> };
-  /** The enclave relay's check now (no message sent; once r0 offers it): its checks, and the lines from r0's delay contract on Base, "Relay code last changed …" and "New relay code is waiting. It can start on …" with the transaction and the compose diff. In Node it uses Phala's pass-through port and compares its own connection's TLS key with the one in the quote. */
+  /** The enclave relay's check now (from SDK 0.3.49; no message sent; once r0 offers it): its checks, and the lines from r0's delay contract on Base, "Relay code last changed …" and "New relay code is waiting. It can start on …" with the transaction and the compose diff. In Node it uses Phala's pass-through port and compares its own connection's TLS key with the one in the quote. */
   readonly relay: { check(): Promise<{ ok: boolean; lines: string[]; error?: string; check?: { checks: Check[]; summary: string; tlsKey?: string; delay?: { contract: string; lastChanged?: number; waiting: { hash: string; readyAt: number; tx?: string; source?: string }[]; changes: { what: string; readyAt: number }[] } } }> };
   readonly receipts: {
     /** A receipt object, the text of a receipt file, or the app's answer-with-proof download (its receipt is checked; from SDK 0.3.43 for text and downloads). */

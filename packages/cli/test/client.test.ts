@@ -205,3 +205,22 @@ describe('U-codes: a credit code in the SDK', () => {
     expect(() => new R0({ code, free: true } as any)).toThrow(/exactly one/);
   });
 });
+
+describe('SDK-node: an old Node.js', () => {
+  it('stops in the constructor with one plain error naming the Node version and Node.js 22', () => {
+    for (const missing of ['fetch', 'crypto'] as const) {
+      const keep = (globalThis as any)[missing];
+      vi.stubGlobal(missing, undefined);
+      try {
+        let err: any;
+        try { new R0({ free: true }); } catch (e) { err = e; }
+        expect(err).toBeInstanceOf(R0Error);
+        expect(err.code).toBe('node_too_old');
+        expect(err.message).toContain(`Node.js ${process.versions.node}`);
+        expect(err.message).toMatch(/needs Node\.js 22 or newer \(this one has no (fetch|Web Crypto)\)\. Nothing was sent\./);
+      } finally { vi.stubGlobal(missing, keep); }
+    }
+    expect(() => new R0({ free: true })).not.toThrow();
+  });
+});
+

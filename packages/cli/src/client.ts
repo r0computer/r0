@@ -94,6 +94,9 @@ export class R0 {
   private handler?: Promise<(r: Request) => Promise<Response>>;
   private o: Omit<R0Options, 'privateKey'> & { privateKey?: `0x${string}` }; // privateKey normalised below
   constructor(o: R0Options) {
+    // SDK-node: an old Node fails later in ways that read like an enclave or r0 fault; say what it is, once, here
+    if (NODE && (typeof globalThis.fetch !== 'function' || typeof (globalThis as any).crypto?.getRandomValues !== 'function'))
+      throw new R0Error(`This program runs on Node.js ${(globalThis as any).process.versions.node}, and @r0computer/sdk needs Node.js 22 or newer (this one has no ${typeof globalThis.fetch !== 'function' ? 'fetch' : 'Web Crypto'}). Nothing was sent. Update Node.js (https://nodejs.org) and run it again.`, 'r0_error', undefined, 'node_too_old');
     this.o = o as typeof this.o;
     // NIGHT-4t: api as developers write it: a trailing slash or /v1 (the OpenAI habit) is dropped; no http(s):// is named
     if (o && o.api !== undefined) {
