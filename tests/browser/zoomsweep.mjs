@@ -23,16 +23,19 @@ async function open(tag, viewport, rootPx, setting) {
     const r = await p.evaluate(() => {
       const vis = (e) => { const s = getComputedStyle(e); return s.display !== 'none' && s.visibility !== 'hidden' && e.getClientRects().length; };
       // inside a container that scrolls sideways on purpose (pill row, code blocks, tables) is fine
-      const inScroller = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if ((o === 'auto' || o === 'scroll') && a.scrollWidth > a.clientWidth) return true; } return false; };
+      const inScroller = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if ((o === 'auto' || o === 'scroll') && a.scrollWidth > a.clientWidth && !a.matches('.msgs') && a.scrollHeight <= a.clientHeight + 1) return true; } return false; };
       const over = document.documentElement.scrollWidth - innerWidth;
       const past = [...document.querySelectorAll('button, a, input, select, textarea, h1, h2, h3, label, .badge, .tag')].filter((e) => vis(e) && !inScroller(e) && !e.closest('.drawer:not(.open)')).filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && r.left < innerWidth; }).map((e) => `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') || e.textContent || e.value || '').trim().slice(0, 40)}" right=${Math.round(e.getBoundingClientRect().right)}`);
       const cut = [...document.querySelectorAll('button, a, h1, h2, h3, .badge, .tag, label, .model-name')].filter((e) => vis(e) && !inScroller(e)).filter((e) => { const s = getComputedStyle(e); return e.clientWidth > 2 && e.scrollWidth > e.clientWidth + 1 && (s.overflow === 'hidden' || s.overflowX === 'hidden' || s.textOverflow === 'ellipsis') && !e.classList.contains('model-name'); }).map((e) => `${e.tagName.toLowerCase()} "${(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 40)}" ${e.scrollWidth}>${e.clientWidth}`);
-      return { over, past: past.slice(0, 6), cut: cut.slice(0, 6) };
+      // NIGHT-46a: a box that scrolls up and down (the message list) must not hide sideways overflow
+      const side = [...document.querySelectorAll('*')].filter((e) => { const s = getComputedStyle(e); return ['auto', 'scroll'].includes(s.overflowY) && vis(e) && !e.closest('.drawer:not(.open)') && (e.matches('.msgs') || e.scrollHeight > e.clientHeight + 1) && e.scrollWidth > e.clientWidth + 1; }).map((e) => `<${e.tagName.toLowerCase()} class="${e.className}"> ${e.scrollWidth}>${e.clientWidth}`);
+      return { over, past: past.slice(0, 6), cut: cut.slice(0, 6), side: side.slice(0, 4) };
     });
     await p.screenshot({ path: `${out}/${tag}-${name}.png`, caret: 'initial', fullPage: false });
     if (r.over > 0) bad.push(`${tag} ${name}: page scrolls sideways by ${r.over}px`);
     for (const x of r.past) bad.push(`${tag} ${name}: past the edge: ${x}`);
     for (const x of r.cut) bad.push(`${tag} ${name}: cut off: ${x}`);
+    for (const x of r.side) bad.push(`${tag} ${name}: sideways overflow inside ${x}`);
   };
   return { p, c, audit };
 }

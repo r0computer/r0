@@ -19,7 +19,7 @@ const RELAY = 'http://127.0.0.1:18790';
 fs.mkdirSync(out, { recursive: true });
 const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
 const b = await chromium.launch();
-const errors = [];
+const errors = [], publicAsked = [];
 const stack = (cmd) => execFileSync('bash', ['tests/browser/phalarelay-stack.sh', cmd], { stdio: 'inherit' });
 
 for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
@@ -29,6 +29,15 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   // need a preflight the enclave relay rightly refuses (it allows only the headers the app sends)
   const addr = ip(), appOrigin = new URL(url).origin;
   await ctx.route((u) => u.origin === appOrigin, (r) => r.continue({ headers: { ...r.request().headers(), 'x-forwarded-for': addr } }));
+  // REVIEW-D: the relay check also asks a public Base node (mainnet.base.org) for the reads its verdict rests on; here
+  // that node is the stack's fake Base node too (the real one has none of these test contracts). Only reads may go there.
+  await ctx.route((u) => u.origin === 'https://mainnet.base.org', async (r) => {
+    if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' } });
+    const body = r.request().postData() ?? '';
+    try { const j = JSON.parse(body); for (const c of [j].flat()) publicAsked.push(c.method); } catch { publicAsked.push('?'); }
+    const res = await fetch('http://127.0.0.1:18546/', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    return r.fulfill({ status: res.status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' }, body: await res.text() });
+  });
   const p = await ctx.newPage();
   p.setDefaultTimeout(20000);
   p.on('pageerror', (e) => errors.push(String(e)));
@@ -108,4 +117,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
 }
 await b.close();
 if (errors.length) { console.log('FAIL page errors', errors); process.exit(1); }
-console.log('PASS phalarelay');
+// REVIEW-D: the public node was asked, and only for reads (eth_call, eth_getCode)
+if (!publicAsked.length) { console.log('FAIL the relay check never asked the public Base node'); process.exit(1); }
+if (publicAsked.some((m) => m !== 'eth_call' && m !== 'eth_getCode')) { console.log('FAIL public Base node asked for', [...new Set(publicAsked)]); process.exit(1); }
+console.log('PASS phalarelay', JSON.stringify({ publicNode: [...new Set(publicAsked)], publicReads: publicAsked.length }));

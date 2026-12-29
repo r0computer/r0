@@ -235,13 +235,13 @@ details summary { cursor: pointer; color: var(--mut); margin-top: var(--sp-3); }
    it and the tags must stay readable (the whole row at opacity .6 put them at 2.8:1). */
 .picker-opt.off { cursor: default; }
 .picker-opt.off .opt-name { color: var(--mut); }
-.opt-main { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-2); }
+.opt-main { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px var(--sp-2); }
 .opt-name { color: var(--fg-strong); font-weight: 500; }
 .hw { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-xs); border: var(--bw) solid var(--line-strong); border-radius: 999px; padding: 1px 8px; white-space: nowrap; color: var(--mut); }
 .hw.ok { color: var(--accent); border-color: var(--accent); } .hw.warn, .hw.demo { color: var(--warn); border-color: var(--warn); } .hw.bad { color: var(--bad); border-color: var(--bad); }
 .picker-opt .tag.waiting { color: var(--fg); border-color: var(--line-strong); }
 .picker-opt .tag.busy { color: var(--warn); border-color: var(--warn); }
-.picker-opt .opt-name { min-width: 0; }
+.picker-opt .opt-name { min-width: 0; flex: 1 1 7em; } /* NIGHT-46a: when the name and the status chip do not both fit (200% text, 320 px), the chip goes under the name instead of breaking the name inside words */
 /* U-badge: the status chip is its own button. The tap area (::after) is 44 px high without making rows taller; it grows
    downwards, over the tags of the same row, not into the row above. */
 .hw-btn { position: relative; display: inline-flex; min-width: 44px; justify-content: flex-end; padding: 0; background: none; border: 0; border-radius: 999px; cursor: pointer; }
@@ -334,7 +334,7 @@ kbd { font: 500 var(--fs-xs) var(--font-mono); border: var(--bw) solid var(--lin
   .guard-actions .btn { min-height: 44px; }
 }
 .starters { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-5); }
-.starter { border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 8px 12px; font-size: var(--fs-sm); color: var(--fg); text-align: left; max-width: 100%; }
+.starter { border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 8px 12px; font-size: var(--fs-sm); color: var(--fg); text-align: left; max-width: 100%; overflow-wrap: anywhere; /* NIGHT-46a: an address in an example must break, or it widens the empty state past a phone at large text */ }
 .starter:hover { border-color: var(--accent); color: var(--fg-strong); }
 .chip.notice { border-color: var(--warn); color: var(--fg); }
 .chip.notice .link { display: inline; padding: 0; }
@@ -593,6 +593,7 @@ details.reasoning summary { margin-top: 0; font-size: var(--fs-sm); }
 .picker-group { list-style: none; padding: 10px 10px 4px; font-size: var(--fs-xs); color: var(--mut); text-transform: uppercase; letter-spacing: .06em; border-top: var(--bw) solid var(--line); }
 .picker-group:first-child { border-top: 0; padding-top: 4px; }
 .opt-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.opt-tags .tag { white-space: normal; } /* NIGHT-46a: at 200% text a long tag ("First words in 0.1 s · 39 words a second", "Personal data swapped on this device") ran past a 390 px phone; it still sits on one line when it fits */
 .tag { font-size: var(--fs-xs); color: var(--mut); border: var(--bw) solid var(--line); border-radius: var(--radius); padding: 0 6px; white-space: nowrap; }
 .tag.img { color: var(--fg); border-color: var(--line-strong); }
 .model-btn .tag.img { padding: 0 4px; }

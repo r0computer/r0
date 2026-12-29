@@ -100,5 +100,19 @@ try {
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'page wider than the screen');
   assert.deepEqual(direct, [], 'the browser called SVAG or the route directly');
   assert.deepEqual(errors, []);
+  // NIGHT-46a: at 200% browser text the example with the wallet address made the empty state wider than the phone and
+  // cut all three examples at the right edge (the message list hid it from the page-width check).
+  {
+    const c2 = await b.newContext({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.12` } });
+    const q = await c2.newPage(); q.setDefaultTimeout(15000);
+    const s = await c2.newCDPSession(q); await s.send('Page.enable'); await s.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 13 } });
+    await q.goto(url); await q.getByText('Skip intro').click(); await q.getByText('Device key only').click();
+    await q.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
+    await q.goto(url + '#/svag'); await q.locator('.starter').first().waitFor();
+    await q.screenshot({ path: `${out}/svag-start-390-text200.png`, caret: 'initial' });
+    await auditOrThrow(q, 'svag start 390 at 200% text');
+    for (const r of await q.locator('.starter').evaluateAll((es) => es.map((e) => e.getBoundingClientRect().right))) assert.ok(r <= 390, `example past the right edge (${r})`);
+    await c2.close();
+  }
   console.log(JSON.stringify({ ok: true, asked: asked.map((a) => a.url) }));
 } finally { await b.close(); svag.close(); }

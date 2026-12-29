@@ -44,6 +44,15 @@ export async function audit(p, where, problems) {
       if (!/IBM Plex/.test(s.fontFamily)) out.push(`field without the r0 font (${s.fontFamily.split(',')[0]}): ${what}`);
     }
     if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`horizontal overflow ${document.documentElement.scrollWidth} > ${innerWidth}`);
+    // NIGHT-46a: the message list (and any box that scrolls up and down) hides sideways overflow from the check above:
+    // a long word (a wallet address in an example question) made the empty state wider than a 390 px phone at 200% text
+    // and cut every example at the right edge, while the page itself never scrolled sideways.
+    for (const el of document.querySelectorAll('*')) {
+      const s = getComputedStyle(el);
+      if (!['auto', 'scroll'].includes(s.overflowY) || !visible(el) || el.closest('.drawer:not(.open)')) continue;
+      if (!(el.matches('.msgs') || el.scrollHeight > el.clientHeight + 1)) continue; // only boxes that scroll up and down
+      if (el.scrollWidth > el.clientWidth + 1) out.push(`sideways overflow inside <${el.tagName.toLowerCase()} class="${el.className}"> ${el.scrollWidth} > ${el.clientWidth}`);
+    }
     // NIGHT-1p: WCAG 2.2 target size (2.5.8). Every control on screen is at least 24 x 24 px, or a 24 px circle on its
     // centre touches no other control (a thumb cannot hit the neighbour). Links inside running text are exempt, as are
     // check boxes and radio buttons inside a label that is big enough itself.
