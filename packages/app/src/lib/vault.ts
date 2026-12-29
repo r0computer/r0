@@ -272,6 +272,13 @@ export async function walletSign(message: string, want?: string): Promise<{ addr
   if (!eth) throw new Error(want ? `No wallet found in this browser. Your history was locked by the wallet ${sh(want)}: turn on the wallet extension that holds it, then tap Unlock.` : 'No wallet found in this browser.');
   return walletPersonalSign(eth, message, want ? { want, wrong: (have) => `This history was locked by the wallet ${sh(want)}, but your wallet now uses ${sh(have)}. Switch to ${sh(want)} in the wallet, then tap Unlock.` } : {}); // FIX-wallet4100: one more permission prompt on 4100, plain errors
 }
+/** NIGHT-44b: the ordinary account that made a 65-byte signature of `message`, lower case; undefined for other
+ *  signatures or when it cannot be read. Used only to explain a key that does not fit (never to refuse a setup: a
+ *  smart account may sign with its owner's key and still give a stable signature). viem loads only on this path. */
+async function signerOf(message: string, sig: string): Promise<string | undefined> {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(sig)) return undefined;
+  try { const { recoverMessageAddress } = await import('viem'); return (await recoverMessageAddress({ message, signature: sig as `0x${string}` })).toLowerCase(); } catch { return undefined; }
+}
 export async function setupWallet(): Promise<void> {
   const a = await walletSign(WALLET_MESSAGE);
   // X6: a smart account (Coinbase Wallet, Base Account) signs with a passkey or a wrapper: longer than 65 bytes and
@@ -309,17 +316,22 @@ export async function unlock(): Promise<void> {
   let ikm: Uint8Array;
   if (m.method === 'passkey') ikm = (await prfGet(b64urlDecode(m.credId!))).out;
   else {
-    const { sig, address } = await walletSign(m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1, m.address);
+    const msg = m.msgV === 2 ? WALLET_MESSAGE : WALLET_MESSAGE_V1;
+    const { sig, address } = await walletSign(msg, m.address);
     if (address.toLowerCase() !== m.address) throw new Error(`This history was locked by the wallet ${short4(m.address)}, but your wallet now uses ${address.slice(0, 6)}…${address.slice(-4)}. Switch accounts in the wallet, then tap Unlock.`);
     ikm = enc.encode(sig);
     // NIGHT-2h: the key comes from the signature's exact text, and wallet apps write the same signature differently
     // (v as 00/01 or 1b/1c, upper-case hex, the other valid s). Same seed, other app or a wallet update: try those
     // forms of this one signature before saying the key does not fit. No extra prompt; nothing else is accepted.
     const salt = b64urlDecode(m.salt), sh = await shredOf(m);
+    let fit = false;
     for (const f of sigForms(sig)) {
       const b = enc.encode(f);
-      if (await fits(await aesFrom(join(b, sh), salt), m)) { ikm = b; break; }
+      if (await fits(await aesFrom(join(b, sh), salt), m)) { ikm = b; fit = true; break; }
     }
+    // NIGHT-44b: a wallet that shows the right account but signs with another one: say that, not only "does not fit".
+    const by = fit ? undefined : await signerOf(msg, sig);
+    if (by && by !== m.address) throw new Error(`The wallet signed with ${short4(by)}, not with ${short4(m.address)}, the wallet that locked this history. Switch to ${short4(m.address)} in the wallet, then tap Unlock.`);
   }
   await checkKey(await aesFrom(join(ikm, await shredOf(m)), b64urlDecode(m.salt)), m);
   return addShred(m, ikm);

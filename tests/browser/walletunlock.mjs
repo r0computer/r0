@@ -4,8 +4,11 @@
 // which account is needed. The right account unlocks. Desktop and 390 px. Usage: node tests/browser/walletunlock.mjs <appUrl>
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
+import { privateKeyToAccount } from 'viem/accounts';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const A = '0x00000000000000000000000000000000000000aa', B = '0x00000000000000000000000000000000000000bb';
+// NIGHT-44b: 'liar' shows account A but signs with this real key (a wallet that switched inside its prompt)
+const liar = privateKeyToAccount('0x' + '11'.repeat(32)), liarShort = `${liar.address.slice(0, 6)}…${liar.address.slice(-4)}`.toLowerCase();
 const b = await chromium.launch();
 // localStorage 'wmode': 'none' = no wallet in this browser, 'late' = the wallet appears after 1.5 s, 'other' = account B
 const wallet = `(() => {
@@ -14,6 +17,7 @@ const wallet = `(() => {
   const eth = { request: async ({ method, params }) => {
     const acct = localStorage.getItem('wmode') === 'other' ? '${B}' : '${A}';
     if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [acct];
+    if (method === 'personal_sign' && localStorage.getItem('wmode') === 'liar') return window.__liarSign(params[0]);
     if (method === 'personal_sign') { const bytes = new Uint8Array(params[0].slice(2).match(/../g).map((h) => parseInt(h, 16))); const d = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))); return '0x' + d + d + '1b'; }
     throw new Error('unsupported ' + method);
   } };
@@ -23,6 +27,7 @@ const wallet = `(() => {
 })();`;
 async function run(viewport, touch) {
   const ctx = await b.newContext({ viewport, hasTouch: touch, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
+  await ctx.exposeBinding('__liarSign', async (_s, hex) => liar.signMessage({ message: { raw: hex } }));
   await ctx.addInitScript(wallet);
   const p = await ctx.newPage(); p.setDefaultTimeout(30000);
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
@@ -48,13 +53,17 @@ async function run(viewport, touch) {
   await unlock.click();
   await p.getByRole('alert').filter({ hasText: 'This history was locked by the wallet 0x0000…00aa, but your wallet now uses 0x0000…00bb. Switch to 0x0000…00aa in the wallet, then tap Unlock.' }).waitFor();
   assert.equal(await p.getByText(/No wallet found/).count(), 0);
+  // 3b. NIGHT-44b: the wallet shows the right account and signs with another one: named, not only "does not fit"
+  await p.evaluate(() => localStorage.setItem('wmode', 'liar')); await p.reload();
+  await unlock.click();
+  await p.getByRole('alert').filter({ hasText: `The wallet signed with ${liarShort}, not with 0x0000…00aa, the wallet that locked this history. Switch to 0x0000…00aa in the wallet, then tap Unlock.` }).waitFor();
   // 4. the right account unlocks
   await p.evaluate(() => localStorage.setItem('wmode', '')); await p.reload();
   await unlock.click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
   assert.deepEqual(errors, []);
   await ctx.close();
-  return `${viewport.width}: named, no wallet, late wallet, other account, unlocked`;
+  return `${viewport.width}: named, no wallet, late wallet, other account, signed by another, unlocked`;
 }
 const r = [await run({ width: 1280, height: 860 }, false), await run({ width: 390, height: 844 }, true)];
 await b.close();
