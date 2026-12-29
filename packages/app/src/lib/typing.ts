@@ -14,12 +14,15 @@ export function onSpellcheckChange(f: () => void): () => void { subs.add(f); ret
 
 /** Attributes for a field that holds chat text (message, persona prompt, names, search). */
 // Review 116: Preact sets a DOM property when one exists; Chromium's autocorrect property is a boolean, and the string
-// 'off' is truthy (it turned autocorrect on). false gives the attribute autocorrect="off".
+// 'off' is truthy (it turned autocorrect on). NIGHT-53a: but WebKit (Safari, every iPhone browser) has no such property,
+// and there Preact turned false into no attribute at all, so autocorrect stayed on. The key autoCorrect is not a DOM
+// property in any browser, so Preact always writes the attribute autocorrect="off" (HTML attribute names ignore case),
+// which Chromium's boolean property reads as false.
 export function textFieldProps(spell = spellcheckOn()): Record<string, string | boolean> {
-  return { spellcheck: spell, writingsuggestions: 'false', autocomplete: 'off', autocorrect: false, autocapitalize: 'sentences' };
+  return { spellcheck: spell, writingsuggestions: 'false', autocomplete: 'off', autoCorrect: 'off', autocapitalize: 'sentences' };
 }
 
 /** Attributes for a field that holds code-like text (addresses, signatures, links, receipts, amounts): spell check is
  *  always off there (SA-fields; the Settings choice is for prose, and a signature sent to a spelling server can name a
  *  wallet). */
-export const CODE_FIELD: Record<string, string | boolean> = { spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autocorrect: false, autocapitalize: 'off' };
+export const CODE_FIELD: Record<string, string | boolean> = { spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autoCorrect: 'off', autocapitalize: 'off' };

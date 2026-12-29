@@ -1,4 +1,5 @@
 // S1c: "what the provider will see" before a message goes to a Shielded model. Everything here runs on the device.
+import { CODE_FIELD } from '../lib/typing.ts';
 // Each found item is a button: tap to show it to the provider, tap again to hide it. Words can be hidden by hand,
 // in this chat or always (the "always hide" list in the vault). A message that looks sensitive gets a plain offer to
 // use a Verified model instead.
@@ -167,7 +168,7 @@ export function ShieldInvite({ cfg }: { cfg: Config }) {
         ? <p class="small"><span class="sh-inv-n">{state.n} {state.n === 1 ? 'ticket' : 'tickets'}</span> on this device. <button type="button" class="btn ghost" onClick={() => void remove()}>Remove invite code</button></p>
         : <form class="sh-add" onSubmit={save}>
             <label class="sr-only" for="sh-inv-code">Invite code</label>
-            <input id="sh-inv-code" type="text" value={code} maxLength={80} placeholder="r0i-XXXX-XXXX-..." autocomplete="off" spellcheck={false} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
+            <input id="sh-inv-code" type="text" {...CODE_FIELD} enterkeyhint="done" value={code} maxLength={80} placeholder="r0i-XXXX-XXXX-..." onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
             <button class="btn ghost" type="submit" disabled={busy || !looksLikeCode(code)}>{busy ? 'Checking...' : 'Save'}</button>
           </form>}
       {trial !== undefined && !state?.has && <p class="small sh-trial-n">Free trial: {trial} free Shielded message{trial === 1 ? '' : 's'} left on this device today, on models marked "Free trial", with short answers. {cfg.shielded?.trial?.perDay ?? 5} a day, from 00:00 UTC ({untilUtcMidnight()}). No invite or payment needed.</p>}

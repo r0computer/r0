@@ -10,7 +10,7 @@ beforeEach(() => {
 describe('browser typing helpers (item 114)', () => {
   it('spell check, writing suggestions and form history are off by default', () => {
     expect(spellcheckOn()).toBe(false);
-    expect(textFieldProps()).toMatchObject({ spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autocorrect: false });
+    expect(textFieldProps()).toMatchObject({ spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autoCorrect: 'off' });
   });
   it('the user can turn spell check back on; writing suggestions stay off; listeners hear it', () => {
     let heard = 0;

@@ -1,6 +1,7 @@
 // W1: wallet insight sheet. Reads public data for one address through r0's relay and attaches a plain report to the
 // message. Read-only: nothing is signed or sent, and no key or recovery phrase is ever asked for.
 import { useTextField } from './useTyping.ts';
+import { CODE_FIELD } from '../lib/typing.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { getWallet } from '../lib/wallet.ts';
@@ -82,7 +83,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
     <form class="tx-form" onSubmit={check}>
       <p class="small">Paste what a site or wallet asks you to sign: a transaction, calldata, typed data (EIP-712), a message, a signed raw transaction, or the hash of a transaction already sent. Your device decodes it; the model then explains it. r0 never signs or sends anything.</p>
       <label for="tx-in">Transaction or signature request</label>
-      <textarea id="tx-in" class="mono" rows={6} autocomplete="off" autocapitalize="off" spellcheck={false} placeholder='0x… or {"method":"eth_signTypedData_v4", …}' value={text}
+      <textarea id="tx-in" class="mono" rows={6} {...CODE_FIELD} placeholder='0x… or {"method":"eth_signTypedData_v4", …}' value={text}
         onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'tx-err' : undefined} />
       <label class="small check"><input type="checkbox" checked={isHash} onChange={(e) => { setIsHash((e.target as HTMLInputElement).checked); changed(); }} /> This is a transaction hash (looked up on Base and Ethereum through r0's relay). A private key looks the same: never paste one.</label>
       <label for="tx-chain">Network (used when the request does not name one)</label>
@@ -145,7 +146,7 @@ function TokenForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (
     <form class="tx-form token-form" onSubmit={check}>
       <p class="small">Paste a token's contract address. Your device reads public facts about it: who controls it, whether its code can change, its published source, its age, its pools, and whether a small sell works in a simulation. Facts only: r0 does not say whether to buy or sell.</p>
       <label for="tok-in">Token contract address</label>
-      <input id="tok-in" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" value={text}
+      <input id="tok-in" class="mono" {...CODE_FIELD} placeholder="0x…" value={text}
         onInput={(e) => { setText((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'tok-err' : undefined} />
       <label for="tok-chain">Network</label>
       <Select id="tok-chain" label="Network" value={chain} onChange={(v) => { setChain(v as any); changed(); }} options={[{ value: 'base', label: 'Base' }, { value: 'ethereum', label: 'Ethereum' }]} />
@@ -254,7 +255,7 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
     <form class="tx-form approvals-form" onSubmit={check}>
       <p class="small">Which contracts and addresses may take tokens from an address, and how much. {revokeOn ? 'Revoke sets one allowance to zero with a transaction you sign in your own wallet; r0 never signs.' : 'Read-only; revoking will need your signature in your own wallet and is not offered here yet.'}</p>
       <label for="ap-addr">Address (Base and Ethereum)</label>
-      <input id="ap-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x\u2026" value={addr} maxLength={60}
+      <input id="ap-addr" class="mono" {...CODE_FIELD} placeholder="0x\u2026" value={addr} maxLength={60}
         onInput={(e) => { setAddr((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'ap-err' : undefined} />
       {mine && <div class="quick-picks"><button type="button" class="link" disabled={busy} onClick={() => { setAddr(mine); changed(); }}>Use my r0 wallet ({short(mine)})</button></div>}
       {err && <p id="ap-err" class="error" role="alert">{err}</p>}
@@ -324,7 +325,7 @@ function StockForm({ cfg, onAttach, shielded }: { cfg: Config; onAttach: (r: Wal
       <label class="small check"><input type="checkbox" checked={on} onChange={(e) => toggle((e.target as HTMLInputElement).checked)} /> <span>Use stock data (keldrin). Off by default. r0's server asks keldrin for you, so keldrin never sees your network address.</span></label>
       {on && <>
         <label for="st-in">Ticker or token address</label>
-        <input id="st-in" class="mono" autocomplete="off" autocapitalize="characters" spellcheck={false} placeholder="NVDA" value={text} maxLength={42}
+        <input id="st-in" class="mono" {...CODE_FIELD} autocapitalize="characters" placeholder="NVDA" value={text} maxLength={42}
           onInput={(e) => { setText((e.target as HTMLInputElement).value); changed(); }} aria-invalid={!!err} aria-describedby={err ? 'st-err' : undefined} />
         <p class="small muted">Sent: only <b class="mono">{sent}</b>, through r0's relay to r0's server, then to keldrin. Nothing else from your chat.</p>
         {err && <p id="st-err" class="error" role="alert">{err}</p>}
@@ -378,7 +379,7 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
     <form class="wallet-form" onSubmit={read}>
       <p class="small">Ask the model about any address: balances, activity, approvals and risks. Read-only: r0 never asks for a private key or recovery phrase, and nothing is signed or sent.</p>
       <label for="w-addr">Address (Base and Ethereum)</label>
-      <input id="w-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" value={addr} maxLength={60} readOnly={busy}
+      <input id="w-addr" class="mono" {...CODE_FIELD} placeholder="0x…" value={addr} maxLength={60} readOnly={busy}
         onInput={(e) => { setAddr((e.target as HTMLInputElement).value); setErr(''); }} aria-invalid={!!err} aria-describedby={err ? 'w-err' : undefined} />
       {(mine || saved.length > 0) && <div class="quick-picks">
         {mine && <button type="button" class="link" disabled={busy} onClick={() => { setAddr(mine); setErr(''); }}>Use my r0 wallet ({short(mine)})</button>}
@@ -417,7 +418,7 @@ function BookTab({ onCheck }: { onCheck: (address: string) => void }) {
   if (edit) return (
     <form class="book-form" onSubmit={save}>
       <label for="bk-addr">Address</label>
-      <input id="bk-addr" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x…" maxLength={60} value={edit.address} onInput={(e) => { setEdit({ ...edit, address: (e.target as HTMLInputElement).value }); setErr(''); }} />
+      <input id="bk-addr" class="mono" {...CODE_FIELD} placeholder="0x…" maxLength={60} value={edit.address} onInput={(e) => { setEdit({ ...edit, address: (e.target as HTMLInputElement).value }); setErr(''); }} />
       <label for="bk-label">Label</label>
       <input id="bk-label" {...tf} maxLength={60} value={edit.label} placeholder="For example: cold wallet" onInput={(e) => { setEdit({ ...edit, label: (e.target as HTMLInputElement).value }); setErr(''); }} />
       <label for="bk-note">Note (stays on your devices)</label>

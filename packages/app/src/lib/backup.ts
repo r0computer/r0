@@ -79,18 +79,45 @@ export function kindOf(text: string): 'encrypted' | 'plain' | undefined {
   try { const j = JSON.parse(text); return j?.kind === 'r0-vault-backup' ? 'encrypted' : j?.kind === 'r0-chat-export' ? 'plain' : undefined; } catch { return undefined; }
 }
 
+/** NIGHT-53a: what a phone keyboard or a notes app may have done to a passphrase typed where it could be seen (Show
+ *  on, or written down in Notes): a capital first letter, curly quotes and long dashes (smart punctuation), the space a
+ *  word suggestion adds. A restore field hides the text, so the same keys give the plain form. Tried, in this order,
+ *  only after the passphrase as typed fails; each try is a full scrypt run. Returns [form, what changed]. */
+export function phoneForms(p: string): [string, string][] {
+  const first = (s: string, f: (c: string) => string) => { const [c = '', ...rest] = [...s]; return f(c) + rest.join(''); };
+  const cap = (s: string) => first(s, (c) => c.toUpperCase());
+  const low = (s: string) => first(s, (c) => c.toLowerCase());
+  const smart = (s: string) => s.replace(/--/g, '\u2014').replace(/(^|[\s(\[{\u2014-])'/g, '$1\u2018').replace(/'/g, '\u2019').replace(/(^|[\s(\[{\u2014-])"/g, '$1\u201c').replace(/"/g, '\u201d');
+  const plain = (s: string) => s.replace(/[\u2018\u2019\u201a\u201b\u2032]/g, "'").replace(/[\u201c\u201d\u201e\u201f\u2033]/g, '"').replace(/\u2014/g, '--').replace(/\u2013/g, '-');
+  const C = 'a capital first letter', L = 'a small first letter', Q = 'curly quotes or long dashes', P = 'straight quotes and dashes', S = 'a space at the end';
+  const all: [string, string][] = [[cap(p), C], [low(p), L], [smart(p), Q], [cap(smart(p)), `${C} and ${Q}`], [plain(p), P], [cap(plain(p)), `${C} and ${P}`], [p + ' ', S], [cap(p) + ' ', `${C} and ${S}`], [p.trim(), 'no space at the start or end']];
+  const seen = new Set([p.normalize('NFKC')]);
+  return all.filter(([f]) => { const k = f.normalize('NFKC'); if (seen.has(k) || !f) return false; seen.add(k); return true; }).slice(0, 6);
+}
+
 export async function open(text: string, pass: string, onProgress?: (p: number) => void): Promise<BackupData> {
+  return (await openFile(text, pass, onProgress)).data;
+}
+
+/** Opens a backup; when the passphrase as typed fails, tries the forms a phone may have saved (phoneForms) and says
+ *  which one opened it. */
+export async function openFile(text: string, pass: string, onProgress?: (p: number) => void, onRetry?: (i: number, n: number) => void): Promise<{ data: BackupData; form?: string }> {
   let j: any;
   try { j = JSON.parse(text); } catch { throw new BackupError('This is not an r0 backup file.'); }
-  if (j?.kind === 'r0-chat-export') return fromPlainExport(j);
+  if (j?.kind === 'r0-chat-export') return { data: fromPlainExport(j) };
   if (j?.kind !== 'r0-vault-backup' || j.v !== 1 || j.cipher !== 'AES-256-GCM' || typeof j.iv !== 'string' || typeof j.ct !== 'string' || !j.kdf) throw new BackupError('This is not an r0 backup file, or it is from a newer version of r0.');
-  const k = await keyFrom(pass, j.kdf, onProgress);
-  let pt: Uint8Array;
-  try { pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64urlDecode(j.iv) as BufferSource, additionalData: header(j) as BufferSource }, k, b64urlDecode(j.ct) as BufferSource)); }
-  catch { throw new BackupError('Wrong passphrase, or the file was changed.'); }
+  const tries: [string, string | undefined][] = [[pass, undefined], ...phoneForms(pass)];
+  let pt: Uint8Array | undefined, form: string | undefined;
+  for (let i = 0; i < tries.length && !pt; i++) {
+    if (i) onRetry?.(i, tries.length - 1);
+    const k = await keyFrom(tries[i][0], j.kdf, onProgress);
+    try { pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64urlDecode(j.iv) as BufferSource, additionalData: header(j) as BufferSource }, k, b64urlDecode(j.ct) as BufferSource)); form = tries[i][1]; }
+    catch { /* next form */ }
+  }
+  if (!pt) throw new BackupError('Wrong passphrase, or the file was changed.' + (tries.length > 1 ? ' Also tried the ways a phone keyboard may have changed it (capital first letter, curly quotes).' : ''));
   let d: unknown;
   try { d = JSON.parse(dec.decode(pt)); } catch { throw new BackupError('The backup content is not in the expected format.'); }
-  return validate(d, 'backup');
+  return { data: validate(d, 'backup'), form };
 }
 
 function fromPlainExport(j: any): BackupData {

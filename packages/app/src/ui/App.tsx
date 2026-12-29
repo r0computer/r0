@@ -20,7 +20,7 @@ import * as vault from '../lib/vault.ts';
 import * as chats from '../lib/chats.ts';
 import { recheckDue, revokedCount } from '../lib/revocation.ts';
 import { strictMode, setStrictMode } from '../lib/strict.ts';
-import { spellcheckOn, setSpellcheckOn } from '../lib/typing.ts';
+import { spellcheckOn, setSpellcheckOn, CODE_FIELD } from '../lib/typing.ts';
 import { useTextField } from './useTyping.ts';
 import { TEXT_SIZES, setTextSize, textSize } from '../lib/textSize.ts';
 import { CONTRASTS, contrast, setContrast } from '../lib/contrast.ts';
@@ -1753,7 +1753,7 @@ function CodeCredits({ cfg, busy, setBusy, onChange }: { cfg: Config; busy: bool
     <section class="code-credits" aria-label="Credits from a code">
       <h3>Have a code?</h3>
       <p class="small muted">A code from r0 gives ordinary blind credits, the same as bought ones. Your device hides them before r0 signs them, so r0 cannot link them to the code.</p>
-      <div class="code-row"><input id="credit-code" class="mono" autocomplete="off" spellcheck={false} placeholder="r0c-…" aria-label="Credit code" value={code} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
+      <div class="code-row"><input id="credit-code" class="mono" {...CODE_FIELD} enterkeyhint="go" placeholder="r0c-…" aria-label="Credit code" value={code} onInput={(e) => setCode((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && code.trim()) { e.preventDefault(); void go(); } }} />
         <button class="btn ghost" disabled={busy || !code.trim()} onClick={go}>Use code</button></div>
       {msg && <p class="small" role="status">{msg}</p>}
     </section>
@@ -1979,6 +1979,7 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
     try { await f(); } catch (e: any) { setErr(e.message); } finally { setBusy(''); await load(); }
   };
   const round = () => go('Syncing…', async () => { const r = await sync.run(cfg); if (r) onSynced(r); });
+  const join = () => go('Joining…', async () => { await sync.enable(code, cfg); setCode(''); setMode(''); const r = await sync.run(cfg); if (r) onSynced(r); });
   if (s === null) return null;
   const last = s?.last;
   return (
@@ -1992,8 +1993,8 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
         </div>
         {mode === 'join' && <div class="backup-form">
           <label class="small" for="sync-code">Sync code from your other device (Settings, Sync, Show sync code)</label>
-          <input id="sync-code" class="input mono" autocomplete="off" spellcheck={false} value={code} placeholder="r0sync-…" onInput={(e) => { setCode((e.target as HTMLInputElement).value); setErr(''); }} />
-          <button class="btn" disabled={!!busy || !code.trim()} onClick={() => go('Joining…', async () => { await sync.enable(code, cfg); setCode(''); setMode(''); const r = await sync.run(cfg); if (r) onSynced(r); })}>{busy || 'Join and sync'}</button>
+          <input id="sync-code" class="input mono" {...CODE_FIELD} enterkeyhint="go" value={code} placeholder="r0sync-…" onInput={(e) => { setCode((e.target as HTMLInputElement).value); setErr(''); }} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && code.trim()) { e.preventDefault(); join(); } }} />
+          <button class="btn" disabled={!!busy || !code.trim()} onClick={join}>{busy || 'Join and sync'}</button>
         </div>}
       </> : <>
         <p class="small" role="status">Sync is on{s.lastAt ? <>; last sync {localTime(s.lastAt)}{last ? ` (${last.applied} received, ${last.pushed} sent)` : ''}</> : ''}.{s.lastError ? <span class="error"> Last attempt failed: {s.lastError}</span> : ''}</p>

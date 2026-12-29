@@ -9,6 +9,7 @@ import * as personas from '../lib/personas.ts';
 import * as memory from '../lib/memory.ts';
 import { FilePick } from './FilePick.tsx';
 import { sizeLabel } from '../lib/download.ts';
+import { CODE_FIELD } from '../lib/typing.ts';
 
 /** "12 unspent credits, 3 Shielded credits and 5 credits paid with USDC on Base" (only the kinds this device has). */
 export function creditList(v: number, s: number, b: number): string {
@@ -39,7 +40,8 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
   // NIGHT-1aj: credits bought with real USDC on Base were counted in "Include my N credits" but never put in the file
   const baseSnap = (c: Config) => c.main2?.key ? credits.mainnet.snapshot(c) : Promise.resolve(undefined);
   useEffect(() => { if (cfg) { credits.balance(cfg).then(setBal).catch(() => {}); if (cfg.main2?.key) credits.mainnet.balance(cfg).then(setBBal).catch(() => {}); if (cfg.shielded?.creditKey) credits.shielded.balance(cfg).then(setSBal).catch(() => {}); } }, [mode]);
-  const progress = (what: string) => (p: number) => setBusy(`${what} ${Math.round(p * 100)}%`);
+  let progressWhat = '';
+  const progress = (what: string) => (p: number) => setBusy(`${progressWhat || what} ${Math.round(p * 100)}%`);
   const reset = () => { setPass(''); setShow(false); setFile(undefined); setErr(''); drop(); };
   async function save() {
     const problem = backup.passphraseProblem(pass);
@@ -62,7 +64,7 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
     setErr(''); setMsg('');
     try {
       setBusy('Opening…');
-      const data = await backup.open(file.text, pass, progress('Unlocking'));
+      const { data, form } = await backup.openFile(file.text, pass, progress('Unlocking'), (i, n) => { progressWhat = `Trying how a phone may have written it (${i} of ${n})`; });
       const book = await import('../lib/addressBook.ts');
       const src = { ...(await chats.backupSource()), addresses: await book.list(), memories: await memory.list(), removed: { folders: await chats.removedFolders(), personas: await personas.removedIds(), addresses: await book.removedIds(), memories: await memory.removedIds() } };
       const conn = await import('../lib/connect.ts');
@@ -74,7 +76,7 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
       if (m.tokens?.length) m.report.credits = await credits.importTokens(cfg, m.tokens);
       if (m.shieldedTokens?.length) m.report.shielded = await credits.shielded.importTokens(cfg, m.shieldedTokens);
       if (m.baseTokens?.length) m.report.base = await credits.mainnet.importTokens(cfg, m.baseTokens);
-      setMsg('Restored: ' + backup.describe(m.report));
+      setMsg('Restored: ' + backup.describe(m.report) + (form ? ` The passphrase matched with ${form}, as a phone keyboard or notes app writes it; type it that way next time.` : ''));
       reset(); setMode(''); onChanged();
     } catch (e: any) { setErr(e.message); } finally { setBusy(''); }
   }
@@ -87,7 +89,7 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
       {mode === 'save' && <div class="backup-form">
         <p class="small">The file is encrypted on this device with a passphrase you choose (scrypt, then AES-256-GCM). r0 never sees the file or the passphrase, and cannot recover either.</p>
         <label class="small" for="bk-pass">Passphrase (at least {backup.MIN_PASSPHRASE} characters)</label>
-        <input id="bk-pass" class="input mono" type={(show ? 'text' : 'password') as 'text'} autocomplete="new-password" spellcheck={false} value={pass} onInput={(e) => { setPass((e.target as HTMLInputElement).value); setErr(''); }} />
+        <input id="bk-pass" class="input mono" type={(show ? 'text' : 'password') as 'text'} {...CODE_FIELD} autocomplete="new-password" enterkeyhint="done" value={pass} onInput={(e) => { setPass((e.target as HTMLInputElement).value); setErr(''); }} onKeyDown={(e) => { if (e.key === 'Enter' && !busy) { e.preventDefault(); void save(); } }} />
         <div class="row">
           <button class="btn ghost" onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
           <button class="btn ghost" onClick={() => { setPass(backup.generatePassphrase()); setShow(true); setErr(''); }}>Generate a passphrase</button>
@@ -108,7 +110,7 @@ export function Backup({ onChanged }: { onChanged: () => void }) {
         }} />
         {file?.kind === 'encrypted' && <>
           <label class="small" for="bk-open">Passphrase for {file.name}</label>
-          <input id="bk-open" class="input mono" type="password" autocomplete="current-password" spellcheck={false} value={pass} onInput={(e) => setPass((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter') restore(); }} />
+          <input id="bk-open" class="input mono" type="password" {...CODE_FIELD} autocomplete="current-password" enterkeyhint="go" value={pass} onInput={(e) => setPass((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && !busy) { e.preventDefault(); void restore(); } }} />
         </>}
         {file?.kind === 'plain' && <p class="small muted">{file.name} is a readable (not encrypted) export. It will be added to your encrypted history here; you can then delete the file.</p>}
         {file && <button class="btn" disabled={!!busy || (file.kind === 'encrypted' && !pass)} onClick={restore}>{busy || 'Restore'}</button>}

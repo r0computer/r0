@@ -11,6 +11,7 @@ import { walletWords } from '../lib/payWords.ts';
 import { watchFunds } from '../lib/fundsWatch.ts';
 import { CreateWalletLines } from './WalletLines.tsx';
 import { Icon } from './icons.tsx';
+import { CODE_FIELD } from '../lib/typing.ts';
 import { WalletQr } from './WalletQr.tsx';
 import { WALLET_APPS, WALLET_APP_NOTE, showWalletApps } from '../lib/walletApps.ts';
 import { useBrowserEth, browserWalletName, browserWallets, pickBrowserWallet, browserEth, currentAccount, onAccountChange } from '../lib/browserWallet.ts';
@@ -44,7 +45,7 @@ function PhraseBackup({ phrase, onDone, onSkip }: { phrase: string; onDone: () =
       <p class="small">Type the words at these positions from what you wrote down.</p>
       {pos.map((i) => (
         <label class="phrase-check small" key={i}>Word {i}
-          <input autocomplete="off" autocapitalize="off" spellcheck={false} value={ans[i] ?? ''} onInput={(e) => setAns({ ...ans, [i]: (e.target as HTMLInputElement).value })} />
+          <input {...CODE_FIELD} value={ans[i] ?? ''} onInput={(e) => setAns({ ...ans, [i]: (e.target as HTMLInputElement).value })} />
         </label>
       ))}
       {bad && <p class="small warn-text" role="alert">Those words do not match. Check your paper, or go back and look at the phrase again.</p>}
@@ -134,6 +135,7 @@ export function Account({ onCredits, main2On = false }: { onCredits: () => void;
     setBusy(true); setMsg('');
     try { const r = await f(); if (r) { setW(r); setBal(undefined); } if (done) setMsg(done); } catch (e: any) { setMsg(e?.message ?? String(e)); } finally { setBusy(false); }
   };
+  const doImport = () => act(async () => { const r = await wallet.importWallet(imp); setImp(''); return r; }, 'Wallet imported into this device\'s encrypted vault.');
   const lock = lockText(meta);
 
   return (
@@ -230,8 +232,8 @@ export function Account({ onCredits, main2On = false }: { onCredits: () => void;
         <h4>Import a wallet</h4>
         <p class="small muted">For test money only. Never paste a key or phrase that holds real funds: a wallet imported here pays with Base Sepolia test USDC. {w ? 'This replaces the current payment wallet on this device.' : ''} A recovery phrase uses its first account (m/44'/60'/0'/0/0), like the wallets created here.</p>
         <label class="small" for="import-key">Private key (64 hex characters) or recovery phrase (12 to 24 words)</label>
-        <input id="import-key" class="mono" type="password" autocomplete="off" spellcheck={false} value={imp} onInput={(e) => setImp((e.target as HTMLInputElement).value)} />
-        <button class="btn ghost" disabled={busy || !imp.trim()} onClick={() => act(async () => { const r = await wallet.importWallet(imp); setImp(''); return r; }, 'Wallet imported into this device\'s encrypted vault.')}>Import</button>
+        <input id="import-key" class="mono" type="password" {...CODE_FIELD} enterkeyhint="go" value={imp} onInput={(e) => setImp((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && imp.trim()) { e.preventDefault(); doImport(); } }} />
+        <button class="btn ghost" disabled={busy || !imp.trim()} onClick={doImport}>Import</button>
       </details>
     </div>
   );

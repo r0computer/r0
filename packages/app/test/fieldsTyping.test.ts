@@ -27,6 +27,6 @@ describe('text fields (SA-fields)', () => {
     expect(bad).toEqual([]);
   });
   it('code-like fields never spell-check, whatever the Settings choice', () => {
-    expect(CODE_FIELD).toMatchObject({ spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autocorrect: false, autocapitalize: 'off' });
+    expect(CODE_FIELD).toMatchObject({ spellcheck: false, writingsuggestions: 'false', autocomplete: 'off', autoCorrect: 'off', autocapitalize: 'off' });
   });
 });

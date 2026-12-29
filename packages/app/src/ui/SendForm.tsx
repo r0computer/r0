@@ -10,6 +10,7 @@ import { Icon } from './icons.tsx';
 import { Select } from './Select.tsx';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 import { useTextField } from './useTyping.ts';
+import { CODE_FIELD } from '../lib/typing.ts';
 
 export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const [book, setBook] = useState<{ address: string; label: string }[]>([]);
@@ -110,13 +111,13 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
         options={[{ value: '', label: 'None: type below' }, ...book.map((b) => ({ value: b.address, label: `${b.label} (${b.address.slice(0, 6)}\u2026${b.address.slice(-4)})` }))]} />}
       {!pick && <>
         <label for="send-to">To: full address, Basename or ENS name</label>
-        <input id="send-to" class="mono" autocomplete="off" autocapitalize="off" spellcheck={false} placeholder="0x\u2026 or name.base.eth" value={to} maxLength={70} disabled={busy}
+        <input id="send-to" class="mono" {...CODE_FIELD} placeholder="0x\u2026 or name.base.eth" value={to} maxLength={70} disabled={busy}
           onInput={(e) => { setTo((e.target as HTMLInputElement).value); changed(); }} />
       </>}
       <Select id="send-asset" label="Asset" disabled={busy} value={asset} onChange={(v) => { setAsset(v as Asset); if (fromAll.current) { setAmount(''); fromAll.current = false; } changed(); }} options={[{ value: 'USDC', label: 'USDC' }, { value: 'ETH', label: 'ETH' }]} />
       <div class="row send-amount-head"><label for="send-amount">Amount</label>
         {eth && <button type="button" class="link small" id="send-all" disabled={busy} onClick={() => void all()}>All</button>}</div>
-      <input id="send-amount" inputMode="decimal" autocomplete="off" spellcheck={false} placeholder={asset === 'ETH' ? '0.01' : '10'} value={amount} maxLength={32} disabled={busy}
+      <input id="send-amount" inputMode="decimal" {...CODE_FIELD} placeholder={asset === 'ETH' ? '0.01' : '10'} value={amount} maxLength={32} disabled={busy}
         onInput={(e) => { setAmount((e.target as HTMLInputElement).value); fromAll.current = false; changed(); }} aria-invalid={!!err && !rev} aria-describedby={err ? 'send-err' : undefined} />
       {!rev && note && <p class="small" role="status">{note}</p>}
       {!rev && <div class="row"><button class="btn" type="submit" disabled={busy || !amount.trim() || (!pick && !to.trim())}><Icon name="shield" size={14} />{busy ? 'Checking\u2026' : 'Review'}</button></div>}
