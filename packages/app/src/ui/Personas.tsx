@@ -43,7 +43,7 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
       <div class="persona-form">
         {again && <p class="small callout" role="status">This is the text you had not saved yet.</p>}
         <label for="pn">Name</label>
-        <input id="pn" {...tf} value={draft.name} maxLength={40} onInput={(e) => setDraft({ ...draft, name: (e.target as HTMLInputElement).value })} />
+        <input id="pn" {...tf} enterkeyhint="next" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('pp')?.focus(); } }} value={draft.name} maxLength={40} onInput={(e) => setDraft({ ...draft, name: (e.target as HTMLInputElement).value })} />
         <label for="pp">Instructions for the model</label>
         <textarea id="pp" rows={8} {...tf} value={draft.prompt} aria-describedby="pp-help" onPaste={(e) => { const r = cleanPaste(e, e.currentTarget as HTMLTextAreaElement, (v) => setDraft({ ...draft, prompt: v })); setPasted(r ? pasteNote(r) : ''); }} onInput={(e) => setDraft({ ...draft, prompt: (e.target as HTMLTextAreaElement).value })} />
         {pasted && <p class="small callout" role="status">{pasted}</p>}

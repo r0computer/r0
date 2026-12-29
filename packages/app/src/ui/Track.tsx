@@ -180,7 +180,7 @@ export function TrackMakePage() {
         {oldAddr?.inList && <section>
           <h2>3. The new wallet</h2>
           <div class="lc-field"><label for="track-new">New wallet address (shown on the card)</label>
-            <input id="track-new" {...CODE_FIELD} class="mono" value={wallet} maxLength={42} disabled={!!busy} placeholder="0x…" autocomplete="off" onInput={(e) => setWallet((e.target as HTMLInputElement).value)} /></div>
+            <input id="track-new" {...CODE_FIELD} class="mono" enterkeyhint="go" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (validW && w !== oldAddr.addr && !busy && !made) void prove(); } }} value={wallet} maxLength={42} disabled={!!busy} placeholder="0x…" autocomplete="off" onInput={(e) => setWallet((e.target as HTMLInputElement).value)} /></div>
           {validW && w === oldAddr.addr && <p class="error small" role="alert">This is the old wallet. The card would show it.</p>}
           <button class="btn block" disabled={!validW || w === oldAddr.addr || !!busy || !!made} onClick={prove}>{busy ? `${busy} ${secs} s` : made ? 'Proof made' : 'Make the proof on this device'}</button>
           {!busy && !made && <p class="small muted">About 10 to 30 seconds on a phone; it downloads about 12 MB the first time.</p>}

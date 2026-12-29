@@ -92,7 +92,7 @@ function Compare({ mine, cfg }: { mine: LaunchResult; cfg?: Config }) {
     <details class="lc-compare">
       <summary>Another card uses this name?</summary>
       <p class="small">Paste its link. This device checks it and says which plan has the earlier record, nothing more.</p>
-      <div class="lc-field"><label for="lc-other">Other card link</label><input id="lc-other" {...CODE_FIELD} class="mono" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} autocomplete="off" /></div>
+      <div class="lc-field"><label for="lc-other">Other card link</label><input id="lc-other" {...CODE_FIELD} class="mono" enterkeyhint="go" value={text} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && text.trim()) { e.preventDefault(); void run(); } }} onInput={(e) => setText((e.target as HTMLInputElement).value)} autocomplete="off" /></div>
       <button class="btn ghost" disabled={busy || !text.trim()} onClick={run}>{busy ? 'Checking…' : 'Compare records'}</button>
       {out && <p class="small" role="status">{out}</p>}
     </details>

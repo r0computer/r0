@@ -564,7 +564,7 @@ export function TradeLimit() {
   return (
     <div class="trade-limit">
       <label class="small" for="trade-cap">Per-trade limit (USDC). An order above it asks once on its card before you can sign. Now: {cap ?? D} USDC{cap ? '' : ' (default)'}.</label>
-      <div class="row"><input id="trade-cap" {...CODE_FIELD} inputMode="decimal" value={draft} placeholder={D ? String(D) : ''} onInput={(e) => setDraft((e.target as HTMLInputElement).value)} /><button class="btn ghost" onClick={save}>Save</button>{cap && <button class="btn ghost" onClick={reset}>Use the default</button>}</div>
+      <div class="row"><input id="trade-cap" {...CODE_FIELD} inputMode="decimal" enterkeyhint="done" value={draft} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} placeholder={D ? String(D) : ''} onInput={(e) => setDraft((e.target as HTMLInputElement).value)} /><button class="btn ghost" onClick={save}>Save</button>{cap && <button class="btn ghost" onClick={reset}>Use the default</button>}</div>
       {msg && <p class="small muted" role="status">{msg}</p>}
     </div>
   );

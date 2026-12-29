@@ -330,20 +330,23 @@ function Editor<K extends FieldKey>({ k, init, onSave, onCancel }: { k: K; init?
   const num = (s: string) => (s.trim() === '' ? NaN : Number(latinDigits(s).trim().replace('%', '').replace(',', '.')));
   const val = (): Vals[K] => (k === 'name' ? { name: a.trim(), ticker: b.trim().replace(/^\$/, '').toUpperCase() } : k === 'share' ? num(a) : k === 'lock' ? (num(a) === 0 ? { percent: 0, months: 0 } : { percent: num(a), months: num(b) }) : a.trim()) as Vals[K];
   const id = `lc-ed-${k}`;
+  const doSave = async () => { if (saving) return; setSaving(true); const ok = await onSave(val()); setSaving(false); if (ok) onCancel(); };
+  // NIGHT-53b: Return/Go/Done on a phone keyboard saves a one-line field, as the Save button does.
+  const ret = { enterkeyhint: 'done' as const, onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); void doSave(); } } };
   return (
     <div class="lc-editor">
       {k === 'name' ? <div class="lc-two">
-          <div class="lc-field"><label for={id}>Name</label><input id={id} {...tf} value={a} maxLength={LIMITS.name} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
-          <div class="lc-field"><label for={`${id}-t`}>Ticker</label><input id={`${id}-t`} {...tf} value={b} maxLength={11} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={id}>Name</label><input id={id} {...tf} {...ret} value={a} maxLength={LIMITS.name} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={`${id}-t`}>Ticker</label><input id={`${id}-t`} {...tf} {...ret} autocapitalize="characters" spellcheck={false} value={b} maxLength={11} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
         </div>
-        : k === 'share' ? <div class="lc-field"><label for={id}>Share you keep, % of supply</label><input id={id} {...CODE_FIELD} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
+        : k === 'share' ? <div class="lc-field"><label for={id}>Share you keep, % of supply</label><input id={id} {...CODE_FIELD} {...ret} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
         : k === 'lock' ? <div class="lc-two">
-          <div class="lc-field"><label for={id}>% of supply locked (0 for none)</label><input id={id} {...CODE_FIELD} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
-          <div class="lc-field"><label for={`${id}-m`}>Months, from launch</label><input id={`${id}-m`} {...CODE_FIELD} inputMode="numeric" value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={id}>% of supply locked (0 for none)</label><input id={id} {...CODE_FIELD} {...ret} inputMode="decimal" value={a} onInput={(e) => setA((e.target as HTMLInputElement).value)} /></div>
+          <div class="lc-field"><label for={`${id}-m`}>Months, from launch</label><input id={`${id}-m`} {...CODE_FIELD} {...ret} inputMode="numeric" value={b} onInput={(e) => setB((e.target as HTMLInputElement).value)} /></div>
         </div>
         : <div class="lc-field"><label for={id}>{FIELD_LABEL[k]}</label><textarea id={id} {...tf} rows={2} maxLength={(LIMITS as any)[k]} value={a} onInput={(e) => setA((e.target as HTMLTextAreaElement).value)} /></div>}
       <div class="row wrap">
-        <button class="btn" disabled={saving} onClick={async () => { setSaving(true); const ok = await onSave(val()); setSaving(false); if (ok) onCancel(); }}>{saving ? 'Saving…' : 'Save'}</button>
+        <button class="btn" disabled={saving} onClick={() => void doSave()}>{saving ? 'Saving…' : 'Save'}</button>
         <button class="btn ghost" disabled={saving} onClick={onCancel}>Cancel</button>
       </div>
     </div>

@@ -2,7 +2,7 @@
 // with Show on, a plain text field) and the code fields turn off capitals, autocorrect and suggestions; Return does the
 // field's action (Encrypt backup, Restore, Use code, Join and sync, Import). A file whose passphrase was saved as a
 // phone writes it ('Don’t … —', capital first letter) opens with the plain form typed in the hidden restore field, and
-// says so.
+// says so. NIGHT-53b: Return saves the per-trade limit and moves from a persona's name to its instructions.
 // Usage: node tests/browser/phonekeys.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -83,6 +83,23 @@ await B.p.locator('#bk-open').press('Enter'); // the keyboard's Go key
 await B.p.getByText(/Restored: .*The passphrase matched with a capital first letter and curly quotes or long dashes/).waitFor({ timeout: 90000 });
 await B.p.screenshot({ path: `${out}/53a-restored-phone.png` });
 r.restored = 'plain form opened the phone-written file';
+// NIGHT-53b: Return in the one-line fields outside a form: the per-trade limit saves, a persona's name moves on.
+while (await B.p.locator('.sheet-bg').count()) { await B.p.keyboard.press('Escape'); await B.p.waitForTimeout(300); }
+await open(B.p, 'Settings', 'Your data');
+assert.equal(await B.p.locator('#trade-cap').getAttribute('enterkeyhint'), 'done');
+await B.p.locator('#trade-cap').fill('40');
+await B.p.locator('#trade-cap').press('Enter');
+await B.p.getByText('Saved: 40 USDC.').waitFor({ timeout: 10000 });
+r.tradeCap = 'Return saves';
+while (await B.p.locator('.sheet-bg').count()) { await B.p.keyboard.press('Escape'); await B.p.waitForTimeout(300); }
+await B.p.getByRole('button', { name: 'Manage personas' }).click();
+await B.p.getByRole('dialog', { name: 'Personas' }).waitFor();
+await B.p.getByRole('button', { name: 'New persona' }).click();
+assert.equal(await B.p.locator('#pn').getAttribute('enterkeyhint'), 'next');
+await B.p.locator('#pn').fill('Reviewer');
+await B.p.locator('#pn').press('Enter');
+assert.equal(await B.p.evaluate(() => document.activeElement?.id), 'pp');
+r.personaName = 'Return moves to the instructions';
 assert.deepEqual(errors, []);
 console.log(JSON.stringify(r, null, 1));
 console.log('phonekeys: ok');
