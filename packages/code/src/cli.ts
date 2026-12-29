@@ -2,6 +2,7 @@
 // except to r0 (through @r0computer/sdk: enclave check, encryption on this computer, the OHTTP relay) and to MCP servers
 // the user adds. No telemetry, no share links, no automatic updates.
 import readline from 'node:readline';
+import { PasteInput, unpaste, PASTE_ON, PASTE_OFF } from './paste.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isContextError, contextErrorText } from './fit.ts';
@@ -118,10 +119,24 @@ export function allowAnswer(a: string): 'yes' | 'no' | 'note' {
 export const saidYes = (a: string | null | undefined) => /^(y|yes)$/i.test((a ?? '').normalize('NFKC').trim());
 const isFreeUsedUp = (e: unknown) => (e as { status?: number })?.status === 429 || /free credits are used up/i.test(String((e as Error)?.message ?? ''));
 
+const COMMANDS = ['/quit', '/exit', '/help', '/plan', '/act', '/undo', '/status', '/proof', '/clear', '/model', '/format', '/mcp'];
 export async function runCli(o: CliOptions): Promise<void> {
   const out = o.output ?? process.stdout;
   const say = (s = '') => out.write(s + '\n');
-  const rl = readline.createInterface({ input: o.input ?? process.stdin, output: out, terminal: !!(out as any).isTTY });
+  const src = o.input ?? process.stdin, term = !!(out as any).isTTY;
+  // NIGHT-53c: in a terminal the terminal marks pasted text (bracketed paste), so a paste is one line the user sends with Enter
+  const pi = term && (src as any).isTTY ? new PasteInput(src) : undefined;
+  if (pi) src.pipe(pi);
+  const rl = readline.createInterface({ input: pi ?? src, output: out, terminal: term });
+  let pasteOn = false;
+  const setPaste = (on: boolean) => { if (pi && pasteOn !== on) { pasteOn = on; try { out.write(on ? PASTE_ON : PASTE_OFF); } catch { /* output gone */ } } };
+  setPaste(true);
+  // turned off again whenever r0 code is not reading: stopped with Ctrl+Z (a shell that does not know the mode would get
+  // the markers in its pastes), closed, ended
+  if (pi) pi.onSuspend = () => setPaste(false);
+  const pasteOff = () => setPaste(false);
+  process.on('exit', pasteOff);
+  rl.on('close', () => { setPaste(false); process.off('exit', pasteOff); if (pi) { src.unpipe(pi); (src as any).pause?.(); } });
   // NIGHT-3g: in a terminal, a paste of several lines (an error with its stack trace) used to become one message per
   // line, and the lines left over were taken as answers to the next Allow? question, so a pasted "y" could allow a
   // change the user never saw. Now lines that come in one burst at the prompt are one message, and an answer counts only
@@ -130,31 +145,38 @@ export async function runCli(o: CliOptions): Promise<void> {
   // NIGHT-51c: Ctrl+Z then fg. Node's readline stops the program and, when it goes on, pauses its input; nothing woke it
   // again, so r0 code ended at once ("unsettled top-level await") and the conversation and /undo were gone. Now the
   // input goes on and readline redraws the question or prompt that was open (rl.setPrompt in next and answer) with what was typed.
-  const onCont = () => rl.resume();
+  const onCont = () => { setPaste(true); rl.resume(); };
   rl.on('SIGCONT', onCont);
   const BURST = 40; // ms: a person cannot press Enter twice this fast; a paste arrives faster
-  const lines: { text: string; at: number }[] = []; let wake: (() => void) | undefined; let closed = false;
-  rl.on('line', (l) => { lines.push({ text: l, at: Date.now() }); const w = wake; wake = undefined; w?.(); });
+  const lines: { text: string; at: number; n: number }[] = []; let wake: (() => void) | undefined; let closed = false;
+  rl.on('line', (l) => { const u = unpaste(l, pi); lines.push({ text: u.text, at: Date.now(), n: u.lines }); const w = wake; wake = undefined; w?.(); });
   rl.on('close', () => { closed = true; const w = wake; wake = undefined; w?.(); });
   const arrive = (ms?: number) => new Promise<void>((ok) => { wake = ok; if (ms !== undefined) setTimeout(() => { if (wake === ok) wake = undefined; ok(); }, ms).unref?.(); });
   const pause = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
   /** Wakes a pending read (Ctrl+C) so it returns an empty answer. */
   let cancelRead: (() => void) | undefined;
   /** The next line; with `burst`, every line that came right after it too (one pasted block). */
-  const take = async (burst: boolean): Promise<string[] | null> => {
+  const take = async (burst: boolean): Promise<{ text: string; n: number }[] | null> => {
     let cancelled = false; cancelRead = () => { cancelled = true; const w = wake; wake = undefined; w?.(); };
     try {
       while (!lines.length && !closed && !cancelled) await arrive();
-      if (cancelled) return [''];
+      if (cancelled) return [{ text: '', n: 1 }];
       if (!lines.length) return null;
       const got = [lines.shift()!];
-      if (!live || !burst) return [got[0].text];
+      if (!live || !burst) return [got[0]];
       for (;;) {
         while (lines.length && lines[0].at - got[got.length - 1].at < BURST) got.push(lines.shift()!);
         if (lines.length || closed || Date.now() - got[got.length - 1].at >= BURST) break;
         await arrive(BURST - (Date.now() - got[got.length - 1].at));
       }
-      return got.map((g) => g.text);
+      // NIGHT-53c: a terminal without bracketed paste: a pasted block without a final line break leaves its last line
+      // in the line being typed; it is part of the paste, so the message waits for the Enter that ends it
+      if (got.length > 1 && rl.line) {
+        while (!lines.length && !closed && !cancelled) await arrive();
+        if (cancelled) return [{ text: '', n: 1 }];
+        if (lines.length) got.push(lines.shift()!);
+      }
+      return got;
     } finally { cancelRead = undefined; }
   };
   /** A message at the prompt (a pasted block is one message). */
@@ -162,22 +184,28 @@ export async function runCli(o: CliOptions): Promise<void> {
     out.write(prompt); rl.setPrompt(prompt);
     const got = await take(true); rl.setPrompt('');
     if (!got) return null;
-    if (got.length > 1) say(dim(`(${got.length} lines pasted: sent as one message)`));
-    return got.join('\n');
+    const n = got.reduce((a, g) => a + g.n, 0);
+    if (n > 1) say(dim(`(${n} lines pasted: sent as one message)`));
+    return got.map((g) => g.text).join('\n');
   };
   /** An answer to a question (Allow?, Send?, a file name): in a terminal only a line typed after the question appeared,
    *  alone. Lines typed or pasted while the model was working are not taken as the answer. */
   const answer = async (prompt: string): Promise<string | null> => {
-    if (live && lines.length) {
-      const n = lines.length; lines.length = 0;
+    // NIGHT-53c: text typed or pasted without Enter while the model was working sat in the line being typed, out of
+    // sight below the question, and the user's Enter then sent it as the answer ("y" allowed a change)
+    const half = live && term && !!rl.line;
+    if (half) { (rl as any).line = ''; (rl as any).cursor = 0; if (pi) pi.pasted = 0; }
+    if (live && (lines.length || half)) {
+      const n = lines.length + (half ? 1 : 0); lines.length = 0;
       say(yellow(`(${n} line${n === 1 ? '' : 's'} typed while r0 code was working ${n === 1 ? 'was' : 'were'} not used as the answer and ${n === 1 ? 'is' : 'are'} not sent. Answer the question below.)`));
     }
     for (;;) {
       out.write(prompt); rl.setPrompt(prompt);
       const got = await take(live); rl.setPrompt('');
       if (!got) return null;
-      if (got.length === 1) return got[0];
-      say(yellow(`That was ${got.length} lines at once (pasted text), not an answer. Nothing was done with it. Type the answer and press Enter.`));
+      const n = got.reduce((a, g) => a + g.n, 0);
+      if (n === 1) return got[0].text;
+      say(yellow(`That was ${n} lines at once (pasted text), not an answer. Nothing was done with it. Type the answer and press Enter.`));
     }
   };
 
@@ -298,7 +326,8 @@ export async function runCli(o: CliOptions): Promise<void> {
       if (line === null) break;
       const t = line.trim();
       if (!t) continue;
-      if (t.startsWith('/')) {
+      // NIGHT-53c: a pasted error or log that starts with a path (/home/...) is a message, not an unknown command
+      if (t.startsWith('/') && !(t.includes('\n') && !COMMANDS.includes(t.split(/\s+/)[0]))) {
         const [cmd, ...rest] = t.split(/\s+/);
         if (cmd === '/quit' || cmd === '/exit') break;
         else if (cmd === '/help') say(HELP);
