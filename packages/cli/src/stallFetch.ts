@@ -6,7 +6,13 @@
 // The limit is safe: r0's production proxy closes a response that sends nothing for 60 s (the app's stallGuard uses the
 // same 75 s), and a streamed answer sends events while the model writes. The clock runs only while the caller is
 // waiting for the next chunk, so a program that reads a body late is never cut by its own slowness.
+//
+// NIGHT-51c: a program stopped with Ctrl+Z (or a laptop that slept with Node's clock running) found its timer long due on
+// return, and Node runs due timers before it reads the sockets, so the answer that had arrived meanwhile was thrown away
+// with the stall sentence. When the limit is reached the clock now gives the connection CONFIRM_MS more to deliver what
+// is already there; only a connection that still sends nothing is stopped.
 export const STALL_MS = 75_000;
+export const CONFIRM_MS = 1_000;
 export const STALLED_TEXT = 'The connection to r0 sent nothing for 75 seconds, so r0 stopped waiting. Check the internet connection of this computer and try again';
 
 export class StalledError extends Error {
@@ -21,7 +27,11 @@ export function stallFetch(f: typeof fetch, ms = STALL_MS): typeof fetch {
     const onUser = () => ctl.abort(user!.reason);
     if (user?.aborted) ctl.abort(user.reason); else user?.addEventListener('abort', onUser, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined, stalled = false;
-    const arm = () => { clearTimeout(timer); timer = setTimeout(() => { stalled = true; ctl.abort(new StalledError(ms)); }, ms); (timer as any).unref?.(); };
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { timer = setTimeout(() => { stalled = true; ctl.abort(new StalledError(ms)); }, CONFIRM_MS); (timer as any).unref?.(); }, ms);
+      (timer as any).unref?.();
+    };
     const rest = () => clearTimeout(timer);
     const done = () => { rest(); user?.removeEventListener('abort', onUser); };
     const why = (e: unknown) => (stalled && !user?.aborted ? new StalledError(ms) : e);

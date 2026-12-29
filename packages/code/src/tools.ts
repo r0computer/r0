@@ -658,6 +658,12 @@ export let WAITING_QUIET_MS = 10_000;
 export function setWaitingQuiet(ms: number) { WAITING_QUIET_MS = ms; }
 /** NIGHT-3j: how long the output may stay open after the command itself ended. */
 export const BACKGROUND_GRACE_MS = 2000;
+/** NIGHT-51c: the commands running now, each with what stops it and what it started. A command runs in its own process
+ *  group, so a closed terminal or a dropped SSH session (SIGHUP) ended r0 code but not the command: it went on unseen,
+ *  past its time limit, and did the rest of what was allowed. r0 code stops them all when it is ended. */
+const running = new Set<() => void>();
+export function stopCommands(): number { const n = running.size; for (const k of [...running]) { try { k(); } catch { /* gone */ } } running.clear(); return n; }
+export const runningCommands = () => running.size;
 export function runShell(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
   return new Promise((ok) => {
     if (signal?.aborted) return ok('Not run: stopped by the user.');
@@ -665,6 +671,8 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     // (a shell's children, e.g. npm -> node), not only the shell
     const group = process.platform !== 'win32';
     const c = spawn(command, { cwd, shell: true, env: commandEnv(), detached: group, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stopAll = () => { try { if (group && c.pid) process.kill(-c.pid, 'SIGKILL'); else c.kill('SIGKILL'); } catch { try { c.kill('SIGKILL'); } catch { /* gone */ } } };
+    running.add(stopAll);
     // NIGHT-3d: a failing test run puts its summary at the end, so the first MAX_OUT/3 characters and the last
     // 2*MAX_OUT/3 are kept (the start alone hid the failures of a long run from the model)
     let out = '', tail = '', dropped = 0, ended = false;
@@ -699,7 +707,7 @@ export function runShell(command: string, cwd: string, timeoutMs: number, signal
     const onStop = () => kill('stopped by the user');
     signal?.addEventListener('abort', onStop, { once: true });
     let grace: ReturnType<typeof setTimeout> | undefined;
-    const done = (s: string) => { if (ended) return; ended = true; clearTimeout(t); clearTimeout(grace); clearTimeout(waiting); signal?.removeEventListener('abort', onStop); ok(s); };
+    const done = (s: string) => { if (ended) return; ended = true; running.delete(stopAll); clearTimeout(t); clearTimeout(grace); clearTimeout(waiting); signal?.removeEventListener('abort', onStop); ok(s); };
     // FIX-redci: Windows line ends (\r\n) become \n, so the model sees the same output on every system
     const result = (code: number | string | null) => {
       add(dec.out.end()); add(dec.err.end());

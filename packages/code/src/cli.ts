@@ -5,7 +5,7 @@ import readline from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isContextError, contextErrorText } from './fit.ts';
-import { Workspace, runShell, homeShort, broadFolder, BROAD_NOTE, type Ask } from './tools.ts';
+import { Workspace, runShell, stopCommands, homeShort, broadFolder, BROAD_NOTE, type Ask } from './tools.ts';
 export { homeShort };
 import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice, parseAdd } from './mcp.ts';
@@ -125,6 +125,11 @@ export async function runCli(o: CliOptions): Promise<void> {
   // change the user never saw. Now lines that come in one burst at the prompt are one message, and an answer counts only
   // when typed after its question was shown, on its own. Piped input (scripts, tests) keeps one line per answer.
   const live = o.live ?? !!((o.input ?? process.stdin) as any).isTTY;
+  // NIGHT-51c: Ctrl+Z then fg. Node's readline stops the program and, when it goes on, pauses its input; nothing woke it
+  // again, so r0 code ended at once ("unsettled top-level await") and the conversation and /undo were gone. Now the
+  // input goes on and readline redraws the question or prompt that was open (rl.setPrompt in next and answer) with what was typed.
+  const onCont = () => rl.resume();
+  rl.on('SIGCONT', onCont);
   const BURST = 40; // ms: a person cannot press Enter twice this fast; a paste arrives faster
   const lines: { text: string; at: number }[] = []; let wake: (() => void) | undefined; let closed = false;
   rl.on('line', (l) => { lines.push({ text: l, at: Date.now() }); const w = wake; wake = undefined; w?.(); });
@@ -152,8 +157,8 @@ export async function runCli(o: CliOptions): Promise<void> {
   };
   /** A message at the prompt (a pasted block is one message). */
   const next = async (prompt: string): Promise<string | null> => {
-    out.write(prompt);
-    const got = await take(true);
+    out.write(prompt); rl.setPrompt(prompt);
+    const got = await take(true); rl.setPrompt('');
     if (!got) return null;
     if (got.length > 1) say(dim(`(${got.length} lines pasted: sent as one message)`));
     return got.join('\n');
@@ -166,8 +171,8 @@ export async function runCli(o: CliOptions): Promise<void> {
       say(yellow(`(${n} line${n === 1 ? '' : 's'} typed while r0 code was working ${n === 1 ? 'was' : 'were'} not used as the answer and ${n === 1 ? 'is' : 'are'} not sent. Answer the question below.)`));
     }
     for (;;) {
-      out.write(prompt);
-      const got = await take(live);
+      out.write(prompt); rl.setPrompt(prompt);
+      const got = await take(live); rl.setPrompt('');
       if (!got) return null;
       if (got.length === 1) return got[0];
       say(yellow(`That was ${got.length} lines at once (pasted text), not an answer. Nothing was done with it. Type the answer and press Enter.`));
@@ -272,6 +277,17 @@ export async function runCli(o: CliOptions): Promise<void> {
   };
   process.on('SIGINT', onSig);
   rl.on('SIGINT', onSig);
+  // NIGHT-51c: a closed terminal or dropped SSH session (SIGHUP) or a kill (SIGTERM) ends r0 code; the command it was
+  // running and the MCP servers end with it instead of going on unseen. Nothing is written to a terminal that is gone.
+  const onEnd = (sig: NodeJS.Signals) => {
+    const n = stopCommands(); mcp.stopAll();
+    if (sig === 'SIGTERM') { try { say(''); say(yellow(`r0 code was ended (SIGTERM)${n ? '; the command it was running was stopped too' : ''}.`)); } catch { /* output gone */ } }
+    try { rl.close(); } catch { /* gone */ }
+    process.exit(sig === 'SIGHUP' ? 129 : 143);
+  };
+  process.on('SIGHUP', onEnd); process.on('SIGTERM', onEnd);
+  const onExit = () => { stopCommands(); };
+  process.on('exit', onExit);
   try {
     for (;;) {
       const line = await next(`\n${agent.mode === 'plan' ? 'plan' : 'r0'}> `);
@@ -345,7 +361,7 @@ export async function runCli(o: CliOptions): Promise<void> {
       if (l !== undefined && l <= 3 && !warnedLow) { warnedLow = true; say(yellow(l === 0 ? `No free credits left today. They come back at 00:00 UTC (in ${untilReset()}).` : `Only ${l} free credit${l === 1 ? '' : 's'} left today (each step costs about 1).`)); }
     }
   } finally {
-    process.off('SIGINT', onSig);
+    process.off('SIGINT', onSig); process.off('SIGHUP', onEnd); process.off('SIGTERM', onEnd); process.off('exit', onExit);
     mcp.stopAll(); rl.close();
   }
 }
