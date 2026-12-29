@@ -4,7 +4,7 @@ import { useTextField } from './useTyping.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import { getWallet } from '../lib/wallet.ts';
-import { parseAddress, gatherInsight, insightText, insightSummary, relayReader, short, formatUnits, NFT_NOT_CHECKED, type Reader } from '../lib/walletInsight.ts';
+import { parseAddress, gatherInsight, insightText, insightSummary, noChainText, relayReader, short, formatUnits, NFT_NOT_CHECKED, type Reader } from '../lib/walletInsight.ts';
 import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
@@ -70,7 +70,7 @@ function TxForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttach: (r: 
       if (id !== run.current) return;
       const flags = tx.sortedFlags(x);
       setRes({ report: { name: `check ${x.kind === 'typed-data' || x.kind === 'message' || x.kind === 'blind-hash' ? 'signature' : 'transaction'}`, text: tx.explainText(x, f), summary: tx.explainSummary(x), kind: 'tx' },
-        flags, moves: x.moves && { title: x.mined ? 'What it did (from its receipt)' : 'Simulation (latest state, nothing sent)', lines: x.moves }, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: [f.readError && `Address checks missing: ${f.readError}.`, x.chainNote && `${x.chainNote[0].toUpperCase()}${x.chainNote.slice(1)}.`].filter(Boolean).join(' ') || undefined,
+        flags, moves: x.moves && { title: x.mined ? 'What it did (from its receipt)' : 'Simulation (latest state, nothing sent)', lines: x.moves }, chainName: x.chain && tx.CHAINS.find((c) => c.id === x.chain)?.name, note: [f.readError && `Address checks missing: ${f.readError.replace(/[.!?]$/, '')}.`, x.chainNote && `${x.chainNote[0].toUpperCase()}${x.chainNote.slice(1)}.`].filter(Boolean).join(' ') || undefined,
         addrs: [...new Map(x.addresses.map(([a, role]) => [a.toLowerCase(), role])).entries()].slice(0, 8).map(([a, role]) => ({ a, role,
           what: f.code[a] === 'contract' ? (f.source[a] === 'none' ? 'contract, source not published' : f.source[a] === 'exact' || f.source[a] === 'match' ? 'contract, source published' : 'contract, source not checked') : f.code[a] === 'plain' ? 'plain address' : f.code[a] === 'delegated' ? 'delegated account' : 'not checked',
           name: f.names?.[a]?.name, label: f.labels?.[a], known: tx.knownName(a) })) });
@@ -215,7 +215,7 @@ function ApprovalsForm({ cfg, onAttach, reader, source }: { cfg: Config; onAttac
       x.labels = await book.labels().catch(() => ({}));
       await wi.addImitations(x, await book.known());
       if (id !== run.current) return;
-      if (!x.chains.some((c) => c.ok)) { setErr('No chain could be read right now. Try again in a minute.'); return; }
+      if (!x.chains.some((c) => c.ok)) { setErr(noChainText(x.chains)); return; }
       const check = source ?? tx.relaySource(cfg);
       const src: Record<string, string> = {};
       for (const c of x.chains) {
@@ -368,7 +368,7 @@ function AddressForm({ cfg, onAttach, reader, initial }: { cfg: Config; onAttach
       x.labels = Object.fromEntries(saved.map((e) => [e.address.toLowerCase(), e.label]));
       await (await import('../lib/walletInsight.ts')).addImitations(x, await (await import('../lib/addressBook.ts')).known());
       if (!alive.current) return;
-      if (!x.chains.some((c) => c.ok)) { setErr('No chain could be read right now. Try again in a minute.'); return; }
+      if (!x.chains.some((c) => c.ok)) { setErr(noChainText(x.chains)); return; }
       onAttach({ name: `wallet ${x.labels?.[a.toLowerCase()] ?? x.names?.[a.toLowerCase()]?.name ?? short(a)}`, text: insightText(x), summary: insightSummary(x), kind: 'address' });
     } catch (x: any) { setErr(x.message || 'Reading the chain failed.'); }
     finally { setBusy(false); }

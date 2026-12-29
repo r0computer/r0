@@ -266,9 +266,10 @@ export async function relayedNras(o: OhttpClientOpts, payload: string): Promise<
   return { status: r.status, body, jwks };
 }
 
-export async function ohttpJson<T = any>(o: OhttpClientOpts, method: string, path: string, bodyObj?: unknown): Promise<{ status: number; data: T }> {
+/** `signal` (NIGHT-48b) ends the request and the reading of its answer, e.g. after a time limit. */
+export async function ohttpJson<T = any>(o: OhttpClientOpts, method: string, path: string, bodyObj?: unknown, signal?: AbortSignal): Promise<{ status: number; data: T }> {
   const hs: [string, string][] = [...(bodyObj ? [['content-type', 'application/json'] as [string, string]] : []), ...(gzipWanted(path) ? [['accept-encoding', 'gzip'] as [string, string]] : [])];
-  const r = await ohttpFetch(o, method, path, hs, bodyObj ? enc.encode(typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj)) : undefined);
+  const r = await ohttpFetch(o, method, path, hs, bodyObj ? enc.encode(typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj)) : undefined, false, signal);
   const b = dec.decode(await traced('body ' + path.split('?')[0], collectBody(r)));
   let data: any;
   try { data = JSON.parse(b); } catch { data = b; }

@@ -9,13 +9,13 @@ import { twoSources, callOf, PUBLIC_BASE_RPC } from '../../../attest/src/twoSour
 import { directRpc } from '../../../attest/src/anchorCheck.ts';
 
 export async function checkEnclaveRelay(c: Config, o: { fetchImpl?: typeof fetch; allowSimulated?: boolean } = {}): Promise<RelayCheck> {
-  const [{ ohttp }, { ohttpJson }, { keyLogCheck, lastKeyLog }] = await Promise.all([import('./api.ts'), import('../../../attest/src/client.ts'), import('./keyLog.ts')]);
+  const [{ ohttp }, { ohttpJson }, { keyLogCheck, lastKeyLog }, { relayJson }] = await Promise.all([import('./api.ts'), import('../../../attest/src/client.ts'), import('./keyLog.ts'), import('./chainRelay.ts')]);
   const viaR0 = ohttp(c, true, true);
   const kl = await keyLogCheck(c, false, true);
   const entries = lastKeyLog()?.entries;
   const logged = kl.status === 'fail' || !entries ? undefined : entries.filter((e) => e.kind === 'relay-compose').map((e) => e.value);
   const viaR0Read = async (method: string, params: unknown[]): Promise<any> => {
-    const r = await ohttpJson<{ results?: { result?: unknown; error?: string }[]; error?: string }>(viaR0, 'POST', '/chain/read', { chain: 'base', calls: [{ method, params }] });
+    const r = await relayJson<{ results?: { result?: unknown; error?: string }[]; error?: string }>(viaR0, '/chain/read', { chain: 'base', calls: [{ method, params }] });
     const x = r.data?.results?.[0];
     if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
     return x.result;

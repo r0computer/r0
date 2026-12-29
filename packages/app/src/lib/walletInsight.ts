@@ -5,7 +5,7 @@
 // token contract cannot put instructions for the model into the report; spenders are shown as addresses only.
 
 import { pastedAddress } from './pastedAddress.ts';
-import { relayReadError } from './chainRelay.ts';
+import { relayJson, relayReadError } from './chainRelay.ts';
 
 export type ChainId = 'base' | 'ethereum';
 export interface Token { symbol: string; address: string; decimals: number }
@@ -358,6 +358,13 @@ export async function addImitations(x: Insight, own: { address: string; label: s
 /** The question put in the message box when it is empty (the user can change it before sending). */
 export { DEFAULT_QUESTION } from './walletQuestion.ts';
 
+/** NIGHT-48b: what to say when no chain could be read. A lost or stalled connection on this device is named as such
+ *  ('Try again in a minute' sent people to wait for r0 while their own network was down). */
+export function noChainText(chains: ChainReport[]): string {
+  const own = chains.map((c) => c.error).find((e) => e && /Check your connection/.test(e));
+  return own ? `No chain could be read. ${own}` : 'No chain could be read right now. Try again in a minute.';
+}
+
 /** One-line summary for the attachment chip. */
 export function insightSummary(x: Insight): string {
   const ok = x.chains.filter((c) => c.ok).map((c) => CHAIN_NAME[c.chain]);
@@ -369,8 +376,8 @@ export function insightSummary(x: Insight): string {
 /** Reads through r0's relay (Oblivious HTTP): the gateway route forwards only read methods to a public node. */
 export function relayReader(cfg: import('./api.ts').Config): Reader {
   return async (chain, calls) => {
-    const [{ ohttpJson }, { ohttp }] = await Promise.all([import('../../../attest/src/client.ts'), import('./api.ts')]);
-    const r = await ohttpJson<{ results?: { result?: unknown; error?: string }[]; error?: string }>(ohttp(cfg), 'POST', '/chain/read', { chain, calls });
+    const { ohttp } = await import('./api.ts');
+    const r = await relayJson<{ results?: { result?: unknown; error?: string }[]; error?: string }>(ohttp(cfg), '/chain/read', { chain, calls });
     if (r.status !== 200 || !Array.isArray(r.data?.results)) throw relayReadError(r.status, r.data?.error);
     return r.data.results;
   };

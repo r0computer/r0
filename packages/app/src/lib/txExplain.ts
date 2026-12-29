@@ -9,7 +9,7 @@
 import { decodeFunctionData, parseAbi, parseTransaction, toEventSelector, type Abi, type Hex } from 'viem';
 import { scan } from './promptGuard.ts';
 import { TOKENS, formatUnits, short, type Reader as ChainReader } from './walletInsight.ts';
-import { relayReadError } from './chainRelay.ts';
+import { relayJson, relayReadError } from './chainRelay.ts';
 
 export type Chain = 'base' | 'ethereum' | 'base-sepolia';
 export const CHAINS: { id: Chain; name: string; chainId: number }[] = [
@@ -576,12 +576,14 @@ export async function lookUp(e: Explained, read?: Reader, source?: SourceChecker
     } catch (x) { f.readError = (x as Error).message; }
   }
   // W4: names live on Base and Ethereum mainnet whatever chain the request is for; only shown when checked both ways.
-  try { const { lookupNames } = await import('./names.ts'); f.names = await lookupNames(read as any, addrs); } catch { /* no names */ }
+  // NIGHT-48b: when the code read failed (no connection, a stalled one), the other reads through the same relay would
+  // only make the user wait for the same failure, so they are left out and the result says the checks are missing.
+  if (!f.readError) try { const { lookupNames } = await import('./names.ts'); f.names = await lookupNames(read as any, addrs); } catch { /* no names */ }
   const contracts = addrs.filter((a) => f.code[a] === 'contract').slice(0, 8);
   if (source && contracts.length) {
     try { for (const r of await source(chain, contracts)) f.source[lc(r.address)] = r.match; } catch { for (const a of contracts) f.source[a] = 'unknown'; }
   }
-  if (read && e.unsure?.length) {
+  if (read && !f.readError && e.unsure?.length) {
     const ask = e.unsure.slice(0, 20);
     const r = await read(chain, ask.map((u) => ({ method: 'eth_call', params: [{ to: u.token, data: '0x313ce567' }, 'latest'] }))).catch(() => []); // decimals()
     e.unsure.forEach((u, i) => {
@@ -814,7 +816,7 @@ export function explainText(e: Explained, f: Facts, at = new Date().toISOString(
       const n = f.names?.[a];
       L.push(`- ${a} (${r}): ${what}${KNOWN[a] ? `; ${KNOWN[a]}` : ''}${n ? `; name ${n.name} (${n.label}, checked both ways)` : ''}${f.labels?.[a] ? `; your label ${quote(f.labels[a], 60)}` : ''}`);
     }
-    if (f.readError) L.push(`(Chain read failed: ${f.readError}. Address checks are missing.)`);
+    if (f.readError) L.push(`(Chain read failed: ${f.readError.replace(/[.!?]$/, '')}. Address checks are missing.)`);
   }
   if (e.moves) { L.push('', e.mined ? '## What it did (from its receipt)' : '## Simulation (latest state, nothing sent)'); L.push(...e.moves.map((x) => '- ' + x)); }
   L.push('', '## Checks made on the device');
@@ -834,8 +836,8 @@ export function explainSummary(e: Explained): string {
 /** Reads through r0's relay: contract source match levels only. */
 export function relaySource(cfg: import('./api.ts').Config): SourceChecker {
   return async (chain, addresses) => {
-    const [{ ohttpJson }, { ohttp }] = await Promise.all([import('../../../attest/src/client.ts'), import('./api.ts')]);
-    const r = await ohttpJson<{ results?: { address: string; match: SourceMatch }[]; error?: string }>(ohttp(cfg), 'POST', '/chain/source', { chain, addresses });
+    const { ohttp } = await import('./api.ts');
+    const r = await relayJson<{ results?: { address: string; match: SourceMatch }[]; error?: string }>(ohttp(cfg), '/chain/source', { chain, addresses });
     if (r.status !== 200 || !Array.isArray(r.data?.results)) throw relayReadError(r.status, r.data?.error);
     return r.data.results;
   };
