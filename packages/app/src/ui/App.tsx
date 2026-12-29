@@ -142,6 +142,7 @@ import { useBrowserEth } from '../lib/browserWallet.ts';
 import { keepAwake } from '../lib/wakeLock.ts';
 import { answerEnded, noticeOn, noticeSupported, setNotice } from '../lib/doneNotice.ts';
 import { endedText, msgHeading } from '../lib/answerAnnounce.ts';
+import { focusLost } from '../lib/focusLost.ts';
 import { installState, installNow, onInstallChange } from '../lib/installApp.ts';
 import { sharedNow, sharedText, SHARE_LOST, type Shared } from '../lib/shareTarget.ts';
 
@@ -596,6 +597,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const freeWaitRef = useRef(false); freeWaitRef.current = freeWait;
   const [panicArmed, setPanicArmed] = useState(false); // startup (sweep + free-credit claim) finished
   const drawerRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   useSwipeClose(drawerRef, drawer && isPhone(), () => setDrawer(false), 'left'); // U-dismiss: swipe the side menu away on phones
   const mobileDrawer = drawer && isPhone();
   useFocusTrap(drawerRef, mobileDrawer);
@@ -675,7 +677,10 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   useEffect(() => (streaming ? keepAwake() : undefined), [streaming]);
   // NIGHT-1v: an answer that ends while r0 is in the background gives a notice (if turned on in Settings)
   const wasStreaming = useRef(false);
-  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); const ok = !!last && last.role === 'assistant' && !last.error; void answerEnded(ok); setAnnounce(endedText(last as any, modelName, last?.role === 'assistant' && !last.error ? (last.shielded ? 'Shielded: the provider reads the text' : stateLabel(last.verify).text) : undefined)); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
+  // NIGHT-49a: the Stop button goes away when the answer ends; when it had the focus, the focus fell to the page and a
+  // screen reader started again from the top. It now moves to the new answer's heading (the box keeps it if it had it).
+  const answerFocus = () => requestAnimationFrame(() => { if (focusLost()) [...document.querySelectorAll<HTMLElement>('.msgs .msg > h2')].at(-1)?.focus({ preventScroll: true }); });
+  useEffect(() => { if (wasStreaming.current && !streaming) { const last = chatRef.current?.messages.at(-1); const ok = !!last && last.role === 'assistant' && !last.error; void answerEnded(ok); answerFocus(); setAnnounce(endedText(last as any, modelName, last?.role === 'assistant' && !last.error ? (last.shielded ? 'Shielded: the provider reads the text' : stateLabel(last.verify).text) : undefined)); } wasStreaming.current = streaming; }, [streaming]); // NIGHT-1t: the phone's screen stays on while an answer comes in
   const chatRef = useRef(chat);
   chatRef.current = chat;
   /** SA-upgrade: the chat being opened from the list (its records are read and decrypted first). While it is, the
@@ -1281,7 +1286,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const toBox = () => { if (!isPhone()) requestAnimationFrame(() => box.current?.focus()); };
   // SA-keyboard: the chat opens after setup or unlock with focus on <body> (the screen that had it is gone); a keyboard
   // user then starts at the top of the page. Give it to the message box, unless something on the page already took it.
-  useEffect(() => { const f = document.activeElement; if (!f || f === document.body) toBox(); }, []);
+  // NIGHT-49a: on a phone (no box focus: it would open the keyboard) the set-up screen went away with the focus, so a
+  // screen reader was left on nothing; it now starts on the chat's title.
+  useEffect(() => { if (focusLost()) { if (isPhone()) titleRef.current?.focus({ preventScroll: true }); else toBox(); } }, []);
   function fresh() { if (!leaveOk()) return; const c = chats.newChat(chat.model, chat.messages.length === 0 && !chat.incognito ? chat.ttl : undefined); if (chat.incognito) c.incognito = true; c.persona = carryPersona(); setChat(c); setDrawer(false); toBox(); }
   function setIncognito(on: boolean) {
     if (!on && chat.incognito && chat.messages.length && !confirm('Turn off incognito? This chat is not saved and will be gone.')) return;
@@ -1423,7 +1430,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       {drawer && <div class="scrim" onClick={() => setDrawer(false)} />}
       <div class="sr-only" role="status" aria-live="polite">{announce}</div>
       <main class="main">
-        <h1 class="sr-only">r0 chat</h1>
+        <h1 class="sr-only" tabIndex={-1} ref={titleRef}>r0 chat</h1>
         <header class="top">
           <button class="icon mobile" onClick={() => setDrawer(true)} aria-label="Menu"><Icon name="menu" size={18} /></button>
           <ModelPicker models={models} shielded={shModels} trial={cfg.shielded?.trial?.models} invited={invited} vmap={vmap} last={last} speeds={speeds} current={chat.model} disabled={streaming} onPick={(id) => setChat({ ...chat, model: id })} onOpen={checkRest}
@@ -1472,7 +1479,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           ) : null}
           {chat.messages.map((m, i) => (
             <div key={i} class={`msg ${m.role} ${found.msg === i ? 'found' : ''}`}>
-              <h2 class="sr-only">{msgHeading(m, modelName)}</h2>
+              <h2 class="sr-only" tabIndex={-1}>{msgHeading(m, modelName)}</h2>
               {docsOf(m).map((d, k) => isRecord(d)
                 ? <div key={'d' + k} class="doc stock-checked"><Icon name="check" size={14} />Checked with keldrin: {d.name.slice(6)} <span class="small muted">(keldrin's record went with this message, encrypted)</span></div>
                 : d.name.startsWith('svag ') && d.text.startsWith('SVAG record for ') ? <div key={'d' + k} class="doc stock-checked"><Icon name="check" size={14} />Asked SVAG: {d.name.slice(5)} <span class="small muted">(SVAG's record went with this message, encrypted)</span></div>
