@@ -248,6 +248,28 @@ describe('NIGHT-54c: the same credit code on a second computer', () => {
   });
 });
 
+describe('NIGHT-54d: the SDK in a container whose home cannot be written', () => {
+  const root = typeof process.getuid === 'function' && process.getuid() === 0;
+  it.skipIf(process.platform === 'win32' || root)('says which file and what to do (400, credits_file_not_writable) on every call; a code is not used', async () => {
+    const ro = fs.mkdtempSync(path.join(os.tmpdir(), 'r0sdk-ro-')); fs.chmodSync(ro, 0o555);
+    const ro2 = fs.mkdtempSync(path.join(os.tmpdir(), 'r0sdk-ro2-')); fs.mkdirSync(path.join(ro2, '.r0')); fs.chmodSync(path.join(ro2, '.r0'), 0o555);
+    try {
+      const saved = new R0({ credits: true, api: API, fetchImpl: f, creditsFile: path.join(ro, '.r0', 'sdk-credits.json') });
+      for (let i = 0; i < 2; i++) {
+        const e: any = await saved.chat.completions.create({ messages: ask }).catch((x) => x);
+        expect(e).toBeInstanceOf(R0Error);
+        expect([e.status, e.code]).toEqual([400, 'credits_file_not_writable']);
+        expect(e.message).toMatch(/^r0 cannot write the credits file .*r0sdk-ro-.*sdk-credits\.json \(this program has no permission there\), as often in containers and CI jobs\. Nothing was sent\. .*\(SDK: creditsFile; /);
+      }
+      const code = codes.add({ credits: 3 });
+      const e: any = await new R0({ code, api: API, fetchImpl: f, creditsFile: path.join(ro2, '.r0', 'sdk-credits.json') }).chat.completions.create({ messages: ask }).catch((x) => x);
+      expect([e.status, e.code]).toEqual([400, 'credits_file_not_writable']);
+      expect(e.message).not.toMatch(/nothing is bought without a wallet/);
+      expect(codes.list().find((c: any) => c.credits === 3).used).toBe(0); // nothing claimed: the code still works where the file can be written
+    } finally { fs.chmodSync(ro, 0o755); fs.chmodSync(path.join(ro2, '.r0'), 0o755); }
+  });
+});
+
 describe('SDK-node: an old Node.js', () => {
   it('stops in the constructor with one plain error naming the Node version and Node.js 22', () => {
     for (const missing of ['fetch', 'crypto'] as const) {

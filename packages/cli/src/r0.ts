@@ -124,8 +124,8 @@ export function serveOptionProblem(cmd: string, given: string[], port: number): 
 }
 
 async function creditSource(flags: Record<string, string | boolean>, net: Record<string, unknown>, out: (l: string) => void): Promise<{ tokens?: import('./agent.ts').TokenSource } | number> {
-  const { x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
-  const codePool = poolOf(TokenPool);
+  const { x402Credits, codeCredits, TokenPool, creditsDir } = await import('./agent.ts');
+  const codePool = poolOf(TokenPool, creditsDir);
   const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
   const havePool = typeof flags.pool === 'string' && fs.existsSync(flags.pool);
   if (!keyFile && !process.env.R0_CODE && !havePool && flags.free !== true) { out('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, --pool FILE (credits you already have), or --free (the public free tier, for trying it out).'); return 2; }
@@ -136,7 +136,7 @@ async function creditSource(flags: Record<string, string | boolean>, net: Record
     const kt = fs.readFileSync(keyFile, 'utf8'), k = pastedKey(kt); // NIGHT-53d: quotes around it (a .env habit) are dropped
     if (!HEX_KEY.test(k)) { out(`${keyFile} must hold only a hex private key (64 hex characters, with or without 0x; test network only): ${keyProblem(kt)}`); return 2; }
     const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
-    fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
+    creditsDir(fs, poolFile, path.dirname(poolFile));
     const pool = new TokenPool(poolFile, fs);
     tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => out(`bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
     out(`credits: ${pool.left()} in ${poolFile} (bearer tokens: keep this file private)`);
@@ -155,10 +155,10 @@ async function creditSource(flags: Record<string, string | boolean>, net: Record
   return { tokens };
 }
 
-function poolOf(TP: typeof import('./agent.ts').TokenPool) {
+function poolOf(TP: typeof import('./agent.ts').TokenPool, creditsDir: typeof import('./agent.ts').creditsDir) {
   return (flags: Record<string, string | boolean>) => {
     const file = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    creditsDir(fs, file, path.dirname(file));
     return Object.assign(new TP(file, fs), { file });
   };
 }
@@ -345,7 +345,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       // and every receipt kept in ~/.r0/receipts.jsonl.
       const ep = cmd === 'endpoint';
       // W6. Secrets come from files, never from arguments (they would show in the process list and shell history).
-      const { serve, TokenPool } = await import('./agent.ts');
+      const { serve, TokenPool, creditsDir } = await import('./agent.ts');
       const port = typeof flags.port === 'string' ? Number(flags.port) : 8790;
       if (!Number.isInteger(port) || port < 0 || port > 65535) { out('--port must be a port number'); return 2; }
       const odd = serveOptionProblem(cmd, Object.keys(flags), port);
@@ -380,8 +380,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       const invite = process.env.R0_SHIELDED_INVITE?.trim();
       let shielded;
       if (invite) {
-        fs.mkdirSync(r0dir, { recursive: true, mode: 0o700 });
         const tf = path.join(r0dir, 'agent-shielded-tickets.json');
+        creditsDir(fs, tf, r0dir);
         shielded = { invite, pool: new TokenPool(tf, fs) };
         out(`Shielded models on (R0_SHIELDED_INVITE): only when a request names one ("shielded/..."; list them with GET /v1/models?shielded=1). Their provider reads what is sent; personal data is swapped on this computer first. Tickets are kept in ${tf}`);
       }
@@ -407,7 +407,7 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
     if (cmd === 'mcp') {
       // W6b. Standard output carries the protocol only: every message for the user goes to standard error.
       const say = (l: string) => process.stderr.write(l + '\n');
-      const { x402Credits, codeCredits, TokenPool } = await import('./agent.ts');
+      const { x402Credits, codeCredits, TokenPool, creditsDir } = await import('./agent.ts');
       const { runMcp } = await import('./mcp.ts');
       const keyFile = typeof flags['key-file'] === 'string' ? flags['key-file'] : undefined;
       if (!keyFile && !process.env.R0_CODE && flags.free !== true) { say('Give --key-file FILE (a Base Sepolia test wallet key that holds test USDC, to buy credits with x402), a credit code in the R0_CODE environment variable, or --free (the public free tier, for trying it out).'); return 2; }
@@ -417,11 +417,11 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         const kt = fs.readFileSync(keyFile, 'utf8'), k = pastedKey(kt); // NIGHT-53d: quotes around it (a .env habit) are dropped
         if (!HEX_KEY.test(k)) { say(`${keyFile} must hold only a hex private key (64 hex characters, with or without 0x; test network only): ${keyProblem(kt)}`); return 2; }
         const poolFile = typeof flags.pool === 'string' ? flags.pool : path.join(os.homedir(), '.r0', 'agent-credits.json');
-        fs.mkdirSync(path.dirname(poolFile), { recursive: true, mode: 0o700 });
+        creditsDir(fs, poolFile, path.dirname(poolFile));
         const pool = new TokenPool(poolFile, fs);
         tokens = x402Credits({ ...net, privateKey: (k.startsWith('0x') ? k : '0x' + k) as `0x${string}`, pool, onBuy: (n, tx) => say(`r0: bought ${n} credits with x402 on Base Sepolia${tx ? ` (tx ${tx})` : ''}`) });
       }
-      else if (process.env.R0_CODE) tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool: poolOf(TokenPool)(flags) });
+      else if (process.env.R0_CODE) tokens = codeCredits({ ...net, code: process.env.R0_CODE, pool: poolOf(TokenPool, creditsDir)(flags) });
       say(`r0 MCP server ready (${keyFile ? 'paying with x402 blind credits, Base Sepolia test USDC only' : tokens ? 'paying with the blind credits from your code' : 'public free tier, limited per day'})`);
       await runMcp({ ...net, tokens, strict: flags.strict === true, version: R0_VERSION, freeHint: 'mcp.html#without-npm', log: (l) => say(`r0 ${new Date().toISOString().slice(11, 19)} ${l}`) });
       return 0;

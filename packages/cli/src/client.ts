@@ -4,7 +4,7 @@
 // Everything happens in this process, by the same code as `r0 serve` (agent.ts) and the app: the enclave and r0's key
 // log are checked, the conversation is encrypted to the enclave, credits are bought with x402 (test USDC on Base Sepolia
 // only) and the answer comes back with its receipt. A failed check throws, and nothing was sent.
-import { agentHandler, plainError, notListedText, TokenPool, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
+import { agentHandler, plainError, notListedText, TokenPool, creditsDir, savedCredits, x402Credits, codeCredits, type TokenSource, type CreditsStore, type Payer } from './agent.ts';
 import { DEFAULT_API, NODE, verifyEnclave, verifyReceiptFile, verifyShare, verifyShieldRecord, relayCheckNow, type Options } from './sdk.ts';
 import type { ChatMessage, Sampling } from '../../attest/src/client.ts';
 import type { ToolCall, ToolCallDelta } from '../../attest/src/toolCalls.ts';
@@ -131,7 +131,7 @@ export class R0 {
     if (!creditsStore && creditsFile !== false && NODE) {
       const [fs, path, os] = await Promise.all([import('node:fs'), import('node:path'), import('node:os')]);
       const file = creditsFile ?? path.join(os.homedir(), '.r0', 'sdk-credits.json');
-      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      try { creditsDir(fs, file, path.dirname(file)); } catch (e: any) { throw new R0Error(e.message, 'invalid_request_error', 400, e.code); }
       pool = new TokenPool(file, fs);
     }
     if (credits) { if (credits !== true) pool.addNew(credits); return savedCredits({ ...rest, pool }); }
@@ -144,7 +144,7 @@ export class R0 {
     if (f === false || !NODE || this.o.creditsStore) return new TokenPool();
     const [fs, path, os] = await Promise.all([import('node:fs'), import('node:path'), import('node:os')]);
     const file = f ?? path.join(os.homedir(), '.r0', 'sdk-shielded-tickets.json');
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    try { creditsDir(fs, file, path.dirname(file)); } catch (e: any) { throw new R0Error(e.message, 'invalid_request_error', 400, e.code); }
     return new TokenPool(file, fs);
   }
   private src?: Promise<TokenSource | undefined>;
@@ -263,7 +263,7 @@ export async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortContr
         if (signal?.aborted) { let inner = ''; try { inner = String(JSON.parse(line.slice(6)).error?.message ?? ''); } catch { /* [DONE] */ } throw stoppedError(signal, inner); }
         if (line === 'data: [DONE]') { done = true; break; }
         const j = JSON.parse(line.slice(6));
-        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error', j.error.code === NO_CREDITS_CODE ? 402 : j.error.code === 'rate_limited' || j.error.code === 'free_credits_used_up' ? 429 : undefined, typeof j.error.code === 'string' ? j.error.code : undefined);
+        if (j.error) throw new R0Error(j.error.message, j.error.type ?? 'r0_error', j.error.code === NO_CREDITS_CODE ? 402 : j.error.code === 'credits_file_not_writable' ? 400 : j.error.code === 'rate_limited' || j.error.code === 'free_credits_used_up' ? 429 : undefined, typeof j.error.code === 'string' ? j.error.code : undefined);
         yield j as Chunk;
       }
     }

@@ -31,16 +31,30 @@ export interface CreditsStore { load(): string | null | undefined; save(text: st
 /** The wallet that pays: a viem account, or anything with an address that signs typed data (asked once per pack). */
 export interface Payer { address: `0x${string}`; signTypedData(m: any): Promise<`0x${string}`> }
 
+/** NIGHT-54d: a credits file that cannot be written (a container whose home does not exist or is not this user's, a
+ *  read-only file system, a CI job) gave only Node's 'EACCES: permission denied, mkdir ...' on every call. */
+export const CREDITS_FILE_CODE = 'credits_file_not_writable';
+const NOT_WRITABLE = ['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOTDIR'];
+export function creditsFileError(e: any, file: string): any {
+  if (!NOT_WRITABLE.includes(e?.code)) return e;
+  const why = e.code === 'EROFS' ? 'the file system is read-only' : e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'its folder cannot be made there' : 'this program has no permission there';
+  return Object.assign(new Error(`r0 cannot write the credits file ${file} (${why}), as often in containers and CI jobs. Nothing was sent. Name a credits file in a folder this program can write and that is kept between runs, such as a mounted volume (SDK: creditsFile; r0 CLI: --pool FILE; r0 code: --credits-file FILE). In the SDK, creditsFile: false keeps credits in memory only: unspent ones, also those claimed from a code, are lost when the program ends`), { code: CREDITS_FILE_CODE, cause: e });
+}
+/** Makes the folder of a credits file (mode 700), or throws creditsFileError. */
+export function creditsDir(fs: typeof import('node:fs'), file: string, dir = file.replace(/[\\/][^\\/]*$/, '') || '.') {
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch (e) { throw creditsFileError(e, file); }
+}
+
 /** A private file (mode 600) as a credits store. Several programs may share it: each change is made under a lock file,
  *  on what the file holds then, and replaces the file in one step. */
 export const fileStore = (file: string, fs: typeof import('node:fs')): CreditsStore => ({
-  load: () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined),
-  save: (text) => { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, text, { mode: 0o600 }); fs.chmodSync(tmp, 0o600); fs.renameSync(tmp, file); },
+  load: () => { try { return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined; } catch (e) { throw creditsFileError(e, file); } },
+  save: (text) => { const tmp = `${file}.${process.pid}.tmp`; try { fs.writeFileSync(tmp, text, { mode: 0o600 }); fs.chmodSync(tmp, 0o600); fs.renameSync(tmp, file); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none made */ } throw creditsFileError(e, file); } },
   lock: (fn) => {
     const l = file + '.lock', end = Date.now() + 5000;
     for (;;) {
       try { fs.closeSync(fs.openSync(l, 'wx', 0o600)); break; } catch (e: any) {
-        if (e?.code !== 'EEXIST') throw e;
+        if (e?.code !== 'EEXIST') throw creditsFileError(e, file);
         // left behind by a program that was killed: a change takes milliseconds
         try { if (Date.now() - fs.statSync(l).mtimeMs > 10_000) { fs.rmSync(l, { force: true }); continue; } } catch { continue; }
         if (Date.now() > end) throw new Error(`the credits file is in use by another program (${l})`);
@@ -218,7 +232,7 @@ export function codeCredits(o: Options & { code: string; pool: TokenPool }): Tok
     async take(n) {
       try { return await base.take(n); } catch (e) {
         claiming ??= claim().finally(() => { claiming = undefined; });
-        try { await claiming; } catch (c: any) { throw Object.assign(new Error(`${(e as Error).message}; the code gave no credits: ${c.message}`), (e as any)?.code ? { code: (e as any).code } : {}); }
+        try { await claiming; } catch (c: any) { if (c?.code === CREDITS_FILE_CODE) throw c; throw Object.assign(new Error(`${(e as Error).message}; the code gave no credits: ${c.message}`), (e as any)?.code ? { code: (e as any).code } : {}); }
         return base.take(n);
       }
     },
@@ -562,6 +576,7 @@ export function agentHandler(o: ServeOptions) {
         // r0 being down: a 502 made OpenAI's own clients retry it twice with backoff before showing the error
         if (notListed(e)) return new Response(JSON.stringify({ error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
         if (e?.code === NO_CREDITS) return err(402, m, 'r0_error', NO_CREDITS);
+        if (e?.code === CREDITS_FILE_CODE) return err(400, m, 'invalid_request_error', CREDITS_FILE_CODE); // NIGHT-54d: set-up, not an outage (no retries)
         if (relayBusy(e, m)) return rateLimited(m);
         return err(e?.status === 429 ? 429 : 502, m, 'r0_error', freeGone(e, m) ? FREE_USED_UP_CODE : stalledErr(e, m) ? STALLED_CODE : undefined);
       }
@@ -584,7 +599,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : freeGone(e, m) ? { code: FREE_USED_UP_CODE } : relayBusy(e, m) ? { code: RATE_LIMITED } : stalledErr(e, m) ? { code: STALLED_CODE } : {}) } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : e?.code === CREDITS_FILE_CODE ? { code: CREDITS_FILE_CODE } : freeGone(e, m) ? { code: FREE_USED_UP_CODE } : relayBusy(e, m) ? { code: RATE_LIMITED } : stalledErr(e, m) ? { code: STALLED_CODE } : {}) } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },
