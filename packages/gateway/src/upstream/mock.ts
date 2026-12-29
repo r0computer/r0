@@ -148,7 +148,9 @@ export function demoAnswer(body: any): string {
   const who = IDENTITY_RE.exec(sysText.replace(SALT_RE, '').replace(DATE_RE, ''));
   const nameDemo = /name test/i.test(text) ? (who ? `\n\nThe request named the model: ${who[0].trim()}` : '\n\nThe request did not name the model.') : '';
   const cacheDemo = /cache test/i.test(text) ? (first ? `\n\nThe request started with this chat's cache tag ${first[1]}.` : '\n\nThe request did not start with a cache tag.') : '';
-  return [
+  // SALT-echo (tests): "echo tag test" makes the simulated model start its answer with the tag line it was given
+  const echoTag = /echo tag test/i.test(text) && first ? `${first[0].trim()}\n\n` : '';
+  return echoTag + [
     `This is **demo mode**. No real model and no real enclave are connected right now, so this answer is canned.`,
     ``,
     `Your message had ${words} word${words === 1 ? '' : 's'}${docCount > 1 ? ` and ${docCount} attached documents` : hasDoc ? ' and an attached document' : ''}${personaText ? ` and persona instructions (${personaText.length} characters)` : ''}. It reached this simulated enclave end-to-end encrypted and through the r0 relay, the same way it will reach a real attested enclave once r0 connects a confidential-inference provider. In demo mode the simulated enclave runs on the r0 server, so this chat is NOT private.`,

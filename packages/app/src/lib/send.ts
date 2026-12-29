@@ -47,6 +47,7 @@ import type { Chat, Msg, VerifySnap } from './chats.ts';
 import { block as memoryBlock, usable } from './memory.ts';
 import { runShielded, shieldedModels } from './shieldTurn.ts';
 import { backgroundMark, wasInBackground } from './netError.ts';
+import { EchoedTagFilter, withoutEchoedTag } from '../../../attest/src/cacheTag.ts';
 
 const partsOf = (c: string | ContentPart[]): ContentPart[] => (typeof c === 'string' ? [{ type: 'text', text: c }] : c);
 /** The request messages. `salt` (item 147, review 149): a per-chat tag at the very start of the first system message
@@ -244,6 +245,8 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
   const mem = usable(chat) && chat.memory?.length ? { memory: chat.memory.map((x) => x.text) } : {};
   let taken: string[] = [], purse: credits.Purse = credits.verified;
   let text = '', reasoning = '';
+  // SALT-echo: an answer that starts by repeating the chat tag line is shown and kept without it; the receipt covers the raw text
+  const echo = new EchoedTagFilter(); let shown = '';
   const kept: { parts: Uint8Array[]; n: number; key?: AnswerKey } = { parts: [], n: 0 };
   let fin: any, cut = false;
   const t0 = backgroundMark(); let tFirst: number | undefined, tEnd = 0; // U1: speed as seen on this device
@@ -277,7 +280,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
         // U-share-proof-b: the reply bytes as hashed and the key that opens only them, so a share can prove the words.
         ...(chat.incognito ? {} : { tap: { wire: (b: Uint8Array) => { if ((kept.n += b.length) <= KEEP_MAX) kept.parts.push(b.slice()); }, key: (k: AnswerKey | undefined) => { kept.key = k; } } }) }), signal);
     for await (const ev of stream) {
-      if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; hooks.onDelta(text); }
+      if (ev.delta) { tFirst ??= performance.now(); text += ev.delta; shown += echo.push(ev.delta); if (shown) hooks.onDelta(shown); }
       if (ev.reasoning) { reasoning += ev.reasoning; hooks.onReasoning?.(reasoning); }
       const s = (ev as { search?: Msg['search'] }).search;
       if (s && (s.queries.length !== base.search?.queries.length || s.sources.length !== base.search.sources.length)) { base.search = s; hooks.onSearch?.(s); }
@@ -290,7 +293,7 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     base.page = worsePage(page, pageSnapshot());
     // U-stop: also after Stop, because a request that never reached r0 must not cost its credits.
     const settled = settle(text || reasoning || base.search?.queries.length ? { started: true } : e);
-    if (signal?.aborted) { await settled.catch(() => {}); return { msg: { ...base, ...mem, content: text, ...(reasoning ? { reasoning } : {}), stopped: true } }; }
+    if (signal?.aborted) { await settled.catch(() => {}); return { msg: { ...base, ...mem, content: withoutEchoedTag(text), ...(reasoning ? { reasoning } : {}), stopped: true } }; }
     await settled;
     // P6c: the provider moved the checked instance away before anything was sent; check the model again (a new
     // instance and key) and try once more.
@@ -302,11 +305,11 @@ async function attempt(c: Config, chat: Chat, model: Model, hooks: TurnHooks, si
     // Provider trouble (5xx, network) before any text: another provider with the same model may answer.
     // NIGHT-1k: not when the page was in the background: the phone closed the connection, the provider was fine.
     const providerDown = !text && !(background && e.status === undefined) && e.code !== 'no-credits' && e.code !== 'failover-pricier' && (e.status === undefined || e.status >= 500);
-    return { msg: { ...base, ...(text ? mem : {}), content: text, ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
+    return { msg: { ...base, ...(text ? mem : {}), content: withoutEchoedTag(text), ...(reasoning ? { reasoning } : {}), error: msg }, retry: providerDown ? 'it was unavailable' : undefined };
   }
   // The model chose not to search, or the search failed: r0 made those credits good again, and they are taken back.
   if (search) void settle({ started: true }).catch(() => {});
-  const answer: Msg = { ...base, ...mem, content: text, ...(reasoning ? { reasoning } : {}), ...(cut ? { cut } : {}), at: new Date().toISOString() };
+  const answer: Msg = { ...base, ...mem, content: withoutEchoedTag(text), ...(reasoning ? { reasoning } : {}), ...(cut ? { cut } : {}), at: new Date().toISOString() };
   if (signal?.aborted) return { msg: { ...answer, stopped: true } }; // cut short by the user: no receipt for a partial answer
   if (fin) answer.receipt = await makeReceipt(c, v, receiptView(withoutTag(wire), chat), text, fin, reasoning || undefined, usesOf(chat, base.search)).catch(() => undefined);
   if (answer.receipt?.core.enclaveSig && kept.key && kept.n <= KEEP_MAX && fin) void saveReply(answer.receipt.receiptHash, fin.responseHash, concat(...kept.parts), kept.key).catch(() => {});

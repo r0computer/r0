@@ -513,6 +513,17 @@ describe('r0 chat (item 62)', () => {
     expect(tag(b.text)).not.toBe(tag(a.text));
     expect((await run('chat', '--no-cache-salt', 'cache test')).text).toMatch(/The request did not start with a cache tag\./);
   });
+  it('SALT-echo: an answer that repeats the tag line is printed without it; the receipt keeps the raw answer and verifies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-echo-'));
+    const rf = path.join(dir, 'receipt.json');
+    const r = await run('chat', '--receipt', rf, 'echo tag test');
+    expect(r.code).toBe(0);
+    expect(r.text).toMatch(/This is \*\*demo mode\*\*/);
+    expect(r.text).not.toMatch(/\[chat tag/);
+    const rec = JSON.parse(fs.readFileSync(rf, 'utf8'));
+    expect(rec.content.answer).toMatch(/^\[chat tag [0-9a-f]{24}: random, not part of the conversation\]\n\nThis is/);
+    expect((await run('verify', rf)).code).toBe(0);
+  });
   it('checks the enclave and key log, sends end to end encrypted, prints the answer, saves a receipt r0 verify accepts', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r0cli-chat-'));
     const rf = path.join(dir, 'receipt.json'), st = path.join(dir, 'state.json');

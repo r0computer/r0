@@ -38,6 +38,13 @@ await p.keyboard.press('Escape');
 await p.getByText('New chat').first().click();
 const t3 = tagOf(await send('cache test three', 0));
 if (!t3 || t3 === t1) await fail(`new chat, tag ${t3} vs ${t1}`);
+// SALT-echo: the simulated model starts its answer with the tag line ("echo tag test"); the app shows it without
+let shownWhile = '';
+const watch = setInterval(async () => { try { shownWhile += await p.locator('.msg.assistant').nth(1).innerText({ timeout: 50 }); } catch { /* not yet */ } }, 30);
+const echoed = await send('echo tag test', 1);
+clearInterval(watch);
+if (/chat tag/.test(echoed) || /chat tag/.test(shownWhile)) await fail('the echoed tag line was shown: ' + echoed.slice(0, 200));
+if (!/This is demo mode/.test(echoed)) await fail('answer lost: ' + echoed.slice(0, 200));
 // turn it off with the checkbox in Settings, as a user would
 await acctItem(p, 'Settings');
 const box = p.getByText('Start each request with a random tag', { exact: false });
@@ -47,7 +54,7 @@ await p.screenshot({ path: `${out}/cache-salt-settings-desktop.png`, caret: 'ini
 await box.click();
 if ((await p.evaluate(() => localStorage.getItem('r0-cache-salt'))) !== '0') await fail('checkbox did not turn it off');
 await p.keyboard.press('Escape');
-const off = await send('cache test four', 1);
+const off = await send('cache test four', 2);
 if (!/The request did not start with a cache tag\./.test(off)) await fail('setting off still sent a tag: ' + off.slice(-200));
 if (errors.length) await fail('page errors');
 console.log(JSON.stringify({ ok: true, t1, t3 }));
