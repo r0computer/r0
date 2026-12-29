@@ -5,6 +5,7 @@
 // token contract cannot put instructions for the model into the report; spenders are shown as addresses only.
 
 import { pastedAddress } from './pastedAddress.ts';
+import { relayReadError } from './chainRelay.ts';
 
 export type ChainId = 'base' | 'ethereum';
 export interface Token { symbol: string; address: string; decimals: number }
@@ -315,7 +316,7 @@ export function insightText(x: Insight): string {
   for (const c of x.chains) {
     const n = CHAIN_NAME[c.chain];
     L.push(`## ${n} (mainnet)`);
-    if (!c.ok) { L.push(`Not read: ${c.error ?? 'no answer'}.`, ''); continue; }
+    if (!c.ok) { L.push(`Not read: ${(c.error ?? 'no answer').replace(/\.+$/, '')}.`, ''); continue; }
     L.push(`Block: ${c.block}`, `Account type: ${c.delegate === undefined && c.isContract === undefined ? 'could not be read' : c.delegate ? `plain key account (EOA) with an EIP-7702 delegation to ${c.delegate}` : c.isContract ? 'contract' : 'plain key account (EOA)'}`,
       `ETH balance: ${formatUnits(c.native!, 18)} ETH`, `Transactions sent (nonce): ${c.nonce ?? 'could not be read'}`);
     const missing = TOKENS[c.chain].map((t) => t.symbol).filter((s) => c.unread.includes(`the ${s} balance`));
@@ -370,7 +371,7 @@ export function relayReader(cfg: import('./api.ts').Config): Reader {
   return async (chain, calls) => {
     const [{ ohttpJson }, { ohttp }] = await Promise.all([import('../../../attest/src/client.ts'), import('./api.ts')]);
     const r = await ohttpJson<{ results?: { result?: unknown; error?: string }[]; error?: string }>(ohttp(cfg), 'POST', '/chain/read', { chain, calls });
-    if (r.status !== 200 || !Array.isArray(r.data?.results)) throw new Error(r.data?.error ?? `the relay answered ${r.status}`);
+    if (r.status !== 200 || !Array.isArray(r.data?.results)) throw relayReadError(r.status, r.data?.error);
     return r.data.results;
   };
 }

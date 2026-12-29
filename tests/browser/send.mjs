@@ -62,6 +62,7 @@ const node = http.createServer((req, res) => {
 const b = await chromium.launch();
 const errors = [];
 const r = {};
+let page; // the open page, for the dump on failure
 try {
   for (const [name, viewport, touch] of [['desktop', { width: 1280, height: 820 }, false], ['mobile', { width: 390, height: 844 }, true]]) {
     sims.length = 0;
@@ -78,7 +79,7 @@ try {
         throw Object.assign(new Error('unsupported ' + method), { code: 4200 });
       } };
     }, [ME]);
-    const p = await ctx.newPage();
+    const p = await ctx.newPage(); page = p;
     p.on('pageerror', (e) => errors.push(String(e)));
     p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await p.goto(url);
@@ -281,5 +282,7 @@ try {
   assert.deepEqual(errors.filter((e) => !/favicon/.test(e)), []);
   console.log(JSON.stringify({ ok: true, ...r }));
 } catch (e) {
-  console.error(e); console.log(JSON.stringify({ ok: false, errors })); process.exitCode = 1;
+  console.error(e);
+  if (page) { await page.screenshot({ path: `${out}/fail.png`, caret: 'initial' }).catch(() => {}); console.log('dialog at failure:', (await page.locator('[role=dialog]').last().innerText({ timeout: 2000 }).catch(() => '')).slice(0, 2500)); }
+  console.log(JSON.stringify({ ok: false, errors })); process.exitCode = 1;
 } finally { await b.close(); node.close(); }

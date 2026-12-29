@@ -9,6 +9,7 @@
 import { decodeFunctionData, parseAbi, parseTransaction, toEventSelector, type Abi, type Hex } from 'viem';
 import { scan } from './promptGuard.ts';
 import { TOKENS, formatUnits, short, type Reader as ChainReader } from './walletInsight.ts';
+import { relayReadError } from './chainRelay.ts';
 
 export type Chain = 'base' | 'ethereum' | 'base-sepolia';
 export const CHAINS: { id: Chain; name: string; chainId: number }[] = [
@@ -835,7 +836,7 @@ export function relaySource(cfg: import('./api.ts').Config): SourceChecker {
   return async (chain, addresses) => {
     const [{ ohttpJson }, { ohttp }] = await Promise.all([import('../../../attest/src/client.ts'), import('./api.ts')]);
     const r = await ohttpJson<{ results?: { address: string; match: SourceMatch }[]; error?: string }>(ohttp(cfg), 'POST', '/chain/source', { chain, addresses });
-    if (r.status !== 200 || !Array.isArray(r.data?.results)) throw new Error(r.data?.error ?? `the relay answered ${r.status}`);
+    if (r.status !== 200 || !Array.isArray(r.data?.results)) throw relayReadError(r.status, r.data?.error);
     return r.data.results;
   };
 }
