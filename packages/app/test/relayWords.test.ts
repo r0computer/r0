@@ -17,7 +17,8 @@ export const WHO_OPENS = "Phala's gateway opens this connection, so Phala's netw
 const STRONGEST = "can't log your IP address with your chats";
 /** Claims that go further than r0 can prove. */
 const FORBIDDEN: RegExp[] = [
-  /\b(we|r0|r0's servers?)\s+(never|do(es)? not|don't|can't|cannot)\s+see\s+(your|the|any)\s+IP/i,
+  // REVIEW-D: the owner's line "r0 does not see your IP address with your chats" is allowed, only with that qualifier
+  /\b(we|r0|r0's servers?)\s+(never|do(es)? not|don't|can't|cannot)\s+see\s+(your|the|any)\s+IP(?! address with your chats)/i,
   /\b(we|r0|r0's \w+|the gateway|our \w+)\s+never\s+sees?\s+(your|the|any)\s+IP/i,
   /\bno r0 server sees\b/i,
   /\br0's servers do not\)/i, // a split sentence: "Phala sees your IP address, the relay and r0's servers do not)"
@@ -56,6 +57,13 @@ describe('relay words', () => {
     expect(ENCLAVE_RELAY_WORDS).toContain("Our relay " + STRONGEST);
     expect(ENCLAVE_RELAY_WORDS).toMatch(/Opening the app and free credits reach r0 directly/);
     expect(ENCLAVE_RELAY_WORDS).toMatch(/r0 could match requests to them by time/);
+  });
+
+  it('REVIEW-D: the line where people pick the relay, and the check on a clock', async () => {
+    const { ENCLAVE_RELAY_LINE } = await import('../src/lib/relayChoice.ts');
+    expect(ENCLAVE_RELAY_LINE).toBe('Phala sees your IP address and not your message; r0 does not see your IP address with your chats. Only the SDK and the command line can check that the connection ends inside the enclave.');
+    expect(ENCLAVE_RELAY_WORDS).toMatch(/when the app opens and then on a fixed clock while it is open, never because of a message\.$/);
+    expect(readFileSync(join(REPO, 'packages/app/src/ui/App.tsx'), 'utf8')).toContain('{ENCLAVE_RELAY_LINE}');
   });
 
   it('every place that describes the enclave relay has the same sentences', () => {

@@ -38,6 +38,7 @@ import { reportMatchesReceipt, type ChainReport } from '../../attest/src/chainRe
 import { checkRecord, recordLeaf, RECORD_KIND, RECORD_SAYS, RECORD_LIMITS, type ShieldRecord } from '../../attest/src/shieldRecord.ts';
 import { checkLeaf, checkNotary, isNotaryNote, isHash32, notaryNoteValid, type SignedNotaryNote } from '../../attest/src/notary.ts';
 import { directRpc, BASE_MAINNET as ANCHOR_MAINNET } from '../../attest/src/anchorCheck.ts';
+import { twoSources, callOf, PUBLIC_BASE_RPC } from '../../attest/src/twoSources.ts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from '../../attest/src/bytes.ts';
 
@@ -104,18 +105,15 @@ export async function ensureEnclaveRelay(o: Options, c: any): Promise<RelayCheck
   const ro = relayOpts(plain, c, false);
   let logged: string[] | undefined;
   try { const kl = await verifyKeyLog({ ...plain, config: c, retry: false }); logged = kl.ok ? kl.entries.filter((e: KeyLogEntry) => e.kind === 'relay-compose').map((e: KeyLogEntry) => e.value) : undefined; } catch { logged = undefined; }
-  const call = async (to: string, data: string) => {
-    const r = await ohttpJson(ro, 'POST', '/chain/read', { chain: 'base', calls: [{ method: 'eth_call', params: [{ to, data }, 'latest'] }] });
-    const x = r.data?.results?.[0];
-    if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
-    return String(x.result);
-  };
-  const read = async (method: string, params: unknown[]) => {
+  const viaR0Read = async (method: string, params: unknown[]) => {
     const r = await ohttpJson(ro, 'POST', '/chain/read', { chain: 'base', calls: [{ method, params }] });
     const x = r.data?.results?.[0];
     if (r.status !== 200 || !x || x.error !== undefined) throw new Error(x?.error ?? r.data?.error ?? `status ${r.status}`);
     return x.result;
   };
+  // REVIEW-D: the reads the verdict rests on are compared with a public Base node (rpcBase), so r0 cannot vouch alone
+  const read = twoSources(viaR0Read, directRpc((o as any).rpcBase ?? PUBLIC_BASE_RPC, o.fetchImpl ?? fetch));
+  const call = callOf(read);
   const info = enclaveInfo(c);
   if (tls && !info.tlsOrigin) throw Object.assign(new Error(`r0 names no pass-through address for the enclave relay, so this computer cannot check the relay's TLS key. Nothing was sent.${o.strict ? '' : " Run without --relay enclave to use r0's relay."}`), { notSent: true });
   tls?.pin(undefined);

@@ -1,5 +1,5 @@
 import { dirOf } from '../lib/bidi.ts';
-import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, useR0ThisSession, setRelayChecker, ensureRelay, lastRelayCheck, NOT_ANSWERING, USE_R0_ONCE, ENCLAVE_RELAY_WORDS, R0_RELAY_WORDS, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
+import { enclaveOffered, relayPref, setRelayPref, activeRelay, onRelayDown, onRelayCheck, startRelayClock, ENCLAVE_RELAY_LINE, useR0ThisSession, setRelayChecker, lastRelayCheck, NOT_ANSWERING, USE_R0_ONCE, ENCLAVE_RELAY_WORDS, R0_RELAY_WORDS, type RelayKind, type RelayDown } from '../lib/relayChoice.ts';
 import type { RelayCheck } from '../../../attest/src/relayWords.ts';
 import { RelayCodeLines } from './RelayCodeLines.tsx';
 // PHALA-relay: the enclave relay's check loads only when the enclave relay is chosen
@@ -685,6 +685,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const openingRef = useRef('');
   const openSeq = useRef(0);
   // U-speed: the open chat's check is renewed before it runs out, so a message does not wait for a full new check.
+  // REVIEW-D: the enclave relay is checked when the app opens and then on a fixed clock, never because of a message
+  useEffect(() => startRelayClock(cfg), [cfg]);
   useEffect(() => keepWarm({
     model: () => (isShielded(cfg, modelNow.current) ? undefined : modelNow.current),
     renew: (m) => renewCheck(cfg, m),
@@ -2108,10 +2110,12 @@ function RelaySetting({ cfg }: { cfg: Config }) {
   const [down, setDown] = useState<RelayDown | undefined>();
   const [check, setCheck] = useState<RelayCheck | undefined>(lastRelayCheck());
   useEffect(() => onRelayDown((e) => { setDown(e); setCheck(lastRelayCheck()); }), []);
-  // PHALA-relay2: with the enclave relay chosen, check it now, so its code history shows here
-  useEffect(() => { if (v === 'enclave' && activeRelay(cfg) === 'enclave') ensureRelay(cfg, strictMode()).then(setCheck, () => setCheck(lastRelayCheck())); }, [v]);
+  // PHALA-relay2, REVIEW-D: shows the latest check of the clock (choosing the enclave relay above starts one); opening
+  // Settings starts none, so its time says nothing either
+  useEffect(() => onRelayCheck(setCheck), []);
   return (<>
     <Select label="Relay" value={v} options={[{ value: 'r0', label: 'r0' }, { value: 'enclave', label: 'Enclave at Phala' }]} onChange={(x) => { setRelayPref(x as RelayKind); setV(x as RelayKind); }} />
+    <p class="small relay-line">{ENCLAVE_RELAY_LINE}</p>
     <p class="small muted">{v === 'enclave' ? ENCLAVE_RELAY_WORDS : R0_RELAY_WORDS}</p>
     {v === 'enclave' && <RelayCodeLines check={check} />}
     {v === 'enclave' && activeRelay(cfg) === 'r0' && <p class="small" role="status">For this session your messages go through r0's relay, as you chose.</p>}

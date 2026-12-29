@@ -55,12 +55,57 @@ describe('relay choice', () => {
     expect(n).toBe(1); // cached
   });
 
-  it('checks again after 10 minutes', async () => {
-    let n = 0;
-    rc.setRelayChecker(async () => { n++; return pass(Date.now() - 11 * 60_000); });
-    await rc.ensureRelay(cfg(), false);
+  it('REVIEW-D: the app opening checks once, then the clock; messages start no check', async () => {
+    vi.useFakeTimers();
+    try {
+      rc.setRelayPref('enclave');
+      let n = 0;
+      rc.setRelayChecker(async () => { n++; return pass(Date.now()); });
+      const stop = rc.startRelayClock(cfg());
+      expect(n).toBe(1); // when the app opens
+      await rc.ensureRelay(cfg(), false); await rc.ensureRelay(cfg(), false); await rc.ensureRelay(cfg(), false);
+      expect(n).toBe(1); // three messages, no check of their own
+      await vi.advanceTimersByTimeAsync(rc.RELAY_CLOCK_MS);
+      expect(n).toBe(2); // the clock
+      await vi.advanceTimersByTimeAsync(rc.RELAY_CLOCK_MS * 3);
+      expect(n).toBe(5);
+      expect(rc.RELAY_CLOCK_MS).toBeLessThan(10 * 60_000); // a message always finds a check under 10 minutes old
+      stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('REVIEW-D: a check older than 10 minutes is not renewed by a message: the message waits for the clock', async () => {
+    vi.useFakeTimers();
+    try {
+      rc.setRelayPref('enclave');
+      let n = 0, old = true;
+      rc.setRelayChecker(async () => { n++; return pass(old ? Date.now() - 11 * 60_000 : Date.now()); });
+      const stop = rc.startRelayClock(cfg());
+      await vi.advanceTimersByTimeAsync(0);
+      expect(n).toBe(1);
+      old = false;
+      let done = false;
+      const p = rc.ensureRelay(cfg(), false).then(() => { done = true; });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(n).toBe(1); expect(done).toBe(false); // waiting, nothing started
+      await vi.advanceTimersByTimeAsync(rc.RELAY_CLOCK_MS);
+      await p;
+      expect(n).toBe(2); expect(done).toBe(true); // the clock's check let it go
+      stop();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('REVIEW-D: after a failed check, the next message may start a new one', async () => {
+    rc.setRelayPref('enclave');
+    let n = 0, ok = false;
+    rc.setRelayChecker(async () => { n++; return ok ? pass() : fail(); });
+    const stop = rc.startRelayClock(cfg());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(n).toBe(1);
+    ok = true;
     await rc.ensureRelay(cfg(), false);
     expect(n).toBe(2);
+    stop();
   });
 
   it('a failed check stops the send with plain words, offers r0\'s relay for this session, and never switches by itself', async () => {
@@ -93,7 +138,7 @@ describe('relay choice', () => {
 
   it('the build CSP gets exactly the one relay origin, and only a bare https origin', () => {
     expect(cspOrigins({})).toEqual([]);
-    expect(cspOrigins({ VITE_R0_ENCLAVE_RELAY: ORIGIN })).toEqual([ORIGIN]);
+    expect(cspOrigins({ VITE_R0_ENCLAVE_RELAY: ORIGIN })).toEqual([ORIGIN, 'https://mainnet.base.org']); // REVIEW-D: the second source for Base
     expect(() => cspOrigins({ VITE_R0_ENCLAVE_RELAY: 'http://relay.example' })).toThrow(/https/);
     // PHALA-relay2: not under phala.network: the build stops
     for (const bad of ['https://relay.example', 'https://relay.r0.computer', 'https://phala.network.example.com']) expect(() => cspOrigins({ VITE_R0_ENCLAVE_RELAY: bad })).toThrow(/phala\.network/);

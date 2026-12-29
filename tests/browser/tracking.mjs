@@ -17,11 +17,12 @@ const out = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[
 const noSend = process.argv.includes('--no-send');
 fs.mkdirSync(out, { recursive: true });
 const origin = new URL(url).origin;
-const CHAIN_RPC = 'https://sepolia.base.org';
 // PHALA-relay: the enclave relay is the one other origin allowed (--relay-origin URL, the build's VITE_R0_ENCLAVE_RELAY):
 // OHTTP posts to /api/relay, its quote (/attestation) and the public reads; nothing else, no other bodies.
 const ri = process.argv.indexOf('--relay-origin');
 const RELAY_ORIGIN = ri > 0 ? new URL(process.argv[ri + 1]).origin : '';
+// REVIEW-D: in such a build the page also compares r0's Base answers with the public Base node (eth_call, eth_getCode).
+const CHAIN_RPC = RELAY_ORIGIN ? 'https://mainnet.base.org' : '';
 const RELAY_PATHS = /^\/(attestation|api\/relay|api\/(config|status|registry|receipts\/batches))$/;
 
 // Markers that can only come from what the user typed. One looks like a word, one like an e-mail, one like a number.
@@ -155,7 +156,7 @@ const problems = [];
 const summary = { total: reqs.length, byKind: {} };
 for (const r of reqs) {
   const u = new URL(r.url());
-  const kind = u.protocol === 'data:' || u.protocol === 'blob:' ? u.protocol : u.origin === origin ? 'own' : u.origin === CHAIN_RPC ? 'chain' : RELAY_ORIGIN && u.origin === RELAY_ORIGIN ? 'relay' : 'other';
+  const kind = u.protocol === 'data:' || u.protocol === 'blob:' ? u.protocol : u.origin === origin ? 'own' : CHAIN_RPC && u.origin === CHAIN_RPC ? 'chain' : RELAY_ORIGIN && u.origin === RELAY_ORIGIN ? 'relay' : 'other';
   summary.byKind[kind] = (summary.byKind[kind] ?? 0) + 1;
   if (kind === 'other') problems.push(`third party contacted: ${u.origin}`);
   if (kind === 'data:' || kind === 'blob:') continue;
@@ -167,6 +168,11 @@ for (const r of reqs) {
   const body = r.postDataBuffer();
   const text = [r.url(), JSON.stringify(h), body ? body.toString('latin1') : ''].join('\n');
   for (const [what, n] of needles) if (text.includes(n)) problems.push(`${what} found in a request to ${u.pathname}`);
+  if (kind === 'chain') {
+    let m = '';
+    try { m = JSON.parse(body ? body.toString('utf8') : '').method; } catch {}
+    if (m !== 'eth_call' && m !== 'eth_getCode') problems.push(`public Base node asked for ${m || 'something other than a read'}`);
+  }
   if (kind === 'relay') {
     if (!RELAY_PATHS.test(u.pathname)) problems.push(`enclave relay asked for ${u.pathname}`);
     const ct = (h['content-type'] ?? '').toLowerCase();

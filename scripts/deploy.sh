@@ -21,7 +21,7 @@ cp -p dist/gateway/server.mjs.deployed "$REL/gateway/server.mjs" 2>/dev/null || 
 for p in r0-proof:index.html r0-proof:check/index.html r0-api-home:index.html r0-agents:index.html r0-agents:blackbox/index.html r0-agents:agent.md r0-agents:llms.txt; do
   f="/var/www/${p%%:*}/${p#*:}"; if [ -f "$f" ]; then install -D -p -m 644 "$f" "$REL/pages/${p%%:*}/${p#*:}"; fi
 done
-ls -1dt "$HOME"/work/releases/*/ | tail -n +11 | xargs -r rm -rf   # keep the last 10
+ls -1dt "$HOME"/work/releases/2[0-9][0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z/ | tail -n +11 | xargs -r rm -rf   # keep the last 10 deploys; other folders there (site snapshots, old downloads) stay
 cp -p dist/gateway/server.mjs dist/gateway/server.mjs.deployed
 git rev-parse HEAD > dist/gateway/server.mjs.deployed.commit 2>/dev/null || echo unknown > dist/gateway/server.mjs.deployed.commit
 rsync -a --delete packages/app/dist/ /var/www/r0-app/

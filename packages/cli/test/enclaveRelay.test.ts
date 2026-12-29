@@ -29,6 +29,7 @@ const API = 'http://gw/api';
 const COMPOSE = createHash('sha256').update('sdk test compose').digest('hex');
 const APP = '0x' + 'ab'.repeat(20);
 let f: typeof fetch, both: typeof fetch, relayUrl = '', srv: http.Server, relay: ReturnType<typeof createRelay>, offer = true;
+const pubReads: string[] = []; let pubLie = false;
 // PHALA-relay2: the pass-through port (TLS ends in the relay with its boot key) and an impostor with another key
 let tlsUrl = '', otherTlsUrl = '', tlsSrv: https.Server, otherSrv: https.Server, tlsUse: 'good' | 'other' = 'good';
 const tls = bootTls(), otherTls = bootTls();
@@ -70,13 +71,22 @@ beforeAll(async () => {
   await new Promise<void>((r) => otherSrv.listen(0, '127.0.0.1', r));
   tlsUrl = `https://127.0.0.1:${(tlsSrv.address() as AddressInfo).port}`;
   otherTlsUrl = `https://127.0.0.1:${(otherSrv.address() as AddressInfo).port}`;
-  both = (async (u: any, init?: any) => (String(u).startsWith('http://gw') ? f(u, init) : fetch(u, init))) as typeof fetch;
+  // REVIEW-D: a public Base node, as the SDK reads it beside r0's relay (pubLie: it answers another owner)
+  const publicNode = async (init: any) => {
+    const q = JSON.parse(init.body);
+    pubReads.push(q.method);
+    let result = chain.rpc(q.method, q.params);
+    if (pubLie && q.method === 'eth_call' && String(q.params[0].data).startsWith('0x8da5cb5b')) result = '0x' + '00'.repeat(12) + 'de'.repeat(20);
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: q.id, result }), { headers: { 'content-type': 'application/json' } });
+  };
+  both = (async (u: any, init?: any) => (String(u).startsWith('http://gw') ? f(u, init) : String(u) === 'https://mainnet.base.org' ? publicNode(init) : fetch(u, init))) as typeof fetch;
 });
 afterAll(() => { srv.close(); tlsSrv.close(); otherSrv.close(); });
 
 const ask = [{ role: 'user', content: 'What is a receipt?' }];
 
 describe('SDK through the enclave relay', () => {
+
   it('checks the relay (key log, Base, binding) before the first request, then sends everything through it', async () => {
     const r0 = new R0({ free: true, api: API, fetchImpl: both, enclaveRelay: true, allowSimulatedRelay: true } as any);
     const res: any = await r0.chat.completions.create({ messages: ask } as any);
@@ -168,5 +178,19 @@ describe('SDK through the enclave relay', () => {
     const out: string[] = [];
     expect(await main(['models', '--relay', 'nearby'], (s) => out.push(s))).toBe(2);
     expect(out.join('\n')).toMatch(/"enclave" for the enclave relay at Phala Cloud/);
+  });
+  it('REVIEW-D: what the verdict rests on is read from a public Base node too; a different answer fails the check', async () => {
+    pubLie = true;
+    const later = Date.now() + 11 * 60_000; // past the 10 minutes a passed check is kept
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => later);
+    try {
+      const bad = await new R0({ free: true, api: API, fetchImpl: both, enclaveRelay: true, allowSimulatedRelay: true } as any).relay.check();
+      expect(bad.ok).toBe(false);
+      expect(JSON.stringify(bad)).toMatch(/r0's answer from Base and a public Base node's answer differ/);
+    } finally { pubLie = false; clock.mockRestore(); }
+    pubReads.length = 0;
+    const ok = await new R0({ free: true, api: API, fetchImpl: both, enclaveRelay: true, allowSimulatedRelay: true } as any).relay.check();
+    expect(ok.ok).toBe(true);
+    expect(pubReads).toContain('eth_call'); expect(pubReads).toContain('eth_getCode'); expect(pubReads).not.toContain('eth_getLogs');
   });
 });
