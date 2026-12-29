@@ -23,6 +23,19 @@ export function typeAhead(labels: string[], typed: string, from: number): number
   return -1;
 }
 
+/** Whether some of the element is on screen: inside the window and inside every box around it that clips (a sheet's
+ *  scrolling body). */
+export function shown(el: Element | null): boolean {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  let top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight);
+  for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+    if (getComputedStyle(a).overflowY === 'visible') continue;
+    const q = a.getBoundingClientRect(); top = Math.max(top, q.top); bottom = Math.min(bottom, q.bottom);
+  }
+  return r.width > 0 && bottom > top;
+}
+
 export function Select<T extends string | number>({ id, label, value, options, onChange, disabled, class: cls }: {
   id?: string; label: string; value: T; options: SelectOption<T>[]; onChange: (v: T) => void; disabled?: boolean; class?: string;
 }) {
@@ -52,10 +65,16 @@ export function Select<T extends string | number>({ id, label, value, options, o
   useLayoutEffect(() => { if (open) list.current?.querySelector<HTMLElement>(`#${uid}-o${hi}`)?.scrollIntoView({ block: 'nearest' }); }, [open, hi]);
   useOutsidePress(open && !phone, (t) => !!pop.current?.contains(t) || !!btn.current?.contains(t), () => close(false));
   useSwipeClose(pop, open && phone, () => close());
-  // A fixed list would float away from its button: close it when the page scrolls or the window changes size.
+  // A fixed list would float away from its button: when the page scrolls or the window changes size it moves with the
+  // button, and closes only once the button is off screen. NIGHT-46b: it used to close on any scroll, so a scroll that
+  // was still settling when the button was pressed (a wheel or a page scrolled to bring the button into view, as at
+  // 200% text) shut the list at once and the choice could not be made.
   useLayoutEffect(() => {
     if (!open || phone) return;
-    const f = (e: Event) => { if (!pop.current?.contains(e.target as Node)) close(false); };
+    const f = (e: Event) => {
+      if (pop.current?.contains(e.target as Node)) return;
+      if (shown(btn.current)) place(); else close(false);
+    };
     addEventListener('scroll', f, true); addEventListener('resize', f);
     return () => { removeEventListener('scroll', f, true); removeEventListener('resize', f); };
   }, [open, phone]);

@@ -105,8 +105,7 @@ if (await p.locator('.cmp-toggle').count()) {
 await p.locator('.wallet-toggle').click();
 await p.locator('.sheet').waitFor();
 const tabTx = p.getByRole('tab', { name: /transaction/i });
-if (await tabTx.count()) await tabTx.click();
-else await p.getByRole('button', { name: /Check a transaction|Transaction/ }).first().click().catch(() => {});
+await tabTx.click(); // waits for the wallet tools, which load when the sheet opens (NIGHT-1am)
 const net = p.locator('#tx-chain');
 if (await net.count()) {
   await noNative('wallet sheet');
@@ -116,6 +115,24 @@ if (await net.count()) {
   await net.click(); await p.locator('.sel-pop [role="option"]', { hasText: 'Ethereum' }).click(); await pop.waitFor({ state: 'detached' });
   check(await value('#tx-chain') === 'Ethereum', 'network picked: Ethereum');
   await shot('wallet-network');
+  if (!phone) {
+    // NIGHT-46b: a scroll while the list is open moves the list with its button (it used to close it, so a scroll still
+    // settling at the press shut the list at once); it closes once the button is off screen.
+    const vp = p.viewportSize(); await p.setViewportSize({ width: vp.width, height: 360 });
+    await net.scrollIntoViewIfNeeded(); await p.waitForTimeout(200);
+    await net.click(); await pop.waitFor();
+    const gap = () => p.evaluate(() => { const b = document.querySelector('#tx-chain').getBoundingClientRect(), q = document.querySelector('.sel-pop')?.getBoundingClientRect(); return q ? Math.round(Math.min(Math.abs(q.top - b.bottom), Math.abs(b.top - q.bottom))) : -1; });
+    const moved = await p.evaluate(() => { const s = document.querySelector('#tx-chain').closest('.sheet-body'); const t = s.scrollTop; s.scrollTop = t > 30 ? t - 30 : t + 30; return s.scrollTop !== t; });
+    await p.waitForTimeout(250);
+    check(moved && await pop.count() === 1, 'a small scroll of the sheet leaves the list open');
+    check(Math.abs(await gap() - 4) <= 1, 'the list moved with its button: gap ' + await gap());
+    await p.evaluate(() => { const s = document.querySelector('#tx-chain').closest('.sheet-body'); const r = document.querySelector('#tx-chain').getBoundingClientRect(), sr = s.getBoundingClientRect(); s.scrollTop = r.top - sr.top > sr.height / 2 ? s.scrollTop + (r.bottom - sr.top) + 10 : s.scrollTop - (sr.bottom - r.top) - 10; });
+    await p.waitForTimeout(250);
+    if (await p.evaluate(() => { const r = document.querySelector('#tx-chain').getBoundingClientRect(); const sr = document.querySelector('#tx-chain').closest('.sheet-body').getBoundingClientRect(); return r.bottom <= sr.top || r.top >= sr.bottom; })) check(await pop.count() === 0, 'the list closes once its button is off screen');
+    else check(false, 'could not scroll the network button off screen');
+    if (await pop.count()) { await p.keyboard.press('Escape'); await pop.waitFor({ state: 'detached' }); }
+    await p.setViewportSize(vp);
+  }
 } else check(false, 'network list not found in the Wallet sheet');
 
 check(!errors.length, 'no page errors ' + errors.join('; '));

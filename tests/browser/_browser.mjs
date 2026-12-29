@@ -21,9 +21,18 @@ function quiet(page) {
   if (process.env.R0_WEBKIT_SHOTS !== '1') page.screenshot = async () => Buffer.alloc(0);
   return page;
 }
+// NIGHT-46b: R0_TEXT_PX=32 runs any test at that browser text size (16 is the default, 32 = 200%, WCAG 1.4.4), so
+// screens that need their own mock node (wallet cards) get the large-text audit too. Chromium only (CDP).
+const TEXT_PX = Math.round(Number(process.env.R0_TEXT_PX) || 0);
+async function bigText(page) {
+  if (!TEXT_PX || which !== 'chromium') return page;
+  const s = await page.context().newCDPSession(page); await s.send('Page.enable');
+  await s.send('Page.setFontSizes', { fontSizes: { standard: TEXT_PX, fixed: Math.round(TEXT_PX * 13 / 16) } });
+  return page;
+}
 async function prep(ctx) {
   const np = ctx.newPage.bind(ctx);
-  ctx.newPage = async (...a) => quiet(await np(...a));
+  ctx.newPage = async (...a) => quiet(await bigText(await np(...a)));
   if (which === 'webkit' && process.env.R0_WEBKIT_MODERN !== '1') await ctx.addInitScript(OLD_SAFARI);
   return ctx;
 }
