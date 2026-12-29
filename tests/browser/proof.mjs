@@ -1,5 +1,6 @@
 // X1: the Proof Explorer with simulated public nodes (no live chain): totals, failover, a batch that lands while the page
-// is open, a click on a tree, replay, a second visit, nodes that fail, reduced motion.
+// is open, picking a batch (tap, Older/Newer, arrow keys), replay, a second visit, nodes that fail, reduced motion.
+// PROOF-tree: the round tree at phone and desktop widths, 200% text, and a full day of 1,440 batches.
 // Usage: proof.mjs <url> [out dir] [base|sepolia]   (MAIN1: base = the default page, sepolia = the history at ?net=sepolia)
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -63,6 +64,11 @@ async function open(b, c, o = {}) {
   return { ctx, page, errors, other };
 }
 const text = (p, s) => p.textContent(s).then((x) => x.trim());
+const svg = (p, k) => p.locator('#roots svg').getAttribute(`data-${k}`);
+/** PROOF-tree: pick a batch with the arrow keys on the drawing */
+const pickKeys = async (p, id) => { await p.locator('#roots svg').focus(); for (let i = 0; i < 80 && await svg(p, 'picked') !== String(id); i++) await p.keyboard.press(Number(await svg(p, 'picked')) > id ? 'ArrowLeft' : 'ArrowRight'); assert.equal(await svg(p, 'picked'), String(id)); };
+/** a tap on the drawing at an angle (0 = top, clockwise) and a share of its radius */
+const tapAt = async (p, a, k = .8) => { await p.locator('#roots svg').scrollIntoViewIfNeeded(); await p.evaluate(() => document.querySelector('#roots svg').scrollIntoView({ block: 'center' })); const r = await p.locator('#roots svg').boundingBox(); await p.mouse.click(r.x + r.width / 2 + Math.sin(a) * k * r.width / 2, r.y + r.height / 2 - Math.cos(a) * k * r.height / 2); };
 // ANCHOR-1min (9): batches by UTC day, newest first; only the newest day starts open
 const openDays = async (p) => {
   const closed = p.locator('#batches details.day:not([open]) > summary');
@@ -86,24 +92,47 @@ try {
     assert.equal(await page.locator('#batches .row').count(), 5); // the key log head is not a batch of receipts
     const order = await page.locator('#batches .row b').allInnerTexts();
     assert.deepEqual(order, [...order].sort((x, y) => Number(y.split(' ')[1]) - Number(x.split(' ')[1])), 'newest first');
-    assert.equal(await page.locator('.tree').count(), 5); assert.equal(await page.locator('.keylog').count(), 1);
+    assert.equal(await svg(page, 'batches'), '5'); assert.equal(await svg(page, 'receipts'), '51'); // the key log head is not drawn
+    assert.equal(await page.locator('#roots svg').getAttribute('aria-label'), '5 receipt batches with 51 receipts in the last 24 hours');
+    assert.equal(await page.locator('#roots .count').textContent(), '51');
+    assert.equal(await page.locator('#roots .count').evaluate((e) => getComputedStyle(e).fontSize + ' ' + getComputedStyle(e).fontWeight), '30px 500');
     assert.match(await text(page, '#picked h3'), /Batch 5/);
-    assert.match(await page.locator('.tree.new').getAttribute('aria-label'), /Batch 5/);
+    assert.equal(await page.locator('#roots .hl.new').getAttribute('data-id'), '5'); assert.equal(await page.locator('#roots .hl').count(), 1);
+    assert.equal(await page.locator('#roots .words .now').count(), 1);
+    assert.ok(await page.locator('#newer').isDisabled()); assert.ok(!(await page.locator('#older').isDisabled()));
     c.block += 300; c.add(10, 7);
     await page.clock.runFor(66_000);
-    await page.waitForSelector('.tree[data-id="6"].new.grow', { timeout: 10000 });
+    await page.waitForSelector('#roots .hl.new.grow[data-id="6"]', { timeout: 10000 });
+    assert.equal(await svg(page, 'batches'), '6');
     assert.equal(await text(page, '#s-receipts'), '58'); assert.match(await text(page, '#picked h3'), /Batch 6/);
-    await page.locator('.tree[data-id="2"]').press('Enter');
+    await page.clock.runFor(2000); // the move and the growth end
+    if (browserName === 'chromium') await page.locator('.tree-wrap').screenshot({ path: `${OUT}/proof-390-${NET}-tree.png` });
+    await pickKeys(page, 2);
     assert.match(await text(page, '#picked'), /Batch 2.*Receipts40/s);
+    assert.ok(await page.locator('#roots svg').evaluate((e) => e.classList.contains('dim')), 'the rest goes quiet');
+    assert.equal(await page.locator('#roots .hl.pick').getAttribute('data-id'), '2');
+    await page.click('#newer'); assert.match(await text(page, '#picked h3'), /Batch 4/);
+    await page.click('#older'); assert.match(await text(page, '#picked h3'), /Batch 2/);
+    for (const id of ['older', 'newer']) assert.ok((await page.locator('#' + id).boundingBox()).height >= 44);
+    await tapAt(page, .3); assert.match(await text(page, '#picked h3'), /Batch 0/, 'a tap near the top right picks the oldest');
+    assert.ok(await page.locator('#older').isDisabled());
+    await page.keyboard.press('End'); assert.match(await text(page, '#picked h3'), /Batch 6/);
+    await tapAt(page, 2 * Math.PI - .5, .2); assert.match(await text(page, '#picked h3'), /Batch 6/, 'a tap near now picks the newest');
+    await pickKeys(page, 2);
     assert.match(await page.locator('#picked a').getAttribute('href'), N.explorer);
     assert.match(await text(page, '#net-switch'), N.switch); assert.equal(await page.locator('#net-switch a').getAttribute('href'), N.other);
     assert.match(await page.locator('#contracts').innerText(), new RegExp(A));
     c.block += 300; await page.clock.runFor(66_000);
     assert.match(await text(page, '#picked h3'), /Batch 2/, 'a refresh keeps the chosen batch');
     await page.click('#replay'); assert.equal(await text(page, '#replay'), 'Stop');
-    assert.ok(await page.locator('.tree.wait').count() > 0);
+    await page.clock.runFor(1500);
+    assert.ok(await page.locator('#roots svg.playing').count()); assert.equal(await page.locator('#roots .hand').getAttribute('visibility'), 'visible');
+    if (browserName === 'chromium') await page.locator('#roots').screenshot({ path: `${OUT}/proof-390-${NET}-replay.png` });
     await page.clock.runFor(9000);
-    assert.equal(await page.locator('.tree.wait').count(), 0); assert.equal(await text(page, '#replay'), 'Replay 24 h');
+    assert.equal(await page.locator('#roots svg.playing').count(), 0); assert.equal(await text(page, '#replay'), 'Replay 24 h');
+    assert.equal(await page.locator('#roots .body').getAttribute('clip-path'), null);
+    await page.click('#replay'); await page.clock.runFor(1000); await page.click('#replay'); // stop
+    assert.equal(await page.locator('#roots svg.playing').count(), 0); assert.equal(await text(page, '#replay'), 'Replay 24 h');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
     if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}.png`, fullPage: true });
     c.seen.length = 0; await page.close();
@@ -126,7 +155,8 @@ try {
     const c = chain(); c.hide = true;
     const { ctx, page } = await open(b, c, { reducedMotion: 'reduce', viewport: { width: 1280, height: 900 } });
     await status(page, /Found 5 of the 6/); assert.equal(await text(page, '#s-receipts'), '…');
-    await page.click('#replay'); assert.equal(await page.locator('line.play').count(), 0); await page.clock.runFor(4000); assert.equal(await page.locator('.tree.wait').count(), 0);
+    await page.click('#replay'); assert.equal(await page.locator('#roots .hand').getAttribute('visibility'), 'hidden', 'no hand with reduced motion');
+    assert.ok(await page.locator('#roots svg.playing').count()); await page.clock.runFor(4000); assert.equal(await page.locator('#roots svg.playing').count(), 0);
     await ctx.close();
   }
   { // X1-empty: no receipt batch in the last 24 h: the line widens to 3 days, then 7, and says so; the legend explains the square
@@ -134,20 +164,21 @@ try {
     const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
     assert.equal(await text(page, '#h-roots'), 'The last 3 days');
     assert.match(await text(page, '#span-note'), /No receipt batch in the last 24 hours, so the line shows the last 3 days/);
-    assert.equal(await page.locator('.tree').count(), 5); assert.equal(await page.locator('.keylog').count(), 2);
-    assert.ok(await page.locator('text=3d').count() >= 1, 'axis labelled 3d');
+    assert.equal(await svg(page, 'batches'), '5');
+    assert.deepEqual((await page.locator('#roots .words text').allTextContents()).filter((x) => x === '3d' || x === 'now'), ['now', '3d'], 'the circle is named in days');
     assert.equal(await text(page, '#replay'), 'Replay 3 days');
-    assert.match(await page.locator('.legend').innerText(), /Receipt batch[\s\S]*Key log update: r0's public list of its keys, app builds and blocked enclaves\. Not receipts\./);
+    assert.match(await page.locator('.legend').innerText(), /The inner ring is the chain[\s\S]*A branch is an hour[\s\S]*A dot is a batch[\s\S]*one tip per receipt/);
+    assert.match(await page.locator('details.note').textContent(), /stored by the same contract; they are not receipts and are not drawn/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scrolling');
     if (browserName === 'chromium') { await page.waitForTimeout(2500); await page.screenshot({ path: `${OUT}/proof-390-${NET}-3days.png`, fullPage: true }); }
     c.block += 2_100_000; c.add(10, 0); await page.clock.runFor(66_000); // now nothing in 7 days either
     await page.waitForFunction(() => document.querySelector('#h-roots').textContent === 'The last 7 days', null, { timeout: 15000 });
     assert.match(await text(page, '#span-note'), /^No receipt batch in the last 7 days\./);
-    assert.equal(await page.locator('.tree').count(), 0); assert.match(await page.locator('#roots svg').textContent(), /No receipt batch in the last 7 days/);
+    assert.equal(await svg(page, 'batches'), '0'); assert.match(await page.locator('#roots svg').textContent(), /No receipt batch in the last 7 days/);
     assert.equal(await text(page, '#s-batches'), '5', 'the totals still count every batch');
     c.block += 300; c.add(10, 4); await page.clock.runFor(66_000); // a new batch: back to 24 h, note gone
     await page.waitForFunction(() => document.querySelector('#h-roots').textContent === 'The last 24 hours', null, { timeout: 15000 });
-    assert.ok(await page.locator('#span-note').isHidden()); assert.equal(await page.locator('.tree').count(), 1);
+    assert.ok(await page.locator('#span-note').isHidden()); assert.equal(await svg(page, 'batches'), '1');
     assert.equal(await text(page, '#replay'), 'Replay 24 h');
     assert.deepEqual(errors, []); await ctx.close();
   }
@@ -161,15 +192,12 @@ try {
     assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 1 own test/);
     assert.match(await page.locator('#batches').innerText(), /Batch 2\s+40 receipts\s/);
     assert.match(await text(page, '#picked'), /Own tests1, other requests 1/);
-    await page.locator('.tree[data-id="2"]').press('Enter');
+    await pickKeys(page, 2);
     assert.match(await text(page, '#picked'), /Own testsnot counted apart/);
     if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-owntests.png`, fullPage: true });
     assert.deepEqual(errors, []); await ctx.close();
   }
   { // X402-notary: batch 3 holds only notary entries (0 on the chain: not a key log head), batch 5 one beside 2 receipts
-    const c0 = chain();
-    const { ctx: k0, page: p0 } = await open(b, c0); await status(p0, /^Complete/);
-    const squares = await p0.locator('rect.keylog').count(); await k0.close();
     const c = chain(); c.notary = { 3: 2, 5: 1 };
     const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
     await page.waitForFunction(() => document.querySelector('#s-notary').textContent === '3', null, { timeout: 15000 });
@@ -179,7 +207,6 @@ try {
     assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 1 notary entry/);
     assert.match(await text(page, '#picked'), /Notary entries1 \(hashes of other people's work/);
     assert.match(await text(page, '#status'), /\(0 of them key log heads, 1 with notary entries only\)/);
-    assert.equal(await page.locator('rect.keylog').count(), squares - 1, 'the notary-only batch is not drawn as a key log head');
     if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-notary.png`, fullPage: true, caret: 'initial' });
     assert.deepEqual(errors, []); await ctx.close();
   }
@@ -210,5 +237,46 @@ try {
     if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-days.png`, fullPage: false });
     console.log(`700 batches: complete in ${took} ms, ${c.multi} multicalls, ${days} days`);
     assert.deepEqual(errors, []); await ctx.close();
+  }
+  { // PROOF-tree: a full day (a batch every minute) on phones 360/390/430 and desktop 1080/1440, also at 200% text
+    const c = chain(), HEAD = DEPLOY + 900_000;
+    c.block = HEAD; c.time = (x) => c.t0 - Math.round((HEAD - x) / 5); c.batches = [];
+    for (let i = 1440; i >= 1; i--) c.add(30 + i * 300 - 300, 1 + (i % 4 === 0 ? 6 : i % 3));
+    for (const [width, height, big] of [[360, 760], [390, 844], [430, 932], [1080, 900], [1440, 960], ...(browserName === 'chromium' ? [[390, 844, true]] : [])]) { // 200% text: Chromium only (CDP)
+      const ctx = await b.newContext({ viewport: { width, height } });
+      if (big) ctx.on('page', async (p) => { const s = await ctx.newCDPSession(p); await s.send('Page.enable'); await s.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 26 } }); });
+      const { page, errors } = await open(b, c, { ctx });
+      await status(page, /^Complete/);
+      await page.waitForFunction(() => document.querySelector('#roots svg')?.dataset.batches === '1440', null, { timeout: 15000 });
+      const g = await page.evaluate(() => {
+        const sv = document.querySelector('#roots svg'), r = sv.getBoundingClientRect(), box = document.querySelector('.picked').getBoundingClientRect();
+        return { w: r.width, h: r.height, top: r.top, left: r.left, bottom: r.bottom, boxLeft: box.left, boxMid: box.top + box.height / 2, mid: r.top + r.height / 2, col: document.querySelector('.tree-wrap').getBoundingClientRect().width,
+          paths: sv.querySelectorAll('path').length, dots: sv.querySelector('.q-dot').getAttribute('d'), merkle: Number(sv.querySelector('.q-merkle').getAttribute('stroke-width')),
+          over: document.documentElement.scrollWidth - innerWidth, under: box.top - r.bottom,
+          words: [...sv.querySelectorAll('.words text')].map((t) => t.getBoundingClientRect()).map((q) => [q.left, q.right]) };
+      });
+      assert.ok(Math.abs(g.w - g.h) < 1, `square (${g.w}x${g.h})`); assert.ok(g.w <= 600.5, 'at most 600 px');
+      assert.equal(g.over, 0, `no sideways scrolling at ${width}`);
+      for (const [l, r] of g.words) assert.ok(l >= 0 && r <= width, `time words inside the screen at ${width}`);
+      assert.ok(g.paths < 40, `a few paths, not one per batch (${g.paths})`); assert.equal(g.dots, '', 'no dots with more than 400 batches');
+      assert.ok(g.merkle < .8, 'a full day keeps fine lines');
+      if (width >= 760) { assert.ok(g.boxLeft > g.left + g.w, 'the box is right of the drawing'); assert.ok(Math.abs(g.boxMid - g.mid) < 4, 'centred beside it'); assert.ok(g.w >= Math.min(600, g.col - 300) - 1); }
+      else { assert.ok(Math.abs(g.w - Math.min(600, g.col)) < 1, 'as wide as the column'); assert.ok(g.under >= 0 && g.under < 40, `no empty space under it (${g.under})`); }
+      if (width === 390 && !big) {
+        const t0 = await page.evaluate(() => performance.now());
+        await tapAt(page, Math.PI); const mid = Number(await svg(page, 'picked')); assert.ok(Math.abs(mid - 720) < 60, `a tap at the bottom picks a batch from the middle of the day (${mid})`);
+        await pickKeys(page, 700);
+        await page.locator('#roots svg').press('ArrowRight'); assert.equal(await svg(page, 'picked'), '701');
+        const per = (await page.evaluate(() => performance.now()) - t0) / (Math.abs(mid - 700) + 2);
+        c.block += 300; c.add(10, 3); await page.clock.runFor(66_000);
+        await page.waitForSelector('#roots .hl.new.grow[data-id="1440"]', { timeout: 10000 });
+        await page.clock.runFor(2000); assert.equal(await svg(page, 'picked'), '701', 'a new batch keeps the picked one');
+        console.log(`1,440 batches: ${g.paths} paths, ${per.toFixed(0)} ms a key`);
+      }
+      if (browserName === 'chromium' && !big) await page.locator(width >= 760 ? '.tree-wrap' : '#roots').screenshot({ path: `${OUT}/proof-tree-${width}-${NET}.png` });
+      if (big) { const h = await page.locator('#picked h3').boundingBox(); assert.ok(h.x + h.width <= width); }
+      assert.deepEqual(errors, []); await ctx.close();
+      c.batches.splice(1440); c.block = HEAD;
+    }
   }
 } finally { await b.close(); }

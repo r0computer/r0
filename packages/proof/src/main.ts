@@ -69,8 +69,12 @@ const timeline = new Timeline($('roots'), (id) => { picked = id; followNewest = 
 let shown = DAY;             // the span the line shows (X1-empty: wider when the last 24 h has no receipt batch)
 $('replay').addEventListener('click', () => ($('replay').dataset.on ? (timeline.stop(), paint()) : timeline.replay()));
 
+$('older').addEventListener('click', () => timeline.move(-1));
+$('newer').addEventListener('click', () => timeline.move(1));
+
 function details() {
   const b = batches.get(picked), box = $('picked');
+  ($('older') as HTMLButtonElement).disabled = !timeline.can(-1); ($('newer') as HTMLButtonElement).disabled = !timeline.can(1);
   if (!b) { box.replaceChildren(h('p', { class: 'sub' }, head ? 'No batch to show yet.' : 'Reading the chain…')); return; }
   const key = `${b.batch}:${ownOf(b) ?? ''}:${notaryOf(b)}:${shieldedOf(b)}`;
   if (box.dataset.key === key) { const t = box.querySelector('[data-ago]'); if (t) t.textContent = ago(now() - b.time); return; } // no repeat for screen readers

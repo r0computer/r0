@@ -33,15 +33,23 @@
         <button type="button" id="replay" disabled>Replay 24 h</button>
       </div>
       <p id="span-note" class="sub span-note" role="status" hidden></p>
-      <div id="roots" class="roots"></div>
+      <div class="tree-wrap">
+        <div id="roots" class="roots"></div>
+        <div class="picked">
+          <div id="picked" aria-live="polite"></div>
+          <div class="pick-nav"><button type="button" id="older" disabled>Older</button><button type="button" id="newer" disabled>Newer</button></div>
+        </div>
+      </div>
       <ul class="legend" aria-label="Legend">
-        <li><svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="3.5" class="lg-dot"/></svg>Receipt batch, with its Merkle tree below (the newest in green)</li>
-        <li><svg width="14" height="14" aria-hidden="true"><rect x="4" y="4" width="6" height="6" class="lg-key"/></svg>Key log update: r0's public list of its keys, app builds and blocked enclaves. Not receipts.</li>
+        <li><svg width="16" height="16" aria-hidden="true"><path d="M2 14A12 12 0 0 1 14 2" class="lg-ring"/></svg>The inner ring is the chain</li>
+        <li><svg width="16" height="16" aria-hidden="true"><path d="M2 14L14 2" class="lg-line"/></svg>A branch is an hour</li>
+        <li><svg width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="2.5" class="lg-dot"/></svg>A dot is a batch r0 stored in one transaction (the newest in green)</li>
+        <li><svg width="16" height="16" aria-hidden="true"><path d="M3 13L8 8M8 8L13 6M8 8L10 14" class="lg-twig"/></svg>Its twigs are its Merkle tree, one tip per receipt</li>
       </ul>
-      <div id="picked" class="picked" aria-live="polite"></div>
       <details class="note"><summary>What you are looking at</summary>
-        <p>The line is the chain; time runs from left to right, with more room for the last hour. Each point is a batch of receipts that r0 stored in one transaction. The roots below it are the batch's Merkle tree: one tip for each receipt, joined in pairs until one hash is left, the root. Only the root is on the chain. Changing any receipt would change it. The number of receipts and the shape of the tree are real; the small bends come from the root hash.</p>
-        <p>Small squares on the line are heads of r0's public key log, stored with the same contract: the list of r0's keys, app builds, TLS certificates and blocked enclaves. They are not receipts and are not counted. Notary entries (32-byte hashes of other people's work that someone paid r0 to timestamp) go into the same batches; they are counted apart under Notary entries and never as receipts. When the last 24 hours has no receipt batch, the line widens to 3 or 7 days so the latest batches stay in view, with an even scale (each day the same width); the heading says which.</p>
+        <p>The drawing is the shown span as one tree seen from above. The inner ring is the chain. Time runs clockwise, from the top right to now at the top left. Each branch from the ring is an hour; an hour without a batch has no branch. Each dot is a batch of receipts that r0 stored in one transaction. The twigs beyond it are the batch's Merkle tree: one tip for each receipt, joined in pairs until one hash is left, the root. Only the root is on the chain; changing any receipt would change it. At most 16 tips are drawn per batch, and on very busy days one line per batch; the box with the picked batch gives the real number. The number in the middle counts the receipts in the shown span.</p>
+        <p>Tap or click anywhere on the drawing to pick the nearest batch, or use Older, Newer and the arrow keys. The list by day below has every batch as text.</p>
+        <p>Heads of r0's public key log (the list of r0's keys, app builds, TLS certificates and blocked enclaves) are stored by the same contract; they are not receipts and are not drawn. Notary entries (32-byte hashes of other people's work that someone paid r0 to timestamp) go into the same batches; they are counted apart under Notary entries and never as receipts. When the last 24 hours has no receipt batch, the drawing shows the last 3 or 7 days so the latest batches stay in view; the heading says which.</p>
       </details>
     </section>
 
