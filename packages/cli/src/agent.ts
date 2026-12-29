@@ -13,6 +13,7 @@ import { readTools, readToolChoice, readToolCalls } from '../../attest/src/toolC
 import { creditsAfter, unspentOf, purchaseOver, DOUBT_WAIT_MS } from '../../attest/src/creditSettle.ts';
 import { buyCall } from '../../attest/src/buyCall.ts';
 import { decodeToken, spentId, tokenKeyId, issuerKeyId, type SavedPending } from '../../attest/src/credits.ts';
+import { stallFetch, StalledError } from './stallFetch.ts';
 import { SHIELDED_PREFIX, SHIELDED_LABEL, programTickets, shieldedCompletion, type ShieldedSetup } from './shieldedClient.ts';
 
 export const MAX_BODY = 2_000_000;
@@ -333,6 +334,7 @@ function sampling(b: Record<string, unknown>): Sampling | string {
  *  alike, and says nothing about what to do. It can also break after the request went out, so this never says "not sent". */
 export function plainError(e: any): string {
   const m = String(e?.message ?? '').trim();
+  if (e instanceof StalledError || (e?.code === 'stalled' && e?.name === 'StalledError')) return m;
   if (notOurs(e)) return NOT_OURS_TEXT;
   if (!/^(fetch failed|failed to fetch|load failed|terminated|network error|networkerror when attempting to fetch resource\.?)$/i.test(m)) return m || 'failed';
   const code = e?.cause?.code;
@@ -375,6 +377,9 @@ export const FREE_USED_UP_CODE = 'free_credits_used_up';
 export const RATE_LIMITED = 'rate_limited';
 const relayBusy = (e: any, m: string) => !!e?.notSent && /^Too many requests from this connection/.test(m);
 const rateLimited = (m: string) => new Response(JSON.stringify({ error: { message: m, type: 'r0_error', code: RATE_LIMITED } }), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '60' } });
+/** NIGHT-48c: the connection went silent (stallFetch); its own code, so a program can tell it from r0 being down. */
+export const STALLED_CODE = 'stalled';
+const stalledErr = (e: any, m: string) => e instanceof StalledError || e?.code === STALLED_CODE || /^The connection to r0 sent nothing for \d+ seconds/.test(m);
 const freeGone = (e: any, m: string) => e?.status === 429 && /free credits/i.test(m) && /used up/i.test(m);
 
 /** NIGHT-4z: the request fields r0 reads (and the usual ones of OpenAI's clients that it lets through). */
@@ -448,7 +453,9 @@ export interface ServeOptions extends Options { /** NIGHT-4e: docs page (path#an
   /** OC1: each receipt as it arrives, to keep on this computer (r0 endpoint writes them to ~/.r0/receipts.jsonl) */
   onReceipt?: (receipt: unknown, model: string) => void;
   /** S1-dev: Shielded models ("shielded/..."), only when named, with an invite code; tickets kept in `pool` */
-  shielded?: ShieldedSetup }
+  shielded?: ShieldedSetup;
+  /** NIGHT-48c: how long a connection may stay silent before a request ends (default 75 s; for tests) */
+  stallMs?: number }
 
 /** S1-dev: the only fields a Shielded request may carry; anything else is refused rather than silently dropped. */
 const SHIELDED_FIELDS = new Set(['model', 'messages', 'max_tokens', 'max_completion_tokens', 'stream', 'stream_options', 'tools', 'tool_choice', 'n']);
@@ -456,7 +463,9 @@ const SHIELDED_FIELDS = new Set(['model', 'messages', 'max_tokens', 'max_complet
 /** The request handler (fetch-style), so it runs under node:http and in tests. */
 export function agentHandler(o: ServeOptions) {
   const log = o.log ?? (() => {});
-  const { tokens: pool, token: _bearer, log: _log, strict: _strict, onReceipt: _onReceipt, shielded: sh, ...base } = o;
+  const { tokens: pool, token: _bearer, log: _log, strict: _strict, onReceipt: _onReceipt, shielded: sh, stallMs, ...given } = o;
+  // NIGHT-48c: every request this client makes ends with a plain sentence when the connection goes silent
+  const base = { ...given, fetchImpl: stallFetch(o.fetchImpl ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init)), stallMs) };
   const shTickets = sh ? programTickets({ ...base, ...sh }) : undefined;
   const keep = (res: { sent: boolean; receipt?: unknown; model: string }) => { if (res.sent && res.receipt) try { o.onReceipt?.(res.receipt, res.model); } catch { /* a full disk must not lose the answer */ } };
   return async (req: Request): Promise<Response> => {
@@ -466,7 +475,7 @@ export function agentHandler(o: ServeOptions) {
     const one = /^\/(?:v1\/)?models\/(.+)$/.exec(url.pathname);
     if (req.method === 'GET' && (url.pathname === '/v1/models' || url.pathname === '/models' || one)) {
       let cfg: any, why = '';
-      try { cfg = await config({ api: o.api, fetchImpl: o.fetchImpl }); } catch (e) { why = plainError(e); /* no network, wrong api, not JSON */ }
+      try { cfg = await config({ api: o.api, fetchImpl: base.fetchImpl }); } catch (e) { why = plainError(e); /* no network, wrong api, not JSON */ }
       if (!Array.isArray(cfg?.models)) return err(502, `r0 could not be reached: the model list did not load${why ? ` (${why})` : ''}`, 'r0_error');
       const now = Math.floor(Date.now() / 1000);
       // S1-dev: Shielded models only when asked for by name (?shielded=1), never mixed into the default list
@@ -539,7 +548,7 @@ export function agentHandler(o: ServeOptions) {
         if (notListed(e)) return new Response(JSON.stringify({ error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } }), { status: 404, headers: { 'content-type': 'application/json' } });
         if (e?.code === NO_CREDITS) return err(402, m, 'r0_error', NO_CREDITS);
         if (relayBusy(e, m)) return rateLimited(m);
-        return err(e?.status === 429 ? 429 : 502, m, 'r0_error', freeGone(e, m) ? FREE_USED_UP_CODE : undefined);
+        return err(e?.status === 429 ? 429 : 502, m, 'r0_error', freeGone(e, m) ? FREE_USED_UP_CODE : stalledErr(e, m) ? STALLED_CODE : undefined);
       }
     }
 
@@ -560,7 +569,7 @@ export function agentHandler(o: ServeOptions) {
             if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: res.usage ?? null });
             log(`answered model=${res.model} ms=${Date.now() - t0} stream credits_left=${o.tokens?.left() ?? 'free'}`);
           }
-        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : freeGone(e, m) ? { code: FREE_USED_UP_CODE } : relayBusy(e, m) ? { code: RATE_LIMITED } : {}) } }); log(`error ${m}`); }
+        } catch (e: any) { const m = freeUsedUp(plainError(e), !o.tokens, o.freeHint); send(notListed(e) ? { error: { message: notListedText(e), type: 'invalid_request_error', code: 'model_not_found' } } : { error: { message: m, type: 'r0_error', ...(e?.code === NO_CREDITS ? { code: NO_CREDITS } : freeGone(e, m) ? { code: FREE_USED_UP_CODE } : relayBusy(e, m) ? { code: RATE_LIMITED } : stalledErr(e, m) ? { code: STALLED_CODE } : {}) } }); log(`error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },
@@ -583,7 +592,7 @@ export function agentHandler(o: ServeOptions) {
     const maxTokens = typeof b.max_tokens === 'number' ? b.max_tokens : typeof b.max_completion_tokens === 'number' ? b.max_completion_tokens : undefined;
     const r0 = (swapped: object) => ({ verification: { state: 'shielded', provider: 'shielded' }, shielded: { note: SHIELDED_LABEL, swapped } });
     const go = (onDelta?: (t: string) => void, onReasoning?: (t: string) => void, onToolCalls?: (d: unknown[]) => void) => shieldedCompletion({ ...base, ...sh!, tickets: shTickets! }, { model, messages: messages as any, maxTokens, tools, toolChoice, onDelta, onReasoning, onToolCalls, signal });
-    const fail = (e: any) => { const m = plainError(e); log(`shielded error ${m}`); return err([400, 403, 404, 413, 429].includes(e?.status) ? e.status : e?.status === 503 ? 503 : 502, m, [400, 404, 413].includes(e?.status) ? 'invalid_request_error' : 'r0_error'); };
+    const fail = (e: any) => { const m = plainError(e); log(`shielded error ${m}`); return err([400, 403, 404, 413, 429].includes(e?.status) ? e.status : e?.status === 503 ? 503 : 502, m, [400, 404, 413].includes(e?.status) ? 'invalid_request_error' : 'r0_error', stalledErr(e, m) ? STALLED_CODE : undefined); };
     if (!stream) {
       try {
         const res = await go();
@@ -602,7 +611,7 @@ export function agentHandler(o: ServeOptions) {
           send({ id, object: 'chat.completion.chunk', created, model, choices: [{ index: 0, delta: {}, finish_reason: res.finish }], r0: r0(res.swapped) });
           if ((b.stream_options as any)?.include_usage === true) send({ id, object: 'chat.completion.chunk', created, model, choices: [], usage: null });
           log(`answered shielded model=${model} ms=${Date.now() - t0} stream`);
-        } catch (e: any) { send({ error: { message: plainError(e), type: 'r0_error' } }); log(`shielded error ${plainError(e)}`); }
+        } catch (e: any) { const m = plainError(e); send({ error: { message: m, type: 'r0_error', ...(stalledErr(e, m) ? { code: STALLED_CODE } : {}) } }); log(`shielded error ${m}`); }
         ctl.enqueue(enc.encode('data: [DONE]\n\n'));
         ctl.close();
       },

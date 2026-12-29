@@ -73,7 +73,7 @@ export function r0Client(r0: R0Like, opts: { maxTokens?: number } = {}): ModelCl
         return { state: v.state, provider: v.provider ?? '', verifiedAt: full.verifiedAt, full, ...(bad ? { reason: String(bad.label ?? bad.id) } : {}) };
       }
       // NIGHT-3: r0 not reachable (no network) is not a failed check: said as 'not checked'
-      catch (e) { const m = (e as Error).message; return { state: /could not be reached|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m) ? 'unreachable' : 'failed', provider: '', reason: m }; }
+      catch (e) { const m = (e as Error).message; return { state: /could not be reached|sent nothing for|fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(m) ? 'unreachable' : 'failed', provider: '', reason: m }; }
     },
     /** NIGHT-4ah: the Verified model ids r0 lists now; undefined when r0 cannot be asked (then nothing is hidden) */
     async listed() { try { return (await r0.models.list()).data.map((m) => m.id); } catch { return undefined; } },

@@ -4,6 +4,7 @@
 // r0's servers never see it in readable form; the answer comes back with an r0 receipt. Payment: blind credits from
 // x402 (Base Sepolia test USDC, from the agent's own key) or the public free tier, exactly as `r0 serve` (W6).
 // Protocol: JSON-RPC 2.0, one message per line on stdin/stdout. Nothing else is ever written to stdout.
+import { stallFetch } from './stallFetch.ts';
 import type { ChatMessage } from '../../attest/src/client.ts';
 import { chat, sendable, verifyEnclave, verifyReceiptFile, DEFAULT_API, type Options } from './sdk.ts';
 import type { TokenSource } from './agent.ts';
@@ -89,9 +90,11 @@ export const toolsFor = (remote?: boolean) => (remote ? TOOLS.map((t) => (REMOTE
 
 /** One tool call. Errors a model can act on come back as tool results with isError, not as protocol errors. */
 export async function callTool(o: McpOptions, name: string, args: Json = {}): Promise<Json> {
-  const { tokens: pool, strict, log: _l, version: _v, remote, ...base } = o;
+  const { tokens: pool, strict, log: _l, version: _v, remote, ...given } = o;
+  // NIGHT-48c: a silent connection ends with a plain sentence instead of a tool call that never returns
+  const base = { ...given, fetchImpl: stallFetch(o.fetchImpl ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init))) };
   if (name === 'r0_models') {
-    const cfg: any = await (await (o.fetchImpl ?? fetch)((o.api ?? DEFAULT_API) + '/config')).json();
+    const cfg: any = await (await base.fetchImpl((o.api ?? DEFAULT_API) + '/config')).json();
     const models = (cfg.models ?? []).map((m: any) => ({ id: m.id, name: m.name ?? m.id, provider: m.provider, credits: m.credits, images: !!m.images, here: sendable(m) }));
     const lines = models.map((m: any) => `${m.id}  ${m.name} (${m.provider}), ${m.credits ?? 1} credit${m.credits === 1 ? '' : 's'} a message${m.images ? ', reads images in the app' : ''}${m.here ? '' : ' [needs a newer r0 command line]'}`);
     return { content: [text(lines.length ? lines.join('\n') : 'No model is offered right now.')], structuredContent: { models } };

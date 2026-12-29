@@ -144,6 +144,28 @@ describe('X3 client', () => {
     await expect(r0.chat.completions.create({ messages: [] })).rejects.toMatchObject({ type: 'invalid_request_error', status: 400 });
     expect((await r0.models.list()).data.length).toBeGreaterThan(0);
   });
+  it('NIGHT-48c: a connection that goes silent before or during an answer ends in words, not after minutes', async () => {
+    // Every body handed out goes quiet once `stall` is set (no bytes, no close), and a new request then gets no answer.
+    let stall = false;
+    const quiet = (sig?: AbortSignal | null) => new Promise<never>((_, no) => { const g = () => no(sig?.reason); if (sig?.aborted) g(); else sig?.addEventListener('abort', g, { once: true }); });
+    const g = (async (i: any, init: RequestInit = {}) => {
+      if (stall) return quiet(init.signal);
+      const r = await f(i, init); if (!r.body) return r;
+      const rd = r.body.getReader();
+      return new Response(new ReadableStream<Uint8Array>({ async pull(c) { if (stall) return quiet(init.signal); const x = await rd.read(); if (x.done) c.close(); else c.enqueue(x.value); } }), { status: r.status, headers: r.headers });
+    }) as typeof fetch;
+    const r0 = new R0({ free: true, api: API, fetchImpl: g, stallMs: 400 } as any);
+    const s: any = await r0.chat.completions.create({ messages: ask, stream: true });
+    const t0 = Date.now(); let text = '';
+    const e: any = await (async () => { for await (const c of s) { text += c.choices?.[0]?.delta?.content ?? ''; if (text) stall = true; } })().catch((x) => x);
+    expect(text.length).toBeGreaterThan(0);
+    expect(e).toBeInstanceOf(R0Error); expect(e.message).toMatch(/^The connection to r0 sent nothing for \d+ seconds, so r0 stopped waiting/);
+    expect(e.message).toMatch(/Check the internet connection of this computer/);
+    expect(e.code).toBe('stalled');
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    const e2: any = await new R0({ free: true, api: API, fetchImpl: g, stallMs: 400 } as any).chat.completions.create({ messages: ask }).catch((x) => x);
+    expect(e2).toBeInstanceOf(R0Error); expect(e2.message).toMatch(/^The connection to r0 sent nothing for/); expect(e2.code).toBe('stalled'); expect(e2.status).toBe(502);
+  });
   it('a lost connection is told in words, before and during an answer', async () => {
     const down = async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); };
     for (const stream of [false, true]) {

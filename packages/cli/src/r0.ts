@@ -35,6 +35,7 @@
 // Options: --api URL (default https://app.r0.computer/api), --json. Exit code 1 if any check fails (with --strict, also
 // on any warning: verify-enclave exits 1, chat sends nothing).
 // Also importable: import { verifyEnclave, verifyReceiptFile, verifyAppBuild, status } from './r0.mjs'
+import { stallFetch } from './stallFetch.ts';
 import { strictReason } from '../../attest/src/strict.ts';
 import { chainText } from '../../attest/src/anchorCheck.ts';
 import { advisoryTable, advisoryLines } from '../../attest/src/advisories.ts';
@@ -182,7 +183,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
   if (flags.relay !== undefined && (typeof flags.relay !== 'string' || (flags.relay !== 'enclave' && !/^https?:\/\//.test(flags.relay)))) { out('--relay needs the relay URL (https://...), or "enclave" for the enclave relay at Phala Cloud'); return 2; }
   let savedConfig: any;
   if (typeof flags.config === 'string') { try { savedConfig = JSON.parse(fs.readFileSync(flags.config, 'utf8')); } catch { out('--config: not a readable configuration file (make one with "r0 save-config FILE")'); return 2; } }
-  const net = { api, fetchImpl, ...(flags.relay === 'enclave' ? { enclaveRelay: true } : typeof flags.relay === 'string' ? { relayUrl: flags.relay } : {}), ...(flags['plain-ohttp'] === true ? { plainOhttp: true } : {}), ...(savedConfig ? { savedConfig } : {}) };
+  // NIGHT-48c: requests over a silent connection end with a plain sentence after 75 s (Node waits about five minutes)
+  const net = { api, fetchImpl: stallFetch(fetchImpl ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init))), ...(flags.relay === 'enclave' ? { enclaveRelay: true } : typeof flags.relay === 'string' ? { relayUrl: flags.relay } : {}), ...(flags['plain-ohttp'] === true ? { plainOhttp: true } : {}), ...(savedConfig ? { savedConfig } : {}) };
   const json = !!flags.json;
   const fail = (checks: Check[]) => (checks.some((c) => c.status === 'fail') ? 1 : 0);
   try {
