@@ -124,7 +124,7 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
         <div class="tx-result send-card" role="group" aria-label="Review the send" tabIndex={-1} ref={cardRef}>
           <p><b>Send {rev.text} on Base</b>{rev.usd !== undefined && asset !== 'USDC' && <span class="muted"> (about {usdText(rev.usd)} USD)</span>}</p>
           <p class="small">To {S.label ? <><b>{S.label}</b> <span class="muted">(your label)</span></> : S.name ? <b>{S.name}</b> : 'this address'}{S.knownName && <> · <b>{S.knownName}</b> <span class="muted">(checked both ways)</span></>}{S.name && S.bothWays && <span class="muted"> (checked both ways)</span>}:</p>
-          <p class="mono send-addr" aria-label={`Full address ${S.address}`}>{'0x ' + S.address.slice(2).match(/.{1,4}/g)!.join(' ')}</p>
+          <p class="mono send-addr" aria-label={`Full address ${S.address}`}>{/* NIGHT-47b: a group never breaks across lines */}{['0x', ...S.address.slice(2).match(/.{1,4}/g)!].map((g, i) => <>{i ? ' ' : ''}<span>{g}</span></>)}</p>
           {S.block ? <p class="error" role="alert">{S.block}</p> : rev.usd !== undefined && rev.usd > rev.max ? <p class="error" role="alert">{rev.text} is about {usdText(rev.usd)} USD, above r0's limit of {rev.max} USD per send. Nothing was sent. Send less, or use your wallet app directly.</p> : <>
             {rev.again && !done && <p class="error small" role="alert">{rev.again}</p>}
             {S.notes.length > 0 && <ul class="tx-flags">{S.notes.map((n) => <li class="flag-warn"><span class="tx-pill">Check</span> {n}</li>)}</ul>}

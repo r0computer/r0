@@ -36,10 +36,17 @@ async function prep(ctx) {
   if (which === 'webkit' && process.env.R0_WEBKIT_MODERN !== '1') await ctx.addInitScript(OLD_SAFARI);
   return ctx;
 }
+// NIGHT-47b: R0_PHONE_W=320 narrows every phone-sized context (viewport width up to 430 px) to that width, so tests
+// written for 390 px also cover the smallest phones still in use (320 px: iPhone SE 1st gen, small Androids).
+const PHONE_W = Math.round(Number(process.env.R0_PHONE_W) || 0);
+function narrow(o) {
+  const v = o?.viewport;
+  return PHONE_W && v && v.width <= 430 ? { ...o, viewport: { ...v, width: PHONE_W } } : o;
+}
 function deviceOpts(o = {}) {
-  if (!iphone) return o;
+  if (!iphone) return narrow(o);
   const { defaultBrowserType, ...d } = devices['iPhone 15'];
-  return { ...d, ...o };
+  return narrow({ ...d, ...o, viewport: o.viewport ?? d.viewport });
 }
 function wrapBrowser(b) {
   return new Proxy(b, {

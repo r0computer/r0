@@ -263,6 +263,10 @@ try {
     await card.getByLabel('I compared the full address with the one the recipient gave me').check();
     assert.equal(await go.isDisabled(), true, 'Send must wait until the user checked');
     await p.screenshot({ path: `${out}/b2-asked-${name}.png`, caret: 'initial' });
+    // NIGHT-47b: the full address to compare breaks only between its 4-character groups (seen cut as '982' / 'E' at 320 px)
+    const groups = await p.locator('.send-addr span').evaluateAll((els) => els.map((e) => ({ t: e.textContent, n: e.getClientRects().length })));
+    assert.equal(groups.length, 11, 'address shown as 0x + 10 groups');
+    assert.deepEqual(groups.filter((g) => g.n !== 1), [], 'no address group split across lines');
     await auditOrThrow(p, `send asked ${name}`, { dialog: '[role=dialog]' });
     await warn.getByRole('button', { name: 'I checked my wallet' }).click();
     await warn.waitFor({ state: 'detached' });
