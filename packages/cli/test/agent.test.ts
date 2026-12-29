@@ -314,6 +314,33 @@ describe('U-devapi: settings, thinking, web pages', () => {
       expect(await status((locked.address() as any).port, { host: 'host.docker.internal', authorization: 'Bearer secret' })).toBe(200);
     } finally { s.close(); locked.close(); }
   });
+  it('NIGHT-51d: a stop lets answers finish, then ends the ones still open with a sentence instead of a cut connection', async () => {
+    const wait = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
+    let delay = 0;
+    const slow = (async (u: any, i?: any) => { if (String(u).endsWith('/relay')) await wait(delay); return f(u, i); }) as typeof fetch;
+    const ask = (port: number, stream: boolean) => fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream }) });
+    // an answer that ends within the grace is not touched
+    const a = await serve({ api: API, fetchImpl: slow, port: 0 }), pa = (a.address() as any).port;
+    delay = 300;
+    const whole = ask(pa, true).then((r) => r.text());
+    await wait(100);
+    expect(a.inProgress()).toBe(1);
+    expect(await a.drain(5_000)).toBe(0);
+    const w = await whole;
+    expect(w).not.toContain('server_stopping'); expect(w).toMatch(/"finish_reason":"stop"[\s\S]*data: \[DONE\]/);
+    // answers still open after the grace: a stream gets an error event and [DONE], a plain request a 503, both in words
+    const b = await serve({ api: API, fetchImpl: slow, port: 0 }), pb = (b.address() as any).port;
+    delay = 3_000;
+    const st = ask(pb, true).then((r) => r.text()), plain = ask(pb, false).then(async (r) => ({ status: r.status, j: await r.json() as any }));
+    await wait(150);
+    expect(b.inProgress()).toBe(2);
+    expect(await b.drain(100)).toBe(2);
+    const t = await st;
+    expect(t).toContain('"code":"server_stopping"'); expect(t).toContain('r0 serve was stopped on this computer before this answer ended'); expect(t.endsWith('data: [DONE]\n\n')).toBe(true);
+    const p = await plain;
+    expect(p.status).toBe(503); expect(p.j.error.code).toBe('server_stopping');
+    await expect(fetch(`http://127.0.0.1:${pb}/v1/models`)).rejects.toThrow(); // it takes no new requests
+  });
 });
 
 describe('U-tools: tool calls and JSON answers', () => {

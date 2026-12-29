@@ -55,6 +55,8 @@ import { isChatProof, checkChatProof, auditSummary } from '../../attest/src/chat
 import { parseWitnesses, witnessPublicKey } from '../../attest/src/witness.ts';
 import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
 import type { Check } from '../../attest/src/types.ts';
+/** NIGHT-51d: how long r0 serve lets answers in progress finish after a stop (docker stop waits 10 s before it kills). */
+export const DRAIN_MS = 5_000;
 import { printable } from '../../code/src/visible.ts';
 
 export * from './sdk.ts';
@@ -391,8 +393,14 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
         out(`receipts: ${path.join(r0dir, 'receipts.jsonl')}; a message is never sent when a check fails${strict ? ', nor when one warns (--strict)' : ' (add --strict to refuse on warnings too)'}`);
         out(`OpenCode: put this in opencode.json (docs.r0.computer/opencode):\n${JSON.stringify(openCodeConfig(a.port), null, 2)}`);
       }
-      await new Promise<void>((done) => { process.once('SIGINT', done); process.once('SIGTERM', done); });
-      s.close();
+      // NIGHT-51d: a stop (Ctrl+C, docker stop, systemctl restart) used to cut every answer in progress: the program on
+      // the other end got a broken connection ('terminated', 'Connection error.') and no word. Now answers in progress
+      // get DRAIN_MS to finish, and those still open end with a sentence and code server_stopping; a second stop ends at once.
+      const sig = await new Promise<string>((done) => { process.once('SIGINT', () => done('SIGINT')); process.once('SIGTERM', () => done('SIGTERM')); });
+      const n = s.inProgress();
+      if (n) { out(`stopping (${sig}): ${n === 1 ? '1 answer in progress gets' : `${n} answers in progress get`} up to ${DRAIN_MS / 1000} s to finish; stop again to end now`); process.once('SIGINT', () => process.exit(130)); process.once('SIGTERM', () => process.exit(143)); }
+      const cut = await s.drain(DRAIN_MS);
+      if (cut) out(`ended ${cut} answer${cut === 1 ? '' : 's'} still in progress, with a message saying r0 serve was stopped`);
       return 0;
     }
     if (cmd === 'mcp') {

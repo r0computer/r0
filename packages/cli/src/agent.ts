@@ -625,23 +625,49 @@ export async function serve(o: ServeOptions & { port: number; host?: string }) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('r0 serve listens on this machine only (127.0.0.1): anyone who reaches it could spend your credits');
   const http = await import('node:http');
   const handle = agentHandler(o);
-  const server = http.createServer(async (req, res) => { try {
+  // NIGHT-51d: requests in progress, so that a stop (docker stop, systemctl restart, Ctrl+C) can end them in words
+  const open = new Set<{ cut: (why: string) => void; done: Promise<void> }>();
+  const server = http.createServer(async (req, res) => { let end!: () => void; const me = { cut: (_: string) => {}, done: new Promise<void>((ok) => (end = ok)) }; open.add(me); try {
     if (!o.token && fromWebPage(req.headers)) { req.resume(); res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'this endpoint is for programs on this machine, not for web pages (a website could spend your credits)', type: 'authentication_error' } })); return; }
     const ac = new AbortController();
     res.on('close', () => { if (!res.writableEnded) ac.abort(); });
     const chunks: Buffer[] = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > MAX_BODY) { res.writeHead(413).end(); return; } chunks.push(c as Buffer); }
     const headers = new Headers(); for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') headers.set(k, v);
-    const r = await handle(new Request(`http://${host}${req.url}`, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks), signal: ac.signal }));
+    let cutWhy: string | undefined; const cutP = new Promise<null>((ok) => { me.cut = (why) => { cutWhy = why; ok(null); }; });
+    const stopped = () => { ac.abort(); if (!res.headersSent) res.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: cutWhy, type: 'r0_error', code: STOPPING_CODE } })); };
+    const r = await Promise.race([handle(new Request(`http://${host}${req.url}`, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : Buffer.concat(chunks), signal: ac.signal })), cutP]);
+    if (!r) { stopped(); return; }
     res.writeHead(r.status, Object.fromEntries(r.headers));
-    if (r.body) { const rd = r.body.getReader(); for (;;) { const { done, value } = await rd.read(); if (done) break; res.write(value); } }
+    if (r.body) {
+      const rd = r.body.getReader(), sse = /event-stream/.test(r.headers.get('content-type') ?? '');
+      for (;;) {
+        const x = await Promise.race([rd.read(), cutP]);
+        if (!x) { if (sse) res.write(`data: ${JSON.stringify({ error: { message: cutWhy, type: 'r0_error', code: STOPPING_CODE } })}\n\ndata: [DONE]\n\n`); rd.cancel().catch(() => {}); ac.abort(); break; }
+        if (x.done) break; res.write(x.value);
+      }
+    }
     res.end();
-  } catch { /* a malformed address, or the caller went away: never the end of the server */ if (!res.headersSent) res.statusCode = 400; res.end(); } });
+  } catch { /* a malformed address, or the caller went away: never the end of the server */ if (!res.headersSent) res.statusCode = 400; res.end(); } finally { open.delete(me); end(); } });
   // NIGHT-4v: a port already taken (a second r0 serve, another dev server) was an unhandled 'error' event: Node's
   // stack trace and exit. Now a plain sentence with what to do.
   await new Promise<void>((ok, no) => {
     server.once('error', (e: any) => no(new Error(e?.code === 'EADDRINUSE' ? `port ${o.port} on this machine is already in use (another r0 serve, or another program). Stop that one, or pick a free port: --port ${o.port + 1}` : e?.code === 'EACCES' ? `port ${o.port} needs administrator rights on this machine; pick a port above 1024, such as --port 8790` : `could not listen on ${host}:${o.port} (${e?.code ?? e?.message ?? e})`)));
     server.listen(o.port, host, () => { server.removeAllListeners('error'); ok(); });
   });
-  return server;
+  /** NIGHT-51d: stop taking requests, give the ones in progress up to `ms` to finish, then end each one still open
+   *  with a sentence (an error event before [DONE] in a stream, a 503 otherwise) instead of a cut connection.
+   *  Returns how many were still open and were ended so. */
+  const drain = async (ms: number, why = STOPPING_TEXT): Promise<number> => {
+    server.close(); server.closeIdleConnections?.();
+    const left = [...open];
+    if (left.length) await Promise.race([Promise.all(left.map((x) => x.done)), new Promise((ok) => setTimeout(ok, ms).unref())]);
+    const cut = [...open]; for (const x of cut) x.cut(why);
+    await Promise.race([Promise.all(cut.map((x) => x.done)), new Promise((ok) => setTimeout(ok, 1000).unref())]);
+    server.closeAllConnections?.();
+    return cut.length;
+  };
+  return Object.assign(server, { drain, inProgress: () => open.size });
 }
+export const STOPPING_CODE = 'server_stopping';
+export const STOPPING_TEXT = 'r0 serve was stopped on this computer before this answer ended. Start it again and send the request again';
