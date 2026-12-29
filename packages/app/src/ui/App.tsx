@@ -23,6 +23,7 @@ import { strictMode, setStrictMode } from '../lib/strict.ts';
 import { spellcheckOn, setSpellcheckOn } from '../lib/typing.ts';
 import { useTextField } from './useTyping.ts';
 import { TEXT_SIZES, setTextSize, textSize } from '../lib/textSize.ts';
+import { CONTRASTS, contrast, setContrast } from '../lib/contrast.ts';
 import { OptsRow } from './OptsRow.tsx';
 import { PageWarning } from './PageWarning.tsx';
 import { quickOn, setQuickOn, effortFor, autoQuickOn, setAutoQuickOn, shortByDefault } from '../lib/quick.ts';
@@ -1812,6 +1813,8 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
         : m && <><button class="btn ghost" onClick={onLock}>Lock now</button><AutoLock /></>}
       <h3>Text size</h3>
       <TextSize />
+      <h3>Contrast</h3>
+      <Contrast />
       <h3>Answer ready notice</h3>
       <DoneNotice />
       <InstallApp />
@@ -2139,6 +2142,14 @@ function TextSize() {
   return (<>
     <Select label="Text size" value={v} options={TEXT_SIZES} onChange={(x) => { setTextSize(x); setV(x); }} />
     <p class="small muted">For this device. r0 also follows the text size set in your browser.</p>
+  </>);
+}
+
+function Contrast() {
+  const [v, setV] = useState(contrast());
+  return (<>
+    <Select label="Contrast" value={v} options={CONTRASTS} onChange={(x) => { setContrast(x); setV(x); }} />
+    <p class="small muted">Stronger makes every border and grey text easier to see. For this device. r0 also follows the Increase contrast setting of your device.</p>
   </>);
 }
 

@@ -8,6 +8,7 @@ import { render, options } from 'preact';
 import { Start } from './ui/Start.tsx';
 import { startPageWatch, ownMutation } from './lib/pageWatch.ts';
 import { applyTextSize } from './lib/textSize.ts';
+import { applyContrast } from './lib/contrast.ts';
 import { takePreviewLink, onOtherTab } from './lib/tradePreview.ts';
 import { takeSvagLink } from './lib/svagLink.ts';
 import './style.css';
@@ -17,6 +18,7 @@ import { takeShare } from './lib/shareTarget.ts';
 startPageWatch(document, options, import.meta.env.DEV);
 installImeGuard(window); // U-ime: before every other key handler
 applyTextSize(); // before the first paint
+applyContrast(); // NIGHT-52a: before the first paint
 takeShare(); // NIGHT-1u: a share from the system share sheet, asked of the service worker at once
 takePreviewLink(); // MAIN-test: an owner preview link is read once and taken out of the address bar
 takeSvagLink(); // SVAG-in: the hidden entry #/svag switches the SVAG chip on for this device

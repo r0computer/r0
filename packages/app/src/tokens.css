@@ -80,6 +80,13 @@
   --t-med: 200ms;
 }
 
+/* NIGHT-52a: stronger contrast, for "Increase contrast" on the device (prefers-contrast: more) or Settings > Contrast
+   (lib/contrast.ts holds the same values for the setting; a unit test keeps them equal). The thin borders of the
+   standard look are about 1.3:1 to 1.9:1 on black; here every border is at least 3:1, grey text at least 9:1. */
+@media (prefers-contrast: more) {
+  :root { --line: #6b6b6b; --line-strong: #9a9a9a; --mut: #b8b8b8; --fg: #f2f2f2; --code-com: #b0b0b0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root { --t-fast: 0ms; --t-med: 0ms; }
 }
