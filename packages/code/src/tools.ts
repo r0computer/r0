@@ -155,6 +155,23 @@ export function nearMatch(t: string, oldText: string, newText: string): { text?:
   return { why: NOT };
 }
 
+/** NIGHT-50c: `abs` with each missing part replaced by the one name in its folder that is the same text in another
+ *  Unicode form (NFC/NFD), or undefined when there is none or more than one. */
+export function sameForm(abs: string): string | undefined {
+  const parts: string[] = [];
+  let cur = abs;
+  while (!fs.existsSync(cur)) { const up = path.dirname(cur); if (up === cur) return undefined; parts.unshift(path.basename(cur)); cur = up; }
+  let changed = false;
+  for (let i = 0; i < parts.length; i++) {
+    let names: string[] = [];
+    try { names = fs.readdirSync(cur); } catch { /* unreadable: the rest as given */ }
+    const want = parts[i].normalize('NFC'), hit = names.filter((n) => n !== parts[i] && n.normalize('NFC') === want);
+    if (hit.length !== 1 || names.includes(parts[i])) return changed ? path.join(cur, ...parts.slice(i)) : undefined;
+    cur = path.join(cur, hit[0]); changed = true;
+  }
+  return changed ? cur : undefined;
+}
+
 export class Workspace {
   readonly root: string;
   /** Undo stack: each entry is the files one change touched, with their content before (null: did not exist). */
@@ -192,6 +209,9 @@ export class Workspace {
       const u = unpasted(p);
       if (u !== undefined) { const a2 = path.resolve(this.root, tilde(u)); if (fs.existsSync(a2) || (fs.existsSync(path.dirname(a2)) && !fs.existsSync(path.dirname(abs)))) abs = a2; }
     }
+    // NIGHT-50c: a name with accents or Hangul can be stored in two Unicode forms that look the same (macOS, and zip
+    // or git checkouts made there, keep é as e + accent). The model always sends one form; the name on disk is used.
+    if (!fs.existsSync(abs)) abs = sameForm(abs) ?? abs;
     let real = abs;
     // The nearest existing parent decides, so a link inside the project cannot point outside it.
     // A link whose target does not exist is refused: writing through it would create the file wherever it points.

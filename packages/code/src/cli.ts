@@ -11,6 +11,7 @@ import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice, parseAdd } from './mcp.ts';
 import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING, type VerifyResult } from './r0client.ts';
 import { proofLines, proofFile, localTime, type FullCheck } from './proof.ts';
+import { visible } from './visible.ts';
 
 export const VERSION = '0.2.20';
 /** NIGHT-49c: what this terminal may be sent. Colours only on a terminal without NO_COLOR (any non-empty value, as
@@ -28,13 +29,14 @@ const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = 
 /** Text from the model, files, commands or tools, made safe to print: terminal control characters (which could move
  * the cursor, clear a line or recolour it, so a prompt shows a different command than the one that runs) and
  * direction-changing Unicode marks are shown as visible codes. Newlines and tabs stay (Windows line ends in a diff
- * read as plain line ends; in a command every \r is shown). */
+ * read as plain line ends; in a command every \r is shown, and every space that is not the plain space). */
 export function shown(s: string, exact = false): string {
   // A command is shown with every \r it has.
-  return (exact ? String(s) : String(s).replace(/\r\n/g, '\n')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => {
+  // NIGHT-50c: characters that print as nothing (zero-width space, soft hyphen, tag characters, ...) are shown too.
+  return visible((exact ? String(s) : String(s).replace(/\r\n/g, '\n')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => {
     const n = c.charCodeAt(0);
     return n < 0x100 ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`;
-  });
+  }), exact);
 }
 
 /** NIGHT-41c: the first hint fits the folder: an empty one (only dotfiles such as .git) has no project to explain. */
@@ -108,11 +110,14 @@ export function endNote(end: 'dropped' | 'partial', changed: boolean): string {
 /** NIGHT-3g: an answer to Allow?: y/yes allows, n/no/Enter refuses, other words refuse and go to the model as the
  *  user's reason ("no, use tabs"). */
 export function allowAnswer(a: string): 'yes' | 'no' | 'note' {
-  const t = a.trim();
+  const t = a.normalize('NFKC').trim();
   if (/^(y|yes)[.!]?$/i.test(t)) return 'yes';
   if (!t || /^(n|no|nope)[.!]?$/i.test(t)) return 'no';
   return 'note';
 }
+/** NIGHT-50c: a yes to a [y/N] question; a full-width ｙ or ｙｅｓ (typed with a Japanese, Chinese or Korean input
+ *  method switched on) counts as y. */
+export const saidYes = (a: string | null | undefined) => /^(y|yes)$/i.test((a ?? '').normalize('NFKC').trim());
 const isFreeUsedUp = (e: unknown) => (e as { status?: number })?.status === 429 || /free credits are used up/i.test(String((e as Error)?.message ?? ''));
 
 export async function runCli(o: CliOptions): Promise<void> {
@@ -198,7 +203,7 @@ export async function runCli(o: CliOptions): Promise<void> {
     if (consented || !isShielded(agent.model)) return true;
     say(''); say(yellow(SHIELDED_WARNING));
     const a = (await answer(bold(`Send to ${agent.model}? [y/N] `))) ?? '';
-    consented = /^(y|yes)$/i.test(a.trim());
+    consented = saidYes(a);
     if (!consented) say('Nothing was sent. /model picks a Verified model.');
     return consented;
   };
@@ -232,7 +237,7 @@ export async function runCli(o: CliOptions): Promise<void> {
     const file = path.resolve(ws.root, name);
     const there = fs.existsSync(file);
     if (there && fs.statSync(file).isDirectory()) { say(`${shown(file)} is a folder. Not saved.`); return; }
-    const ok = /^(y|yes)$/i.test(((await answer(bold(`Write the report with the raw evidence (no conversation text) to ${shown(file)}${there ? ', replacing that file' : ''}? [y/N] `))) ?? '').trim());
+    const ok = saidYes(await answer(bold(`Write the report with the raw evidence (no conversation text) to ${shown(file)}${there ? ', replacing that file' : ''}? [y/N] `)));
     if (!ok) { say('Not saved.'); return; }
     try { fs.writeFileSync(file, proofFile(d, file)); say(`Saved: ${shown(file)}`); } catch (e) { say(red(`Not saved: ${shown((e as Error).message)}`)); }
   };
@@ -245,7 +250,7 @@ export async function runCli(o: CliOptions): Promise<void> {
   const broad = broadFolder(ws.root);
   if (broad) {
     say(''); say(yellow(BROAD_NOTE(broad)));
-    if (!/^(y|yes)$/i.test(((await answer(bold('Go on in this folder anyway? [y/N] '))) ?? '').trim())) { say('Nothing was read or sent.'); rl.close(); return; }
+    if (!saidYes(await answer(bold('Go on in this folder anyway? [y/N] ')))) { say('Nothing was read or sent.'); rl.close(); return; }
   }
   if (o.verify && !isShielded(agent.model)) {
     out.write(dim('Checking the enclave...'));

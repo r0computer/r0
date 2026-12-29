@@ -2,6 +2,7 @@
 // it is sent; the outcome of each single check is signed into that request's receipt (id and status only). The
 // technical values come from r0 code's own full check (models.verify) of the same enclave, which also holds the raw
 // evidence. A check that was skipped is never shown as passed.
+import { visible } from './visible.ts';
 
 export interface Check { id: string; label?: string; status: string; detail?: string; by?: string }
 /** A full enclave check (models.verify): every check with its values, and the raw evidence. */
@@ -13,7 +14,7 @@ export interface RequestCheck { state: string; provider: string; measurement?: s
 
 /** Text from r0 or the provider, made safe to print (as shown() in cli.ts): control characters and direction marks
  *  as visible codes. */
-export const safe = (v: unknown) => String(v ?? '').replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => { const n = ch.charCodeAt(0); return n < 0x100 ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`; });
+export const safe = (v: unknown) => visible(String(v ?? '').replace(/[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (ch) => { const n = ch.charCodeAt(0); return n < 0x100 ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`; }));
 
 const STATUS: Record<string, string> = { pass: 'passed', warn: 'warning', skip: 'not checked', fail: 'failed' };
 export const statusWord = (s: string) => (Object.hasOwn(STATUS, s) ? STATUS[s] : undefined) ?? `unknown (${safe(s).slice(0, 20)})`;
