@@ -100,7 +100,26 @@ export function untilReset(now = new Date()): string {
 }
 export const FREE_USED_UP = (now = new Date(), everyone = false) => `Today's free credits${everyone ? ' for everyone' : ''} are used up. Nothing was sent. They come back at 00:00 UTC (in ${untilReset(now)}).
 To go on now: start again with a credit code, R0_CODE=r0c-... npx @r0computer/code
+Credits you have on another computer are in its ~/.r0/sdk-credits.json: move that file here (same place).
 More: https://docs.r0.computer/code.html#credits`;
+/** NIGHT-54c: R0_CODE gave no credits, or the saved credits ran out. The SDK's own words ('nothing is bought without a
+ *  wallet'; the reason only on the first call before SDK 0.3.50) left people with the same code in the shell of a
+ *  second computer stuck: its credits are in the credits file of the computer that claimed it. Undefined: not that. */
+export function creditsNote(message: string, kind: 'free' | 'code' | 'saved' | undefined): string | undefined {
+  if (kind !== 'code' && kind !== 'saved') return undefined;
+  const why = /the code gave no credits: ([^]*)$/.exec(message)?.[1] ?? (/^This code (was already used|has expired|is not known)/.test(message) ? message : '');
+  if (!why && !/\d+ credits? and \d+ (is|are) left/.test(message)) return undefined;
+  const used = /already used/i.test(why), lost = /expired|not known/i.test(why);
+  const head = used ? 'R0_CODE was already used, on this computer or another one.' : /expired/i.test(why) ? 'R0_CODE has expired.'
+    : /not known/i.test(why) ? 'R0_CODE is not known to r0 (check it for a typo).' : why ? `R0_CODE gave no credits: ${why.replace(/\.?$/, '.')}`
+    : kind === 'code' ? 'No credits are left from R0_CODE.' : 'The credits in your credits file are used up.';
+  return [`${head} Nothing was sent.`,
+    ...(lost ? [] : ['Credits claimed or bought on another computer are in its ~/.r0/sdk-credits.json: move that file to the same place',
+      'here (move, do not copy: each credit is spent only once) and start r0 code again.']),
+    kind === 'code' ? 'To go on with today\'s free credits, start r0 code again without R0_CODE. Or start it with another code.'
+      : 'To go on with today\'s free credits, start r0 code again (with no credits left in the file it uses the free ones).',
+    'More: https://docs.r0.computer/code.html#credits'].join('\n');
+}
 /** NIGHT-3e: after a turn that ended without an answer, what happened to the message and what to do next. */
 export function endNote(end: 'dropped' | 'partial', changed: boolean): string {
   return end === 'dropped' ? 'Your message is not kept in the conversation, so it is not sent later with the next one. Type it again to try again.'
@@ -387,7 +406,7 @@ export async function runCli(o: CliOptions): Promise<void> {
           else if (e.type === 'note') say(yellow(e.text));
         }, ctrl.signal);
       } catch (e) {
-        say(ctrl.signal.aborted ? red('Stopped.') : isContextError(e) ? red(contextErrorText(agent.model)) : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
+        say(ctrl.signal.aborted ? red('Stopped.') : isContextError(e) ? red(contextErrorText(agent.model)) : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : creditsNote(String((e as Error)?.message ?? ''), o.credits?.kind) ? yellow(creditsNote(String((e as Error).message), o.credits?.kind)!) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
       } finally { ctrl = undefined; ws.signal = undefined; }
       if (agent.lastEnd !== 'done') say(endNote(agent.lastEnd, ws.history.length > 0));
       say(dim(status()));

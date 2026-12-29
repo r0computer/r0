@@ -163,6 +163,14 @@ export const savedCredits = (o: Options & { pool: TokenPool }): TokenSource => {
   };
 };
 
+/** NIGHT-54c: why r0 refused a credit code, said on every call that needs it. A used code is most often one claimed on
+ *  another computer (the same R0_CODE in both shells): its credits are in that computer's credits file. */
+export const CODE_REFUSED = {
+  used: 'This code was already used, on this computer or another one. The credits it gave stay in the credits file where it was claimed (~/.r0/sdk-credits.json on that computer, unless another file was named): move that file here to spend them here',
+  expired: 'This code has expired.',
+  unknown: 'This code is not known or no longer valid.',
+} as const;
+
 /** U-codes: credits from a code the owner of r0 made (createR0({ code }) / R0_CODE). The code is claimed once, through
  *  the relay, when the credits file has too few; the claim is written down before it is sent, so a lost answer is asked
  *  for again. The credits are ordinary blind credits: r0 cannot tell later that they came from a code. */
@@ -173,11 +181,18 @@ export function codeCredits(o: Options & { code: string; pool: TokenPool }): Tok
     const [{ prepareToken, finalizeSaved }, { b64url, b64urlDecode, bytesToHex }, { codeCall, normalCreditCode }, { sha256 }] = await Promise.all([
       import('../../attest/src/credits.ts'), import('../../attest/src/bytes.ts'), import('../../attest/src/codeCall.ts'), import('@noble/hashes/sha2.js')]);
     const mark = 'code:' + bytesToHex(sha256(new TextEncoder().encode(normalCreditCode(o.code)))).slice(0, 32);
-    if (o.pool.seenHas(mark)) return;
+    // NIGHT-54c: a code r0 refused says why on every later call too (it only said it once, then 'nothing is bought without a wallet').
+    if (o.pool.seenHas(mark)) { const w = (['used', 'expired', 'unknown'] as const).find((x) => o.pool.seenHas(`${mark}:${x}`)); if (w) throw new Error(CODE_REFUSED[w]); return; }
+    const refused = (status: number, j: any) => {
+      if (status !== 410 && status !== 403) return;
+      o.pool.markSeen(mark);
+      const w = status === 410 ? (j?.code === 'used' ? 'used' : 'expired') : j?.code === 'unknown' ? 'unknown' : undefined;
+      if (w) { o.pool.markSeen(`${mark}:${w}`); throw new Error(CODE_REFUSED[w]); }
+    };
     const cfg: any = await config(o), relay = relayOpts(o, cfg);
     const send = async (b: Buying) => {
       const r = await codeCall(relay, o.code, JSON.parse(b.body)).catch(() => { throw new Error('the code was sent but no complete answer came from r0; it is asked for again with the next call'); });
-      if (r.status !== 200) { if (r.status === 410 || r.status === 403) { o.pool.endBuy(b); o.pool.markSeen(mark); } throw new Error(String(r.json?.error ?? `code refused (${r.status})`)); }
+      if (r.status !== 200) { if (r.status === 410 || r.status === 403) { o.pool.endBuy(b); refused(r.status, r.json); } throw new Error(String(r.json?.error ?? `code refused (${r.status})`)); }
       o.pool.endBuy(b, await finalizeSaved(b64urlDecode(b.issuerKey), b.saved, r.json.responses.map((x: string) => b64urlDecode(x))));
       o.pool.markSeen(mark);
     };
@@ -192,7 +207,7 @@ export function codeCredits(o: Options & { code: string; pool: TokenPool }): Tok
     const probe = await codeCall(relay, o.code, JSON.parse(ob.body)).catch((e) => { throw new Error(`no complete answer from r0 (${e?.message ?? e}); asked again with the next call`); });
     if (probe.status === 200) { o.pool.endBuy(ob, [await one.finalize(b64urlDecode(probe.json.responses[0]))]); o.pool.markSeen(mark); return; }
     o.pool.endBuy(ob);
-    if (probe.status !== 400 || !Number.isInteger(probe.json?.credits)) { if (probe.status === 410 || probe.status === 403) o.pool.markSeen(mark); throw new Error(String(probe.json?.error ?? `code refused (${probe.status})`)); }
+    if (probe.status !== 400 || !Number.isInteger(probe.json?.credits)) { refused(probe.status, probe.json); throw new Error(String(probe.json?.error ?? `code refused (${probe.status})`)); }
     const pend = await Promise.all(Array.from({ length: probe.json.credits as number }, () => prepareToken(b64urlDecode(cfg.issuerKey))));
     const b: Buying = { pack: 'code', credits: pend.length, issuerKey: cfg.issuerKey, header: mark, body: JSON.stringify(pend.map((t) => b64url(t.request))), saved: pend.map((t) => t.save()), at: Date.now() };
     o.pool.startBuy(b); // written down before it is sent

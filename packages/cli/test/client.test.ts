@@ -228,6 +228,26 @@ describe('U-codes: a credit code in the SDK', () => {
   });
 });
 
+describe('NIGHT-54c: the same credit code on a second computer', () => {
+  it('says on every call that the code was used and where its credits are, not only on the first', async () => {
+    const code = codes.add({ credits: 4 }), a = tmp(), b = tmp();
+    await new R0({ code, api: API, fetchImpl: f, creditsFile: a }).chat.completions.create({ messages: ask }); // computer A claims it
+    const onB = new R0({ code, api: API, fetchImpl: f, creditsFile: b });
+    for (let i = 0; i < 2; i++) {
+      const e: any = await onB.chat.completions.create({ messages: ask }).catch((x) => x);
+      expect(e.code).toBe('insufficient_credits');
+      expect(e.message).toMatch(/the code gave no credits: This code was already used, on this computer or another one\. The credits it gave stay in the credits file where it was claimed \(~\/\.r0\/sdk-credits\.json on that computer, unless another file was named\): move that file here to spend them here$/);
+    }
+    expect(codes.list().find((c: any) => c.credits === 4).used).toBe(1); // asked once: the second call did not send the code again
+    fs.mkdirSync(path.dirname(b), { recursive: true }); fs.renameSync(a, b); // the file moved from A to B
+    expect((await onB.chat.completions.create({ messages: ask })).choices[0].message.content).toBeTruthy();
+  });
+  it('an unknown code says so on every call', async () => {
+    const r = new R0({ code: 'r0c-AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GG', api: API, fetchImpl: f, creditsFile: tmp() });
+    for (let i = 0; i < 2; i++) await expect(r.chat.completions.create({ messages: ask })).rejects.toThrow(/the code gave no credits: This code is not known or no longer valid\.$/);
+  });
+});
+
 describe('SDK-node: an old Node.js', () => {
   it('stops in the constructor with one plain error naming the Node version and Node.js 22', () => {
     for (const missing of ['fetch', 'crypto'] as const) {
