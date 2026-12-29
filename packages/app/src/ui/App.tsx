@@ -14,7 +14,7 @@ import { errorDoc } from '../../../attest/src/checkDocs.ts';
 import { padLast30, formatBytes } from '../lib/padUsage.ts';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CHECK_MAX_AGE_MS } from '../lib/freshness.ts';
-import type { ComponentChildren } from 'preact';
+import { Fragment, type ComponentChildren } from 'preact';
 import { loadConfig, refreshModels, cachedConfig, nCredits, providerName, startModel, type Config, type Model } from '../lib/api.ts';
 import * as vault from '../lib/vault.ts';
 import * as chats from '../lib/chats.ts';
@@ -339,6 +339,10 @@ export function App() {
   }
 }
 
+/** NIGHT-54a: set on the first-run screen by "I already use r0 on another device"; the main screen then opens Sync's
+ *  code field once. Memory only: a reload before the lock is chosen simply shows the choice again. */
+let joinOnStart = false;
+
 /** U3: first run. A passkey is recommended where the browser offers one (it can also be chosen later in Account); the
  *  live count of models that passed r0's hardware check shows what the app gives before anything is set up. */
 function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
@@ -346,6 +350,7 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
   const [busy, setBusy] = useState(''); const [e, setE] = useState('');
   const [pk, setPk] = useState<boolean>();
   const [more, setMore] = useState(false);
+  const [other, setOther] = useState(false); // NIGHT-54a
   useEffect(() => { vault.passkeySupported().then(setPk).catch(() => setPk(false)); }, []);
   const go = async (m: 'passkey' | 'wallet' | 'device') => {
     setBusy(m); setE('');
@@ -384,6 +389,8 @@ function Setup({ onDone, cfg }: { onDone: () => void; cfg?: Config }) {
         : <><button class="btn block ghost" disabled={!!busy} onClick={() => go('wallet')}>{busy === 'wallet' ? 'Waiting for wallet…' : 'Use a wallet signature'}</button>
             <p class="small muted choice-note">Your Ethereum wallet signs a fixed message; the signature never leaves this device.</p></>}
       {e && <p class="error">{e}</p>}
+      {!other ? <button class="link muted" aria-expanded="false" onClick={() => { setOther(true); joinOnStart = true; }}>I already use r0 on another device</button>
+        : <p class="small callout" role="note">Each device has its own lock: choose one above. Then r0 opens Sync, where you type the sync code from your other device (there: Settings, Sync, Show sync code). Your chats, folders and personas come over; credits stay on the device that has them.</p>}
       <p class="small muted">If you lose the key, your history cannot be recovered, by you or by us. <a href="#/intro">Replay intro</a> · <a href="#/how">How it works</a> · <a href="#/verify">Verify a receipt</a></p>
     </div>
   );
@@ -453,7 +460,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const [busyOf, setBusyOf] = useState<string[]>([]);
   const vBusy = busyOf.includes(chat.model);
   const [shareOf, setShareOf] = useState<Receipt>();
-  const [sheet, setSheet] = useState<'' | 'share' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory' | 'connections'>('');
+  const [joinSync] = useState(() => { const j = joinOnStart; joinOnStart = false; return j; }); // NIGHT-54a
+  const [sheet, setSheet] = useState<'' | 'share' | 'verify' | 'account' | 'credits' | 'settings' | 'receipt' | 'keys' | 'personas' | 'folder' | 'wallet' | 'swap' | 'memory' | 'connections'>(joinSync ? 'settings' : '');
   const [memSeed, setMemSeed] = useState<MemoryDraft>();
   const [memCount, setMemCount] = useState(0); // U-memory: notes in use (0 when memory is off), for the empty chat's line
   const memHeld = useRef<{ on: boolean; items: memory.Memory[] }>({ on: false, items: [] }); // picked from without awaiting
@@ -1656,7 +1664,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       {sheet === 'verify' && <Sheet title="Verification" onClose={() => setSheet('')}><VerifySheet v={v} cfg={cfg} busy={vBusy} onReverify={() => doVerify(true)} same={curModel ? sameCount(curModel) : 1} /></Sheet>}
       {sheet === 'account' && <Sheet title="Account" onClose={() => setSheet('')}><Account onCredits={() => setSheet('credits')} main2On={!!cfg.main2?.key} /></Sheet>}
       {sheet === 'credits' && <Sheet title="Credits" onClose={() => setSheet('')}><Credits cfg={cfg} bal={bal} onChange={refresh} modelName={modelName} onAccount={() => setSheet('account')} /></Sheet>}
-      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onConnections={() => setSheet('connections')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
+      {sheet === 'settings' && <Sheet title="Settings" onClose={() => setSheet('')}><Settings cfg={cfg} joinSync={joinSync} onLock={lockNow} onDeletedAll={() => setUnsaved([])} onPanic={onPanic} onPersonas={() => setSheet('personas')} onMemory={() => { setMemSeed(undefined); setSheet('memory'); }} onConnections={() => setSheet('connections')} onChanged={async () => { abort.current?.abort(); await refresh(); setChat(chats.newChat(chat.model)); }} onSynced={showSynced} /></Sheet>}
       {sheet === 'folder' && folderEdit && <Sheet title={`Folder ${folderEdit.name}`} onClose={() => setSheet('')}><FolderSheet folder={folderEdit} onDone={async (saved) => { setSheet(''); if (saved) { await refresh(); setNote('Folder instructions saved.'); } }} /></Sheet>}
       {sheet === 'connections' && <Sheet title="Connected assistants" onClose={() => setSheet('')}><ConnectionsSheet cfg={cfg} onChange={refresh} /></Sheet>}
       {sheet === 'memory' && <Sheet title="Memory" onClose={() => { setSheet(''); setMemSeed(undefined); }}><MemorySheet seed={memSeed} onChanged={loadMemCount} /></Sheet>}
@@ -1802,7 +1810,7 @@ function ShieldCredits({ cfg, busy, setBusy }: { cfg: Config; busy: boolean; set
   );
 }
 
-function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onConnections, onChanged, onSynced }: { cfg: Config; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onConnections: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
+function Settings({ cfg, joinSync, onLock, onDeletedAll, onPanic, onPersonas, onMemory, onConnections, onChanged, onSynced }: { cfg: Config; joinSync?: boolean; onLock: () => void; onDeletedAll: () => void; onPanic: () => void; onPersonas: () => void; onMemory: () => void; onConnections: () => void; onChanged: () => void; onSynced: (r: sync.SyncRound) => void }) {
   const [armed, setArmed] = useState(false);
   const [m, setM] = useState<string>();
   useEffect(() => { vault.getMeta().then((x) => setM(x?.method)); }, []);
@@ -1856,7 +1864,7 @@ function Settings({ cfg, onLock, onDeletedAll, onPanic, onPersonas, onMemory, on
       <h3>Your data</h3>
       <KeepStorage />
       <DefaultTimer />
-      <SyncSettings cfg={cfg} onSynced={onSynced} />
+      <SyncSettings cfg={cfg} onSynced={onSynced} startJoin={joinSync} />
       <LazyBackup onChanged={onChanged} />
       <ImportChats model={cfg?.models[0]?.id ?? ''} onChanged={onChanged} />
       <button class="btn ghost" onClick={async () => download(`r0-chats-${new Date().toISOString().slice(0, 10)}.json`, await chats.exportAll())}>Export a readable copy (JSON, not encrypted; leaves out disappearing chats)</button>
@@ -1965,9 +1973,18 @@ function Keys() {
   );
 }
 
-function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncRound) => void }) {
+function SyncSettings({ cfg, onSynced, startJoin }: { cfg: Config; onSynced: (r: sync.SyncRound) => void; startJoin?: boolean }) {
   const [s, setS] = useState<sync.SyncInfo | undefined | null>(null);
-  const [mode, setMode] = useState<'' | 'join' | 'show'>('');
+  const [mode, setMode] = useState<'' | 'join' | 'show'>(startJoin ? 'join' : '');
+  // NIGHT-54a: opened from the first-run choice, the code field is brought into view (Sync sits low in Settings)
+  const joinRef = useRef<HTMLDivElement>(null);
+  const brought = useRef(!startJoin);
+  useEffect(() => {
+    if (brought.current || s === null || !joinRef.current) return;
+    brought.current = true;
+    joinRef.current.scrollIntoView({ block: 'center' });
+    joinRef.current.querySelector('input')?.focus({ preventScroll: true });
+  }, [s, mode]);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -1991,7 +2008,7 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
           <button class="btn ghost" disabled={!!busy} onClick={() => go('Turning on…', async () => { await sync.enable(); setMode('show'); await sync.run(cfg); })}>Turn on sync</button>
           <button class="btn ghost" disabled={!!busy} aria-expanded={mode === 'join'} onClick={() => { setMode(mode === 'join' ? '' : 'join'); setErr(''); }}>I have a code from another device</button>
         </div>
-        {mode === 'join' && <div class="backup-form">
+        {mode === 'join' && <div class="backup-form" ref={joinRef}>
           <label class="small" for="sync-code">Sync code from your other device (Settings, Sync, Show sync code)</label>
           <input id="sync-code" class="input mono" {...CODE_FIELD} enterkeyhint="go" value={code} placeholder="r0sync-…" onInput={(e) => { setCode((e.target as HTMLInputElement).value); setErr(''); }} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && code.trim()) { e.preventDefault(); join(); } }} />
           <button class="btn" disabled={!!busy || !code.trim()} onClick={join}>{busy || 'Join and sync'}</button>
@@ -2005,8 +2022,8 @@ function SyncSettings({ cfg, onSynced }: { cfg: Config; onSynced: (r: sync.SyncR
           <button class="btn ghost" aria-expanded={mode === 'show'} onClick={() => setMode(mode === 'show' ? '' : 'show')}>{mode === 'show' ? 'Hide sync code' : 'Show sync code'}</button>
         </div>
         {mode === 'show' && <div class="backup-form">
-          <p class="small">Enter this code on your other device (Settings, Sync, I have a code). Anyone who has it can read your synced chats: keep it like a password, and only type it into r0.</p>
-          <p class="mono sync-code" aria-label="Sync code">{s.code}</p>
+          <p class="small">Enter this code on your other device: on r0's first screen there, "I already use r0 on another device", or later in Settings, Sync, I have a code. Capitals and spaces do not matter. Anyone who has it can read your synced chats: keep it like a password, and only type it into r0.</p>
+          <p class="mono sync-code" aria-label="Sync code">{s.code.split('-').map((g, i) => <Fragment key={i}>{i ? <wbr /> : null}<span class="nowrap">{(i ? '-' : '') + g}</span></Fragment>)}</p>
           <button class="btn ghost" onClick={async () => { if (await copyChat(s.code)) { setCopied(true); setTimeout(() => setCopied(false), 2000); } }} title={COPY_NOTE}>{copied ? 'Copied' : 'Copy code'}</button>
         </div>}
         <div class="row">

@@ -545,7 +545,7 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 .backup-form .input:focus { outline: var(--bw) solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .note-ok { color: var(--fg); border-left: 3px solid var(--ok); padding-left: var(--sp-2); }
 .sync .row { gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-2) 0; }
-.sync-code { font-size: var(--fs-sm); padding: var(--sp-2); border: var(--bw) dashed var(--line-strong); border-radius: var(--radius); user-select: all; }
+.sync-code { font-size: var(--fs-md); line-height: 1.7; /* NIGHT-54a: read off one screen and typed on another; lines break only between groups */ padding: var(--sp-2); border: var(--bw) dashed var(--line-strong); border-radius: var(--radius); user-select: all; }
 .pin-bar { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 31; background: var(--surface); border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 10px 14px; max-width: min(640px, 94vw); font-size: var(--fs-sm); display: flex; gap: 12px; align-items: flex-start; }
 .pin-bar .pin-waiting p { margin: 0 0 8px; }
 .pin-bar > .link { white-space: nowrap; }
