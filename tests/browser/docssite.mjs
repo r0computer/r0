@@ -30,10 +30,39 @@ if (browserName === 'chromium') {
   const c = await b.newContext(); await c.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin });
   const p = await c.newPage(); await p.goto(at('build.html'));
   const box = p.locator('.code', { hasText: 'free: true' }).first(); await box.getByRole('button').click();
-  await box.getByRole('button', { name: 'Copied' }).waitFor({ timeout: 3000 });
+  await box.locator('button', { hasText: 'Copied' }).waitFor({ timeout: 3000 });
+  // NIGHT-49d: each Copy button is named by its sample's first line, and the copy is read out once by a status line
+  assert.match(await box.getByRole('button').getAttribute('aria-label'), /^Copy: import \{ R0 \} from '@r0computer\/sdk';$/);
+  assert.match(await p.locator('#said[role=status]').textContent(), /^Copied: import \{ R0 \}/);
   const got = await p.evaluate(() => navigator.clipboard.readText());
   assert.ok(got.startsWith("import { R0 } from '@r0computer/sdk';\n\nconst r0 = new R0({ free: true });")); assert.equal(got, await box.locator('code').textContent());
   assert.equal(await p.locator('a[href="https://www.npmjs.com/package/@r0computer/sdk"]').count() > 0, true);
+}
+// NIGHT-49d: a screen reader on a phone: a skip link first; the closed contents list is not read or reached by Tab
+// (it was only slid off screen: every page read all of its links before the text); Contents says open or closed.
+{
+  const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage();
+  await p.goto(at('cli.html'));
+  const toc = p.getByRole('navigation', { name: 'Contents' });
+  assert.equal(await toc.count(), 0, 'closed contents list is in the accessibility tree');
+  await p.keyboard.press('Tab');
+  assert.equal(await p.evaluate(() => document.activeElement?.textContent), 'Skip to content', 'first Tab');
+  await p.keyboard.press('Enter');
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'content', 'skip link target');
+  for (let i = 0; i < 4; i++) { await p.keyboard.press('Tab'); assert.equal(await p.evaluate(() => !!document.activeElement?.closest('#toc')), false, `Tab ${i + 1} reached the closed contents list`); }
+  const menu = p.getByRole('button', { name: 'Contents' });
+  assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+  await menu.click();
+  await toc.waitFor();
+  assert.equal(await menu.getAttribute('aria-expanded'), 'true');
+  assert.equal(await p.evaluate(() => !!document.activeElement?.closest('#toc')), true, 'focus not in the opened list');
+  await p.keyboard.press('Escape');
+  assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'menu', 'focus back on Contents');
+  await p.waitForTimeout(400);
+  assert.equal(await toc.count(), 0, 'contents list still read after closing');
+  const names = await p.locator('.code button').evaluateAll((bs) => bs.map((x) => x.getAttribute('aria-label')));
+  assert.ok(names.length > 5 && new Set(names).size > names.length / 2 && names.every((n) => /^Copy: \S/.test(n)), `copy button names: ${names.slice(0, 4)}`);
 }
 await b.close();
 console.log(`ok: ${pages.length} pages, ${samples} code blocks (${browserName})`);
