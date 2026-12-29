@@ -43,3 +43,11 @@ export function visible(s: string, exact = false): string {
   });
   return exact ? t.replace(SPACES, (c) => code(c.codePointAt(0)!)) : t;
 }
+
+/** Text from a model, a file, a command or another person, made safe to print in a terminal: control characters
+ *  (which could move the cursor, clear a line or recolour it) and direction-changing marks are shown as codes, and so
+ *  is every character that prints as nothing (see visible). Newlines and tabs stay; Windows line ends read as line
+ *  ends, except in a command (`exact`), where every \r is shown. */
+export function printable(s: string, exact = false): string {
+  return visible((exact ? String(s) : String(s).replace(/\r\n/g, '\n')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => code(c.charCodeAt(0))), exact);
+}

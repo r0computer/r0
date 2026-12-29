@@ -55,6 +55,7 @@ import { isChatProof, checkChatProof, auditSummary } from '../../attest/src/chat
 import { parseWitnesses, witnessPublicKey } from '../../attest/src/witness.ts';
 import { randomBytes, bytesToHex } from '../../attest/src/bytes.ts';
 import type { Check } from '../../attest/src/types.ts';
+import { printable } from '../../code/src/visible.ts';
 
 export * from './sdk.ts';
 export { R0, R0Error, type R0Options, type Completion, type Chunk, type CompletionParams } from './client.ts';
@@ -186,6 +187,13 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
   // NIGHT-48c: requests over a silent connection end with a plain sentence after 75 s (Node waits about five minutes)
   const net = { api, fetchImpl: stallFetch(fetchImpl ?? ((i: RequestInfo | URL, init?: RequestInit) => fetch(i, init))), ...(flags.relay === 'enclave' ? { enclaveRelay: true } : typeof flags.relay === 'string' ? { relayUrl: flags.relay } : {}), ...(flags['plain-ohttp'] === true ? { plainOhttp: true } : {}), ...(savedConfig ? { savedConfig } : {}) };
   const json = !!flags.json;
+  // NIGHT-50d: what r0 prints for people shows control characters, direction marks and characters that print as
+  // nothing as codes: receipts, proof files and shared links come from other people, and an escape code in a shared
+  // question could move the cursor and write over the verdict above it. --json stays exact (JSON escapes control
+  // characters itself), and so does an answer of r0 chat that goes to a pipe or a file.
+  const rawOut = out;
+  if (!json) out = (s: string) => rawOut(printable(s));
+  const answerOut = !json && !process.stdout.isTTY ? rawOut : out;
   const fail = (checks: Check[]) => (checks.some((c) => c.status === 'fail') ? 1 : 0);
   try {
     // U-verifyshare: a shared answer, from its link or its file
@@ -448,8 +456,8 @@ export async function main(argv: string[], out: (s: string) => void = console.lo
       if (warns.length) out(`warnings: ${warns.map((c) => c.label).join('; ')}`);
       out('');
       const r = res.reasoning.trim();
-      if (r && flags.reasoning === true) { out('Reasoning:'); out(r); out(''); out('Answer:'); }
-      out(res.answer.trim() || (r ? `(the model used its output on reasoning and gave no answer${flags.reasoning === true ? '' : '; add --reasoning to see it'})` : '(the model sent no answer text)'));
+      if (r && flags.reasoning === true) { out('Reasoning:'); answerOut(r); out(''); out('Answer:'); }
+      answerOut(res.answer.trim() || (r ? `(the model used its output on reasoning and gave no answer${flags.reasoning === true ? '' : '; add --reasoning to see it'})` : '(the model sent no answer text)'));
       if (r && flags.reasoning !== true && res.answer.trim()) out(`(the model also reasoned, ${r.split(/\s+/).length} words; add --reasoning to see it)`);
       out('');
       if (typeof flags.receipt === 'string') out(res.receipt ? `receipt saved to ${flags.receipt} (it contains the question and answer); check it with: r0 verify ${flags.receipt}` : 'no receipt: r0 could not sign one');

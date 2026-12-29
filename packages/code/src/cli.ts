@@ -11,7 +11,7 @@ import { Agent, type ModelClient } from './agent.ts';
 import { McpHub, mcpNotice, parseAdd } from './mcp.ts';
 import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING, type VerifyResult } from './r0client.ts';
 import { proofLines, proofFile, localTime, type FullCheck } from './proof.ts';
-import { visible } from './visible.ts';
+import { printable } from './visible.ts';
 
 export const VERSION = '0.2.20';
 /** NIGHT-49c: what this terminal may be sent. Colours only on a terminal without NO_COLOR (any non-empty value, as
@@ -31,12 +31,8 @@ const red = (s: string) => col(31, s), green = (s: string) => col(32, s), dim = 
  * direction-changing Unicode marks are shown as visible codes. Newlines and tabs stay (Windows line ends in a diff
  * read as plain line ends; in a command every \r is shown, and every space that is not the plain space). */
 export function shown(s: string, exact = false): string {
-  // A command is shown with every \r it has.
   // NIGHT-50c: characters that print as nothing (zero-width space, soft hyphen, tag characters, ...) are shown too.
-  return visible((exact ? String(s) : String(s).replace(/\r\n/g, '\n')).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => {
-    const n = c.charCodeAt(0);
-    return n < 0x100 ? `\\x${n.toString(16).padStart(2, '0')}` : `\\u${n.toString(16).padStart(4, '0')}`;
-  }), exact);
+  return printable(s, exact);
 }
 
 /** NIGHT-41c: the first hint fits the folder: an empty one (only dotfiles such as .git) has no project to explain. */
