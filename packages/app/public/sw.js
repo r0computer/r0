@@ -58,6 +58,9 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method === 'POST' && u.origin === location.origin && u.pathname === '/share-target') { e.respondWith(takeShareRequest(e.request)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
   if (e.request.mode === 'navigate') {
+    // The app lives at / (its pages are #/ routes): a page at any other path of this origin is not this worker's to
+    // answer, also while the app is pinned (it would get the app's own page instead).
+    if (u.pathname !== '/' && u.pathname !== '/index.html') return;
     e.respondWith(pinned().then((p) => (p ? mine('/').then((hit) => hit || fetch(e.request)) : fetch(e.request).catch(() => mine('/')))));
     return;
   }

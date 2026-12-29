@@ -24,7 +24,8 @@ done
 ls -1dt "$HOME"/work/releases/2[0-9][0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z/ | tail -n +11 | xargs -r rm -rf   # keep the last 10 deploys; other folders there (site snapshots, old downloads) stay
 cp -p dist/gateway/server.mjs dist/gateway/server.mjs.deployed
 git rev-parse HEAD > dist/gateway/server.mjs.deployed.commit 2>/dev/null || echo unknown > dist/gateway/server.mjs.deployed.commit
-rsync -a --delete packages/app/dist/ /var/www/r0-app/
+# top-level folders whose names start with _ are the owner's previews: never part of a build, kept as they are
+rsync -a --delete --filter='P /_*/' packages/app/dist/ /var/www/r0-app/
 # X1: the Proof Explorer. New files first, the page last; older script files stay for pages that are open.
 if [ -d /var/www/r0-proof ] && [ -f packages/proof/dist/index.html ]; then
   rsync -a --exclude index.html packages/proof/dist/ /var/www/r0-proof/ && for p in check/index.html index.html; do cp packages/proof/dist/$p /var/www/r0-proof/.page.new && mv -f /var/www/r0-proof/.page.new /var/www/r0-proof/$p; done   # each swapped in one step
