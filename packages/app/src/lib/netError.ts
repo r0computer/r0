@@ -25,6 +25,10 @@ function noteVisibility(): void {
   else if (hiddenSince !== undefined) { lastHiddenEnd = nowMs(); hiddenSince = undefined; }
 }
 if (docRef) { noteVisibility(); docRef.addEventListener('visibilitychange', noteVisibility); globalThis.addEventListener?.('pagehide', () => { hiddenSince ??= nowMs(); }); globalThis.addEventListener?.('pageshow', noteVisibility); }
+// NIGHT-51a: a phone may throw away a page it keeps in the background and load it again when the user comes back. The
+// part of an answer that had arrived is written to the vault when the page is hidden, with this note; an answer that
+// finishes after all replaces it.
+export const PAGE_CLOSED_TEXT = 'r0 was closed or reloaded before this answer was complete (phones close apps left in the background).';
 /** A time to pass to wasInBackground later (same clock). */
 export const backgroundMark = (): number => nowMs();
 /** True when the page is hidden now, or was hidden at any time after `mark`. */

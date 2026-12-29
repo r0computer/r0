@@ -84,6 +84,7 @@ import { withUserMessage, forRegenerate, editDraft, lastUserIndex, useAlt, compa
 /** SA-shieldrefresh: how often a tab without a Shielded list asks for it again while a Shielded chat is open. */
 const SHIELDED_RETRY_MS = Number(localStorage.getItem('r0-shielded-retry-ms')) || 20_000; // shorter only in tests
 import { roughTokens, weigh } from '../lib/limits.ts';
+import { PAGE_CLOSED_TEXT } from '../lib/netError.ts';
 import { sendEnter, touchKeyboardOnly, SHORTCUTS, display, globalAction } from '../lib/shortcuts.ts';
 import { isOnboarded, introRoute } from '../lib/onboarding.ts';
 import * as personas from '../lib/personas.ts';
@@ -794,7 +795,18 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const kept = useRef('');
   const flushDraft = useRef((): Promise<void> => Promise.resolve());
   const writing = useRef<Promise<void>>(Promise.resolve());
-  flushDraft.current = () => { if (draftReady.current && kept.current !== keep) { kept.current = keep; writing.current = keepDraft(keep).catch(() => {}); } return writing.current; };
+  // NIGHT-51a: a sent message's draft is removed only once the question is stored, so a page closed at that moment
+  // still has one of the two.
+  const askedFirst = useRef<{ id: string; stored: Promise<unknown> } | undefined>(undefined);
+  const asked = useRef(() => {});
+  flushDraft.current = () => {
+    if (draftReady.current && kept.current !== keep) {
+      const k = keep; kept.current = k;
+      const hold = !k ? askedFirst.current?.stored : undefined;
+      writing.current = Promise.all([writing.current, hold]).then(() => keepDraft(k)).catch(() => {});
+    }
+    return writing.current;
+  };
   useEffect(() => {
     loadDraft().then((t) => { kept.current = t; if (t) setDraft((d) => d || t); }).catch(() => {}).finally(() => { draftReady.current = true; flushDraft.current(); /* text typed while the stored one was read */ });
     const vis = () => { if (document.visibilityState === 'hidden') flushDraft.current(); };
@@ -999,7 +1011,12 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     // before the lock, which the browser grants a moment later: the button and Stop must work at once
     abort.current = new AbortController();
     setStreaming(true);
+    // NIGHT-51a: the stored draft of a new question waits until the question is stored (the lock below is granted later)
+    let release = () => {};
+    if (a[2] && !a[0].incognito) askedFirst.current = { id: a[0].id, stored: new Promise<void>((ok) => { release = ok; }) };
+    asked.current = release;
     const p = a[0].incognito ? answerTurn(...a) : chats.whileAnswering(a[0].id, () => answerTurn(...a));
+    void p.catch(() => {}).finally(release); // never held longer than the turn
     storing.current = p.catch(() => {});
     return p;
   }
@@ -1020,10 +1037,21 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
     let stored = false;
     if (!c.incognito) {
       // a stored chat keeps the title and timer it has now (another tab may have set them)
-      if (saveFirst) stored = await chats.saveAnswer(c.id, c.messages, c.model, c.saltSecret).then((s) => !!s || chats.save({ ...c }).then(() => true)).catch(() => chats.exists(c.id).catch(() => false));
+      if (saveFirst) {
+        stored = await chats.saveAnswer(c.id, c.messages, c.model, c.saltSecret).then((s) => !!s || chats.save({ ...c }).then(() => true)).catch(() => chats.exists(c.id).catch(() => false));
+        asked.current(); // NIGHT-51a: the stored draft may go now
+      }
       else stored = await chats.exists(c.id).catch(() => false);
       if (saveFirst && stored) void refresh().catch(() => {});
     }
+    // NIGHT-51a: the part that arrived is stored when the page is hidden (a phone may close it there); not for a new try
+    // or an edit, whose earlier answer stays until there is another.
+    const keepPart = () => {
+      if (!stored || back || document.visibilityState !== 'hidden' || !(a.content || a.reasoning)) return;
+      const part = (m: chats.Msg): chats.Msg => ({ ...m, error: PAGE_CLOSED_TEXT });
+      void chats.saveAnswer(c.id, [...c.messages, { ...part(a), ...(b ? { alt: part(b) } : {}) }], c.model, undefined, shieldMap).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', keepPart); addEventListener('pagehide', keepPart);
     await startup.current; // a fast first message must not race the free-credit claim
     if (freeWaitRef.current) await settleRef.current().catch(() => {}); // NIGHT-1c: one more try before the message needs them
     setChecked({});
@@ -1041,6 +1069,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
       altModel ? run(altModel, false, (t) => { b = { ...b!, content: t }; later.changed(); }) : Promise.resolve(undefined),
     ]);
     later.stop();
+    document.removeEventListener('visibilitychange', keepPart); removeEventListener('pagehide', keepPart);
     if (ans.error || alt?.error || ans.stopped) void credits.doubtOpen().then(setDoubtWait).catch(() => {}); // NIGHT-1d
     if (back && keepEarlier(back.messages, ans, alt)) {
       put(back.messages); live.current = undefined; setStreaming(false);
