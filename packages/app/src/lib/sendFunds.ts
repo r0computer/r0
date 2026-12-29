@@ -10,6 +10,7 @@
 import { encodeFunctionData, decodeFunctionResult, namehash, parseAbi } from 'viem';
 import { parseAddress, type Reader } from './walletInsight.ts';
 import { NETS } from './swap.ts';
+import { latinDigits } from './digits.ts';
 import { pastedAddress } from './pastedAddress.ts';
 import { REGISTRY, NAME_RE, lookupNames } from './names.ts';
 import { imitates } from './addressBook.ts';
@@ -40,7 +41,7 @@ const lc = (a: string) => a.toLowerCase();
  *  mark ("0,5" is 0.5); "1,000" could be a thousand or one, so it is asked about instead of guessed. ".5" and "5." are
  *  read as 0.5 and 5. The review step shows the amount back with a dot before anything is sent. */
 export function parseAmount(text: string, decimals: number): bigint {
-  let s = text.trim();
+  let s = latinDigits(text).trim();
   if (/^\d*,\d*$/.test(s) && /\d/.test(s)) {
     const [a, b] = s.split(',');
     if (/^[1-9]\d{0,2}$/.test(a) && /^\d{3}$/.test(b)) throw new Error(`Is ${s} meant as ${a}${b} or as ${a}.${b}? Type it without the comma (${a}${b}) or with a dot (${a}.${b}).`);

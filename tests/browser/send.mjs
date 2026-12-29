@@ -169,7 +169,8 @@ try {
     await card.getByText(/Send 0\.01 ETH on Base/).waitFor({ timeout: 30000 });
     assert.match(await card.innerText(), /Send 0\.01 ETH on Base\s*\(about 30 USD\)/);
     await pickOption(p, '#send-asset', 'USDC');
-    await p.locator('#send-amount').fill('150');
+    // NIGHT-50b: an Arabic phone keypad types its own digits and decimal mark: read as 150, shown back in 0-9
+    await p.locator('#send-amount').fill('١٥٠٫٠');
     await sheet.getByRole('button', { name: 'Review', exact: true }).click();
     await card.getByText('Send 150 USDC on Base').waitFor({ timeout: 30000 });
     const ct = await card.innerText();

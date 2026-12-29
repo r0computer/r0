@@ -26,6 +26,7 @@ import {
 } from '../../../attest/src/launchCard.ts';
 import { saveFile, sizeLabel } from '../lib/download.ts';
 import { useBrowserEth, browserEth } from '../lib/browserWallet.ts';
+import { latinDigits } from '../lib/digits.ts';
 
 const KEY = 'lcard-v2';
 /** The default model for plans, picked by the LCARD-review test (research/lcard/review-test.md); the first one this
@@ -326,7 +327,7 @@ function Editor<K extends FieldKey>({ k, init, onSave, onCancel }: { k: K; init?
   const [a, setA] = useState(() => (init === undefined ? '' : k === 'name' ? (init as any).name : k === 'lock' ? String((init as any).percent) : String(init)));
   const [b, setB] = useState(() => (init === undefined ? '' : k === 'name' ? (init as any).ticker : k === 'lock' ? String((init as any).months) : ''));
   const [saving, setSaving] = useState(false);
-  const num = (s: string) => (s.trim() === '' ? NaN : Number(s.trim().replace('%', '').replace(',', '.')));
+  const num = (s: string) => (s.trim() === '' ? NaN : Number(latinDigits(s).trim().replace('%', '').replace(',', '.')));
   const val = (): Vals[K] => (k === 'name' ? { name: a.trim(), ticker: b.trim().replace(/^\$/, '').toUpperCase() } : k === 'share' ? num(a) : k === 'lock' ? (num(a) === 0 ? { percent: 0, months: 0 } : { percent: num(a), months: num(b) }) : a.trim()) as Vals[K];
   const id = `lc-ed-${k}`;
   return (

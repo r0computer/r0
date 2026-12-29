@@ -3,6 +3,7 @@
 // sign, never send, never choose the amount, and give no buy or sell advice.
 import { stepSay } from '../lib/stepSay.ts';
 import { CODE_FIELD } from '../lib/typing.ts';
+import { latinDigits } from '../lib/digits.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Config } from '../lib/api.ts';
 import type { Intent, Quote, Plan } from '../lib/swap.ts';
@@ -555,7 +556,7 @@ export function TradeLimit() {
   async function save() {
     const s = await import('../lib/swap.ts');
     if (s.thousands(draft)) { setMsg('Write the limit without a comma, for example 1000.'); return; }
-    const n = Number(draft.replace(',', '.'));
+    const n = Number(latinDigits(draft).trim().replace(',', '.'));
     if (!(n > 0) || n > 1_000_000) { setMsg('Enter a limit in USDC, more than 0.'); return; }
     await (await import('../lib/vault.ts')).put(CAP_KEY, n); setCap(n); setMsg(`Saved: ${n} USDC.`);
   }

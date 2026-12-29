@@ -4,6 +4,7 @@
 // transaction in their own wallet; r0 and the model never sign, never send, never pick an amount and give no buy or sell
 // advice. Hard limits: Base Sepolia only, ETH and USDC only (anything else is refused), a per-trade cap the user sets,
 // exact-amount approvals only, at most 3% slippage.
+import { latinDigits } from './digits.ts';
 import { decodeFunctionResult, encodeFunctionData, parseAbi, parseUnits, formatUnits as fmt } from 'viem';
 import { dataSuffix, withSuffix, R0_BUILDER_CODE } from '../../../gateway/src/builderCode.ts';
 
@@ -56,12 +57,12 @@ export type ParseResult = { intent: Intent } | { error: string } | undefined;
 const SYM = (n: Net, s: string): Sym | 'unknown' => Object.keys(NETS[n].tokens).find((k) => k.toUpperCase() === s.toUpperCase()) ?? 'unknown';
 
 /** "1,000": a comma before exactly three digits can be a thousands mark or a decimal comma. */
-export const thousands = (s: string) => /^[1-9]\d{0,2},\d{3}$/.test(s.trim());
+export const thousands = (s: string) => /^[1-9]\d{0,2},\d{3}$/.test(latinDigits(s).trim());
 
 /** Reads a swap from the user's own words. Undefined when the text is not a swap request. Amounts must be written as
  *  numbers by the user: "all", "half", "max" or an amount the model suggested are never used. */
 export function parseIntent(text: string, n: Net = 'base-sepolia'): ParseResult {
-  const t = text.trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
+  const t = latinDigits(text).trim().replace(/\s+/g, ' ').replace(/[.!]$/, '');
   if (t.length > 120) return undefined;
   const N = '(\\d+(?:[.,]\\d+)?)', W = '([A-Za-z][A-Za-z0-9]{0,10})';
   const forms: [RegExp, (m: RegExpExecArray) => [string, string, string]][] = [

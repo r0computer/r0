@@ -5,6 +5,7 @@
 // is guessed), a "checks only" note for tokenized stocks, or a refusal. Questions ("should I buy eth?", "how do I buy
 // eth?") are never orders. Pure: no network, no storage.
 import { parseUnits } from 'viem';
+import { latinDigits } from './digits.ts';
 import { NETS, thousands, type Intent, type Net } from './swap.ts';
 
 export type Side = 'buy' | 'sell' | 'swap';
@@ -158,7 +159,7 @@ function shape(t: string): Shape {
 
 /** Reads an order from the user's own typed words. Undefined when the text is not an order at all (most messages). */
 export function parseOrder(text: string, n: Net = 'base-sepolia', stock?: (w: string) => StockRef | undefined): Order | undefined {
-  let t = text.trim().replace(/\s+/g, ' ');
+  let t = latinDigits(text).trim().replace(/\s+/g, ' ');
   if (!t || t.length > 120 || /\?\s*$/.test(t) || t.includes('\n')) return undefined;
   t = t.replace(/[.!]+$/, '');
   for (let i = 0; i < 3; i++) t = t.replace(POLITE, '').replace(POLITE_END, '');
@@ -207,6 +208,8 @@ const stockText = (s: StockRef) => `${s.symbol} is a tokenized stock (${s.contra
 
 /** A draft with what the user filled in from the question; checked the same way as typed words. */
 export function finish(d: Draft): Order {
+  if (d.amount) d = { ...d, amount: latinDigits(d.amount) };
+  if (d.outAmount) d = { ...d, outAmount: latinDigits(d.outAmount) };
   const N = NETS[d.net], missing: Missing[] = [];
   if (!d.pay) missing.push('pay');
   if (!d.receive) missing.push('receive');
