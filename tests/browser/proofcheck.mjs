@@ -154,8 +154,13 @@ async function watchRun(width, height, ua) {
   if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/watch-onbase-${width}.png`, fullPage: true });
   assert.deepEqual(said, ['Going on Base in about a minute. Leave this page open.', 'This receipt is on Base.'], 'announced once per change');
   const after = st.lists; await page.clock.runFor(60_000); assert.equal(st.lists, after, 'no more looks once it is on Base');
-  // keyboard: Tab reaches the transaction link, then "Check another receipt", which opens with Enter
+  // NIGHT-47a: opened from a link, the intro speaks of the link, and a note says the link holds no conversation and what r0 is
+  assert.match(await page.locator('#rc-about').innerText(), /^This link holds a receipt from the r0 app\./);
+  assert.match(await page.locator('#check .link-note').innerText(), /fingerprints only, not the question or the answer[\s\S]*use Share on the answer in the r0 app[\s\S]*New to r0\?[\s\S]*Open the app$/);
+  // keyboard: Tab reaches the transaction link, then "Open the app", then "Check another receipt", which opens with Enter
   await page.locator('#check .result a').focus(); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('href')), 'https://app.r0.computer');
+  await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Check another receipt');
   await page.keyboard.press('Enter'); assert.equal(await page.locator('#check details.another').evaluate((d) => d.open), true);
   // slow rounds: every 10 minutes, then every hour

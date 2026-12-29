@@ -17,6 +17,11 @@ export function recordIn(text: string): ShieldRecord | undefined {
 
 const MAX = 20_000_000;
 
+/** NIGHT-47a: words for a receipt opened from a link (#r=...). */
+export const LINK_ABOUT = 'This link holds a receipt from the r0 app. Your device checks it here: it computes its fingerprint, follows the proof to its batch and compares the result with the contract on Base. The receipt does not leave your device.';
+export const LINK_HOLDS = 'The link holds the receipt\'s fingerprints only, not the question or the answer, so it cannot show you what was said. To send someone a question and answer together with their check, use Share on the answer in the r0 app.';
+export const NEW_TO_R0 = 'New to r0? It is a chat app whose open AI models run inside enclaves, sealed chips that your device checks before each message. Every text answer gets a receipt like this one.';
+
 /** The receipt in a receipt file or a full proof file; throws a sentence for anything else. */
 export function receiptIn(text: string): Receipt {
   let j: any;
@@ -43,8 +48,15 @@ export function mountCheck(box: HTMLElement, readers: Record<number, Reader>, op
   // One quiet sentence for screen readers when the state changes (not every time the page looks again).
   const say = h('p', { class: 'sr-only', role: 'status', id: 'rc-say' });
   box.append(form, res, say);
+  // NIGHT-47a: a receipt link is often opened by someone who has no file and has never seen r0. The intro then speaks
+  // about the link, and a note says what the link does not hold (the conversation) and what r0 is.
+  const about = typeof document !== 'undefined' ? document.getElementById('rc-about') : null, fileAbout = about?.textContent ?? '';
+  const linkNote = h('div', { class: 'link-note' },
+    h('p', {}, LINK_HOLDS),
+    h('p', {}, NEW_TO_R0, ' ', h('a', { href: 'https://app.r0.computer' }, 'Open the app')));
   const layout = (link: boolean) => {
-    if (link) { another.append(form); box.replaceChildren(res, another, say); res.removeAttribute('role'); }
+    if (about) about.textContent = link ? LINK_ABOUT : fileAbout;
+    if (link) { another.append(form); box.replaceChildren(res, linkNote, another, say); res.removeAttribute('role'); }
     else if (form.parentElement !== box) { box.replaceChildren(form, res, say); res.setAttribute('role', 'status'); }
   };
 
