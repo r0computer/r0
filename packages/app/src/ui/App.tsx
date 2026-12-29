@@ -95,6 +95,8 @@ import { pendingIdOf } from '../lib/connect.ts';
 import * as memory from '../lib/memory.ts';
 import type { Folder } from '../lib/organize.ts';
 import { StockChips } from './StockChip.tsx';
+import { SvagChip } from './SvagChip.tsx';
+import { takeSvagFresh, SVAG_EXAMPLES } from '../lib/svagLink.ts';
 import { SwapChip, SwapSheet, TradeLimit, readOrder, mayBeOrder } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletQuestion.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
@@ -431,6 +433,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const models = openModelsOnly(cfg.models); // same closed-model rule as the gateway, applied again here
   const shModels = shieldedModels(cfg); // S1c: empty until r0's server switches Shielded mode on
   const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(startModel(cfg, models)?.id ?? ''));
+  const [svagChat] = useState(() => (takeSvagFresh() ? chat.id : undefined)); // SVAG-in: the chat #/svag opened shows its three examples
   const curModel = models.find((m) => m.id === chat.model);
   const [vmap, setVmap] = useState<Record<string, Verified | undefined>>({});
   const [last] = useState(() => lastChecks(models.map((m) => m.id))); // P3: labels only, read once at start
@@ -1447,7 +1450,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
               {chat.persona && <p class="small muted persona-preview">{chat.persona.prompt}</p>}
               {memCount > 0 && <p class="small muted memory-line">{memory.usable(chat) ? `Memory is on: notes that match your first question go with it (${memCount} saved).` : chat.incognito ? 'Memory is not used in incognito chats.' : 'Memory is not used in disappearing chats.'} <button class="link" onClick={() => { setMemSeed(undefined); setSheet('memory'); }}>Memory</button></p>}
               <div class="starters" role="group" aria-label="Example prompts">
-                {STARTERS.map((t) => <button key={t} class="starter" aria-expanded={t === HOW_KNOW ? howKnow : undefined}
+                {(svagChat === chat.id ? SVAG_EXAMPLES : STARTERS).map((t) => <button key={t} class="starter" aria-expanded={t === HOW_KNOW ? howKnow : undefined}
                   onClick={() => { if (t === HOW_KNOW) { setHowKnow(true); return; } setDraft(t); box.current?.focus(); }}>{t}</button>)}
               </div>
               {howKnow && <HowKnowCard v={v} modelName={model?.name ?? chat.model} shielded={shOn} incognito={chat.incognito} onClose={() => setHowKnow(false)}
@@ -1470,6 +1473,7 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
               <h2 class="sr-only">{msgHeading(m, modelName)}</h2>
               {docsOf(m).map((d, k) => isRecord(d)
                 ? <div key={'d' + k} class="doc stock-checked"><Icon name="check" size={14} />Checked with keldrin: {d.name.slice(6)} <span class="small muted">(keldrin's record went with this message, encrypted)</span></div>
+                : d.name.startsWith('svag ') && d.text.startsWith('SVAG record for ') ? <div key={'d' + k} class="doc stock-checked"><Icon name="check" size={14} />Asked SVAG: {d.name.slice(5)} <span class="small muted">(SVAG's record went with this message, encrypted)</span></div>
                 : <div key={'d' + k} class="doc"><Icon name="doc" size={14} />{d.name} <span class="small muted">({docSummary(d)}, read on this device, sent encrypted)</span></div>)}
               {imagesOf(m).map((x) => <figure key={x.sha256} class={`msg-image ${m.images ? 'of-many' : ''}`}><img src={dataUrl(x)} alt={`Attached image: ${x.name}`} width={x.w} height={x.h} loading="lazy" /><figcaption class="small muted">{x.name} · {x.w}×{x.h}, re-drawn on this device, sent encrypted</figcaption></figure>)}
               {m.role === 'user' && m.content && <div dir="auto" class={`user-text ${editing === i ? 'is-editing' : ''}`}>{m.content}</div>}
@@ -1524,6 +1528,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
           <VoicePanel v={voice} />
           {!streaming && <StockChips cfg={cfg} draft={draft} attached={docs.filter((d) => d.wallet && d.name.startsWith('stock ')).map((d) => d.name.slice(6))} disabled={isShielded(cfg, chat.model)}
             onAttach={(r) => { const ok = attachReport(r); if (ok) setAnnounce(`keldrin's record for ${r.name.slice(6)} is attached to your message.`); return ok; }} onNote={setNote} />}
+          {!streaming && <SvagChip cfg={cfg} draft={draft} attached={docs.filter((d) => d.wallet && d.name.startsWith('svag ')).map((d) => d.name)} disabled={isShielded(cfg, chat.model)}
+            onAttach={(r) => { const ok = attachReport(r); if (ok) setAnnounce(`SVAG's record for ${r.name.slice(5)} is attached to your message.`); return ok; }} onNote={setNote} />}
           {!streaming && <SwapChip draft={draft} untyped={untyped} mainnet={!!cfg?.tradeMainnet} onOpen={(i, n) => { setSwapIntent(i); setSwapNote(n); setSheet('swap'); }} />}
           <PageWarning />
           {webOn && curModel && <SearchNotice model={curModel} balance={bal} onOff={() => { setWeb(false); box.current?.focus(); }} />}

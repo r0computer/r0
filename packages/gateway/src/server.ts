@@ -23,6 +23,7 @@ import { remoteMcp } from './remoteMcp.ts';
 import { TICKET_ORIGIN, SHIELDED_CREDIT_ORIGIN, PROGRAM_TICKET_ORIGIN } from '../../attest/src/credits.ts';
 import { chainReadRoutes } from './chainRead.ts';
 import { stocksRoutes } from './stocks.ts';
+import { svagRoutes } from './svag.ts';
 import { startTlsWatch } from './tlsWatch.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -376,7 +377,7 @@ async function main() {
     gatewayLimitPerMin: Number(process.env.R0_GATEWAY_LIMIT ?? 1200),
     ...(enclaveRelay ? { enclaveRelay: { tokenSha256: enclaveRelay.tokenSha256, limitPerMin: enclaveRelay.limitPerMin } } : {}),
     attestPerMin: Number(process.env.R0_ATTEST_PER_MIN ?? 600),
-    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...reportRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...agentDemo.routes(), ...boxDemo.routes(), ...(remote?.routes ?? {}) },
+    extraRoutes: { ...openapiRoute, ...receipts.routes(), ...registry.routes(), ...status.routes(), ...payments.routes, ...checkRoutes, ...notaryRoutes, ...reportRoutes, ...mainRoutes, ...sync.routes(), ...blocks.routes(), ...keylog.routes(), ...chainReadRoutes(), ...stocksRoutes(), ...svagRoutes(), ...agentDemo.routes(), ...boxDemo.routes(), ...(remote?.routes ?? {}) },
     publicConfig: () => ({
       chain: chain.info, receiptSigner: receipts.signer, receiptPqKeyId: receipts.pqKeyId, earKey, checkpointKey, checkKey, notaryKey, packs: PACKS, payTo, paymentNetwork: 'eip155:84532', smartPay: !!pk,
       creditUsd: 0.001, maxUploadBytes: 1_000_000, mainnet: false,

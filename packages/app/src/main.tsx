@@ -9,6 +9,7 @@ import { Start } from './ui/Start.tsx';
 import { startPageWatch, ownMutation } from './lib/pageWatch.ts';
 import { applyTextSize } from './lib/textSize.ts';
 import { takePreviewLink, onOtherTab } from './lib/tradePreview.ts';
+import { takeSvagLink } from './lib/svagLink.ts';
 import './style.css';
 import { takeShare } from './lib/shareTarget.ts';
 
@@ -18,7 +19,8 @@ installImeGuard(window); // U-ime: before every other key handler
 applyTextSize(); // before the first paint
 takeShare(); // NIGHT-1u: a share from the system share sheet, asked of the service worker at once
 takePreviewLink(); // MAIN-test: an owner preview link is read once and taken out of the address bar
-addEventListener('hashchange', () => { if (takePreviewLink()) location.reload(); }); // opened in a tab that is already open
+takeSvagLink(); // SVAG-in: the hidden entry #/svag switches the SVAG chip on for this device
+addEventListener('hashchange', () => { if (takePreviewLink() || takeSvagLink()) location.reload(); }); // opened in a tab that is already open
 addEventListener('storage', (e) => { if (onOtherTab(e)) location.reload(); }); // FIX-previewlink: opened in another tab
 ownMutation(() => render(<Start />, document.getElementById('app')!));
 // Local tests opt in with localStorage r0-sw-local=1 (service workers also run on http://127.0.0.1).

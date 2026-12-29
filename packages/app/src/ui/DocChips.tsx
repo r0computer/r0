@@ -12,6 +12,9 @@ export interface AttachedDoc { id: number; name: string; text: string; truncated
 let ids = 0;
 export const attached = (d: Omit<AttachedDoc, 'id'>): AttachedDoc => ({ visibleText: d.text, ...d, id: ++ids });
 
+/** SVAG-in: a record r0 attaches (d.wallet) ends with r0's own lines to the model; only the data above them is checked. */
+const ownLinesOut = (t: string) => t.split('\n').filter((l) => !/^(?:How to answer:|End with this line:)/.test(l)).join('\n');
+
 /** Item 138: lines in the attached document that address an AI model, quoted; nothing removed. */
 function DocInstructions({ text, name }: { text: string; name?: string }) {
   const r = useMemo(() => findInstructions(stripInvisible(text).clean), [text]);
@@ -49,7 +52,7 @@ export function DocChips({ docs, shielded, reading, onStop, onChange }: { docs: 
               : <button class="link" onClick={() => put({ ...d, text: d.fullText ?? d.text, putBack: true })}>Put back</button>}
           </div>
         )}
-        <DocInstructions text={d.text} name={many ? d.name : undefined} />
+        <DocInstructions text={d.wallet ? ownLinesOut(d.text) : d.text} name={many ? d.name : undefined} />
       </div>)}
       {reading && <div class="chip doc-reading" role="status"><span><Icon name="doc" size={14} /><span>Reading <b>{reading}</b> on this device…</span></span><button class="x" onClick={onStop} aria-label="Stop reading"><Icon name="close" size={14} /></button></div>}
     </div>

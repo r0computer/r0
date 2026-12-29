@@ -28,6 +28,14 @@ describe('stock data (K1)', () => {
     expect(stockSummary(S)).toBe('stock data · NVDAc · review required · 1 to review · 1 unknown');
     expect(stockPage({ ...S, resolved: {}, check: { ...S.check, symbol: undefined } })).toBeUndefined();
   });
+  it('SVAG-in fix: the second line is the identity result as the answer\'s first line; what is missing goes at the end', () => {
+    const t = stockText('NVDA', S).split('\n');
+    expect(t[1]).toBe('Result of the identity check (the first line of your answer, in the user\'s language, unless the user asks for the price): NVDAc passed keldrin\'s identity check on 22 December 2026: it is the tokenized stock keldrin lists under that name on Base.');
+    expect(stockText('NVDA', S)).toMatch(/in one short line at the end, never at the start/);
+    const fail = stockText('X', { ...S, check: { ...S.check, checks: [{ ...S.check.checks[0], result: 'fail' }] } });
+    expect(fail).toMatch(/NVDAc FAILED keldrin's identity check on 22 December 2026/);
+    expect(stockText('X', { ...S, check: { ...S.check, checks: [] } })).toMatch(/keldrin's record has no identity check for NVDAc\./);
+  });
 });
 
 describe('KELD-fix: the record text', () => {
