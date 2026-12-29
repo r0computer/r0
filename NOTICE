@@ -7,6 +7,14 @@ packages/app/src/lib/shieldWords.data.ts from them). Shielded uses them on the d
   government, public domain): https://www.ssa.gov/oact/babynames/limits.html
 - US Census Bureau, "Frequently Occurring Surnames from the 2010 Census" (a work of the US government, public
   domain): https://www.census.gov/topics/population/genealogy/data/2010_surnames.html
+- Wikidata (CC0 1.0, https://www.wikidata.org/wiki/Wikidata:Licensing): the labels of every given-name (P735) and
+  family-name (P734) item with the number of items that use it, fetched on 28 December 2026 through the QLever
+  Wikidata endpoint of the University of Freiburg (https://qlever.dev/api/wikidata). Kept: given names used by at
+  least 3 people (40,639 not already on the SSA list) and family names used by at least 10 (69,461 not on the
+  Census list), folded to ASCII. The word list since then weighs about 470 KB gzipped (130 KB before); it loads only
+  when a Shielded model is used.
+- 12dicts 6.0.2, 2of12inf.txt (public domain): only to know which names are also English words; r0 ships just that
+  overlap (about 1,600 words).
 
-The list of places, languages, nationalities, brands, products and tokens in packages/app/src/lib/shieldKnown.ts was
-written for r0.
+The list of places, languages, nationalities, brands, products and tokens, and the list of chat slang, common typos and
+everyday words of other languages in packages/app/src/lib/shieldKnown.ts were written for r0.

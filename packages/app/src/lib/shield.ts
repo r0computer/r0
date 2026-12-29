@@ -9,8 +9,13 @@
 // REVIEW-B: once the word lists are loaded (loadShieldWords), also a capitalised word in the middle of a sentence that
 // is not an ordinary word, place, month, language, nationality, brand, product or token ("owes her supplier Tunde
 // money"): hidden as "maybe a name". Not in German text, text written all in capitals, or code.
-// It does NOT catch everything: a name in small letters, a rare address format, a detail that identifies someone in
-// context. The preview lets the user hide more or unhide a word before sending.
+// REVIEW-C: a name after a cue ends at the first ordinary word, also in small letters; a word that is no ordinary word
+// at the start of an English sentence counts whatever follows it; and in small letters, a word on the (Wikidata) name
+// lists that is no English word is hidden as maybe a name, a word that is both only next to a person cue or verb, and
+// a word on no list only in a person's place (lowerNames).
+// It does NOT catch everything: a rare name in small letters outside a person's place, a name that is also a common
+// word, a rare address format, a detail that identifies someone in context. The preview lets the user hide more or
+// unhide a word before sending; in a message written in small letters any word can be tapped to hide it.
 import { scan, type GuardKind } from './promptGuard';
 
 export type ShieldKind = GuardKind | 'name' | 'company' | 'address' | 'birthdate' | 'handle' | 'custom';
@@ -154,10 +159,24 @@ const SURNAME_WORDS = new Set('white young long green king wood cook price gray 
 const WORD = /\p{L}(?:[\p{L}'’-]*\p{L})?/gu; // S1-dev: a word never ends in a quote or dash
 /** "Demir'e" -> "Demir" (a Turkish case ending after an apostrophe); "O'Brien" stays. */
 function baseWord(w: string): string { return w.replace(/(?<=\p{L}{2})['’]\p{Ll}{1,5}$/u, ''); }
+// words that follow a verb, not a name ("lent me", "fixed the")
+const OBJECT_AFTER = new Set(['me', 'him', 'her', 'us', 'them', 'it', 'the', 'a', 'an', 'my', 'your', 'his', 'our', 'their', 'this', 'that', 'to', 'up', 'out', 'back', 'off', 'into', 'school', 'work', 'home']);
 function cutAtStop(words: string[]): string[] {
   const out: string[] = [];
   const capital = /^\p{Lu}/u.test(words[0] ?? ''); // "Sam Ortiz agreed": a name written with capitals ends at the first lower-case word
-  for (const w of words) { const b = baseWord(w).toLowerCase(); if (STOP.has(b) || NOT_NAMES.has(baseWord(w)) || (capital && !/^\p{Lu}/u.test(w))) break; out.push(w); if (baseWord(w) !== w) break; }
+  for (const w of words) {
+    const bw = baseWord(w), b = bw.toLowerCase();
+    if (STOP.has(b) || TITLES.has(b) || NOT_NAMES.has(bw) || (capital && !/^\p{Lu}/u.test(w)) || (!/^\p{Lu}/u.test(w) && VERB_AFTER.test(b))) break;
+    // REVIEW-C: a name read after a cue ends at the first ordinary word, also in small letters ("my sister amaka owes
+    // tunde money" is "amaka"; "my daughter starts school" is no name at all). The first word may be an ordinary word
+    // that is also a name ("my friend mark"); later words only when they are no ordinary word ("amaka okafor").
+    if (W && !/^\p{Lu}/u.test(w)) {
+      const k = key(bw);
+      const nx = key(words[out.length + 1] ?? '');
+      if (out.length === 0 ? isWord(k) && (!onList(k) || PERSON_VERB.test(k) || /ed$/.test(k) || OBJECT_AFTER.has(nx)) : isWord(k)) break;
+    }
+    out.push(w); if (bw !== w) break;
+  }
   return out;
 }
 /** Names after a cue that allows lower case, and names from the first-name list without a cue. `folded` = foldText(text). */
@@ -217,13 +236,40 @@ export function shieldWordsReady(): boolean { return !!W; }
 
 /** Lower case, no accents, Turkish dotless i folded: the form the lists use. */
 const key = (w: string) => w.replace(/\u0131/g, 'i').replace(/\u0130/g, 'I').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\u2019/g, "'");
+// past forms the endings below do not reach
+const IRREGULAR = new Set('found made said paid sent spent lent bent built held kept left lost meant met read led fed fled felt dealt dreamt knelt slept swept wept taught caught bought brought fought sought thought told sold stood understood won spun stuck struck hung dug shot got forgot gave given took taken shook woke spoke broke chose froze stole wore tore swore drove rode wrote rose came became ran began drank sang sank swam rang knew grew threw drew flew blew saw ate fell'.split(' '));
 /** An ordinary English word, also inflected ("Notes", "Running", "Applied"). */
 function ordinary(k: string): boolean {
   const d = W!.words;
-  if (d.has(k)) return true;
-  const tries = [k.replace(/'s$/, ''), k.replace(/s$/, ''), k.replace(/es$/, ''), k.replace(/ies$/, 'y'), k.replace(/ed$/, ''), k.replace(/ed$/, 'e'), k.replace(/ing$/, ''), k.replace(/ing$/, 'e'), k.replace(/ly$/, ''), k.replace(/er$/, ''), k.replace(/est$/, '')];
+  if (d.has(k) || W!.casual.has(k) || IRREGULAR.has(k)) return true;
+  const tries = [k.replace(/'s$/, ''), k.replace(/s$/, ''), k.replace(/es$/, ''), k.replace(/ies$/, 'y'), k.replace(/ied$/, 'y'), k.replace(/ed$/, ''), k.replace(/ed$/, 'e'), k.replace(/ing$/, ''), k.replace(/ing$/, 'e'), k.replace(/ly$/, ''), k.replace(/er$/, ''), k.replace(/est$/, '')];
   return tries.some((t) => t.length >= 3 && t !== k && d.has(t));
 }
+/** REVIEW-C: an English word of any kind (ordinary, rarer, chat slang) or a known place, brand or product. */
+function isWord(k: string): boolean { return ordinary(k) || W!.nameWords.has(k) || W!.known.has(k) || ORG_WORDS.has(k); }
+/** On one of the name lists. */
+/** On a name list common enough to hide a word in small letters without a cue. */
+function onTopList(k: string): boolean { return W!.first.has(k) || W!.last.has(k) || W!.firstTop.has(k) || W!.lastTop.has(k) || FIRST.has(k) || SURNAMES.has(k); }
+/** A first name (the reviewer's "mark", "grace", "will"): a word that is also English counts only as one of these. */
+function givenName(k: string): boolean { return W!.first.has(k) || W!.firstMore.has(k) || FIRST.has(k); }
+function onList(k: string): boolean { return W!.first.has(k) || W!.last.has(k) || W!.firstMore.has(k) || W!.lastMore.has(k) || FIRST.has(k) || SURNAMES.has(k); }
+/** Most words are English words: the rules for names in small letters and at a sentence start read English only. */
+function english(text: string): boolean {
+  // chat words (some are other languages: "hola", "danke") count neither way; STOP holds German and Turkish words too
+  const ws = (text.match(/\p{L}[\p{L}'’]*/gu) ?? []).map((w) => key(baseWord(w))).filter((k) => !W!.casual.has(k));
+  if (ws.length < 2) return false;
+  if ((text.match(GERMAN) ?? []).length >= 2) return false;
+  return ws.filter((k) => W!.words.has(k) || ordinary(k) || W!.known.has(k)).length >= ws.length * 0.45;
+}
+// REVIEW-C: words before a person's place ("tell amaka", "paid tunde"); with "to", "from", "with" and "and" only next to
+// a word that says a person is meant ("a text to amaka", "lunch with tunde", "me and amaka")
+const PERSON_BEFORE = new Set(['tell', 'told', 'tells', 'telling', 'ask', 'asked', 'asks', 'asking', 'pay', 'paid', 'pays', 'paying', 'owe', 'owes', 'owed', 'met', 'meet', 'meeting', 'call', 'called', 'calling', 'text', 'texted', 'texting', 'email', 'emailed', 'thank', 'thanked', 'invite', 'invited', 'hire', 'hired', 'fire', 'fired', 'marry', 'married', 'dating', 'date', 'miss', 'kiss', 'hug', 'trust', 'forgive', 'blame', 'remind', 'reminded', 'cc', 'dear', 'hi', 'hey', 'hello', 'congrats', 'congratulate', 'visit', 'visited', 'introduce', 'introduced', 'get', 'buy', 'bought']);
+const PERSON_BEFORE_B = new Set([...PERSON_BEFORE].filter((w) => !['get', 'buy', 'bought', 'date', 'dating', 'miss', 'trust', 'visit', 'visited', 'kiss', 'hug', 'fire', 'hire', 'pay', 'meeting', 'text', 'email', 'call', 'invite', 'meet', 'thank', 'blame', 'forgive', 'remind', 'introduce'].includes(w)));
+const TO_FROM_AFTER = new Set(['send', 'sent', 'sending', 'give', 'gave', 'given', 'giving', 'text', 'message', 'email', 'letter', 'note', 'reply', 'replied', 'write', 'wrote', 'written', 'talk', 'talked', 'talking', 'speak', 'spoke', 'said', 'say', 'lend', 'lent', 'money', 'gift', 'present', 'card', 'apology', 'invitation', 'owe', 'owed', 'pay', 'paid', 'sell', 'sold', 'went', 'go', 'goes', 'belongs', 'back', 'call', 'invoice', 'contract', 'bill', 'rent', 'deposit', 'flowers', 'thanks', 'sorry', 'news', 'hello', 'hi', 'messages', 'texts', 'emails', 'heard', 'hear', 'got', 'received', 'married', 'engaged', 'apologize', 'apologise', 'explain', 'introduce', 'married']);
+const WITH_AFTER = new Set(['met', 'meet', 'meeting', 'talked', 'talk', 'spoke', 'speak', 'lunch', 'dinner', 'coffee', 'drinks', 'date', 'chat', 'chatted', 'call', 'fight', 'fought', 'argued', 'arguing', 'live', 'lives', 'living', 'lived', 'stay', 'stayed', 'staying', 'went', 'came', 'travel', 'travelled', 'traveled', 'up', 'out', 'hanging', 'hang', 'sleep', 'slept', 'cheated', 'cheating', 'flirting', 'married', 'together', 'friends', 'sharing', 'share', 'work', 'works', 'working', 'worked', 'dance', 'danced', 'play', 'played', 'deal', 'dealing']);
+// verbs only people do, right after a name in small letters ("amaka borrowed 200 from me")
+const PERSON_VERB = /^(?:paid|sent|confirmed|signed|replied|bought|sold|joined|brought|gave|borrows|lends|said|says|told|tells|texted|texts|replied|replies|emailed|called|borrowed|lent|owes|owed|thinks|thought|believes|feels|felt|cried|cries|laughed|smiled|yelled|shouted|hates|loves|married|divorced|cheated|apologized|apologised|promised|refused|agreed|complained|admitted|insists|insisted|blocked|ghosted|dumped|kissed|fired|hired|quit|resigned|hasnt|hasn't|messaged|stole|invited|visited|wrote|asked|asks|wants|knows|forgot|doesnt|doesn't|didnt|didn't)$/;
+
 const NAME_WORD = /^(?:\p{Lu}\p{Ll}+(?:[-'’]\p{Lu}?\p{Ll}+)*|(?:Mc|Mac|De|Da|Di|La|Le|O['’])\p{Lu}\p{Ll}+)$/u;
 const PARTICLE = new Set(['de', 'da', 'do', 'dos', 'das', 'del', 'della', 'di', 'du', 'van', 'von', 'der', 'den', 'ter', 'bin', 'binti', 'ibn', 'al', 'el', 'le', 'la', 'y']);
 const DETERMINER = new Set(['the', 'a', 'an', 'this', 'that', 'these', 'those', 'every', 'each', 'no', 'any', 'some', 'our', 'its']);
@@ -242,12 +288,17 @@ function codeRanges(text: string): [number, number][] {
   return out;
 }
 
+function looksLikeCode(text: string): boolean {
+  const lines = text.split('\n');
+  return lines.filter((l) => /[{};]\s*$|^\s*(?:import|export|const|let|var|function|def|class|return|if|for|while|public|private|#include)\b|=>|\(\)\s*[{:]/.test(l)).length >= Math.max(2, lines.length * 0.3);
+}
+
 function capNames(text: string): Span[] {
   if (!W) return [];
   const letters = text.replace(/[^\p{L}]/gu, '');
   if (letters.length >= 8 && !/\p{Ll}/u.test(letters.replace(/(?:^|\s)\p{Lu}\p{Ll}+/gu, '')) && (letters.match(/\p{Lu}/gu)?.length ?? 0) > letters.length * 0.7) return []; // all in capitals
-  const lines = text.split('\n');
-  if (lines.filter((l) => /[{};]\s*$|^\s*(?:import|export|const|let|var|function|def|class|return|if|for|while|public|private|#include)\b|=>|\(\)\s*[{:]/.test(l)).length >= Math.max(2, lines.length * 0.3)) return []; // code
+  if (looksLikeCode(text)) return [];
+  const eng = english(text);
   const de = (text.match(GERMAN) ?? []).length;
   const german = de >= 3 && de >= (text.match(/\p{L}+/gu)?.length ?? 1) * 0.08;
   const skip = codeRanges(text);
@@ -256,10 +307,11 @@ function capNames(text: string): Span[] {
     if (!NAME_WORD.test(w)) return undefined;
     const k = key(baseWord(w));
     const named = W!.first.has(k) || W!.last.has(k) || FIRST.has(k) || SURNAMES.has(k);
-    if (W!.known.has(k) || ORG_WORDS.has(k)) return named ? 'KN' : 'K';
+    const more = !named && (W!.firstMore.has(k) || W!.lastMore.has(k)); // REVIEW-C: a Wikidata name: N when no ordinary word
+    if (W!.known.has(k) || ORG_WORDS.has(k) || (/s$/.test(k) && (W!.known.has(k.slice(0, -1)) || NOT_NAMES.has(baseWord(w).slice(0, -1))))) return named ? 'KN' : 'K'; // REVIEW-C: "Mondays"
     if (STOP.has(k) || TITLES.has(k) || BEFORE_NAME.has(k) || GREETING.has(k)) return 'D'; // "Dear Anna": never part of the name
     if (NOT_NAMES.has(baseWord(w)) || ordinary(k)) return named ? 'DN' : 'D';
-    return named ? 'N' : 'U';
+    return named || more ? 'N' : 'U';
   };
   const out: Span[] = [];
   for (let i = 0; i < words.length; i++) {
@@ -286,6 +338,7 @@ function capNames(text: string): Span[] {
     while (b >= a && (run[b].c === 'D' || run[b].c === 'K')) b--;
     if (a > b) continue;
     const core = run.slice(a, b + 1), cs = core.map((x) => x.c);
+    if (a > 0 && run[a - 1].c === 'K' && cs.every((c) => c === 'U')) continue; // REVIEW-C: a product after its brand ("Google Workspace")
     const strong = cs.some((c) => c === 'N' || c === 'U');
     const allNamed = cs.every((c) => c === 'N' || c === 'DN' || c === 'KN');
     const atStart = start && a === 0;
@@ -295,12 +348,21 @@ function capNames(text: string): Span[] {
     else if (strong) {
       // a single word starting a sentence: a first name before a word that is not ordinary English is not enough
       // ("Kara bulutlar geldi"), a verb after it is
-      if (atStart) hide = core.length === 1 ? VERB_AFTER.test(nextWord) : !cs.includes('K'); // strong: there is an N or a U
+      if (atStart && core.length > 1) hide = !cs.includes('K'); // strong: there is an N or a U
+      else if (atStart) {
+        // REVIEW-C: one word that is no ordinary and no known word, at the start of an English sentence: a name on the
+        // lists whatever follows; any other word before a comma, colon, dash, question mark, 's or a verb
+        // ("Tunde, can you", "Tunde's rent", "Tunde - rent", "Tunde hates it")
+        const w0 = core[0].m[0], after = text.slice(core[0].m.index! + w0.length);
+        const mark = w0 !== baseWord(w0) || /^(?:\s*[,:;?!]|\s+[-\u2013\u2014]\s)/u.test(after);
+        const verb = VERB_AFTER.test(nextWord) || PERSON_VERB.test(nextWord) || (/(?:s|ed)$/.test(nextWord) && ordinary(nextWord));
+        hide = VERB_AFTER.test(nextWord) || (eng && (cs[0] === 'N' || mark || verb));
+      }
       else hide = !(DETERMINER.has(prevWord) && a === 0 && !cs.includes('N'));
     } else if (allNamed && core.length >= 2 && a === 0 && !DETERMINER.has(prevWord)) {
       // two words that are both ordinary words and names ("Mark Bell"): only when the first is a first name ("North Wing" is not)
       const k0 = key(core[0].m[0]);
-      hide = W!.first.has(k0) || FIRST.has(k0);
+      hide = (W!.first.has(k0) || FIRST.has(k0)) && cs[0] !== 'KN'; // REVIEW-C: not "New York"
     }
     else if (core.length === 1 && cs[0] === 'DN' && !atStart && a === 0 && !DETERMINER.has(prevWord)) {
       // one word that is both an ordinary word and a name, in mid-sentence: after "to", "paid" and the like, or when it
@@ -311,6 +373,77 @@ function capNames(text: string): Span[] {
     if (!hide) continue;
     const s0 = core[0].m.index!, lastW = core[core.length - 1].m, e0 = lastW.index! + baseWord(lastW[0]).length;
     out.push({ kind: 'name', start: s0, end: e0, text: text.slice(s0, e0), ...(maybe ? { maybe: true as const } : {}) });
+  }
+  return out;
+}
+
+// ---- REVIEW-C: names written in small letters, without a cue ----
+// A word on the name lists that is no English word is hidden as maybe a name ("amaka owes tunde money"). A word that is
+// both ("mark", "grace", "will") only right after a person cue ("tell mark") or before a verb only people do ("mark
+// said"). A word on no list at all only in a person's place: after tell, ask, paid, owe, met, call; after to, from,
+// with or and next to a word that says a person is meant ("a text to amaka", "lunch with tunde", "me and amaka"); or
+// before a verb only people do. Not in code, not in text that is mostly not English.
+const OWNER = new Set(['the', 'a', 'an', 'this', 'that', 'these', 'those', 'my', 'your', 'his', 'her', 'our', 'their', 'its', 'every', 'each', 'no', 'any', 'some', 'ur', 'yo']);
+// people named by their role: a name right after "her supplier", "my boss", "our landlord"
+const ROLE = new Set('supplier client customer contractor plumber electrician builder driver teacher tutor coach doctor nurse dentist lawyer accountant agent landlord landlady tenant boss manager colleague coworker co-worker friend bestie roommate flatmate housemate neighbour neighbor cousin uncle aunt auntie brother sister bro sis son daughter wife husband partner girlfriend boyfriend gf bf ex mom mum dad mother father grandma grandpa granny nephew niece babysitter nanny cleaner mechanic therapist student intern assistant employee employer recruiter buddy mate pal crush fiance fiancee'.split(' '));
+// what a name looks like: a vowel, no three consonants at the end, no digits ("kubectl", "npm" are not)
+const SUBJECT = new Set(['i', 'you', 'we', 'they', 'he', 'she', 'll', 'will', 'can', 'could', 'should', 'must', 'pls', 'plz', 'please', 'to', 'gonna', 'gotta', 'wanna', 'and', 'then', 'just', 'ill', 'lets', "let's", 'u', 'did', 'didnt', 'never', 'always', 'also', 'still']);
+const CLAUSE = new Set(['and', 'but', 'so', 'then', 'because', 'cos', 'cuz', 'coz', 'that', 'when', 'if', 'think', 'thought', 'know', 'knew', 'guess', 'hope', 'bet', 'said', 'says', 'and', 'or', 'while', 'since', 'until', 'after', 'before', 'lol', 'ok', 'okay', 'yeah', 'yes', 'no', 'well', 'like', 'whether', 'unless', 'maybe', 'apparently', 'honestly']);
+/** "timestamp", "workspace": two English words of 3+ letters joined, not a name. */
+function compound(x: string): boolean { for (let i = 3; i <= x.length - 3; i++) if (ordinary(x.slice(0, i)) && ordinary(x.slice(i))) return true; return false; }
+const NAME_SHAPE = /^(?=.*[aeiouy])(?!.*[bcdfghjklmnpqrstvwxz]{3}$)[a-z'-]+$/;
+function lowerNames(text: string): Span[] {
+  if (!W || looksLikeCode(text) || !english(text)) return [];
+  const skip = codeRanges(text);
+  const words = [...text.matchAll(WORD)].filter((m) => !skip.some(([a, b]) => m.index! >= a && m.index! < b));
+  const gap = (i: number) => text.slice(words[i].index! + words[i][0].length, words[i + 1].index);
+  const k = (i: number) => (i >= 0 && i < words.length ? key(baseWord(words[i][0])) : '');
+  const near = (i: number, set: Set<string>) => [1, 2, 3].some((d) => i - d >= 0 && set.has(k(i - d))); // one of the 3 words before i
+  const never = (x: string) => x.length < 2 || OWNER.has(x) || STOP.has(x) || W!.casual.has(x) || W!.known.has(x) || ORG_WORDS.has(x) || TITLES.has(x) || GREETING.has(x) || BEFORE_NAME.has(x);
+  const out: Span[] = [];
+  const taken = new Set<number>();
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i][0];
+    if (/\p{Lu}/u.test(w)) continue; // capitalised words are read by capNames
+    const x = k(i);
+    if (never(x) || x.length < 3) continue;
+    // part of a code word: "sha-256", "utf-8", "x402", "file_name", "a/b"
+    if (/^[-_./]?\d|^[_/]/.test(text.slice(words[i].index! + w.length)) || /[\d_/.-]$/.test(text.slice(0, words[i].index!))) continue;
+    const linked = (j: number) => j >= 0 && j + 1 < words.length && /^ $/.test(gap(j)); // words j and j+1 one space apart
+    const prev = linked(i - 1) ? k(i - 1) : '', next = linked(i) ? k(i + 1) : '';
+    const det = OWNER.has(k(i - 1)) || (OWNER.has(k(i - 2)) && linked(i - 2) && !ROLE.has(prev)); // "the verify page", "my boss said": a noun; not "her supplier tobenna"
+    const subj = i < 2 || !linked(i - 2) || SUBJECT.has(k(i - 2)); // "i'll text amaka", "pls call tunde", "text amaka"
+    const cue = (PERSON_BEFORE_B.has(prev) && !OWNER.has(k(i - 2))) || (PERSON_BEFORE.has(prev) && subj);
+    // the start of a clause: "mark said", "and grace told me"; not "not even asked"
+    const clause = i === 0 || !linked(i - 1) || CLAUSE.has(prev);
+    const place = cue || (ROLE.has(prev) && OWNER.has(k(i - 2)))
+      || ((prev === 'to' || prev === 'from') && near(i - 1, TO_FROM_AFTER))
+      || (prev === 'with' && near(i - 1, WITH_AFTER))
+      || (prev === 'and' && (['me', 'i', 'you', 'him', 'her', 'us'].includes(k(i - 2)) || taken.has(i - 2)))
+      || (next === 'and' && ['i', 'me'].includes(k(i + 2)));
+    const word = isWord(x), list = onList(x);
+    const unknownNext = linked(i) && !never(k(i + 1)) && !isWord(k(i + 1)) && linked(i + 1) && VERB_AFTER.test(k(i + 2)); // "njeri mwangi confirmed"
+    // a plural or verb form of an English word ("files", "settings") is no name, though some are on the lists
+    const form = /s$/.test(x) && ordinary(x.slice(0, -1));
+    const take = list && !word && onTopList(x) ? !LOWER_NO.has(x) || place
+      : list && !word ? place || PERSON_VERB.test(next) || unknownNext
+      : list ? givenName(x) && !form && !det && ((PERSON_BEFORE_B.has(prev) && !OWNER.has(k(i - 2))) || (PERSON_VERB.test(next) && clause))
+      : !word && !det && x.length >= 3 && NAME_SHAPE.test(x) && !compound(x) && (place || PERSON_VERB.test(next) || unknownNext);
+    if (!take) continue;
+    // a family name right after it: a word that is no English word ("tunde bakare", "amaka okafor")
+    let j = i;
+    while (linked(j) && baseWord(words[j][0]) === words[j][0] && !/\p{Lu}/u.test(words[j + 1][0])) {
+      const y = k(j + 1);
+      // a family name that is also a word counts when it is on the lists and no verb ("cheikh fall", "kofi asante")
+      if (STOP.has(y) || y.length < 2 || (isWord(y) || W!.casual.has(y) || W!.known.has(y)) && !(onList(y) && !VERB_AFTER.test(y) && !PERSON_VERB.test(y) && !OBJECT_AFTER.has(y))) break;
+      // a common English word ("money", "fall") only before a verb: "cheikh fall confirmed", not "tunde money for"
+      if (ordinary(y) && !W!.casual.has(y) && !(linked(j + 1) && (VERB_AFTER.test(k(j + 2)) || PERSON_VERB.test(k(j + 2))))) break;
+      j++;
+    }
+    for (let t = i; t <= j; t++) taken.add(t);
+    const s0 = words[i].index!, e0 = words[j].index! + baseWord(words[j][0]).length;
+    out.push({ kind: 'name', start: s0, end: e0, text: text.slice(s0, e0), maybe: true });
+    i = j;
   }
   return out;
 }
@@ -346,6 +479,7 @@ function cueSpans(text: string, folded: string, res: RegExp[], kind: ShieldKind)
       const words = value.split(' ');
       while (words.length && NOT_NAMES.has(words[words.length - 1])) words.pop();
       if (!words.length || NOT_NAMES.has(words[0])) continue;
+      if (TITLES.has(words[0].toLowerCase())) continue; // REVIEW-C: "a note to Dr. Rao": the title cue finds "Rao", "Dr" is no name
       if (words.some((w) => ORG_WORDS.has(w.toLowerCase()))) continue;
       words[words.length - 1] = baseWord(words[words.length - 1]);
       const v = words.join(' ');
@@ -368,7 +502,7 @@ export interface FindOptions {
 export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   const found: Span[] = scan(text).map((f) => ({ kind: f.kind, start: f.start, end: f.end, text: text.slice(f.start, f.end) }));
   const folded = foldText(text);
-  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH], 'birthdate'), ...handles(text), ...moreNames(text, folded), ...capNames(text));
+  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH], 'birthdate'), ...handles(text), ...moreNames(text, folded), ...capNames(text), ...lowerNames(text));
   const literal = (list: { kind: ShieldKind; value: string; maybe?: true }[]) => {
     for (const { kind, value: term, maybe } of list) {
       const t = term.trim();
@@ -408,6 +542,13 @@ export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   }
   return out.filter((s) => s.text !== '\u0000' && !show.has(s.text.toLowerCase()));
 }
+
+/** REVIEW-C: a message written all in small letters (at least 12 letters): names are easier to miss there. */
+export function writtenInSmall(text: string): boolean {
+  const letters = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/\S+/g, '').replace(/[^\p{L}]/gu, '');
+  return letters.length >= 12 && !/\p{Lu}/u.test(letters) && /\p{Ll}/u.test(letters);
+}
+export const SMALL_LETTERS_LINE = 'You write in small letters, so a name is easier to miss. Tap any word to hide it.';
 
 /** Placeholder <-> value for one chat. Kept on the device (in the vault with the chat), never sent. */
 export interface ShieldMap { entries: { token: string; kind: ShieldKind; value: string }[] }

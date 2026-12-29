@@ -38,4 +38,29 @@ harvard stanford mit yale princeton columbia berkeley ucla oxford university cam
 amazon river amazon rainforest real madrid barcelona fc arsenal chelsea liverpool fc manchester united manchester city juventus bayern psg
 alibaba aliexpress taobao tmall tencent baidu bytedance jd.com meituan pinduoduo temu shein bilibili nio xpeng li auto lucky cola ericsson nokia telenor swisscom tele2 spotify skype rakuten softbank ntt docomo kddi line yahoo naver kakao coupang lg chem sk hynix tsmc foxconn mediatek asml infineon stmicroelectronics nxp arm holdings reliance infosys wipro tcs tata consultancy hcl airtel paytm flipkart zomato swiggy byju's ola careem talabat noon souq anghami fawry opay palmpay moniepoint kuda chipper cash mtn momo wave orange money ecocash
 corolla camry prius rav4 hilux land cruiser yaris civic accord cr-v jazz fit altima sentra patrol navara golf polo passat tiguan jetta beetle model 3 model s model y model x mustang f-150 explorer focus fiesta ranger transit silverado camaro corvette wrangler cherokee 911 cayenne a4 q5 3 series x5 c-class e-class s-class g-class clio megane 208 308 500 panda octavia elantra sonata tucson santa fe sportage picanto
+roth ira 401k heathrow gatwick stansted luton schiphol jfk lax laguardia o'hare changi kubectl npm npx pnpm yarn git github gitlab vscode vim neovim emacs bash zsh powershell docker kubernetes helm terraform ansible nginx apache postgres postgresql mysql sqlite mongodb redis kafka react vue svelte angular nextjs nodejs node deno bun webpack vite eslint prettier typescript javascript golang rust kotlin swift jupyter pandas numpy pytorch tensorflow
+`;
+
+// REVIEW-C: words people type in chat that are no names, though some are on the big name lists: slang and
+// abbreviations, common typos, sounds, and everyday words from other languages. Written for r0. Lower case, folded.
+export const CASUAL = `
+lol lmao lmfao rofl haha hahaha hehe hihi xd omg omfg wtf wth idk idc ikr imo imho tbh tbf ngl fr frfr rn tmrw tmr tmrow tomoz tonite
+brb bbl gtg g2g ttyl ttys hbu wbu wyd hmu irl afaik btw fyi asap eta np nw ty tysm thx thnx tx pls plz plox sry srry sorr soz k kk ok okk okay okie okey
+ya yah yea yeah yep yup nope nah naw meh ugh ugh argh hmm hm mhm uh um umm uhh oops welp whoa woah wow yay yikes ew eww oof sheesh bruh bro bra brah sis fam
+dude dawg homie bestie bae boo hun hon babe luv lil gonna wanna gotta kinda sorta dunno lemme gimme betcha ya'll yall y'all aint ain't cuz coz cos bc b4 2day 2nite
+u ur ure youre ya r y n b c da dis dat tho thru altho w/ w/o wat wut wot whatcha watcha sup wassup wazzup innit ofc ofcourse obv obvs def defo prob probs
+mid sus lit salty extra goat goated cap nocap bussin bet slay yeet stan simp lowkey highkey vibe vibes vibing deadass periodt fomo yolo jomo smh smdh
+shook savage based cringe cringey ratio tea flex flexing ghosted ghosting rizz delulu situationship npc gg ez glhf afk nerf buff op meta noob n00b pwned
+lfg wagmi ngmi hodl rekt ser anon gm gn wen fud dyor
+teh hte adn taht thier recieve recieved reciept definately definatly defintely seperate seperately occured occurence untill wich wierd beleive beleived
+acheive accomodate adress agressive alot apparantly arguement begining belive calender cemetary collegue concious embarass enviroment existance
+foriegn goverment grammer happend harrass independant irrelevent knowlege liason libary lisence maintainance neccessary necesary noticable occassion
+persue posession prefered publically realy reccomend recomend refered relevent religous rember remeber resturant rythm sentance shedule similiar
+sincerly suprise tommorow tommorrow tomorow truely twelth unfortunatly vaccum wether wich writting yesturday becuase becasue beacuse wanst dont cant wont
+didnt doesnt isnt wasnt werent havent hasnt hadnt shouldnt couldnt wouldnt im ive id ill youll youve youd hes shes theyre theyve weve thats whats wheres
+repo repos dev devs prod staging min mins max sec secs ms hr hrs admin config env auth api apis app apps sdk cli ui ux db faq info demo beta repo wiki pdf csv json yaml html css url urls dm dms pm pms emoji gif gifs meme memes selfie vlog blog
+per via plus minus vs versus etc eg ie aka re
+hola gracias adios amigo amiga vale claro bueno buenas merci bonjour bonsoir salut oui ciao grazie prego allora danke bitte tschuss hallo ja nein genau
+habari asante sana karibu jambo pole sawa poa inshallah wallah wallahi yalla habibi habibti mashallah alhamdulillah salam shukran tamam abi abla hocam
+evet hayir lutfen tesekkurler sagol merhaba selam namaste arigato konnichiwa kawaii sensei senpai annyeong saranghae oppa unnie obrigado obrigada tchau
 `;

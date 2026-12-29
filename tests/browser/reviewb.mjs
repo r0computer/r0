@@ -1,7 +1,7 @@
 // E2E (demo stack started with R0_DEMO_SHIELDED=1 R0_SHIELDED_TRIAL=1), REVIEW-B, at 1280 px and 390 px:
 // (1) the verification sheet keeps the rows not done together under "Not done (N)" (the "Verified: N checks passed"
 //     heading and the bug sentence need a real provider: tests/browser/prod-reviewb.mjs).
-// (2) Shielded: a capitalised word in mid-sentence that is no ordinary word ("Tunde") is hidden and marked
+// (2) Shielded: a capitalised word in mid-sentence that is no ordinary word and on no name list ("Tobenna") is hidden and marked
 //     "maybe a name" in the preview; one tap leaves it in, and the provider then gets it.
 // (3) the receipt sheet says where the receipt is without a tap ("Goes on Base in about ..."), from the public lists
 //     only, and turns to "On Base since ..." with the transaction link while it is open.
@@ -82,21 +82,21 @@ for (const [w, h, touch] of sizes) {
   await row.waitFor();
   await row.click();
   await p.locator('.sh-badge').waitFor();
-  await p.locator('textarea').fill('Sarah owes her supplier Tunde money for the cement. Draft a polite reminder.');
+  await p.locator('textarea').fill('Sarah owes her supplier Tobenna money for the cement. Draft a polite reminder.');
   await p.locator('.send').click();
   const pv = p.locator('#shield-preview');
   await pv.waitFor();
-  const maybe = pv.getByRole('button', { name: /^maybe a name "Tunde" is hidden as \[PERSON_\d\]\. Leave it in$/ });
+  const maybe = pv.getByRole('button', { name: /^maybe a name "Tobenna" is hidden as \[PERSON_\d\]\. Leave it in$/ });
   await maybe.waitFor();
   assert.match(await maybe.innerText(), /\[PERSON_\d\]\s*maybe a name/);
   const t0 = await pv.locator('.sh-text').innerText();
-  assert.ok(!/\bTunde\b(?! maybe)/.test(t0.replace(/maybe a name/g, '')), `preview: ${t0}`);
+  assert.ok(!/\bTobenna\b(?! maybe)/.test(t0.replace(/maybe a name/g, '')), `preview: ${t0}`);
   await maybe.scrollIntoViewIfNeeded();
   await p.screenshot({ path: `${out}/reviewb-maybe-${tag}.png`, caret: 'initial' });
   await auditOrThrow(p, `maybe ${tag}`);
   await maybe.click();
-  await pv.getByRole('button', { name: /^maybe a name "Tunde" will be shown\. Hide it$/ }).waitFor();
-  assert.match(await pv.locator('.sh-text').innerText(), /supplier Tunde money/);
+  await pv.getByRole('button', { name: /^maybe a name "Tobenna" will be shown\. Hide it$/ }).waitFor();
+  assert.match(await pv.locator('.sh-text').innerText(), /supplier Tobenna money/);
   await p.screenshot({ path: `${out}/reviewb-maybe-left-in-${tag}.png`, caret: 'initial' });
   await ctx.close();
 }

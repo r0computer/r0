@@ -60,9 +60,11 @@ describe('REVIEW-B: maybe a name', () => {
   beforeAll(load);
   const found = (t: string) => findPersonal(t).map((s) => `${s.kind}:${s.text}${s.maybe ? '?' : ''}`);
   it('the owner example: a capitalised word in mid-sentence that is no ordinary word is hidden, marked maybe', () => {
-    expect(found('Sarah owes her supplier Tunde money')).toEqual(['name:Sarah', 'name:Tunde?']);
-    expect(found('The invoice went to Tunde on Monday.')).toEqual(['name:Tunde?']);
-    expect(found('Last week Wanjiru Kamau confirmed the delivery date.')).toEqual(['name:Wanjiru Kamau?']);
+    // REVIEW-C: Tunde is on the Wikidata name list now, so it is a sure find
+    expect(found('Sarah owes her supplier Tunde money')).toEqual(['name:Sarah', 'name:Tunde']);
+    expect(found('The invoice went to Tunde on Monday.')).toEqual(['name:Tunde']);
+    expect(found('The invoice went to Tobenna on Monday.')).toEqual(['name:Tobenna?']); // on no list: maybe
+    expect(found('Last week Wanjiru Kamau confirmed the delivery date.')).toEqual(['name:Wanjiru Kamau']); // both on the Wikidata lists
     expect(found('The invoice went to Daan de Vries on Monday.')).toEqual(['name:Daan de Vries']) // Daan is on the old list: sure;
   });
   it('places, brands, languages, months and words with a capital for emphasis stay', () => {
@@ -73,7 +75,8 @@ describe('REVIEW-B: maybe a name', () => {
     expect(found('Ich habe gestern mit dem Vermieter \u00fcber die Heizung gesprochen, und Tunde war auch da.')).toEqual([]);
     expect(found('PLEASE SEND THE INVOICE TO TUNDE BEFORE FRIDAY')).toEqual([]);
     expect(found('```ts\nconst client = new HttpClient(Config.load());\nexport class Tunde {}\n```')).toEqual([]);
-    expect(found('owes her supplier tunde money')).toEqual([]);
+    // REVIEW-C: a name in small letters that is on the lists and no English word is hidden as maybe a name
+    expect(found('owes her supplier tunde money')).toEqual(['name:tunde?']);
   });
   it('a word that is ordinary and a first name counts in mid-sentence, not after "the"', () => {
     expect(found('Sarah owes her supplier Mark money.')).toEqual(['name:Sarah', 'name:Mark?']);

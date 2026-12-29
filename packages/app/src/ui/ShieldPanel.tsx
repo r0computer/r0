@@ -3,7 +3,7 @@
 // in this chat or always (the "always hide" list in the vault). A message that looks sensitive gets a plain offer to
 // use a Verified model instead.
 import { useEffect, useState } from 'preact/hooks';
-import { findPersonal, shield, looksSensitive, summary, KIND_WORD, type Span } from '../lib/shield.ts';
+import { findPersonal, shield, looksSensitive, summary, KIND_WORD, writtenInSmall, SMALL_LETTERS_LINE, type Span } from '../lib/shield.ts';
 import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, alwaysPreview, setAlwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { Icon } from './icons.tsx';
 import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../lib/shieldTickets.ts';
@@ -13,6 +13,9 @@ import { untilUtcMidnight, withLocalReset } from '../lib/utcReset.ts';
 import { policyFor, policyAccepted } from '../lib/shieldPolicy.ts';
 
 const norm = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
+// REVIEW-C: the small-letters line is said once on this device
+const SMALL_SEEN = 'r0-sh-small-seen';
+const smallSeen = () => { try { return localStorage.getItem(SMALL_SEEN) === '1'; } catch { return false; } };
 
 /** The draft as the provider gets it: found items and their placeholders, with which are hidden now. */
 export function preview(text: string, map: ChatShield, always: string[]) {
@@ -35,20 +38,29 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
   const inDocs = docText ? preview(docText, map, always).on.length : 0;
   const [word, setWord] = useState('');
   const [keep, setKeep] = useState(false);
+  const small = writtenInSmall(text);
+  const [saySmall] = useState(() => small && !smallSeen()); // decided when the preview opens, so it stays while open
+  useEffect(() => { if (saySmall) try { localStorage.setItem(SMALL_SEEN, '1'); } catch { /* private mode: said again next time */ } }, [saySmall]);
   const shownSet = new Set((map.show ?? []).map(norm));
   const toggle = (s: Span) => {
     const k = norm(s.text);
     const show = shownSet.has(k) ? (map.show ?? []).filter((x) => norm(x) !== k) : [...(map.show ?? []), s.text];
     onChange({ ...map, show });
   };
+  const hideWord = (w: string) => onChange({ ...map, hide: [...(map.hide ?? []).filter((x) => norm(x) !== norm(w)), w], show: (map.show ?? []).filter((x) => norm(x) !== norm(w)) });
   const addWord = (e: Event) => {
     e.preventDefault();
     const w = word.replace(/\s+/g, ' ').trim();
     if (w.length < 2) return;
     if (keep) onAlways(w);
-    onChange({ ...map, hide: [...(map.hide ?? []).filter((x) => norm(x) !== norm(w)), w], show: (map.show ?? []).filter((x) => norm(x) !== norm(w)) });
+    hideWord(w);
     setWord('');
   };
+  // REVIEW-C: in a message written in small letters every word is a button that hides it (in this chat)
+  const plain = (t: string, key: number) => !small ? <span key={key}>{t}</span>
+    : <span key={key}>{t.split(/(\p{L}[\p{L}\p{N}'’-]*)/u).map((piece, j) => j % 2 === 0 ? piece
+        : piece.length < 2 ? piece
+        : <button key={j} type="button" class="sh-word" aria-label={`Hide "${piece}"`} title="Tap to hide this word" onClick={() => hideWord(piece)}>{piece}</button>)}</span>;
   // the draft with each found item as a button
   const parts: (string | Span)[] = [];
   let at = 0;
@@ -58,6 +70,7 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
     <div class="shield-panel" role="region" aria-labelledby="sh-h" id="shield-preview">
       <p class="guard-h" id="sh-h"><Icon name="incognito" size={14} />What {modelName} will see</p>
       <p class="small muted">{SHIELDED_LINE} Tap an item to show it or hide it again. Hidden items go as placeholders and come back into the answer on this device.</p>
+      {saySmall && <p class="small sh-small" role="note">{SMALL_LETTERS_LINE}</p>}
       {p.sensitive && (
         <div class="sh-sensitive" role="alert">
           <p>This looks sensitive. The provider of a Shielded model reads the text. A Verified model runs in verified hardware, where neither r0 nor the provider can read it.</p>
@@ -65,7 +78,7 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
         </div>
       )}
       <div class="sh-text" aria-label="Your message as the provider will see it">
-        {parts.map((x, i) => typeof x === 'string' ? <span key={i}>{x}</span> : (() => {
+        {parts.map((x, i) => typeof x === 'string' ? plain(x, i) : (() => {
           const hidden = !shownSet.has(norm(x.text));
           // REVIEW-B: a capitalised word that may be a name is hidden too, marked "maybe a name": one tap leaves it in
           const what = x.maybe ? 'maybe a name' : KIND_WORD[x.kind];
