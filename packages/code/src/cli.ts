@@ -14,7 +14,7 @@ import { CODING_MODELS, DEFAULT_MODEL, isShielded, SHIELDED_WARNING, type Verify
 import { proofLines, proofFile, localTime, type FullCheck } from './proof.ts';
 import { printable } from './visible.ts';
 
-export const VERSION = '0.2.20';
+export const VERSION = '0.2.21';
 /** NIGHT-49c: what this terminal may be sent. Colours only on a terminal without NO_COLOR (any non-empty value, as
  *  no-color.org says); a line is cleared in place only on a terminal that is not TERM=dumb (Emacs shell, many speech
  *  set-ups): there the clear code was printed as text, and NO_COLOR or TERM=dumb did not stop the colour codes. */
