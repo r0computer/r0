@@ -145,5 +145,28 @@ for (const [how, want] of [['abort', /^r0 could not be reached\. Check your conn
 }
 r.startUnreachable = 'plain sentences';
 
+// Owner, 30 December: the big line said "33 of 33 machines answered", the line under it "5 verified, 29 partly verified,
+// 1 unreachable" (35): the second counted every model, also one whose last point is from an earlier round. Both count
+// the same round now. Here one model's newest point is unreachable and an hour older than the round.
+{
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+  const q = await ctx.newPage();
+  await q.route('**/api/status', async (rt) => {
+    const j = await (await rt.fetch()).json();
+    const old = new Date(Date.parse(j.lastRun) - 3600_000).toISOString();
+    j.targets.push({ ...j.targets.find((t) => t.kind === 'model'), id: 'old/round-model', name: 'Old round model', points: [{ t: old, state: 'unreachable' }] });
+    await rt.fulfill({ json: j });
+  });
+  await q.goto(url + '#/status');
+  await q.locator('.sline').filter({ hasText: 'Old round model' }).waitFor({ timeout: 30000 });
+  const [, n, of] = (await q.locator('.page-big').innerText()).match(/(\d+) of (\d+) machines answered/);
+  const sub = await q.locator('.page-sub').innerText();
+  const sum = [...sub.matchAll(/(\d+) [a-z]/g)].reduce((a, m) => a + Number(m[1]), 0);
+  assert.equal(sum, Number(of), `the line under the big one adds up to the round: "${sub}" vs ${n} of ${of}`);
+  assert.doesNotMatch(sub, /unreachable/, 'the older unreachable point is not part of the round');
+  r.sameRound = `${n} of ${of}; ${sub}`;
+  await ctx.close();
+}
+
 console.log(JSON.stringify(r, null, 1));
 await b.close();

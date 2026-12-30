@@ -144,7 +144,8 @@ export function StatusPage() {
   const lastRun = data?.lastRun || all.map((t) => t.points.at(-1)?.t ?? '').sort().at(-1) || undefined;
   const round = lastRun ? all.filter((t) => t.points.at(-1)?.t === lastRun) : [];
   const answered = round.filter((t) => t.points.at(-1)!.state !== 'unreachable').length;
-  const groups = overview(models);
+  // the line under the big one counts the same round (owner, 30 December: 33 of 33 answered over 5 + 29 + 1 = 35)
+  const groups = overview(round);
   const cardT = card ? all.find((t) => t.id === card) : undefined;
   const nameOf = (t: StatusTarget) => (t.kind === 'provider' ? t.name : shortName(t.name, names));
   const line = (t: StatusTarget) => {

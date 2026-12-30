@@ -77,6 +77,17 @@ for (const [row, want2] of Object.entries(subs)) {
   if (JSON.stringify(got.filter((t) => t !== 'Intro')) !== JSON.stringify(want2)) bad.push(`${row}: ${JSON.stringify(got)}`);
   if ((await p.locator('.acct-menu .acct-title').innerText()).trim() !== row) bad.push(`${row}: head title`);
   if ((await focused()) !== want2[0]) bad.push(`${row}: focus on open ${await focused()}`);
+  // owner, 30 December: on a phone the back arrow was a grey box over half the width and the title broke into two lines.
+  // A small round back arrow, the title on one line beside it, the X at the right (as the other sheets).
+  const head = await p.locator('.acct-menu').evaluate((m) => {
+    const box = (s) => m.querySelector(s).getBoundingClientRect(), t = m.querySelector('.acct-title');
+    const lh = parseFloat(getComputedStyle(t).lineHeight) || parseFloat(getComputedStyle(t).fontSize) * 1.3;
+    return { back: box('.acct-back'), title: box('.acct-title'), x: box('.acct-x'), lines: Math.round(t.getBoundingClientRect().height / lh), clipped: t.scrollWidth > t.clientWidth + 1 };
+  });
+  if (head.back.width > 48 || head.back.height > 48) bad.push(`${row}: back arrow ${Math.round(head.back.width)}x${Math.round(head.back.height)}`);
+  if (head.lines !== 1 || head.clipped) bad.push(`${row}: title not on one line (${head.lines} lines${head.clipped ? ', cut' : ''})`);
+  if (head.title.left < head.back.right - 1 || Math.abs((head.title.top + head.title.bottom) / 2 - (head.back.top + head.back.bottom) / 2) > 6) bad.push(`${row}: title not beside the back arrow`);
+  if (head.x.left < head.title.right - 1 || Math.abs((head.x.top + head.x.bottom) / 2 - (head.back.top + head.back.bottom) / 2) > 8) bad.push(`${row}: the X is not at the right of the head`);
   await p.screenshot({ path: `${out}/u-acctmenu-${row.split(' ')[0].toLowerCase()}-${tag}.png`, caret: 'initial' }).catch(() => {});
   const sb = await p.locator('.acct-menu').boundingBox();
   if (sb.y < 0 || sb.y + sb.height > vp.height + 1) bad.push(`${row}: page runs off the screen`);

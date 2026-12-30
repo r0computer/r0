@@ -66,7 +66,8 @@ for (let i = 0; i < 6 && await p.getByRole('button', { name: /^(Next|Continue|St
 }
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.getByText('Start without a lock').click();
-await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 60000 });
+// the check result: the demo badge's words, or (APP-look, a real stack) the line's label, which carries the words
+await p.getByText(/Demo mode: not private/).or(p.locator('.line-btn[aria-label*="Verified"], .line-btn[aria-label*="Partly"]')).first().waitFor({ timeout: 60000 });
 await noteTitle();
 await p.locator('textarea').fill(prompt);
 await noteTitle();
@@ -96,7 +97,7 @@ if (!noSend) {
   chatTitle = await p.evaluate(() => document.querySelector('button.hist[aria-current="page"] > span:first-child')?.textContent.trim() ?? null);
 }
 // The badge panel, search, settings, how it works, verify page.
-await p.locator('.badge').click(); await p.waitForTimeout(500); await noteTitle(); await p.keyboard.press('Escape');
+await p.locator('.badge, .line-btn').first().click(); await p.waitForTimeout(500); await noteTitle(); await p.keyboard.press('Escape');
 // SA-routes: every screen the app has, also the unlisted ones and the card/share readers (their sample or index views).
 // Those pages have their own fixed title (never content); the chat's title must be back after them.
 const PAGE_TITLES = new Set(['Launch card · r0', 'Track card · r0']);

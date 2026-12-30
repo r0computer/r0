@@ -464,6 +464,13 @@ kbd { border: 0; background: var(--tile-2); border-radius: 6px; }
 @media (max-height: 639px) { .i2-film { display: none; } }
 @media (max-width: 379px) { .i2-nav .dots { display: flex; } }
 .intro-sheet { width: 100%; max-width: 440px; max-height: 88dvh; overflow-y: auto; }
+/* owner, 30 December: on a computer "More about this step" is the 480 px card in the middle like Credits (it ran over
+   the whole width: .sheet-bg .sheet's max-width 100% beat the 440 px above), and so is "Other ways" on the setup page
+   (640 px before); on a phone both stay the sheet from below */
+.sheet-bg .sheet.intro-sheet, .sheet-bg .sheet:has(> .sheet-body > .setup-sheet) { width: min(480px, 100vw); max-width: 100%; max-height: 80dvh; }
+@media (max-width: 760px), (max-width: 960px) and (max-height: 480px) and (pointer: coarse) {
+  .sheet-bg .sheet.intro-sheet, .sheet-bg .sheet:has(> .sheet-body > .setup-sheet) { width: 100%; max-height: 88dvh; }
+}
 .intro-sheet .sees-grid { grid-template-columns: 1fr; }
 @media (prefers-contrast: more) { .i2-line .g { border-color: var(--dot-off); } .i2-nav .dots span { background: var(--dot-off); } }
 @media (forced-colors: active) {
@@ -499,6 +506,13 @@ ul.i2-pairs.two li:nth-child(2) { text-align: right; }
 .setup-ways { align-self: center; font-size: .9375rem; min-height: 44px; margin: 6px 0 0; color: var(--fg); text-decoration-color: var(--underline); text-underline-offset: 4px; }
 .setup-go .error, .setup-go .inapp-box, .setup-go .setup-note { margin: 0 0 14px; }
 .setup-sheet p { margin: 0 0 10px; }
+/* owner, 30 December: on a computer window taller than 800 px the intro and the setup column are at most 760 px and in
+   the middle, so the button stays near the text (they were as tall as the window) */
+@media (min-width: 761px) and (min-height: 801px) {
+  .onboard.intro2 { height: 760px; min-height: 0; margin-block: calc((100dvh - 760px) / 2); }
+  .i2-media { height: min(calc(440px * 600 / 780), calc(760px - 516px)); } /* the film as on a 760 px window, so no step scrolls */
+  .onboard.setup2 { min-height: 760px; margin-block: calc((100dvh - 760px) / 2) 0; }
+}
 .sw { width: 46px; height: 28px; border-radius: 14px; background: var(--line-strong); position: relative; flex: none; border: 0; padding: 0; cursor: pointer; border: 1px solid var(--edge); }
 .sw::after { content: ""; position: absolute; width: 22px; height: 22px; border-radius: 50%; background: var(--sw-knob); left: 3px; top: 3px; transition: left var(--t-fast); }
 .sw.on { background: var(--rule); }
@@ -638,6 +652,11 @@ ul.i2-pairs.two li:nth-child(2) { text-align: right; }
 .acct-menu .acct-back { width: 44px; height: 44px; min-height: 44px; border-radius: 50%; display: grid; place-items: center; padding: 0; margin: 0 2px 0 -8px; justify-content: center; }
 .acct-menu .acct-more .ico { transform: rotate(-90deg); color: var(--mut); }
 .acct-menu .acct-sub { display: flex; flex-direction: column; }
+/* owner, 30 December: on a phone the heads of "Check it yourself" and "About r0" broke: the menu items' width 100% and
+   48 px (more specific than .acct-back) made the back arrow a grey box over half the width and pushed the title onto
+   two lines. As the other sheets: a small round back arrow, the title on one line beside it, the X at the right. */
+.acct-menu .acct-head [role="menuitem"].acct-back.x { flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; }
+.acct-menu .acct-head .acct-title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* forced colours: the model rows of screens2 have no border (.mrow border: 0); the model in use keeps its own frame */
 @media (forced-colors: active) { .picker-opt.mrow { border: 2px solid transparent; } .picker-opt.mrow.sel { border-color: Highlight; } }
 /* APP-look four fixes (3): on a phone the line at the top of the plus sheet touched the tiles (.grab is absolute, so its
