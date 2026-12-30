@@ -12,7 +12,7 @@ module.exports = {
       // R0_SIDECAR (sidecar.ts): paths handed on to other processes on this machine, read from .data/sidecar (not in
       // the repository); empty when the file is missing.
       R0_SIDECAR: (() => { try { return require('node:fs').readFileSync(require('node:path').join(__dirname, '.data', 'sidecar'), 'utf8').trim(); } catch { return ''; } })() },
-    max_memory_restart: '400M',
+    max_memory_restart: '1500M',
     time: false,
     merge_logs: true,
   }],
