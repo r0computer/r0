@@ -34,6 +34,7 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createApp } from './app.ts';
 import { kdsFetcher } from './amdKds.ts';
 import { parseSidecars } from './sidecar.ts';
+import { useSendLock } from './sendQueue.ts';
 import { startHttp } from './http.ts';
 import { SwitchingUpstream } from './upstream/switching.ts';
 import { CreditIssuer, FileSpentStore } from './credits.ts';
@@ -159,6 +160,8 @@ async function main() {
   const issuer = await CreditIssuer.create({ keyFile: path.join(SECRETS, 'issuer-key.json'), spent: new FileSpentStore(path.join(DATA, 'spent.txt')) });
   const pk = testnet.TESTNET_PRIVATE_KEY as Hex | undefined;
   const spend = new SpendGuard(path.join(DATA, 'mainnet-spend.json'));
+  // sends with r0's keys go out one at a time, also with any other process on this machine that takes the same lock
+  useSendLock(process.env.R0_SEND_LOCK ?? path.join(DATA, 'send.lock'));
   const chainOpts = { privateKey: pk, deploymentsDir: DEPLOY, anvilRpc: process.env.R0_ANVIL_RPC ?? 'http://127.0.0.1:18545', baseRpc: process.env.R0_BASE_RPC,
     mainnet: { privateKey: mainnetKey && /^0x[0-9a-fA-F]{64}$/.test(mainnetKey) ? mainnetKey : undefined, rpc: process.env.R0_BASE_MAINNET_RPC, guard: spend, ownerTodo: OWNER_TODO } };
   let chain: Chain = await detectChain(chainOpts);
