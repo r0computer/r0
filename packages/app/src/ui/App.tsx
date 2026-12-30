@@ -109,6 +109,7 @@ import type { Folder } from '../lib/organize.ts';
 import { StockChips } from './StockChip.tsx';
 import { SvagChip } from './SvagChip.tsx';
 import { takeSvagFresh, SVAG_EXAMPLES } from '../lib/svagLink.ts';
+import { takeWith, withPersona, ROOMS_PREFIX, ALONE_LINE } from '../lib/withLink.ts';
 import { SwapChip, SwapSheet, TradeLimit, readOrder, mayBeOrder } from './Swap.tsx';
 import { DEFAULT_QUESTION as WALLET_QUESTION } from '../lib/walletQuestion.ts';
 const TX_QUESTION = 'What does this do if I sign it, and what could go wrong? Explain in plain words. No buy or sell advice.';
@@ -423,6 +424,9 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
   const shModels = shieldedModels(cfg); // S1c: empty until r0's server switches Shielded mode on
   const [chat, setChat] = useState<chats.Chat>(() => chats.newChat(startModel(cfg, models)?.id ?? ''));
   const [svagChat] = useState(() => (takeSvagFresh() ? chat.id : undefined)); // SVAG-in: the chat #/svag opened shows its three examples
+  // ROOMS ALONE: #/with/<agent id> opened the app: a new chat with that agent's four answers as its persona
+  const [withNote, setWithNote] = useState('');
+  useEffect(() => { const id = takeWith(); if (!id) return; withPersona(id).then((p) => { if (p) setChat((c) => (c.messages.length ? c : { ...chats.newChat(c.model), persona: p })); else setWithNote('That agent of r0 rooms was not found, or it has no character to talk with.'); }, () => setWithNote('The house of r0 rooms did not answer; try the link again.')); }, []);
   const curModel = models.find((m) => m.id === chat.model);
   const [vmap, setVmap] = useState<Record<string, Verified | undefined>>({});
   const [last] = useState(() => lastChecks(models.map((m) => m.id))); // P3: labels only, read once at start
@@ -1567,6 +1571,8 @@ function Main({ cfg, onCfg, onLock, onWiped, onPanic, offlineMsg }: { cfg: Confi
                 {shOn && <p class="small muted trial-line">{trialN !== undefined ? `Free trial messages left today: ${trialN}.` : 'Paid with Shielded credits, not Verified ones.'}</p>}
                 {chat.incognito && <p class="small muted incog-line">Incognito: this chat is not saved on this device. It is gone when you leave it.</p>}
                 {chat.startIn && <p class="small muted start-in">This chat will be in the folder {chat.startIn.name}.</p>}
+                {chat.persona?.id.startsWith(ROOMS_PREFIX) && <p class="small alone-line">{ALONE_LINE}</p>}
+                {withNote && !chat.persona && <p class="small muted alone-line" role="status">{withNote}</p>}
                 {chat.persona && <p class="small muted persona-preview">{chat.persona.prompt}</p>}
                 {memCount > 0 && <p class="small muted memory-line">{memory.usable(chat) ? `Memory is on: notes that match your first question go with it (${memCount} saved).` : chat.incognito ? 'Memory is not used in incognito chats.' : 'Memory is not used in disappearing chats.'} <button class="link" onClick={() => { setMemSeed(undefined); setSheet('memory'); }}>Memory</button></p>}
                 <p class="small examples-line"><button class="link" aria-expanded={showEx} onClick={() => setExamples(!examples)}>Examples</button></p>

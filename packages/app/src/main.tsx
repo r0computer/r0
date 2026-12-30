@@ -12,6 +12,7 @@ import { applyTextSize } from './lib/textSize.ts';
 import { applyContrast } from './lib/contrast.ts';
 import { takePreviewLink, onOtherTab } from './lib/tradePreview.ts';
 import { takeSvagLink } from './lib/svagLink.ts';
+import { takeWithLink } from './lib/withLink.ts';
 import './style.css';
 import './look.css'; // APP-look
 import { takeShare } from './lib/shareTarget.ts';
@@ -24,7 +25,8 @@ applyContrast(); // NIGHT-52a: before the first paint
 takeShare(); // NIGHT-1u: a share from the system share sheet, asked of the service worker at once
 takePreviewLink(); // MAIN-test: an owner preview link is read once and taken out of the address bar
 takeSvagLink(); // SVAG-in: the hidden entry #/svag switches the SVAG chip on for this device
-addEventListener('hashchange', () => { if (takePreviewLink() || takeSvagLink()) location.reload(); }); // opened in a tab that is already open
+takeWithLink(); // ROOMS ALONE: #/with/<agent id> opens a chat with that agent of r0 rooms
+addEventListener('hashchange', () => { if (takePreviewLink() || takeSvagLink() || takeWithLink()) location.reload(); }); // opened in a tab that is already open
 addEventListener('storage', (e) => { if (onOtherTab(e)) location.reload(); }); // FIX-previewlink: opened in another tab
 ownMutation(() => render(<Start />, document.getElementById('app')!));
 // Local tests opt in with localStorage r0-sw-local=1 (service workers also run on http://127.0.0.1).
