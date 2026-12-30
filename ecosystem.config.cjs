@@ -8,7 +8,10 @@ module.exports = {
       // X402-mainnet: the owner's payee for real USDC on Base (a cold wallet, 2026-12-25). Sales need R0_MAIN2=1 AND the
       // owner's own line 'MAIN2 GO' in TASK.md (main2Gate). The owner wrote MAIN2 GO on 2026-12-26; stop at any time
       // with tools/main2-off.sh "reason" (no deploy needed), or remove R0_MAIN2 here and deploy.
-      R0_MAIN2: '1', R0_MAIN2_PAYTO: '0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5' },
+      R0_MAIN2: '1', R0_MAIN2_PAYTO: '0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5',
+      // R0_SIDECAR (sidecar.ts): paths handed on to other processes on this machine, read from .data/sidecar (not in
+      // the repository); empty when the file is missing.
+      R0_SIDECAR: (() => { try { return require('node:fs').readFileSync(require('node:path').join(__dirname, '.data', 'sidecar'), 'utf8').trim(); } catch { return ''; } })() },
     max_memory_restart: '400M',
     time: false,
     merge_logs: true,

@@ -33,6 +33,7 @@ import { base } from 'viem/chains';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createApp } from './app.ts';
 import { kdsFetcher } from './amdKds.ts';
+import { parseSidecars } from './sidecar.ts';
 import { startHttp } from './http.ts';
 import { SwitchingUpstream } from './upstream/switching.ts';
 import { CreditIssuer, FileSpentStore } from './credits.ts';
@@ -394,7 +395,7 @@ async function main() {
   });
 
   const port = Number(process.env.PORT ?? 8787);
-  startHttp(app.handle, { port, host: '127.0.0.1', maxBody: MAX_BODY, trustProxy: true, corsOrigins: process.env.R0_CORS_ORIGINS ? process.env.R0_CORS_ORIGINS.split(',') : undefined });
+  startHttp(app.handle, { port, host: '127.0.0.1', maxBody: MAX_BODY, trustProxy: true, corsOrigins: process.env.R0_CORS_ORIGINS ? process.env.R0_CORS_ORIGINS.split(',') : undefined, sidecars: parseSidecars(process.env.R0_SIDECAR) });
   log({ event: 'start', mode: upstream.mode, provider: upstream.name, chain: chain.info.network });
 
   // Testnet: check the key's Base Sepolia balance every hour and deploy the contracts once it is funded; then switch

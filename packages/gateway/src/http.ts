@@ -3,6 +3,7 @@ import type { Req, Res } from './types.ts';
 import { bodyBytes } from './ohttpLayer.ts';
 import { log } from './log.ts';
 import { callerIp } from './v1Api.ts';
+import { sidecarFor, proxySidecar, type Sidecar } from './sidecar.ts';
 
 // Origins allowed to call the API cross-origin: the Capacitor app (bundled assets at https://localhost).
 export const DEFAULT_CORS = ['https://localhost', 'capacitor://localhost'];
@@ -33,7 +34,7 @@ export function ownAppOnly(h: Record<string, string | string[] | undefined>, all
   try { return new URL(origin).hostname === new URL('http://' + h.host).hostname; } catch { return false; }
 }
 
-export function startHttp(handle: (r: Req) => Promise<Res>, opts: { port: number; host: string; maxBody: number; trustProxy: boolean; corsOrigins?: string[] }) {
+export function startHttp(handle: (r: Req) => Promise<Res>, opts: { port: number; host: string; maxBody: number; trustProxy: boolean; corsOrigins?: string[]; sidecars?: Sidecar[] }) {
   const cors = new Set(opts.corsOrigins ?? DEFAULT_CORS);
   const server = http.createServer(async (req, res) => {
     const t0 = Date.now();
@@ -41,6 +42,15 @@ export function startHttp(handle: (r: Req) => Promise<Res>, opts: { port: number
     // "//" and "/\\" are not URLs. An error thrown here would end the whole process, so it is answered instead.
     let url: URL;
     try { url = new URL(req.url ?? '/', 'http://x'); } catch { res.statusCode = 400; res.end(); req.resume(); return; }
+    // R0_SIDECAR: a path handed on as it is to another process on this machine (sidecar.ts)
+    const side = opts.sidecars?.length ? sidecarFor(opts.sidecars, url.pathname) : undefined;
+    if (side) {
+      const h: Record<string, string> = {};
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string') h[k] = v;
+      proxySidecar(req, res, side, (url.pathname.slice(side.prefix.length) || '/') + url.search, callerIp(h, req.socket.remoteAddress, opts.trustProxy) ?? '');
+      log({ event: 'http', route: `${req.method} ${side.prefix}`.slice(0, 40), status: 0, ms: 0 });
+      return;
+    }
     const open = PUBLIC_ROUTES.has(`${req.method === 'OPTIONS' ? req.headers['access-control-request-method'] : req.method} ${url.pathname}`);
     if (open) res.setHeader('vary', 'origin');
     if (typeof origin === 'string' && (cors.has(origin) || open)) {
