@@ -693,3 +693,15 @@ ul.i2-pairs.two li:nth-child(2) { text-align: right; }
 .sline .week { grid-area: b; height: 14px; grid-template-columns: repeat(42, 1fr); gap: 1px; }
 @media (min-width: 761px) { .sline { grid-template-columns: minmax(0, 1fr) 140px minmax(96px, auto); grid-template-areas: "n b w"; } .sline .sl-word { text-align: right; } }
 @media (forced-colors: active) { .sline { border: 1px solid ButtonText; } .strip.week .cell { forced-color-adjust: none; } }
+
+/* APP-look, black windows (owner, 30 Dec): every window black with a thin line; colours in tokens.css (--win*).
+   The inner line is a 1px inset hairline (no blur), the one shadow form design.test allows. */
+:is(.sheet,.acct-menu,.row-menu,.ttl-menu,.picker-pop,.sel-pop,.tools.pop,.tools.sheet-like,.receipt-col){--sheet:var(--win);--tile:var(--win);--tile-2:var(--win);--surface:var(--win);--surface-2:var(--win-hover);--own:var(--win);--box:var(--win);--halves:var(--win);--half-on:var(--win-half-on);--dot-off:var(--win-dot-off);background:var(--win);border:1px solid var(--win-line)}
+:is(.toast,.utip,.vpanel){background:var(--win);border:1px solid var(--win-line)}
+:is(.sheet,.acct-menu,.row-menu,.ttl-menu,.picker-pop,.tools,.receipt-col) :is(.tools-tile,.cr-tile,.btn.ghost,.menu-cancel,.ck-again,.cr-free.ghost,.seg,.mp-halves,.callout,.anchor-note,.sees-card,.stat,.pcard,.backup-form,.wallet-card,.swap-card,.swap-short,.tx-result,.cmp-col,.compare-result,.hidden-dump,.link-parts,.table-wrap,.codeblock,pre,.sh-text,.filepick,.keep-line,.share-verdict,
+.evidence-result,.audit-result,.download-result,.sel-btn){box-shadow:inset 0 0 0 1px var(--win-in)}
+:is(.sheet,.picker-pop,.receipt-col) :where(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color]),select,textarea){box-shadow:inset 0 0 0 1px var(--win-in)}
+.sheet .scard{background:none;padding-inline:0}
+.picker-opt.mrow.sel{box-shadow:inset 0 0 0 1px var(--win-in)}
+:is(.sheet,.acct-menu,.row-menu,.ttl-menu,.picker-pop,.tools,.receipt-col) :is(.tools-tile,.cr-tile,.btn.ghost,.menu-cancel,.ck-again,.drow,.sline,.picker-opt,.sel-btn,[role^=menuitem]):is(:hover,:focus-visible):not(:disabled),.picker-opt.hi,.picker-opt.mrow.hi:not(.sel){background:var(--win-hover)}
+@media (max-width:760px),(max-width:960px) and (max-height:480px) and (pointer:coarse){.sheet,.acct-menu.sheet,.row-menu.sheet,.ttl-menu.sheet,.picker-pop.as-sheet,.tools.sheet-like{border-width:1px 0 0}}

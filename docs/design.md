@@ -19,7 +19,7 @@ One file holds every design decision: `packages/app/src/tokens.css`. Components 
 - Corners: box and sheets 28px (`--r-box`), side panel and receipt column 24 (`--r-panel`), own message 22 (`--r-own`),
   tiles and cards 18 (`--radius-lg`), rows, notices and fields 12 to 14 (`--radius`); icon buttons are round.
 - Every control is at least 44px. Grey text is `--mut` on the page and `--mut-s` on a surface (4.5:1 or more).
-- No gradients, no box/text/drop shadows, no emojis. Icons are inline SVG in `src/ui/icons.tsx` (`currentColor`).
+- No gradients, no text/drop shadows, no emojis; the only box-shadow is a 1px inset hairline in a token colour (the inner line of controls in black windows). Windows (sheets, menus, model list, plus menu, Credits, Settings, receipt column, status cards) are black (`--win`) with a thin line (`--win-line`), not grey. Icons are inline SVG in `src/ui/icons.tsx` (`currentColor`).
 - Fields: every text field and select starts from one base look in `style.css`, set with `:where()` so a screen's own
   rule always wins; `look.css` gives them the new surfaces. The browser audit (`tests/browser/_audit.mjs`) fails on any
   visible field that still shows the browser's own grey box or font.

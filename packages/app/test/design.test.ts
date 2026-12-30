@@ -54,7 +54,9 @@ describe('design rules', () => {
     for (const f of SRC.filter((f) => f.endsWith('.css'))) {
       const s = read(f);
       expect(s, f).not.toMatch(/gradient\(/);
-      expect(s, f).not.toMatch(/box-shadow|text-shadow|drop-shadow/);
+      expect(s, f).not.toMatch(/text-shadow|drop-shadow/);
+      // black windows (owner, 30 Dec): only a 1px inset hairline in a token colour, never a blurred or offset shadow
+      for (const m of s.matchAll(/box-shadow:\s*([^;}]+)/g)) expect(m[1].trim(), f).toMatch(/^inset 0 0 0 1px var\(--[\w-]+\)$/);
     }
   });
   it('no emojis or pictographs in UI text', () => {

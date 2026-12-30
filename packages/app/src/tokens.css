@@ -73,7 +73,9 @@
   --code-str: #c8b37d;
   --code-num: #8fb3d9;
   --code-com: #858585;
-  --scrim: rgb(0 0 0 / .7); /* behind sheets and the mobile drawer */
+  --scrim: #000000d1; /* behind sheets and the mobile drawer (black windows, owner 30 Dec) */
+  /* windows (sheets, menus, model list, plus menu, receipt column, status cards): black with a thin line (owner 30 Dec) */
+  --win: #000; --win-line: #2e2e2e; --win-in: #2a2a2a; --win-hover: #141414; --win-half-on: #1c1c1c; --win-dot-off: #8a8a8a;
 
   /* type: rem, so that the text size set in the browser (and in Settings) applies; 1rem = 16px by default */
   --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -128,5 +130,6 @@
     --fg: #111; --fg-strong: #000; --mut: #555; --mut-s: #555; --own: #f2f2f2; --box: #fff; --sheet: #fff; --side: #fff; --tile: #f2f2f2; --tile-2: #e6e6e6; --accent: #17703f; --accent-dim: #e3f1e8; --accent-fg: #fff;
     --warn: #765a00; --bad: #b3261e; --shield: #1f5fbf;
     --code-kw: #17703f; --code-fn: #111; --code-str: #6b4f00; --code-num: #1f4e8c; --code-com: #5c5c5c;
+    --win: #fff; --win-line: #c4c4c4; --win-in: #c4c4c4; --win-hover: #f2f2f2;
   }
 }
