@@ -8,8 +8,8 @@ const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.model-btn').waitFor({ timeout: 30000 });
 await p.waitForTimeout(20000); // let the background checks finish
 await p.locator('.model-btn').click();

@@ -2,6 +2,7 @@
 // the technical text is folded under "Details" (and the identity block under "Technical details") but still there.
 // usage: node tests/browser/vsheet.mjs <app url> <out dir> [--no-send]   (works on production: it sends nothing)
 import { chromium } from './_browser.mjs';
+import { everyCheck } from './_acct.mjs';
 const [url, out] = process.argv.slice(2);
 const phone = process.env.R0_DEVICE === 'iphone';
 const b = await chromium.launch();
@@ -9,11 +10,11 @@ const p = await b.newPage({ viewport: phone ? { width: 390, height: 844 } : { wi
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
 await p.locator('.badge').click();
-await p.getByText('Re-verify now').waitFor();
+await everyCheck(p); await p.getByText('Re-verify now').waitFor();
 const summary = (await p.locator('.sheet .plain-summary').textContent())?.trim() ?? '';
 if (!/^(Hardware verified|Not verified|Demo mode|Not checked yet)/.test(summary)) await fail('no plain summary: ' + summary);
 const rows = p.locator('.sheet ul.checks.plain > li');

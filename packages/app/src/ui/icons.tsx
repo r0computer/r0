@@ -1,7 +1,12 @@
 // Thin-stroke inline SVG icons (no emoji, no icon font, no network). 16px grid, 1.5px stroke, currentColor.
 
 const P: Record<string, string> = {
-  menu: 'M2.5 4.5h11M2.5 8h11M2.5 11.5h11',
+  menu: 'M2.5 5h11M2.5 11h7.5', // APP-look: two lines
+  newchat: 'M9.5 3.25H3.25v9.5h9.5V6.5M7 9l6.25-6.25',
+  chev: 'M4.5 6.5L8 10l3.5-3.5',
+  receipt: 'M3.75 1.75h8.5v12.5l-2.1-1.4L8 14.25l-2.15-1.4-2.1 1.4zM6 5h4M6 8h4',
+  camera: 'M2.25 4.75h2.6L6 3h4l1.15 1.75h2.6v8H2.25zM8 6.5a2.1 2.1 0 100 4.2 2.1 2.1 0 000-4.2z',
+  smile: 'M8 2.25a5.75 5.75 0 100 11.5 5.75 5.75 0 000-11.5zM5.75 9.5a2.8 2.8 0 004.5 0M6 6.5v.4M10 6.5v.4',
   close: 'M4 4l8 8M12 4l-8 8',
   attach: 'M10.5 4.5L5.6 9.4a1.6 1.6 0 002.3 2.3l5-5a3 3 0 00-4.3-4.3L3.5 7.5a4.4 4.4 0 006.2 6.2l3.3-3.3',
   doc: 'M4 1.75h5.25L12.5 5v9.25H4zM9 1.75V5.25h3.5M6 8.5h4.5M6 11h4.5',
@@ -47,9 +52,9 @@ const P: Record<string, string> = {
 
 export type IconName = keyof typeof P;
 
-export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {
+export function Icon({ name, size = 16, label, w = 1.5 }: { name: IconName; size?: number; label?: string; /** stroke width */ w?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width={w} stroke-linecap="round" stroke-linejoin="round"
       role={label ? 'img' : undefined} aria-label={label} aria-hidden={label ? undefined : 'true'} focusable="false" class="ico">
       <path d={P[name]} />
     </svg>

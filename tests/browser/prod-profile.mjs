@@ -31,8 +31,8 @@ if (!fast) {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
 }
 await p.goto(ORIGIN + '/');
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 60000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock|Device key only/).first().waitFor({ timeout: 60000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.model-btn').waitFor({ timeout: 60000 });
 const t0 = await p.evaluate(() => performance.now());
 for (let i = 0; ; i++) {

@@ -69,6 +69,17 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(pinned().then((p) => (p ? mine('/build-manifest.json').then((hit) => hit || fetch(e.request)) : fetch(e.request))));
     return;
   }
+  // APP-look intro: the films and their pictures are never cached or fetched in advance by this worker; the browser
+  // loads them itself (range requests for the films), and only while the intro is open.
+  if (u.pathname.startsWith('/intro/')) return;
+  // APP-look: the robot pictures are not precached (only the one a screen needs is loaded); the first one fetched is kept.
+  if (u.pathname.startsWith('/robot/') && !u.search) {
+    e.respondWith(mine(e.request).then((hit) => hit || old(e.request)).then((hit) => hit || fetch(e.request).then((r) => {
+      if (r.ok) { const c = r.clone(); void caches.open(CACHE).then((k) => k.put(e.request, c)).catch(() => {}); }
+      return r;
+    })));
+    return;
+  }
   e.respondWith((u.pathname.startsWith('/voice/') ? voice(e.request) : mine(e.request))
     .then((hit) => hit || (u.pathname.startsWith('/assets/') && !u.search ? old(e.request) : undefined))
     .then((hit) => hit || fetch(e.request)));

@@ -7,7 +7,7 @@ const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
-await p.goto(url.replace(/\/$/, '') + '/#/integrity');
+await p.goto(url.replace(/\/$/, '') + '/#/integrity/compare'); // APP-rest: Compare with someone else is a row; this address opens it
 const codeEl = p.locator('.head-code');
 await codeEl.waitFor({ timeout: 60000 });
 const code = (await codeEl.innerText()).trim();

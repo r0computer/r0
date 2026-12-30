@@ -1,6 +1,7 @@
 // E2E (demo stack): U-editswitch (an edit stays in its chat), U-incogdraft (incognito text is never stored), U-regenkeep
 // (a failed new try keeps the earlier answer), U-gonemodel (a model that is no longer offered), U-cut (length limit) and
 // U-pastetext (text from Word or Excel wins over the picture of it), SA-netdrop (a connection that ends or goes silent mid-answer). Usage: node tests/browser/chatsafe.mjs <appUrl> <outDir>
+import { ownActions, setTool, closeTools } from './_look.mjs';
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ async function start(viewport = { width: 1100, height: 750 }) {
   const ctx = await b.newContext({ viewport, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   const p = await ctx.newPage(); const errors = [];
   p.on('pageerror', (e) => errors.push(String(e))); p.on('dialog', (d) => d.accept());
-  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const box = p.locator('.composer textarea');
   const idle = async () => { await p.waitForTimeout(250); await p.locator('.send:not(.stop)').waitFor({ timeout: 40000 }); await p.waitForTimeout(250); };
@@ -47,7 +48,7 @@ const tests = {
   async edit() {
     const h = await start(); const { p } = h;
     await h.ask('chat one question'); await h.fresh(); await h.ask('chat two question');
-    await p.getByRole('button', { name: 'Edit your last message' }).click();
+    /* APP-look: shown on hover */ await ownActions(p); await p.getByRole('button', { name: 'Edit your last message' }).click();
     await h.open('chat one');
     assert.equal(await p.locator('.editing-chip').count(), 0); assert.equal(await h.box.inputValue(), '');
     await h.ask('a follow-up');
@@ -57,7 +58,8 @@ const tests = {
   },
   async incognitoText() {
     const h = await start(); const { p } = h;
-    await p.locator('.incog-toggle').click(); await h.box.fill('INCOGNITO TEXT'); await p.locator('.incog-toggle').click();
+    // APP-look: Incognito is a switch behind the plus
+    await setTool(p, 'Incognito', true); await closeTools(p); await h.box.fill('INCOGNITO TEXT'); await setTool(p, 'Incognito', false); await closeTools(p);
     await p.waitForTimeout(1000); assert.equal(await h.box.inputValue(), 'INCOGNITO TEXT', 'the text stays in the box');
     await p.reload(); await p.locator('.badge').waitFor(); await p.waitForTimeout(1200);
     assert.equal(await h.box.inputValue(), '', 'but it was never stored');
@@ -79,7 +81,7 @@ const tests = {
     await p.getByRole('button', { name: 'Regenerate answer' }).click(); await p.locator('.kept-chip').waitFor({ timeout: 40000 });
     assert.equal(await h.last(), before); assert.match(await p.locator('.kept-chip').innerText(), /No new answer[\s\S]*earlier answer is kept/);
     await p.screenshot({ path: `${out}/kept.png`, caret: 'initial' });
-    await p.getByRole('button', { name: 'Edit your last message' }).click(); await p.waitForFunction(() => document.activeElement?.matches('.composer textarea')); await p.waitForTimeout(100); /* the edit places the cursor one frame later */ await h.box.fill('edited question'); await p.locator('.send').click();
+    /* APP-look: shown on hover */ await ownActions(p); await p.getByRole('button', { name: 'Edit your last message' }).click(); await p.waitForFunction(() => document.activeElement?.matches('.composer textarea')); await p.waitForTimeout(100); /* the edit places the cursor one frame later */ await h.box.fill('edited question'); await p.locator('.send').click();
     await p.locator('.kept-chip').filter({ hasText: 'edited text is back' }).waitFor({ timeout: 40000 });
     assert.equal(await h.box.inputValue(), 'edited question'); assert.deepEqual(await h.users(), ['keep this answer']);
     await p.unroute('**/api/**'); await p.locator('.send').click(); await h.idle();

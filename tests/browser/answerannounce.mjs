@@ -9,7 +9,7 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch
 const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
 await p.locator('.composer textarea').fill('hello there');
 await p.locator('.composer textarea').press('Control+Enter');
@@ -17,7 +17,8 @@ await p.locator('.msg.assistant .mverify').first().waitFor({ timeout: 60000 });
 const live = p.locator('.sr-only[role="status"][aria-live="polite"]');
 await p.waitForFunction(() => /^Answer ready/.test(document.querySelector('.sr-only[role="status"][aria-live="polite"]')?.textContent ?? ''), null, { timeout: 15000 });
 const said = await live.innerText(), answer = (await p.locator('.msg.assistant').last().innerText()).trim();
-const verdict = (await p.locator('.msg.assistant .vtoggle').last().innerText()).replace(/\s*(Show|Hide) checks\s*$/, '').trim();
+// APP-look: the verdict is now in the Receipt button's name ("Receipt. <verdict>", or "<verdict>. Show checks" before the receipt)
+const verdict = (await p.locator('.msg.assistant .receipt-act').last().getAttribute('aria-label')).replace(/^Receipt\.\s*/, '').replace(/\.\s*(Show|Hide) checks\s*$/, '').trim();
 // NIGHT-1am: the verdict on the checks button is said too
 assert.match(said, /^Answer ready from .+, [\d,]+ words?\. .+\.$/);
 assert.ok(said.endsWith(` ${verdict}.`), `verdict "${verdict}" not announced: ${said}`);

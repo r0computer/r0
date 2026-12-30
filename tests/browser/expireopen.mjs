@@ -22,7 +22,7 @@ try {
   await A.clock.install();
   await A.goto(url);
   await A.getByText('Skip intro').click();
-  await A.getByText('Device key only').click();
+  await A.getByText('Start without a lock').click();
   await ready(A);
   await setTtl(A, '1h');
   await A.locator('.composer textarea').fill('the lighthouse keeper');

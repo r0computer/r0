@@ -16,7 +16,7 @@ async function device() {
   p.on('request', (q) => { if (q.method() === 'POST') posts.push(new URL(q.url()).pathname); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Start without a lock|Device key only/).first().click();
   await p.locator('.badge').filter({ hasText: /Verified|Demo mode/ }).waitFor({ timeout: 120000 });
   return { ctx, p, posts };
 }

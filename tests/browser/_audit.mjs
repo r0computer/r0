@@ -36,7 +36,8 @@ export async function audit(p, where, problems) {
     for (const img of document.querySelectorAll('img')) if (!img.hasAttribute('alt')) out.push('img without alt');
     // U-fieldbase: no field may show the browser's own look (grey box, system font). Allowed backgrounds are the
     // tokens --bg, --surface, --surface-2, --accent-dim, or transparent (a field inside its own styled box).
-    const okBg = new Set(['rgba(0, 0, 0, 0)', 'rgb(0, 0, 0)', 'rgb(10, 10, 10)', 'rgb(18, 18, 18)', 'rgb(18, 48, 31)']);
+    // APP-look: fields sit on the new surfaces (box #111111, sheet #151515, tiles #1b1b1b / #212121)
+    const okBg = new Set(['rgba(0, 0, 0, 0)', 'rgb(0, 0, 0)', 'rgb(10, 10, 10)', 'rgb(18, 18, 18)', 'rgb(18, 48, 31)', 'rgb(17, 17, 17)', 'rgb(21, 21, 21)', 'rgb(27, 27, 27)', 'rgb(33, 33, 33)']);
     for (const el of document.querySelectorAll('input, textarea, select')) {
       if (!visible(el) || ['checkbox', 'radio', 'range', 'file', 'color', 'hidden'].includes(el.type)) continue;
       const s = getComputedStyle(el), what = `<${el.tagName.toLowerCase()} ${el.getAttribute('aria-label') || el.id || el.className}>`;

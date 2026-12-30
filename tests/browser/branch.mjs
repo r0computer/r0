@@ -1,6 +1,7 @@
 // U-branch (demo stack): an earlier message is changed in a new chat that has what came before it; the original keeps
 // every message. Also from the first message, in a folder, and while the box holds text. Every message can be copied.
 // usage: node tests/browser/branch.mjs <app url> <out dir>
+import { ownActions } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +15,7 @@ await Promise.all([['mobile', 390, 844, true], ['desktop', 1280, 820, false]].ma
   let accept = true, asked = 0; p.on('dialog', (d) => { asked++; return accept ? d.accept() : d.dismiss(); });
   await p.addInitScript(() => { window.__copied = ''; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 20000 }).catch(async (e) => { throw new Error(`${size}: no verified badge. Page: ${(await p.locator('body').innerText()).slice(0, 400)} Errors: ${errors}`); });
   const box = p.locator('.composer textarea');
   const said = () => p.locator('.user-text').allInnerTexts();
@@ -23,17 +24,18 @@ await Promise.all([['mobile', 390, 844, true], ['desktop', 1280, 820, false]].ma
   await ask('first question'); await ask('second question'); await ask('third question');
   const edits = p.getByRole('button', { name: 'Edit this message in a new chat' });
   assert.equal(await edits.count(), 2);
+  await ownActions(p, p.locator('.msg.user').nth(1)); // APP-look: the own message's buttons show on hover
   await p.getByRole('button', { name: 'Copy your message' }).nth(1).click();
   assert.equal(await p.evaluate(() => window.__copied), 'second question');
   await p.screenshot({ path: `${out}/${size}-actions.png`, caret: 'initial' });
 
   // text in the box is not replaced without asking
   await box.fill('half a thought'); accept = false;
-  await edits.nth(1).click();
+  await ownActions(p, p.locator('.msg.user').nth(1)); await edits.nth(1).click();
   assert.equal(asked, 1); assert.equal(await box.inputValue(), 'half a thought');
   await box.fill(''); accept = true;
 
-  await edits.nth(1).click();
+  await ownActions(p, p.locator('.msg.user').nth(1)); await edits.nth(1).click();
   await p.locator('.toast').getByText('The other one stays as it was.').waitFor();
   assert.equal(await box.inputValue(), 'second question');
   assert.deepEqual(await said(), ['first question']);
@@ -49,7 +51,7 @@ await Promise.all([['mobile', 390, 844, true], ['desktop', 1280, 820, false]].ma
   assert.deepEqual(await said(), ['first question', 'second question', 'third question']);
 
   // from the first message: an ordinary new chat with its text; both are there after a reload
-  await edits.nth(0).click();
+  await ownActions(p, p.locator('.msg.user').nth(0)); await edits.nth(0).click();
   await p.locator('.msg').first().waitFor({ state: 'detached' });
   await p.waitForTimeout(150);
   await ask('another start');

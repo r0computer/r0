@@ -14,7 +14,7 @@ p.on('response', (r) => { if (r.status() === 429 && r.url().endsWith('/api/credi
 p.on('request', (r) => sent.push(r.url() + (r.postDataBuffer()?.toString('latin1') ?? '')));
 await p.goto(process.argv[2] ?? 'https://app.r0.computer/');
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.composer textarea').waitFor();
 await p.locator('input[type=file]').first().setInputFiles({ name: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: fs.readFileSync(new URL('../../packages/app/test/fixtures/report.docx', import.meta.url)) });
 await p.locator('.chip', { hasText: 'report.docx' }).waitFor();

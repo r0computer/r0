@@ -4,7 +4,7 @@
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-manychats';
 const measure = process.argv.includes('--measure');
@@ -27,7 +27,7 @@ p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 const cdp = await ctx.newCDPSession(p);
 const slow = (rate) => cdp.send('Emulation.setCPUThrottlingRate', { rate });
@@ -45,7 +45,7 @@ const keys = (sel) => p.evaluate(async (sel) => {
 }, sel);
 const r = {};
 await slow(4); r.keyNoChats = await keys('.composer textarea'); await p.locator('.composer textarea').fill(''); await slow(1);
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Back up, restore, import'); // APP-look: Settings > Back up, restore, import
 await p.getByRole('button', { name: 'Restore from a backup' }).click();
 await p.getByLabel('Backup file').setInputFiles(file);
 const t = Date.now();

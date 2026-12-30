@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { decodeFunctionData, encodeFunctionResult, parseAbi, toFunctionSelector } from 'viem';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage } from './_acct.mjs';
 import { WALLET_HTML } from './_mockwallet.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-basetrade';
@@ -55,7 +55,7 @@ async function device() {
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return { ctx, p };
 }
@@ -142,7 +142,7 @@ try {
   await p.keyboard.press('Escape');
   // 6. Account: address, copy, Add funds with the test USDC faucet, the two lines; the wallet is not in plain storage
   await p.getByRole('button', { name: 'Menu', exact: true }).click();
-  await acctItem(p, 'Account');
+  await accountPage(p, 'Wallet');
   const card = p.locator('.wallet-card');
   await card.getByText(ME).waitFor();
   await card.getByRole('button', { name: 'Copy wallet address' }).waitFor();
@@ -155,7 +155,7 @@ try {
   // 7. a second device: Account > Create wallet signs in to the same Base Account
   const two = await device();
   await two.p.getByRole('button', { name: 'Menu', exact: true }).click();
-  await acctItem(two.p, 'Account');
+  await accountPage(two.p, 'Wallet');
   await two.p.getByRole('button', { name: 'Create wallet', exact: true }).click();
   await two.p.locator('.wallet-card').getByText(ME).waitFor({ timeout: 15000 });
   assert.deepEqual(errors, []);

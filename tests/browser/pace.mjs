@@ -1,23 +1,23 @@
 // Item 64 / U-speed2: answers come with the Standard pace by default; the checks panel says which; Settings,
 // Hide answer timing switches to Strict or Off.
 // usage: node tests/browser/pace.mjs <app url> <out dir>   (local demo stack: sends two messages)
+import { showChecks } from './_look.mjs';
 import { chromium } from './_browser.mjs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const [url, out] = process.argv.slice(2);
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const send = async (q) => {
   await p.locator('textarea').fill(q);
   await p.locator('.send').click();
   await p.locator('.send:not(.stop)').waitFor({ timeout: 90000 });
-  const btn = p.getByText('Show checks').last();
-  await btn.waitFor({ timeout: 30000 }); await btn.click();
+  await p.locator('.msg.assistant .answer-row').last().waitFor({ timeout: 30000 }); await showChecks(p); // APP-look: More > Show checks
   const r = p.locator('.vpanel .relay-seen').last();
   await r.waitFor({ timeout: 10000 });
   return r.innerText();
@@ -30,8 +30,7 @@ if (!t1.includes(STD)) fail('no Standard pace sentence: ' + t1);
 await p.locator('.vpanel .relay-seen').last().scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${out}/pace-seen.png` });
 const settings = async () => {
-  const m = p.getByLabel('Menu', { exact: true }); if (await m.isVisible() && !(await p.locator('.drawer.open').count())) await m.click();
-  await acctItem(p, 'Settings');
+  await settingsPage(p, 'Hide their timing'); // APP-look: Settings > Hide their timing
 };
 await settings();
 const std = p.getByLabel(/^Standard \(default\)/), strict = p.getByLabel(/^Strict:/), off = p.getByLabel(/^Off: no padding/);
@@ -57,11 +56,10 @@ if (!/rounded up to a size class/.test(t1) || !/rounded up to a size class/.test
 const p2 = await b.newPage({ viewport: { width: 390, height: 844 } });
 await p2.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true }, configurable: true }));
 await p2.goto(url);
-await p2.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p2.getByText('Skip intro').count()) await p2.getByText('Skip intro').click();
-await p2.getByText('Device key only').click();
+await p2.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p2.getByText('Skip intro').count()) await p2.getByText('Skip intro').click();
+await p2.getByText('Start without a lock').click();
 await p2.locator('textarea').waitFor({ timeout: 30000 });
-const m2 = p2.getByLabel('Menu', { exact: true }); if (await m2.isVisible()) await m2.click();
-await acctItem(p2, 'Settings');
+await settingsPage(p2, 'Hide their timing'); // APP-look: Settings > Hide their timing
 const box2 = p2.getByLabel(/^Off: no padding/);
 await box2.waitFor({ timeout: 10000 });
 if (!(await box2.isChecked())) fail('save-data: pace should be off by default');

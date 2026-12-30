@@ -5,6 +5,7 @@
 // Usage: node tests/browser/shieldcompare.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
+import { openTools, closeTools, tool } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
@@ -20,21 +21,36 @@ p.on('pageerror', (e) => errors.push(String(e)));
 p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
-const cmpBtn = p.getByRole('button', { name: 'Compare', exact: true });
-await cmpBtn.waitFor({ timeout: 30000 }); // a second Verified model passed its check
+// APP-look: Compare is Tools > Compare models (a choice of the second model); while it is on, a "Compare: X" chip is in
+// the box; where it can't be used the row is grey with the reason
+const cmpChip = p.locator('.tool-chips .tool-chip', { hasText: /^Compare/ });
+const cmpRow = async () => (await openTools(p)).locator('.tools-row').filter({ hasText: /^Compare models/ });
+const cmpOn = async () => {
+  await tool(p, 'Compare models');
+  await p.locator('.tools [role=menuitemradio]').filter({ hasNotText: /^Off$/ }).first().click();
+  await closeTools(p);
+  await cmpChip.waitFor();
+};
+for (let i = 0; ; i++) { // a second Verified model passed its check
+  const off = await (await cmpRow()).evaluate((e) => e.classList.contains('off'));
+  await closeTools(p);
+  if (!off) break;
+  assert.ok(i < 30, 'Compare never offered');
+  await p.waitForTimeout(1000);
+}
 
 // Compare on in a Verified chat, then the Shielded model is picked
-await cmpBtn.click();
-await p.locator('.sel-btn.cmp-select').waitFor();
+await cmpOn();
 await p.locator('.model-btn').click();
 await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
-await p.locator('.sh-badge').waitFor();
-assert.equal(await cmpBtn.count(), 0, 'Compare is offered in a Shielded chat');
-assert.equal(await p.locator('.cmp-select, .cmp-state').count(), 0, 'a compare model is still shown in a Shielded chat');
+await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
+{ const r = await cmpRow(); assert.ok(await r.isDisabled(), 'Compare is offered in a Shielded chat'); assert.match(await r.innerText(), /Compare is for two Verified models/); }
+await closeTools(p);
 await auditOrThrow(p, 'shielded chat, no compare');
+assert.equal(await cmpChip.count(), 0, 'a compare model is still shown in a Shielded chat');
 
 const cols = p.locator('.compare .cmp-col');
 const idle = () => p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
@@ -60,9 +76,7 @@ await p.locator('.msg.assistant').last().getByText(/I see no e-mail address/).wa
 await p.getByRole('button', { name: 'New chat', exact: true }).click();
 await p.locator('.model-btn').click();
 await p.locator('.picker-opt .opt-name', { hasText: /^Demo model \(simulated\)$/ }).click();
-await cmpBtn.waitFor();
-if ((await cmpBtn.getAttribute('aria-pressed')) !== 'true') await cmpBtn.click();
-await p.locator('.sel-btn.cmp-select').waitFor();
+if (!(await cmpChip.count())) await cmpOn();
 await p.locator('textarea').fill('Which is bigger, 2 or 3?');
 await p.keyboard.press('Enter');
 await idle();

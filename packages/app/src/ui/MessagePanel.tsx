@@ -1,7 +1,9 @@
-// Per-answer verification: a status toggle under each answer that expands into plain-sentence checks.
+// Per-answer verification: the answer's action row (APP-look: Receipt, copy, ask again, More) and the plain-sentence
+// checks it expands into (More > Show checks).
 import { relayLabel, lastRelayCheck } from '../lib/relayChoice.ts';
 import { RelayCodeLines } from './RelayCodeLines.tsx';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { RowMenu } from './RowMenu.tsx';
 import type { ComponentChildren } from 'preact';
 import type { Msg } from '../lib/chats.ts';
 import type { Config } from '../lib/api.ts';
@@ -21,7 +23,57 @@ import { localDateTime } from '../lib/localTime.ts';
 const ICON: Record<string, IconName> = { pass: 'check', fail: 'cross', warn: 'alert', skip: 'dash' };
 const WORD: Record<string, string> = { pass: 'passed', fail: 'failed', warn: 'warning', skip: 'not checked' };
 
-export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cfg: Config; idx: number | string; onReceipt: () => void; children?: ComponentChildren }) {
+/** APP-look: the actions under an answer. Receipt, copy and ask again are always there; the rest waits behind More. */
+export interface AnswerActions {
+  copy?: () => void; copyLabel?: string;
+  again?: { label: string; text?: string; run: () => void };
+  share?: () => void; shareLabel?: string;
+  think?: () => void;
+  remember?: () => void;
+  print?: () => void;
+  /** ReadAloud: kept mounted (it holds the player); its button shows in the row only while it reads */ read?: ComponentChildren;
+  /** compare: "Continue with this" stays visible */ cont?: ComponentChildren;
+}
+
+export function AnswerRow({ receipt, children, a, checks }: { receipt: ComponentChildren; children?: ComponentChildren; a: AnswerActions; /** "Checks" in More */ checks?: { open: boolean; toggle: () => void } }) {
+  const [menu, setMenu] = useState(false);
+  const more = useRef<HTMLButtonElement>(null), row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!menu) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.row-menu, .answer-more, .menu-backdrop')) setMenu(false); };
+    addEventListener('pointerdown', close, true);
+    return () => removeEventListener('pointerdown', close, true);
+  }, [menu]);
+  const pick = (f: () => void) => () => { setMenu(false); f(); };
+  const readBtn = () => row.current?.querySelector<HTMLButtonElement>('.read-aloud');
+  const [readLabel, setReadLabel] = useState('');
+  useLayoutEffect(() => { if (menu) setReadLabel(readBtn()?.getAttribute('aria-label') ?? ''); }, [menu]);
+  return (
+    <div class="answer-row" ref={row}>
+      {receipt}
+      {a.copy && <button class="act icon-act" onClick={a.copy} aria-label={a.copyLabel ?? 'Copy answer'} title="Copy"><Icon name="copy" size={20} w={1.35} /></button>}
+      {a.again && (a.again.text
+        ? <button class="act" onClick={a.again.run} aria-label={a.again.label}><Icon name="redo" size={20} w={1.35} />{a.again.text}</button>
+        : <button class="act icon-act" onClick={a.again.run} aria-label={a.again.label} title="Ask again"><Icon name="redo" size={20} w={1.35} /></button>)}
+      <span class="read-slot">{a.read}</span>
+      {a.cont}
+      {children}
+      <button ref={more} class="act icon-act answer-more" aria-label="More" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="dots" size={20} w={2} /></button>
+      {menu && (
+        <RowMenu anchor={more.current} title="More for this answer" onClose={() => { setMenu(false); more.current?.focus(); }}>
+          {readLabel && <button role="menuitem" onClick={pick(() => readBtn()?.click())}><Icon name="speaker" size={15} />{readLabel}</button>}
+          {a.share && <button role="menuitem" onClick={pick(a.share)}><Icon name="share" size={15} />{a.shareLabel ?? 'Share answer'}</button>}
+          {a.print && <button role="menuitem" onClick={pick(a.print)}><Icon name="doc" size={15} />Print this chat</button>}
+          {a.think && <button role="menuitem" class="think-longer" onClick={pick(a.think)} title="This answer used short thinking. Ask the same question again and let the model think as long as it wants: slower, often better on hard questions."><Icon name="bolt" size={15} />Think longer</button>}
+          {a.remember && <button role="menuitem" onClick={pick(a.remember)}><Icon name="memory" size={15} />Remember this</button>}
+          {checks && <button role="menuitem" aria-expanded={checks.open} onClick={pick(checks.toggle)}><Icon name="check" size={15} />{checks.open ? 'Hide checks' : 'Show checks'}</button>}
+        </RowMenu>
+      )}
+    </div>
+  );
+}
+
+export function MessageVerify({ m, cfg, idx, onReceipt, a }: { m: Msg; cfg: Config; idx: number | string; onReceipt: () => void; a: AnswerActions }) {
   const [open, setOpen] = useState(false);
   const [rc, setRc] = useState<Check[]>();
   const [ev, setEv] = useState<Evidence | null>();
@@ -63,12 +115,13 @@ export function MessageVerify({ m, cfg, idx, onReceipt, children }: { m: Msg; cf
   return (
     <div class="mverify">
       {m.failover && <div class="failover small" role="note"><Icon name="next" size={12} />The first provider could not answer ({m.failover.reason}), {m.content ? 'so another provider running the same open model answered. Its enclave was checked separately; the checks name it.' : 'so r0 tried the same open model at another provider. No answer came from there either.'}</div>}
+      <p class="small print-state">{s.text}</p>
       <div class="meta small" ref={metaRef}>
-        <button class={`vtoggle pill ${s.cls}`} aria-expanded={open} aria-controls={id} onClick={() => { tapped.current = !open; setOpen(!open); }}>
-          {s.text}<span class="muted">{open ? 'Hide checks' : 'Show checks'}</span>
-        </button>
-        {m.receipt && <button class="link" onClick={onReceipt}>Receipt</button>}
-        {children && <span class="msg-actions">{children}</span>}
+        <AnswerRow a={a} checks={{ open, toggle: () => { tapped.current = !open; setOpen(!open); } }}
+          // an answer that never came (error, stopped before any text) has no receipt and gets none: only More (its checks)
+          receipt={!m.receipt && !m.content ? <span class="small muted answer-state">{s.text}</span> : <button class={`act receipt-act r-${m.receipt ? s.cls : 'wait'}`} onClick={m.receipt ? onReceipt : () => { tapped.current = !open; setOpen(!open); }}
+            aria-label={m.receipt ? `Receipt. ${s.text}` : `${s.text}. ${open ? 'Hide checks' : 'Show checks'}`} aria-expanded={m.receipt ? undefined : open} aria-controls={m.receipt ? undefined : id}>
+            <Icon name="receipt" size={20} w={1.35} />Receipt</button>} />
       </div>
       {open && (
         <section id={id} class={`vpanel ${all}`} aria-label="Checks for this answer">

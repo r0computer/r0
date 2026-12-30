@@ -108,7 +108,7 @@ try {
   cur = A.p;
   await A.p.goto(url);
   await A.p.getByText('Skip intro').click();
-  await A.p.getByText('Device key only').click();
+  await A.p.getByText('Start without a lock').click();
   await A.p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   // today's free credits are claimed by the chat screen at start (the launch page needs credits)
   await A.p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });

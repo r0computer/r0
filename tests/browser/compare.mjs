@@ -1,7 +1,9 @@
 // E2E (demo stack): compare mode. One question to two verified models side by side; each answer has its own
 // checks and a valid receipt; credits are taken for both; "Continue with this" swaps which answer follow-ups use;
 // the pair survives a reload. Usage: node tests/browser/compare.mjs <appUrl> <outDir>
+import { tool } from './_look.mjs';
 import { chromium } from './_browser.mjs';
+import { receiptDetails } from './_acct.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { waitCredits } from './_acct.mjs';
@@ -20,20 +22,27 @@ async function open(viewport, touch) {
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return p;
 }
 const credits = async (p) => Number((await p.locator('.acct-row').getAttribute('data-credits')).match(/\d+/)[0]);
 const idle = (p) => p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
+// APP-look: Compare is behind the plus (Tools > Compare models, a page of choices: Off, then "with <model>" for each
+// verified model, or "On" while the others are still being checked); when on, the box shows a chip with a cross.
+// Escape first leaves a page of the panel, then closes it
+const closeTools = async (p) => { for (let i = 0; i < 3 && await p.locator('.tools').count(); i++) { await p.keyboard.press('Escape'); await p.waitForTimeout(150); } assert.equal(await p.locator('.tools').count(), 0, 'tools still open'); };
+const cmpPage = async (p) => { await tool(p, 'Compare models'); return p.locator('.tools'); };
+const cmpOn = async (p, which = /^with Demo model 2/) => { const t = await cmpPage(p); await t.getByRole('menuitemradio', { name: which }).click(); await closeTools(p); };
+const cmpOff = (p) => p.getByRole('button', { name: 'Turn off Compare' }).click();
 
 const p = await open({ width: 1280, height: 820 }, false);
-await p.getByRole('button', { name: 'Compare', exact: true }).waitFor({ timeout: 30000 }); // shown once a second model is verified
 await waitCredits(p, { min: 1 }, 30000); // free daily credits claimed
 const c0 = await credits(p);
-await p.getByRole('button', { name: 'Compare', exact: true }).click();
-const sel = p.locator('.sel-btn.cmp-select');
-assert.equal(await sel.getAttribute('data-value'), 'demo/qwen-sim');
+// offered once a second model is verified; the second model (demo/qwen-sim) is the one picked
+await (await cmpPage(p)).getByRole('menuitemradio', { name: /^with Demo model 2 \(simulated\)/ }).waitFor({ timeout: 30000 });
+await closeTools(p); await cmpOn(p);
+assert.match(await p.locator('.tool-chips').innerText(), /^Compare: Demo model 2 \(simulated\)$/);
 await p.screenshot({ path: `${out}/28-compare-composer-desktop.png` });
 await p.locator('textarea').fill('Which is bigger, 2 or 3?');
 await p.keyboard.press('Control+Enter');
@@ -55,16 +64,18 @@ r.answers = 'both, -3 credits';
 const receipts = [];
 for (let k = 0; k < 2; k++) {
   await cols.nth(k).getByRole('button', { name: 'Receipt' }).click();
+  await receiptDetails(p); // APP-look: the downloads stand behind Details
   const dl = p.waitForEvent('download');
   await p.getByText('Download receipt with conversation').click();
   receipts.push(fs.readFileSync(await (await dl).path(), 'utf8'));
-  await p.keyboard.press('Escape');
+  // APP-look: at 1280 px the receipt is a column that stays open and follows the answer tapped; Escape on a phone
+  if (await p.locator('.receipt-col').count()) await p.getByRole('button', { name: 'Close receipt' }).click(); else await p.keyboard.press('Escape');
 }
 assert.deepEqual(receipts.map((x) => JSON.parse(x).core.model), ['demo/llama-sim', 'demo/qwen-sim']);
 const v = await (await b.newContext()).newPage();
 for (const rc of receipts) {
   await v.goto(url + '#/verify');
-  await v.locator('textarea.paste').evaluate((el) => { el.closest('details').open = true; });
+  await v.locator('.page-rows').getByRole('button', { name: 'Paste it instead' }).click(); // APP-rest: the paste box is behind a row
   await v.locator('textarea.paste').fill(rc);
   await v.locator('textarea.paste').dispatchEvent('change');
   await v.getByText(/Receipt is valid|Receipt failed/).waitFor({ timeout: 30000 });
@@ -77,7 +88,7 @@ await cols.nth(1).getByRole('button', { name: /Continue with the answer from Dem
 assert.match(await cols.nth(0).locator('.cmp-head').innerText(), /Demo model 2 \(simulated\)[\s\S]*follow-ups use this/);
 r.swap = 'ok';
 // a follow-up without compare is a normal single answer
-await p.getByRole('button', { name: 'Compare', exact: true }).click();
+await cmpOff(p);
 await p.locator('textarea').fill('And 4?');
 await p.keyboard.press('Control+Enter');
 await idle(p);
@@ -93,23 +104,24 @@ r.desktop = 'ok';
 
 // mobile: columns stack, no overflow
 const m = await open({ width: 360, height: 640 }, true);
-await m.getByRole('button', { name: 'Compare', exact: true }).waitFor({ timeout: 30000 });
 // The second model is checked only once Compare is tapped. A message sent during that check waits for it; it used to go
 // to the first model alone. The relay is slowed down here so that the check is always still running.
 await waitCredits(m, { min: 1 }, 30000);
 await m.route('**/relay', async (x) => { await new Promise((ok) => setTimeout(ok, 2500)); await x.continue().catch(() => {}); });
-await m.getByRole('button', { name: 'Compare', exact: true }).click();
+await cmpOn(m, /^(On|with Demo model 2)/);
 await m.locator('textarea').fill('hello');
 await m.keyboard.press('Control+Enter');
-await m.getByText('checking the second model, then both answer').waitFor({ timeout: 2000 });
+// APP-look: the waiting state is said on the Compare page behind the plus
+await (await cmpPage(m)).getByText('checking the second model, then both answer').waitFor({ timeout: 2000 });
+await closeTools(m);
 assert.equal(await m.locator('textarea').inputValue(), 'hello');
 assert.equal(await m.locator('.msg').count(), 0, 'nothing sent yet');
 // turning Compare off cancels the wait: the text stays, nothing is sent
-await m.getByRole('button', { name: 'Compare', exact: true }).click();
+await cmpOff(m);
 await m.waitForTimeout(300);
 assert.equal(await m.locator('textarea').inputValue(), 'hello');
 assert.equal(await m.locator('.msg').count(), 0, 'cancelled, nothing sent');
-await m.getByRole('button', { name: 'Compare', exact: true }).click();
+await cmpOn(m, /^(On|with Demo model 2)/);
 await m.locator('textarea').press('Control+Enter');
 await m.locator('.cmp-col').nth(1).waitFor({ timeout: 60000 });
 await m.unroute('**/relay');

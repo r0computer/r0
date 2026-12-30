@@ -1,6 +1,7 @@
 // E2E (demo stack), U-share: share one answer with a link, open it on a fresh phone (no account, no vault), and make
 // sure a tampered, cut or oversized link shows "Not verified" and never draws the text.
 // Usage: node tests/browser/share.mjs <appUrl> <outDir> [shotsDir]
+import { moreAction } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,14 +35,14 @@ async function ask(p, q) {
 const A = await ctxOf('sharer');
 await A.p.goto(url);
 await A.p.getByText('Skip intro').click();
-await A.p.getByText('Device key only').click();
+await A.p.getByText('Start without a lock').click();
 await A.p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 await ask(A.p, 'An earlier question about secret plans');
 const Q = 'What is the capital of France?';
 await ask(A.p, Q);
 const answer = (await A.p.locator('.msg.assistant .md').last().innerText()).trim();
 assert.ok(answer.length > 3, 'an answer arrived');
-await A.p.locator('.msg.assistant').last().locator('.share-act').click();
+await moreAction(A.p, /^Share/); // APP-look: Share is in the answer's More menu
 const sheet = A.p.locator('.sheet[aria-label="Share answer"]');
 await sheet.waitFor();
 // Preview shows exactly what becomes public; nothing is shared before the tap.
@@ -104,7 +105,7 @@ assert.match(t1, /^(Verified answer|Partly verified answer|Demo answer)/, `verdi
 await V1.p.locator('.share-body').waitFor();
 assert.ok((await V1.p.locator('.share-body').innerText()).includes(Q), 'question shown');
 assert.ok((await V1.p.locator('.share-body .md').innerText()).includes(answer.slice(0, 20)), 'answer shown');
-assert.equal(await V1.p.getByText('Device key only').count(), 0, 'no vault setup on the share page');
+assert.equal(await V1.p.getByText('Start without a lock').count(), 0, 'no vault setup on the share page');
 assert.equal(await V1.p.locator('a.btn', { hasText: 'Ask your own' }).count(), 1);
 assert.ok(await V1.p.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), 'no sideways scroll at 390 px');
 const dbs = await V1.p.evaluate(async () => (await indexedDB.databases?.() ?? []).map((d) => d.name));

@@ -63,7 +63,7 @@ describe('relay words', () => {
     const { ENCLAVE_RELAY_LINE } = await import('../src/lib/relayChoice.ts');
     expect(ENCLAVE_RELAY_LINE).toBe('Phala sees your IP address and not your message; r0 does not see your IP address with your chats. Only the SDK and the command line can check that the connection ends inside the enclave.');
     expect(ENCLAVE_RELAY_WORDS).toMatch(/when the app opens and then on a fixed clock while it is open, never because of a message\.$/);
-    expect(readFileSync(join(REPO, 'packages/app/src/ui/App.tsx'), 'utf8')).toContain('{ENCLAVE_RELAY_LINE}');
+    expect(readFileSync(join(REPO, 'packages/app/src/ui/Settings.tsx'), 'utf8')).toContain('{ENCLAVE_RELAY_LINE}');
   });
 
   it('every place that describes the enclave relay has the same sentences', () => {

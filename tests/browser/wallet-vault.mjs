@@ -55,7 +55,7 @@ const opfsWorks = (p) => p.evaluate(async () => { try { const d = await navigato
   const { ctx, p } = await page();
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByRole('button', { name: 'Other options' }).click(); // U3: the wallet lock is one tap further in
+  await p.getByRole('button', { name: 'Other ways' }).click(); // U3: the wallet lock is one tap further in
   await p.getByRole('button', { name: 'Use a wallet signature' }).click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const signed = await p.evaluate(() => window.__signed);
@@ -76,7 +76,7 @@ async function v1(noShred) {
   const { ctx, p } = await page(noShred);
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByRole('button', { name: /Device key only/ }).waitFor(); // the setup screen is up
+  await p.getByRole('button', { name: /Start without a lock/ }).waitFor(); // the setup screen is up
   await p.evaluate(async (addr) => {
     const V1 = 'r0 private chat\n\nSign to unlock your encrypted chat history on this device.\nThis signature never leaves your browser and costs nothing.\n\nkey: r0-vault-v1';
     const enc = new TextEncoder();
@@ -110,7 +110,7 @@ async function v1(noShred) {
   const signed = await p.evaluate(() => window.__signed);
   assert.equal(signed.at(-1).split('\n')[0], 'r0 private chat');
   r.v1 = 'vault made with the v1 message still unlocks';
-  await p.getByText('Legacy folder').first().waitFor({ timeout: 10000 });
+  await p.getByText('Legacy folder').first().waitFor({ state: 'attached', timeout: 10000 }); // APP-look: in the closed phone menu (hidden, not off-screen)
   const raw = await p.evaluate(() => new Promise((res) => { const o = indexedDB.open('r0-vault'); o.onsuccess = () => { const t = o.result.transaction(['kv', 'meta']); const q = t.objectStore('kv').get('folders'), m = t.objectStore('meta').get('vault'); t.oncomplete = () => { o.result.close(); res({ rec: q.result, aad: m.result.aad }); }; }; }));
   assert.ok(raw.rec.startsWith('v2.'), 'old record was not re-sealed');
   r.migrated = 'old-format record re-sealed with its name';
@@ -119,7 +119,7 @@ async function v1(noShred) {
     assert.equal(shredNow, (await opfsWorks(p)) ? 1 : undefined, 'the v1 wallet vault did not move to a shredded key');
     await p.reload();
     await p.getByRole('button', { name: 'Unlock' }).click();
-    await p.getByText('Legacy folder').first().waitFor({ timeout: 30000 });
+    await p.getByText('Legacy folder').first().waitFor({ state: 'attached', timeout: 30000 });
     r.v1shred = 'v1 wallet vault moved to a shredded key at unlock and opens again after reload';
     await ctx.close();
     return;
@@ -144,20 +144,20 @@ async function v1(noShred) {
   });
   await p.reload();
   await p.getByRole('button', { name: 'Unlock' }).click();
-  await p.getByText('Old tab folder').first().waitFor({ timeout: 30000 });
+  await p.getByText('Old tab folder').first().waitFor({ state: 'attached', timeout: 30000 });
   const raw2 = await p.evaluate(() => new Promise((res) => { const o = indexedDB.open('r0-vault'); o.onsuccess = () => { const q = o.result.transaction('kv').objectStore('kv').get('folders'); q.onsuccess = () => { o.result.close(); res(q.result); }; }; }));
   assert.ok(raw2.startsWith('v2.'), 'record from the old tab was not re-sealed');
   r.oldTab = 'unbound record from an older tab read and re-sealed';
   await ctx.close();
 }
 // FIX-wallet4100 at 390 px: refused once -> one permission prompt, then the vault is made; refused every time -> one
-// plain sentence that names "Device key only", never the wallet's raw text; declined -> "You declined in the wallet."
+// plain sentence that names "Start without a lock", never the wallet's raw text; declined -> "You declined in the wallet."
 async function w4100(times, decline = false) {
   const { ctx, p } = await page(false, { width: 390, height: 844 });
   await p.goto(url);
   await p.evaluate(([t, d]) => { localStorage.setItem('w4100', String(t)); if (d) localStorage.setItem('w4001', '1'); }, [times, decline]);
   await p.getByText('Skip intro').click();
-  await p.getByRole('button', { name: 'Other options' }).click();
+  await p.getByRole('button', { name: 'Other ways' }).click();
   await p.getByRole('button', { name: 'Use a wallet signature' }).click();
   if (times === 1) {
     await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
@@ -168,17 +168,17 @@ async function w4100(times, decline = false) {
     await e.waitFor({ timeout: 15000 });
     const t = await e.innerText();
     assert.ok(!/not been authorized by the user|User rejected/.test(t), t);
-    if (decline) { assert.match(t, /^You declined in the wallet\./); assert.ok(!/Device key only/.test(t), t); assert.equal(await p.evaluate(() => window.__perm ?? 0), 0); }
-    else { assert.match(t, /did not allow this site.*"Device key only" works right away/s); assert.equal(await p.evaluate(() => window.__perm), 1, 'never more than one permission prompt'); }
+    if (decline) { assert.match(t, /^You declined in the wallet\./); assert.ok(!/Start without a lock/.test(t), t); assert.equal(await p.evaluate(() => window.__perm ?? 0), 0); }
+    else { assert.match(t, /did not allow this site.*"Start without a lock" works right away/s); assert.equal(await p.evaluate(() => window.__perm), 1, 'never more than one permission prompt'); }
     const box = await e.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'error fits 390 px: ' + JSON.stringify(box));
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= 390), 'no sideways scroll at 390 px');
     // the device key still works at once from the same screen
     if (!decline) {
-      await p.getByRole('button', { name: /Device key only/ }).click();
+      await p.getByRole('button', { name: /Start without a lock/ }).click();
       await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
     }
-    r[decline ? 'declined' : 'twice'] = decline ? 'declined: plain sentence, no permission prompt' : 'refused twice: plain sentence with Device key only, which then works';
+    r[decline ? 'declined' : 'twice'] = decline ? 'declined: plain sentence, no permission prompt' : 'refused twice: plain sentence with Start without a lock, which then works';
   }
   await ctx.close();
 }
@@ -188,7 +188,7 @@ async function w4100(times, decline = false) {
   const { ctx, p } = await page(false, { width: 390, height: 844 });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByRole('button', { name: 'Other options' }).click();
+  await p.getByRole('button', { name: 'Other ways' }).click();
   await p.getByRole('button', { name: 'Use a wallet signature' }).click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   for (const f of ['v0', 'upper', 'highs', 'other', '']) {

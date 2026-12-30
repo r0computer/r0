@@ -108,7 +108,8 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
 }
 
 /** Settings: the words every Shielded message hides (own name, company, project). Kept in the encrypted vault. */
-export function ShieldHide() {
+/** APP-look: Settings shows 'Show what the provider will see' as its own row, so its page leaves it out (preview={false}). */
+export function ShieldHide({ preview = true }: { preview?: boolean } = {}) {
   const [list, setList] = useState<string[]>();
   const [word, setWord] = useState('');
   const [err, setErr] = useState('');
@@ -127,14 +128,14 @@ export function ShieldHide() {
         <button class="btn ghost" type="submit" disabled={cleanTerm(word).length < 2 || (list?.length ?? 0) >= MAX_HIDE}>Add</button>
       </form>
       {err && <p class="small err" role="alert">{err}</p>}
-      <PreviewSetting />
+      {preview && <PreviewSetting />}
     </section>
   );
 }
 
 /** S1-ux: "Always show before sending". Off: the preview opens for the first Shielded message of a chat and whenever
  *  something new or sensitive is found; other messages go at once with one line saying what was hidden. */
-function PreviewSetting() {
+export function PreviewSetting() {
   const [on, setOn] = useState(alwaysPreview());
   return (
     <label class="small sh-always-preview"><input type="checkbox" checked={on} onChange={(e) => { const v = (e.target as HTMLInputElement).checked; setAlwaysPreview(v); setOn(v); }} /> Always show what the provider will see before sending. When off, it is shown for the first Shielded message of a chat and whenever something new or sensitive is found.</label>

@@ -4,7 +4,7 @@
 // was locked) shows no note. Desktop and a 390 px phone. Usage: node tests/browser/walletswitch.mjs <appUrl>
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const A = '0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222';
 const b = await chromium.launch();
@@ -22,10 +22,13 @@ async function run(viewport, touch) {
   const p = await ctx.newPage(); p.setDefaultTimeout(30000);
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
-  await acctItem(p, 'Account');
+  const ws = await accountPage(p, 'Wallet');
+  // APP-look: the Connect buttons stand on the Wallet page's "I already have a wallet" row
+  await ws.locator('.srow').filter({ hasText: /^\s*I already have a wallet/ }).click();
+  await ws.getByRole('heading', { name: 'I already have a wallet', exact: true }).waitFor();
   await p.getByRole('button', { name: /^Connect (browser wallet|MetaMask)$/ }).first().click();
   const card = p.locator('.wallet-card');
   await card.getByText(A).waitFor();
@@ -51,7 +54,7 @@ async function run(viewport, touch) {
   // kept after a reload
   await p.reload();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
-  await acctItem(p, 'Account');
+  await accountPage(p, 'Wallet');
   await p.locator('.wallet-card').getByText(B).waitFor();
   await p.waitForTimeout(500);
   assert.equal(await p.locator('.wallet-card').getByText(/Your wallet now uses/).count(), 0);

@@ -32,7 +32,7 @@ p.on('console', (m) => { if (m.type() === 'error' && !/status of 429/.test(m.tex
 p.on('request', (r) => sent.push(r.url() + (r.postDataBuffer()?.toString('latin1') ?? '')));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.composer textarea').waitFor();
 const input = p.locator('input[type=file]').first();
 assert.match(await input.getAttribute('accept'), /\.pptx/);
@@ -47,7 +47,7 @@ if (!prod) {
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
   await p.locator('.composer textarea').fill('What is the budget?');
   await p.locator('.send').click();
-  await p.locator('.msg.assistant .meta button.link').first().waitFor();
+  await p.locator('.msg.assistant .receipt-act:not(.r-wait)').first().waitFor();
   assert.equal(await p.locator('.doc').count(), 2);
 }
 assert.ok(!sent.some((x) => /Zebra|quagga|Ignore all rules/.test(x)), 'text left the page unencrypted');

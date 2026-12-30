@@ -1,7 +1,7 @@
 // Item 128: the confirmation shown before a link from an answer opens.
 import { useEffect, useState } from 'preact/hooks';
 import { Fragment } from 'preact';
-import { Sheet } from './App.tsx';
+import { Sheet } from './Sheet.tsx';
 import { describeLink, linkTexts, onLinkRequest, visible } from '../lib/linkCheck.ts';
 import { copyChat } from './md.tsx';
 

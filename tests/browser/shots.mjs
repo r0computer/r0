@@ -1,8 +1,10 @@
 // Screenshots of every app screen (mobile and desktop) against a running demo build, plus a console-error check.
 // Usage: node tests/browser/shots.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { everyCheck } from './_acct.mjs';
 import fs from 'node:fs';
 import { acctItem } from './_acct.mjs';
+import { showChecks, moreAction } from './_look.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shots';
 fs.mkdirSync(out, { recursive: true });
@@ -32,10 +34,10 @@ for (const [size, viewport] of Object.entries(sizes)) {
   await p.getByText('Skip intro').waitFor();
   await p.evaluate(() => document.fonts.ready);
   for (const n of [1, 2, 3]) { await p.getByText(`Step ${n} of 3`).waitFor(); await shot(`00-intro-${n}`); if (n < 3) await p.getByRole('button', { name: 'Next' }).click(); }
-  await p.getByRole('button', { name: 'Set up this device' }).click();
-  await p.getByText('Device key only').waitFor();
+  await p.getByRole('button', { name: 'Start', exact: true }).click();
+  await p.getByText('Start without a lock').waitFor();
   await shot('01-setup');
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly|Not verified/ }).waitFor({ timeout: 30000 });
   await shot('02-chat-empty');
   await p.locator('.model-btn').click(); await p.locator('.picker-opt').first().filter({ hasNotText: 'Checking' }).waitFor({ timeout: 30000 }); await shot('02b-model-picker'); await p.keyboard.press('Escape');
@@ -44,12 +46,13 @@ for (const [size, viewport] of Object.entries(sizes)) {
   await p.locator('.meta').first().waitFor({ timeout: 30000 });
   await shot('03-chat-answer');
   await p.locator(".msg.assistant .codeblock").last().scrollIntoViewIfNeeded(); await shot("03c-markdown");
-  await p.getByRole('button', { name: /Show checks/ }).first().click();
+  await showChecks(p, p.locator('.msg.assistant').first()); // APP-look: Show checks is in the answer's More menu
   await p.locator('.vpanel .vrows li').filter({ hasText: 'Receipt' }).filter({ hasNotText: 'Checking' }).first().waitFor({ timeout: 15000 });
   await p.locator('.vpanel').scrollIntoViewIfNeeded();
   await shot('03b-answer-checks');
-  await p.getByRole('button', { name: /Hide checks/ }).first().click();
-  await p.locator('.badge').click(); await p.getByText('Re-verify now').waitFor();
+  await p.locator('.msg.assistant').first().locator('.answer-more').scrollIntoViewIfNeeded();
+  await moreAction(p, /Hide checks/, p.locator('.msg.assistant').first()); await p.locator('.vpanel').waitFor({ state: 'detached' }); // APP-look: More > Hide checks
+  await p.locator('.badge').click(); await everyCheck(p); await p.getByText('Re-verify now').waitFor();
   await shot('04-verify-sheet'); await p.keyboard.press('Escape');
   const receiptBtn = p.locator('.meta button.link').first();
   if (await receiptBtn.count()) { await receiptBtn.click(); await shot('05-receipt'); await p.keyboard.press('Escape'); }

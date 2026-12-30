@@ -1,3 +1,4 @@
+import "./previewShim.ts"; // APP-look preview builds only: its own storage names (empty in a normal build)
 import "./trustedTypes.ts"; // first: installs the Trusted Types policy before any other module runs
 import "./frameGuard.ts"; // item 123: inside a frame, shows a notice and stops every module after it
 import "./streamIter.ts"; // U-safari: stream async iteration where the browser lacks it (WebKit)
@@ -12,6 +13,7 @@ import { applyContrast } from './lib/contrast.ts';
 import { takePreviewLink, onOtherTab } from './lib/tradePreview.ts';
 import { takeSvagLink } from './lib/svagLink.ts';
 import './style.css';
+import './look.css'; // APP-look
 import { takeShare } from './lib/shareTarget.ts';
 
 // Item 112: before the first render. Every Preact render (this one and all re-renders) is marked as r0's own.

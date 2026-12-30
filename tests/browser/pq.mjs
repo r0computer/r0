@@ -10,7 +10,7 @@ const relay = [];
 p.on('request', (q) => { if (q.method() === 'POST' && new URL(q.url()).pathname.endsWith('/relay')) { const d = q.postDataBuffer(); relay.push({ keyId: d[0], kem: (d[1] << 8) | d[2], bytes: d.length }); } });
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Verified|Partly|Demo/ }).waitFor({ timeout: 60000 });
 await p.waitForLoadState('networkidle');
 assert.ok(relay.length > 0, 'no relay requests seen');

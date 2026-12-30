@@ -9,7 +9,7 @@ const p = await ctx.newPage();
 const errors = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/status of 429/.test(m.text())) errors.push(m.text().slice(0, 300)); }); // 429: this server's free daily credits are spent
 const reqs = []; p.on('request', (q) => reqs.push({ m: q.method(), u: new URL(q.url()).pathname, at: Date.now() }));
 await p.goto('https://app.r0.computer/');
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.badge').filter({ hasText: /Verified|Partly|Demo/ }).waitFor({ timeout: 60000 });
 await p.waitForLoadState('networkidle'); await p.waitForTimeout(3000);
 await p.getByRole('button', { name: 'Voice input' }).click();

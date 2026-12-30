@@ -40,12 +40,12 @@ async function run(name, viewport) {
   p.on('pageerror', (e) => errors.push(`${name}: ${e}`));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
   // chat A: short; chat B: long enough for several pages, with a table, code, maths and an RTL answer
   await ask(p, 'Alpha chat question');
-  await p.locator('.drawer .btn.block').filter({ hasText: 'New chat' }).evaluate((e) => e.click());
+  await p.locator('.drawer .new-row').filter({ hasText: 'New chat' }).evaluate((e) => e.click()); // APP-look: New chat is a row
   const FIRST = 'table test with a wide table';
   await ask(p, FIRST);
   for (const q of ['layout test', 'math test', 'rtl test مرحبا', 'One more question at the end']) await ask(p, q);
@@ -65,7 +65,8 @@ async function run(name, viewport) {
       shownButtons, pre: pre && getComputedStyle(pre).whiteSpace,
       bg: getComputedStyle(document.body).backgroundColor, fg: getComputedStyle(document.querySelector('.md p')).color,
       wide: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      checkText: [...document.querySelectorAll('.vtoggle')].filter((e) => e.getClientRects().length).map((e) => e.innerText.trim()).at(-1),
+      // APP-look: the check pill is gone from the answer row; each answer's check result is printed as plain text (.print-state)
+      checkText: [...document.querySelectorAll('.print-state')].filter((e) => e.getClientRects().length).map((e) => e.innerText.trim()).at(-1),
     };
   });
   assert.equal(lay.drawer, false, `${name}: side list not printed`);

@@ -3,7 +3,7 @@
 // plain sentence. A device-key vault offers no lock. Deleting with sync on says that other devices are affected.
 // usage: node tests/browser/autolock.mjs <app url on localhost> <out dir>
 import { chromium } from './_browser.mjs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, settingsPage } from './_acct.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 const [url = 'http://localhost:14175/', out = '/tmp/r0-autolock'] = process.argv.slice(2);
@@ -21,7 +21,7 @@ cancelOnce = () => p.evaluate(() => { const c = navigator.credentials, real = c.
   }
   await p.addInitScript(() => { const real = Date.now; window.__skip = 0; Date.now = () => real() + window.__skip; });
   await p.goto(url); await p.getByText('Skip intro').click();
-  await p.getByRole('button', { name: passkey ? /Use a passkey/ : /Device key only/ }).click();
+  await p.getByRole('button', { name: passkey ? /Use a passkey/ : /Start without a lock/ }).click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 15000 });
   return { p, cancelOnce };
 };
@@ -56,7 +56,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   assert.ok(kept.length > 20 && /Stopped/.test(kept), kept);
   await skip(p, 600); await p.waitForTimeout(300);
   assert.equal(await p.getByRole('button', { name: 'Unlock' }).count(), 0, 'locked although the setting is off');
-  await menu(p); await acctItem(p, 'Settings');
+  await menu(p); await settingsPage(p, 'Lock'); // APP-look: Settings > Lock
   await p.getByRole('group', { name: 'Lock by itself' }).getByRole('button', { name: '15 min' }).click();
   await p.screenshot({ path: `${out}/autolock-settings-${size}.png`, caret: 'initial' });
   await p.keyboard.press('Escape');
@@ -87,7 +87,9 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   const asked = []; p.on('dialog', (d) => { asked.push(d.message()); void d.dismiss(); });
   const ask = async () => { await acctItem(p, 'Settings'); await p.getByRole('button', { name: 'Delete all chats' }).click(); await p.waitForTimeout(200); };
   await ask();
+  await p.getByRole('dialog').locator('.srow').filter({ hasText: /^\s*Sync between devices/ }).click(); // APP-look: Settings > Sync between devices
   await p.getByRole('button', { name: 'Turn on sync' }).click(); await p.getByText(/Sync is on; last sync/).waitFor({ timeout: 15000 });
+  await p.getByRole('dialog').getByRole('button', { name: 'Back', exact: true }).click(); // APP-look: back to the rows, Delete all chats is one of them
   await p.getByRole('button', { name: 'Delete all chats' }).click(); await p.waitForTimeout(200); await p.keyboard.press('Escape');
   await p.locator('.hrow').first().hover(); await p.getByRole('button', { name: 'Options for hello sync' }).click(); await p.getByRole('menuitem', { name: 'Delete' }).click(); await p.waitForTimeout(200);
   assert.deepEqual(asked.map((x) => /other devices/.test(x)), [false, true, true], asked.join(' | '));

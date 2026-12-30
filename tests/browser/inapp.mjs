@@ -24,7 +24,7 @@ async function open(ua) {
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').waitFor();
+  await p.getByText('Start without a lock').waitFor();
   const send = async (q) => { const n = await p.locator('.msg.assistant .mverify').count(); await p.locator('.composer textarea').fill(q); await p.locator('.composer textarea').press('Control+Enter'); await p.waitForFunction((n) => document.querySelectorAll('.msg.assistant .mverify').length > n, n, { timeout: 60000 }); };
   const flat = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   return { ctx, p, errors, send, flat };
@@ -48,7 +48,7 @@ for (const [name, ua, android] of [['iphone', UA.igIos, false], ['android', UA.i
   if (browserName === 'chromium') assert.equal(await X.p.evaluate(() => navigator.clipboard.readText()), new URL(url).origin + '/');
   if (shots && browserName === 'chromium') await X.p.screenshot({ path: `${shots}/inapp-setup-${name}.png`, caret: 'initial', fullPage: true });
   // setup still works here, and the chat says it once (not the Home Screen tip), dismissed for good
-  await X.p.getByText('Device key only').click();
+  await X.p.getByText('Start without a lock').click();
   await X.p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
   assert.equal(await X.p.locator('.inapp-tip').count(), 0, 'not before a chat is stored');
   await X.send('hello');
@@ -70,7 +70,7 @@ for (const ua of [UA.safari, UA.chromeAndroid]) {
   const X = await open(ua);
   await X.p.waitForTimeout(300);
   assert.equal(await X.p.locator('.inapp-box').count(), 0, 'no note for ' + ua);
-  await X.p.getByText('Device key only').click();
+  await X.p.getByText('Start without a lock').click();
   await X.p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
   await X.send('hello'); await X.p.waitForTimeout(500);
   assert.equal(await X.p.locator('.inapp-tip').count(), 0, 'no chat note for ' + ua);

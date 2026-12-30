@@ -1,6 +1,12 @@
 // E2E (demo stack): what the user does while an answer is being written. U-midanswer (open another chat, set the timer,
 // rename, delete, leave incognito, reload), U-follow (the list follows, stops when scrolled up) and U-draft (unsent text).
 // Usage: node tests/browser/midanswer.mjs <appUrl> <outDir>
+import { tool } from './_look.mjs';
+// APP-look: the disappearing timer is behind the plus (Tools > Disappearing, a sub page with the four choices); the
+// row shows the timer ("Off", "1 week"), and a chat with a timer shows a "Gone in 1 week" chip in the box.
+const TTL_LABEL = { null: 'Off', '1h': '1 hour', '1d': '1 day', '1w': '1 week' };
+async function closeTools(p) { const t = p.locator('.tools'); for (let i = 0; i < 3 && (await t.count()); i++) { await t.locator('button').first().focus().catch(() => {}); await p.keyboard.press('Escape'); await p.waitForTimeout(100); } await t.waitFor({ state: 'detached' }); }
+async function setTtl(p, ttl) { await tool(p, 'Disappearing'); await p.locator('.tools [role=menuitemradio]').filter({ hasText: new RegExp(`^${TTL_LABEL[String(ttl)]}`) }).click(); await closeTools(p); }
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +24,7 @@ async function start(viewport) {
   p.on('dialog', (d) => d.accept());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const phone = viewport.width < 760;
   const h = {
@@ -57,11 +63,11 @@ async function chatActions() {
   // timer and title set during the answer stay
   await h.fresh();
   await h.ask('BBB formatting');
-  await p.locator('.ttl-pill').click(); await p.getByRole('menuitemradio', { name: '1 hour' }).click();
+  await setTtl(p, '1h'); // APP-look: Tools > Disappearing
   await p.locator('.hrow.cur .more').click(); await p.getByRole('menuitem', { name: 'Rename' }).click();
   await p.locator('.name-input').fill('renamed'); await p.keyboard.press('Enter');
   await h.idle(); await p.getByRole('button', { name: 'Copy answer' }).waitFor(); await p.waitForTimeout(300);
-  assert.match(await p.locator('.ttl-pill').innerText(), /1h/);
+  assert.match(await p.locator('.tool-chip').filter({ hasText: 'Gone in' }).innerText(), /Gone in 1 hour/);
   assert.match(await p.locator('.hrow.cur').innerText(), /renamed[\s\S]*(m|h)/);
   // deleted during the answer: stays deleted
   await h.fresh();
@@ -71,7 +77,7 @@ async function chatActions() {
   assert.deepEqual(await h.users(), []);
   assert.ok(!(await h.hist()).some((t) => t.startsWith('CCC')), 'a deleted chat came back');
   // an incognito chat left during the answer is gone, and its answer is stopped
-  await p.locator('.incog-toggle').click();
+  await tool(p, 'Incognito'); await closeTools(p); // APP-look: Incognito is a switch behind the plus
   await h.ask('DDD formatting');
   await h.fresh();
   await h.idle(); await p.waitForTimeout(300);
@@ -98,7 +104,7 @@ async function reload() {
   await p.reload(); await box('');
   await h.fresh();
   await h.box.fill('then incognito'); await p.waitForTimeout(900);
-  await p.locator('.incog-toggle').click(); await p.waitForTimeout(300);
+  await tool(p, 'Incognito'); await closeTools(p); await p.waitForTimeout(300);
   await p.reload(); await box('');
   await noWarning(h);
   await h.ctx.close();
@@ -111,7 +117,9 @@ async function grows() { // the message box grows with its text, also without CS
   await h.box.fill('1\n2\n3\n4');
   assert.ok(await height() > one + 40, `four lines in ${await height()} px, one line ${one} px`);
   await h.box.fill('x\n'.repeat(60));
-  assert.ok(await height() <= 200);
+  // APP-look: the box grows to 40% of the screen (README, The box), then scrolls
+  const cap = await h.p.evaluate(() => innerHeight * 0.4);
+  assert.ok(await height() <= cap + 1, `60 lines in ${await height()} px, cap ${cap} px`);
   await h.box.fill('');
   assert.ok(Math.abs(await height() - one) <= 2);
   await noWarning(h);

@@ -21,7 +21,7 @@ p.on('request', (r) => { if (/\/credits\/buy|\/buy\//.test(r.url())) buys++; });
 const shot = (n) => browserName === 'chromium' ? p.screenshot({ path: `${out}/${n}.png`, caret: 'initial' }) : undefined;
 const inView = async (loc) => { const bb = await loc.boundingBox(); return !!bb && bb.y >= 0 && bb.y + bb.height <= 844; };
 
-await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.chip.notice', { hasText: 'were already taken' }).waitFor({ timeout: 60000 });
 
 // 1. A message says what works today, not "get free daily credits".
@@ -37,7 +37,7 @@ await shot('1-message');
 await p.getByText('Get free or test credits').click();
 const dlg = p.locator('[role=dialog]').last();
 await dlg.getByText("Today's free credits for your network address were already taken. A code or test credits below work today.").waitFor();
-assert.equal(await dlg.getByRole('button', { name: "Get today's free credits" }).count(), 0);
+assert.equal(await dlg.getByRole('button', { name: /Get today['\u2019]s free credits/ }).count(), 0);
 const again = dlg.getByRole('button', { name: 'Ask again' });
 await again.click();
 const freeMsg = again.locator('xpath=following-sibling::p[@role="status"][1]');
@@ -46,6 +46,8 @@ assert.ok(await inView(freeMsg), 'the answer to Ask again is off-screen');
 await shot('2-ask-again');
 
 // 3. A pack without any payment wallet: told at once, nothing prepared, nothing asked of r0.
+// APP-look: the packs stand behind the pack tiles of Credits; a tile opens its page with the pack button
+await dlg.locator('.cr-tile').first().click();
 const pack = dlg.locator('.packs button').first();
 await pack.scrollIntoViewIfNeeded();
 const t0 = Date.now(); await pack.click();
@@ -62,12 +64,15 @@ await shot('3-no-wallet');
 const local = /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url);
 if (local) {
 refuse = false;
+await dlg.getByRole('button', { name: 'Back', exact: true }).click(); // APP-look: back from the pack page to Credits
 await again.scrollIntoViewIfNeeded(); await again.click();
-const added = dlg.getByRole('button', { name: "Get today's free credits" }).locator('xpath=following-sibling::p[@role="status"][1]');
+const added = dlg.locator('.cr-free').locator('xpath=following-sibling::p[@role="status"][1]');
 await added.filter({ hasText: /Added \d+ free credits/ }).waitFor();
 assert.ok(await inView(added));
 assert.equal(await dlg.getByText('A code or test credits below work today.').count(), 0);
-assert.equal(await dlg.getByRole('button', { name: "Get today's free credits" }).count(), 1);
+// APP-look: after a claim the free button shows today's claim ("Taken today", from the usage list), not the free
+// button again; the refused state is gone (the callout above), the answer says what was added
+assert.equal((await dlg.locator('.cr-free').innerText()).trim(), 'Taken today');
 }
 assert.deepEqual(errors, []);
 console.log('ok freetaken', browserName, local ? '' : '(steps 1-3; no real claim on production)');

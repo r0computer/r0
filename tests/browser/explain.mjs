@@ -6,6 +6,7 @@
 import { chromium, browserName } from './_browser.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
+import { everyCheck } from './_acct.mjs';
 
 const [url, out = '/tmp/r0-explain', docsArg] = process.argv.slice(2);
 if (!url) { console.error('usage: explain.mjs <app url> <out dir> [docs base]'); process.exit(1); }
@@ -25,11 +26,12 @@ const ctxOpts = phone ? {} : { viewport: { width: 1280, height: 860 } };
   const ctx = await b.newContext(ctxOpts); const p = await ctx.newPage();
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
   if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
   await p.locator('.badge').first().click();
+  await everyCheck(p); // APP-look: the check sheet's "Every check, one by one" holds the verification sheet
   await p.locator('.checks.plain > li').first().waitFor({ timeout: 30000 });
   const rows = await p.locator('.checks.plain > li').count();
   let explained = 0;

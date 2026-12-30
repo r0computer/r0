@@ -12,19 +12,20 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const title = 'Audit test kestrel-mango';
 for (const t of [title, 'second question for the audit']) {
   await p.locator('textarea').fill(t);
   await p.locator('.send').click();
-  await p.waitForFunction((n) => document.querySelectorAll('.meta button.link').length >= n, t === title ? 1 : 2, { timeout: 40000 });
+  // APP-look: an answer whose receipt has come shows "Receipt. <state>" in its row
+  await p.waitForFunction((n) => document.querySelectorAll('.receipt-act[aria-label^="Receipt."]').length >= n, t === title ? 1 : 2, { timeout: 40000 });
 }
 const row = p.locator('.hrow').filter({ hasText: title }).first();
 await row.hover();
 await row.getByRole('button', { name: `Options for ${title}` }).click();
-await p.screenshot({ path: `${out}/audit-menu.png` });
+await p.screenshot({ path: `${out}/audit-menu.png`, caret: 'initial' }); // caret 'initial': the default caret hiding changes the page, the page watch sees it
 // U-export: the readable copy holds the words, under the chat's name
 const td = p.waitForEvent('download');
 await p.getByRole('menuitem', { name: 'Save as text' }).click();
@@ -39,7 +40,7 @@ const cp = JSON.parse(text);
 if (cp.kind !== 'r0-chat-proof' || cp.answers.length !== 2) fail('bad audit file: ' + text.slice(0, 200));
 if (text.includes('kestrel-mango')) fail('audit file contains chat text');
 await p.goto(url + '#/verify');
-await p.locator('textarea.paste').evaluate((el) => { el.closest('details').open = true; });
+await p.locator('.page-rows').getByRole('button', { name: 'Paste it instead' }).click(); // APP-rest: the paste box is behind a row
 await p.locator('textarea.paste').fill(text);
 await p.locator('textarea.paste').dispatchEvent('change');
 await p.getByText(/All 2 answers (check out|pass)|answers failed a check/).waitFor({ timeout: 60000 });
@@ -50,7 +51,7 @@ await p.screenshot({ path: `${out}/audit-verify.png`, fullPage: true });
 // Item 51: an answer whose evidence was not kept is counted as receipt only in the summary.
 const partial = JSON.parse(text); delete partial.answers[1].nonce;
 await p.goto(url + '#/verify'); await p.reload();
-await p.locator('textarea.paste').evaluate((el) => { el.closest('details').open = true; });
+await p.locator('.page-rows').getByRole('button', { name: 'Paste it instead' }).click(); // APP-rest: the paste box is behind a row
 await p.locator('textarea.paste').fill(JSON.stringify(partial));
 await p.locator('textarea.paste').dispatchEvent('change');
 await p.getByText(/All 2 answers pass/).waitFor({ timeout: 60000 });

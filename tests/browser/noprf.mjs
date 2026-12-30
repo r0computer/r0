@@ -21,7 +21,7 @@ const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
 await p.addInitScript(() => { const c = navigator.credentials; for (const f of ['create', 'get']) { const o = c[f].bind(c); c[f] = (...a) => { window.__wa = (window.__wa || 0) + 1; return o(...a); }; } });
 try {
   await p.goto(url);
-  for (const name of ['Next', 'Next', 'Set up this device']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }
+  for (const name of ['Next', 'Next', 'Start']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }
   const pk = p.getByRole('button', { name: /Use a passkey/ });
   await pk.waitFor(); await p.waitForFunction(() => { const b = [...document.querySelectorAll('button')].find((x) => /Use a passkey/.test(x.textContent)); return b && !b.disabled; });
   await pk.tap();
@@ -34,7 +34,7 @@ try {
   assert.equal(prompts, 1, 'a second passkey prompt after the provider showed it has no PRF');
   assert.match(msg, /cannot lock/i); assert.match(msg, /r0 vault/); assert.doesNotMatch(msg, /PRF extension/);
   assert.equal(await pk.count(), 0, 'passkey still offered after it failed for lack of PRF');
-  const dev = p.getByRole('button', { name: /^Device key only/ });
+  const dev = p.getByRole('button', { name: /^Start without a lock/ });
   assert.ok(!(await dev.getAttribute('class')).includes('ghost'), 'device key is not the main choice');
   await dev.tap();
   await p.locator('textarea').first().waitFor({ timeout: 60000 });

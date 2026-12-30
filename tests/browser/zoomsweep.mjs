@@ -8,7 +8,7 @@ import { acctItem } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-zoom'] = process.argv.slice(2); mkdirSync(out, { recursive: true });
 const bad = [];
 const b = await chromium.launch();
-const SKIP = /^(Lock now|Panic wipe|Keyboard shortcuts|Close)/;
+const SKIP = /^(Lock now|Panic wipe|Keyboard shortcuts|Close|Back|Check it yourself|About r0)/;
 async function open(tag, viewport, rootPx, setting) {
   const ip = `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
   const c = await b.newContext({ viewport, extraHTTPHeaders: { 'x-forwarded-for': ip } });
@@ -16,7 +16,7 @@ async function open(tag, viewport, rootPx, setting) {
   if (rootPx) { const s = await c.newCDPSession(p); await s.send('Page.enable'); await s.send('Page.setFontSizes', { fontSizes: { standard: rootPx, fixed: 13 } }); }
   if (setting) await p.addInitScript((v) => localStorage.setItem('r0-textsize', v), setting);
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
   const audit = async (name) => {
     await p.waitForTimeout(350);
@@ -50,6 +50,12 @@ async function sweep(tag, viewport, rootPx, setting) {
   await p.getByRole('button', { name: 'Menu', exact: true }).click(); await audit('drawer');
   await p.locator('.acct-row').click(); await audit('acct-menu');
   const items = (await p.locator('.acct-menu [role^="menuitem"]').allInnerTexts()).map((t) => t.trim().split('\n')[0]).filter((t) => t && !SKIP.test(t));
+  // APP-look four fixes (2): the pages behind "Check it yourself" and "About r0" (each row's page is audited too)
+  for (const row of ['Check it yourself', 'About r0']) {
+    await p.locator('.acct-menu').getByRole('menuitem', { name: row }).click(); await audit('acct-' + row.split(' ')[0]);
+    items.push(...(await p.locator('.acct-menu .acct-sub [role^="menuitem"]').allInnerTexts()).map((t) => t.trim()).filter((t) => t && !SKIP.test(t)));
+    await p.locator('.acct-menu').getByRole('menuitem', { name: 'Back' }).click();
+  }
   await p.keyboard.press('Escape');
   for (const it of items) {
     await p.evaluate(() => { location.hash = '#/'; }).catch(() => {}); await p.keyboard.press('Escape'); await p.waitForTimeout(300); await p.locator('.model-name').waitFor();

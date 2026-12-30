@@ -25,7 +25,7 @@ cdp.on('Network.loadingFinished', (e) => { if (counting.on) scriptBytes += e.enc
 const r = {};
 // First run: make a passkey vault.
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 60000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 60000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.getByRole('button', { name: /Use a passkey/ }).click();
 await p.locator('.model-btn').waitFor({ timeout: 60000 });
 // The first run's free daily credits are in the vault before we leave (a returning user has credits).

@@ -34,6 +34,14 @@ describe('status feed (Atom)', () => {
     expect(x).toContain('<updated>2026-12-19T11:30:00Z</updated>');
     expect(statusFeed([], { base: 'https://x', updated: '2026-12-19T00:00:00Z' })).toContain('<updated>2026-12-19T00:00:00Z</updated>');
   });
+  it('links each entry to its card on the status page (APP-rest: the cards open from lines)', () => {
+    const x = statusFeed([t], { base: 'https://app.r0.computer' });
+    const id = t.id.replace(/[^a-zA-Z0-9_-]/g, '-');
+    const links = [...x.matchAll(/<entry>[\s\S]*?<link rel="alternate" type="text\/html" href="([^"]+)"/g)].map((m) => m[1]);
+    expect(links.length).toBe(feedEntries([t]).length);
+    for (const l of links) expect(l).toBe(`https://app.r0.computer/#/status/st-${id}`);
+    expect(x).toContain('<link rel="alternate" type="text/html" href="https://app.r0.computer/#/status"/>');
+  });
   it('is served by the status watcher', async () => {
     const w = new StatusWatch({ models: () => [], mode: 'demo' } as any);
     w.targets = { [t.id]: t };

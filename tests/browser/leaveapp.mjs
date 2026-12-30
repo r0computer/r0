@@ -16,7 +16,7 @@ async function fresh() {
   // the page's visibility as a phone reports it when the user switches apps
   await ctx.addInitScript(() => { let vis = 'visible'; Object.defineProperty(Document.prototype, 'visibilityState', { configurable: true, get: () => vis }); Object.defineProperty(Document.prototype, 'hidden', { configurable: true, get: () => vis === 'hidden' }); window.__setVis = (v) => { vis = v; document.dispatchEvent(new Event('visibilitychange')); }; });
   const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(String(e)));
-  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).first().waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 60000 });
   return p;

@@ -9,8 +9,8 @@ const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 60000 }).catch(() => {});
 if (!(await p.evaluate(() => !!navigator.serviceWorker?.controller))) { await p.reload(); await p.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 60000 }); }
 const m = p.getByLabel('Menu', { exact: true }); if (await m.isVisible() && !(await p.locator('.drawer.open').count())) await m.click();

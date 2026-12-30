@@ -2,15 +2,16 @@
 // setting off no tag is sent. The simulated model reports what reached it ("cache test").
 // usage: node tests/browser/cachesalt.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
-import { acctItem } from './_acct.mjs';
+import { receiptDetails } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-cachesalt'] = process.argv.slice(2);
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const send = async (text, n) => {
   await p.locator('textarea').fill(text);
@@ -27,7 +28,8 @@ if (!t1 || t1 !== t2) await fail(`same chat, tags ${t1} ${t2}`);
 const a1 = await p.locator('.msg.assistant').nth(0).innerText();
 if (/persona instructions/.test(a1)) await fail('tag counted as persona text');
 // review 149: the receipt records the conversation without the tag
-await p.locator('.meta button.link').first().click();
+await p.locator('.msg.assistant .receipt-act').first().click(); // APP-look: Receipt in the answer's row
+await receiptDetails(p); // APP-look: the downloads stand behind Details
 const dl = p.waitForEvent('download');
 await p.getByText('Download receipt with conversation').click();
 const rec = (await import('node:fs')).readFileSync(await (await dl).path(), 'utf8');
@@ -46,7 +48,7 @@ clearInterval(watch);
 if (/chat tag/.test(echoed) || /chat tag/.test(shownWhile)) await fail('the echoed tag line was shown: ' + echoed.slice(0, 200));
 if (!/This is demo mode/.test(echoed)) await fail('answer lost: ' + echoed.slice(0, 200));
 // turn it off with the checkbox in Settings, as a user would
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Prompt cache'); // APP-look: Settings > Prompt cache (tap on the name opens the page with the checkbox)
 const box = p.getByText('Start each request with a random tag', { exact: false });
 await box.waitFor({ timeout: 10000 });
 await box.scrollIntoViewIfNeeded();

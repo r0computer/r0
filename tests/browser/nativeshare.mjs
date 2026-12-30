@@ -2,6 +2,7 @@
 // tap: "Share…" beside Copy link (the link), "Share file…" beside Save file (the answer with its proof), and "Share…"
 // on the page that opened such a link. Closing the sheet says nothing; a sheet that fails says to copy instead. A device
 // without a share sheet shows no such button. Usage: node tests/browser/nativeshare.mjs <appUrl>
+import { moreAction } from './_look.mjs';
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
@@ -26,12 +27,12 @@ async function phone(withShare) {
 async function answer(p) {
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
   await p.locator('.composer textarea').fill('What is the capital of France?');
   await p.locator('.composer textarea').press('Control+Enter');
   await p.locator('.msg.assistant .mverify').first().waitFor({ timeout: 60000 });
-  await p.locator('.msg.assistant').last().locator('.share-act').click();
+  await moreAction(p, /^Share/); // APP-look: Share is in the answer's More menu
   const sheet = p.locator('.sheet[aria-label="Share answer"]'); await sheet.waitFor();
   return sheet;
 }

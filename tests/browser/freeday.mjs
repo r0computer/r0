@@ -18,15 +18,16 @@ async function device(w = 390) {
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.empty').waitFor();
   return p;
 }
-const balance = (p) => p.locator('.empty p.small').first().innerText();
+// APP-look: the balance is at the foot of the side menu (data-credits on the Account row), no longer under the empty chat
+const balance = async (p) => `balance ${await p.locator('.acct-row').getAttribute('data-credits')}`;
 // two devices behind the same address: each gets its own grant of 20 (before the boost, the second got nothing)
 for (const i of [1, 2]) {
   const p = await device();
-  await p.waitForFunction(() => /balance [1-9]/.test(document.querySelector('.empty p.small')?.textContent ?? ''), null, { timeout: 30000 });
+  await p.waitForFunction(() => /^[1-9]/.test(document.querySelector('.acct-row')?.getAttribute('data-credits') ?? ''), null, { timeout: 30000 });
   assert.match(await balance(p), /balance 20\b/, `device ${i}`);
   await p.context().close();
 }

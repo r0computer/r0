@@ -22,14 +22,14 @@ const credits = async () => Number((await p.locator('.acct-row').getAttribute('d
 const idle = () => p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
 const last = () => p.locator('.msg.assistant').last();
 const drawer = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); if (await m.isVisible()) await m.click(); };
-const newChat = async () => { await drawer(); await p.getByRole('button', { name: 'New chat', exact: true }).click(); await p.waitForTimeout(300); };
+const newChat = async () => { await drawer(); await p.locator('.drawer').getByRole('button', { name: 'New chat', exact: true }).click(); /* APP-look: the menu's New chat row */ await p.waitForTimeout(300); };
 const pick = async (name) => { await p.locator('.model-btn').click(); await p.locator('.picker-opt', { hasText: new RegExp(name) }).click(); await p.waitForTimeout(300); };
 const sendText = async (t) => { await p.locator('textarea').fill(t); await p.keyboard.press('Control+Enter'); await p.waitForTimeout(300); await idle(); await p.waitForTimeout(400); };
 const done = [];
 try {
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode/ }).waitFor({ timeout: 30000 });
   await waitCredits(p, { min: 10 }, 30000);
 

@@ -6,6 +6,7 @@
 // device reads the receipt and the allowance back through the relay, and the row turns to "no longer active".
 // Usage: node tests/browser/revoke.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { tool, walletRow } from './_look.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -84,12 +85,12 @@ try {
     p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await p.goto(url);
     await p.getByText('Skip intro').click();
-    await p.getByText('Device key only').click();
+    await p.getByText('Start without a lock').click();
     await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-    await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await tool(p, 'Wallet'); // APP-look: plus > Wallet
     const sheet = p.getByRole('dialog', { name: 'Wallet' });
     await sheet.waitFor();
-    await sheet.getByRole('tab', { name: 'Approvals' }).click();
+    await walletRow(sheet, 'Approvals');
     await p.getByLabel('Address (Base and Ethereum)').fill(ME);
     await p.getByRole('button', { name: 'Check approvals' }).click();
     await p.locator('.tx-result').waitFor({ timeout: 60000 });

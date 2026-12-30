@@ -1,6 +1,7 @@
 // Item 30: a receipt records what the browser checked before sending, and the verify page shows it.
 // usage: node tests/browser/checked.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
+import { receiptDetails } from './_acct.mjs';
 import fs from 'node:fs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0t';
@@ -11,13 +12,14 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 await p.locator('textarea').fill('Short test for the receipt record');
 await p.locator('.send').click();
-await p.locator('.meta button.link').first().waitFor({ timeout: 40000 });
-await p.locator('.meta button.link').first().click();
+await p.locator('.msg.assistant .receipt-act').first().waitFor({ timeout: 40000 }); // APP-look: the answer's Receipt
+await p.locator('.msg.assistant .receipt-act').first().click(); // APP-look: Receipt in the answer's row
+await receiptDetails(p); // APP-look: the downloads stand behind Details
 const dl = p.waitForEvent('download');
 await p.getByText('Download receipt with conversation').click();
 const receipt = fs.readFileSync(await (await dl).path(), 'utf8');
@@ -28,7 +30,7 @@ if (!/(^|,)keylog:(pass|warn)/.test(ck.checks)) fail('keylog not recorded: ' + c
 if (!ck.keyLog || !/^[0-9a-f]{64}$/.test(ck.keyLog.root)) fail('no key log head recorded');
 await p.keyboard.press('Escape');
 await p.goto(url + '#/verify');
-await p.locator('textarea.paste').evaluate((el) => { el.closest('details').open = true; });
+await p.locator('.page-rows').getByRole('button', { name: 'Paste it instead' }).click(); // APP-rest: the paste box is behind a row
 await p.locator('textarea.paste').fill(receipt);
 await p.locator('textarea.paste').dispatchEvent('change');
 await p.getByText(/Receipt is valid|Receipt failed/).waitFor({ timeout: 30000 });

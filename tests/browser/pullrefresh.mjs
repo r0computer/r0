@@ -12,8 +12,8 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch
 const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
 for (let i = 0; i < 2; i++) { await p.locator('textarea').fill('essay test #times3'); await p.getByRole('button', { name: 'Send' }).tap(); await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 }); }
 const s = await p.evaluate(() => {

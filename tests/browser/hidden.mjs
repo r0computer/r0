@@ -36,7 +36,7 @@ p.on('pageerror', (e) => errors.push(String(e)));
 const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); process.exit(1); };
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 const ask = async (n) => {
   await p.locator('textarea').fill('What does the file say?');

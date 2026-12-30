@@ -5,7 +5,7 @@
 import { chromium } from './_browser.mjs';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0t';
 fs.mkdirSync(out, { recursive: true });
@@ -25,8 +25,8 @@ p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 const clip = () => p.evaluate(() => navigator.clipboard.readText());
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 await p.locator('textarea').fill('Say something short');
 await p.locator('.send').click();
@@ -40,7 +40,7 @@ const answer = await clip();
 if (!answer) fail('nothing copied');
 await p.screenshot({ path: `${out}/clip-note-desktop.png` });
 // turn it on in Settings
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Clear the clipboard after a minute'); // APP-look: Settings > Clear the clipboard after a minute (the name opens the page with the checkbox)
 const box = p.getByLabel(/Clear copied answers and code from the clipboard after one minute/);
 await box.waitFor({ timeout: 10000 });
 if (await box.isChecked()) fail('on by default');

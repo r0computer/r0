@@ -9,7 +9,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-walletfind';
 fs.mkdirSync(out, { recursive: true });
@@ -32,7 +32,7 @@ async function start(init) {
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return { ctx, p };
 }
@@ -40,12 +40,14 @@ try {
   // (1) late window.ethereum
   {
     const { ctx, p } = await start(`window.__late = () => { window.ethereum = ${WALLET(ME)}; window.dispatchEvent(new Event('ethereum#initialized')); };`);
-    await acctItem(p, 'Account');
+    await accountPage(p, 'Wallet');
+    // APP-look: the Connect button and the "No browser wallet" sentence stand on the "I already have a wallet" page
+    const connectBtn = await walletBtn(p, 'Connect browser wallet');
     await p.getByText('No browser wallet found on this device.').waitFor({ timeout: 10000 });
-    assert.equal(await p.getByRole('button', { name: 'Connect browser wallet' }).isDisabled(), true, 'disabled before the wallet arrives');
+    assert.equal(await connectBtn.isDisabled(), true, 'disabled before the wallet arrives');
     await p.evaluate(() => window.__late());
     await p.getByText('No browser wallet found on this device.').waitFor({ state: 'detached', timeout: 5000 });
-    await p.getByRole('button', { name: 'Connect browser wallet' }).click();
+    await (await walletBtn(p, 'Connect browser wallet')).click();
     await p.locator('.wallet-card').getByText(ME).waitFor({ timeout: 10000 });
     await p.screenshot({ path: `${out}/late-390.png`, caret: 'initial' });
     console.log('ok late window.ethereum: found without reload, connected');
@@ -58,8 +60,8 @@ try {
       const say = () => window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info, provider }) }));
       window.addEventListener('eip6963:requestProvider', say); say(); })();`);
     assert.equal(await p.evaluate(() => 'ethereum' in window), false, 'no window.ethereum in this case');
-    await acctItem(p, 'Account');
-    const connect = p.getByRole('button', { name: 'Connect Test Wallet' });
+    await accountPage(p, 'Wallet');
+    const connect = await walletBtn(p, 'Connect Test Wallet'); // APP-look: on the "I already have a wallet" page
     await connect.waitFor({ timeout: 10000 });
     assert.equal(await p.getByText('No browser wallet found on this device.').count(), 0);
     await connect.click();

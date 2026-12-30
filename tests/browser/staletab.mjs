@@ -49,8 +49,8 @@ const done = async (code, m) => { console.log(code ? 'FAIL' : 'PASS', m, code ? 
 const fail = (m) => done(1, m);
 
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 60000 });
 const shell = () => p.evaluate(() => new Promise((res) => {
   const w = navigator.serviceWorker.controller; if (!w) return res(undefined);
@@ -94,8 +94,10 @@ try {
   await p.locator('.send').click();
   await p.locator('.msg.assistant').first().getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 });
   await p.locator('.badge').click();
-  await p.locator('.sheet').waitFor({ timeout: 10000 });
-  const sheet = await p.locator('.sheet').innerText();
+  // APP-look: on the desktop the check sheet opens in the right column (aside.receipt-col), on a phone as a .sheet
+  const view = p.locator('.sheet, aside.receipt-col').first();
+  await view.waitFor({ timeout: 10000 });
+  const sheet = await view.innerText();
   res.chat = /could not|failed to fetch|import/i.test(sheet) ? sheet.slice(0, 200).replace(/\s+/g, ' ') : 'ok';
   await p.keyboard.press('Escape');
 } catch (e) { res.chat = `no answer: ${String(e).slice(0, 160)}`; }

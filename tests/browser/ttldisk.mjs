@@ -1,7 +1,7 @@
 // SA-ttldisk (demo stack, Chromium with a profile on disk): a disappearing chat whose timer ended, and a chat deleted by
 // hand, must not open from the browser's files while the vault itself still exists. Chromium's IndexedDB (LevelDB)
 // deletes by writing a marker, so the sealed record stays in its files until a later compaction, and the vault key
-// (on this disk in "Device key only" mode, or given up when the user is made to unlock) still opens it. Each chat now
+// (on this disk in "Start without a lock" mode, or given up when the user is made to unlock) still opens it. Each chat now
 // has its own key in a small OPFS file that is deleted first; the vault record alone no longer opens.
 //  1. A disappearing chat, an ordinary chat deleted by hand, and an ordinary chat kept: after the timer and the delete,
 //     the disk scan (with every key and shred on disk) reads the kept chat but neither of the other two.
@@ -12,7 +12,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { recover } from './_diskscan.mjs';
-import { setTtl } from './_ttl.mjs';
+import { tool } from './_look.mjs';
+// APP-look: the disappearing timer is behind the plus (Tools > Disappearing, a sub page with the four choices); the
+// row shows the timer ("Off", "1 week"), and a chat with a timer shows a "Gone in 1 week" chip in the box.
+const TTL_LABEL = { null: 'Off', '1h': '1 hour', '1d': '1 day', '1w': '1 week' };
+async function closeTools(p) { const t = p.locator('.tools'); for (let i = 0; i < 3 && (await t.count()); i++) { await t.locator('button').first().focus().catch(() => {}); await p.keyboard.press('Escape'); await p.waitForTimeout(100); } await t.waitFor({ state: 'detached' }); }
+async function setTtl(p, ttl) { await tool(p, 'Disappearing'); await p.locator('.tools [role=menuitemradio]').filter({ hasText: new RegExp(`^${TTL_LABEL[String(ttl)]}`) }).click(); await closeTools(p); }
 const url = (process.argv[2] ?? 'http://127.0.0.1:14173/').replace(/\/?$/, '/');
 const out = process.argv[3] ?? '/tmp/r0-ttldisk';
 fs.mkdirSync(out, { recursive: true });
@@ -35,7 +40,7 @@ async function profile(name) {
 async function setup(p, u) {
   await p.goto(u);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free')), null, { timeout: 30000 });
 }

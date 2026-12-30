@@ -6,7 +6,7 @@ import { findInstructions } from '../lib/docInstructions.ts';
 import { KIND_TEXT, stripInvisible, type HiddenReport } from '../lib/hiddenText.ts';
 import { visible as visibleChars } from '../lib/linkCheck.ts';
 import { Icon } from './icons.tsx';
-import { Sheet } from './App.tsx';
+import { Sheet } from './Sheet.tsx';
 
 export interface AttachedDoc { id: number; name: string; text: string; truncated?: boolean; pages?: number; sheets?: number; slides?: number; notes?: number; encoding?: string; hidden?: HiddenReport; fullText?: string; putBack?: boolean; /** the text without what was hidden, for "Remove again" */ visibleText?: string; /** W1: a wallet report made on this device */ wallet?: string }
 let ids = 0;

@@ -10,8 +10,8 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
 const p = await ctx.newPage();
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.model-btn').waitFor({ timeout: 30000 });
 const t0 = Date.now();
 // P3e: only the current model is checked at load; opening the picker starts the others
@@ -24,7 +24,7 @@ let slow = true;
 await p.route('**/*', async (r) => { if (slow && r.request().method() === 'POST') await new Promise((ok) => setTimeout(ok, 2500)); r.continue().catch(() => {}); });
 await p.reload();
 await p.locator('.model-btn').waitFor({ timeout: 60000 }).catch(() => {});
-if (await p.getByText('Device key only').count()) { await p.getByText('Device key only').click(); await p.locator('.model-btn').waitFor({ timeout: 60000 }); }
+if (await p.getByText(/Start without a lock|Device key only/).first().count()) { await p.getByText(/Start without a lock|Device key only/).first().click(); await p.locator('.model-btn').waitFor({ timeout: 60000 }); }
 await p.locator('.model-btn').click();
 await p.locator('.picker-list').waitFor();
 const labels = await p.locator('.picker-opt .hw').evaluateAll((es) => es.map((e) => `${e.textContent} ${e.getAttribute('title') ?? ''}`.trim()));

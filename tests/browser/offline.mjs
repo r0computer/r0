@@ -12,10 +12,10 @@ const ip = () => ({ 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)
 async function start() {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: ip() });
   const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(String(e)));
-  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).first().waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')));
-  return { ctx, p, box: p.locator('.composer textarea'), notice: p.locator('.banner.offline') };
+  return { ctx, p, box: p.locator('.composer textarea'), notice: p.locator('.notices .notice.offline') }; // APP-look: offline is the first notice above the box
 }
 async function held() {
   const { ctx, p, box, notice } = await start();
@@ -36,7 +36,9 @@ async function unreachable() { // the browser says online, but r0 does not answe
   await p.route('**/api/relay', (r) => r.abort()); await p.reload(); await box.waitFor();
   await p.locator('.badge').filter({ hasText: 'Not checked' }).waitFor({ timeout: 20000 });
   await box.fill('hi'); await p.locator('.send').click(); await p.locator('.msg.assistant .error').waitFor({ timeout: 20000 });
-  const t = await p.locator('.msg.assistant').innerText();
+  // APP-look: an answer's check state is no longer a pill with words; it is in the answer's row (text or spoken label)
+  const ans = p.locator('.msg.assistant');
+  const t = (await ans.innerText()) + '\n' + (await ans.locator('[aria-label]').evaluateAll((es) => es.map((e) => e.getAttribute('aria-label')).join('\n')));
   assert.match(t, /nothing was sent/); assert.match(t, /Not checked: r0 could not be reached/); assert.doesNotMatch(t, /model answered|blocked/);
   await p.screenshot({ path: `${out}/unreachable.png`, caret: 'initial' });
   await ctx.close();
@@ -45,7 +47,7 @@ async function coldStart() { // first load of the app without its configuration,
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: ip() });
   const p = await ctx.newPage(); p.on('pageerror', (e) => errors.push(String(e)));
   let down = true; await p.route('**/api/config', (r) => (down ? r.abort() : r.continue()));
-  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 10000 });
   await p.getByRole('button', { name: 'Try again' }).click(); await p.getByRole('button', { name: 'Try again' }).waitFor({ timeout: 10000 }); // still down
   down = false; await p.evaluate(() => dispatchEvent(new Event('online')));

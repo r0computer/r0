@@ -4,6 +4,7 @@
 // answer's checks panel has a "This page" row with a warning; strict mode refuses to send with the page reason and
 // no relay traffic. A fresh page whose <body> got an attribute before r0's code ran (document_start) is caught too.
 // usage: node tests/browser/pagewatch.mjs <app url> <out dir>
+import { showChecks } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,14 +23,14 @@ async function open(init) {
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
   if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return p;
 }
 const answered = async (p, n) => { await p.locator('.msg.assistant').nth(n - 1).getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 }); await p.locator('.send:not(.stop)').waitFor(); };
-const openChecks = async (p, n) => { const t = p.locator('.msg.assistant').nth(n - 1).locator('.vtoggle'); await t.click(); return p.locator('.msg.assistant').nth(n - 1).locator('.vpanel'); };
+const openChecks = async (p, n) => showChecks(p, p.locator('.msg.assistant').nth(n - 1)); // APP-look: More > Show checks
 
 const p = await open();
 let relay = 0;

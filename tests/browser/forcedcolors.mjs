@@ -3,6 +3,7 @@
 // an on/off toggle, the current and the highlighted model in the picker, and the intro step can still be seen.
 // Pixel checks compare screenshots of the same element in two states (identical bytes = nothing to see).
 // Usage: node tests/browser/forcedcolors.mjs <appUrl> [outDir]   (exit 1 on any state that cannot be seen)
+import { openTools } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import fs from 'node:fs';
 const url = process.argv[2];
@@ -30,13 +31,14 @@ for (const viewport of [{ width: 1280, height: 820 }, { width: 390, height: 844 
     await differ('intro step dots', dots, async () => {}, async () => { await p.getByRole('button', { name: 'Next' }).click(); await p.getByText('Step 2 of 3').waitFor(); });
   }
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly|Not verified/ }).waitFor({ timeout: 30000 });
 
-  // a toggle under the message box: on and off must look different
-  const inc = p.locator('.incog-toggle');
-  await differ('Incognito toggle on/off', inc, async () => {}, async () => { await inc.click(); await p.waitForFunction(() => document.querySelector('.incog-toggle')?.getAttribute('aria-pressed') === 'true'); });
-  await inc.click();
+  // a switch behind the plus (APP-look: the toggles moved into Tools): on and off must look different
+  const inc = p.locator('.tools [role=switch]').filter({ hasText: /^Incognito/ });
+  await differ('Incognito switch on/off', inc, async () => { await openTools(p); },
+    async () => { await inc.click(); await p.locator('.tools').waitFor({ state: 'detached' }); await openTools(p); await p.waitForFunction(() => [...document.querySelectorAll('.tools [role=switch]')].some((e) => /^Incognito/.test(e.textContent) && e.getAttribute('aria-checked') === 'true')); }); // (a switch of chat closes the panel)
+  await inc.click(); if (await p.locator('.tools').count()) await p.keyboard.press('Escape');
 
   // model picker: the current model and the keyboard-highlighted one must be marked
   await p.locator('.model-btn').click();

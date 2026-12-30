@@ -17,7 +17,7 @@ async function run(name, viewport) {
   const loaded = []; p.on('request', (r) => { if (/temml/i.test(r.url())) loaded.push(r.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   assert.equal(loaded.length, 0, 'the formula code is not loaded before an answer needs it');
   await p.locator('.composer textarea').fill('math test');

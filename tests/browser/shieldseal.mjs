@@ -25,12 +25,12 @@ async function start(w, h, touch) {
   p.on('console', (m) => { if (m.type() === 'error' && !/status of 50[23]/.test(m.text())) errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
   await p.locator('.model-btn').click();
   await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
-  await p.locator('.sh-badge').waitFor();
+  await p.locator('.bigline.k-shield, .miniline.k-shield').waitFor(); // APP-look: the line in its Shielded state (was the Shielded badge)
   return { ctx, p };
 }
 async function send(p, text) {
@@ -47,8 +47,11 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   const ans = p.locator('.msg.assistant').last();
   await ans.getByText(/Sealed echo:/).waitFor({ timeout: 30000 });
   assert.match(await ans.innerText(), /Anna Keller/, 'the name comes back on the device');
-  assert.match(await ans.locator('.sh-note').innerText(), /Sent sealed through r0's forwarder enclave/);
-  const rec = ans.locator('.sh-record');
+  // APP-look: the Shielded note and record of an answer are in its "No receipt" sheet (answer row)
+  await ans.getByRole('button', { name: 'No receipt. Why' }).click();
+  const sheet = p.getByRole('dialog');
+  assert.match(await sheet.locator('.sh-note').innerText(), /Sent sealed through r0's forwarder enclave/);
+  const rec = sheet.locator('.sh-record');
   await rec.waitFor();
   assert.ok(await rec.evaluate((e) => e.classList.contains('ok')), 'record check failed');
   await rec.locator('.sh-record-toggle').click();

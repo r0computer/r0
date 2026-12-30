@@ -5,16 +5,18 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const [U = 'http://127.0.0.1:14173/', OUT = '/tmp/r0-land'] = process.argv.slice(2); fs.mkdirSync(OUT, { recursive: true });
 const b = await chromium.launch(), out = {};
-/** With notices above the message box (out of credits, an attached document) the box keeps its width and the pills stay beside it. */
+/** With notices above the message box (out of credits, an attached document) the box keeps its width and its row of tools stays one row under the text. */
 async function notices(width, height) {
   const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true }), p = await ctx.newPage();
   await p.route('**/api/credits/free*', (r) => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"no more today"}' }));
-  await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.chip.notice', { hasText: 'Get free or test credits' }).waitFor({ timeout: 30000 }); // a refused claim (429) shows the shared-address note since SA-sharedip
-  await p.locator('label.icon input[type=file]').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }); await p.getByText('a.txt').first().waitFor();
+  await p.locator('#r0-file') /* APP-look: the composer's file input */.setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') }); await p.getByText('a.txt').first().waitFor();
   if (browserName === 'chromium') await p.screenshot({ path: `${OUT}/notices-${width}.png`, caret: 'initial' });
-  const m = await p.evaluate(() => { const c = document.querySelector('.composer'), r = (s) => c.querySelector(s).getBoundingClientRect(), row = r(':scope > .row'), t = r('textarea'), o = r('.opts-wrap');
-    return { box: t.width / innerWidth, t: t.height, row: row.height, beside: o.left >= row.right && Math.abs(o.bottom - row.bottom) < 12, above: [...c.children].filter((e) => !e.matches('.row, .opts-wrap, .sr-only, .to-end') && e.getBoundingClientRect().height > 4).map((e) => [e.className, Math.round(e.getBoundingClientRect().width / innerWidth * 100), e.getBoundingClientRect().bottom <= row.top + 1]) }; });
+  // APP-look: the tools are one row inside the box (plus, chips, mic, Send) under the text; the notice sits above the box and the
+  // attached document as a chip inside it, above the text
+  const m = await p.evaluate(() => { const c = document.querySelector('.composer'), r = (s) => c.querySelector(s).getBoundingClientRect(), row = r('.box-row'), t = r('textarea');
+    return { box: t.width / innerWidth, t: t.height, row: row.height, beside: row.top >= t.bottom - 1 && row.width >= t.width - 1, above: [...c.querySelectorAll('.notices > *, .box-chips > *')].filter((e) => e.getBoundingClientRect().height > 4).map((e) => [e.className, Math.round(e.getBoundingClientRect().width / innerWidth * 100), e.getBoundingClientRect().bottom <= t.top + 1]) }; });
   out['notices' + width] = m; assert.ok(m.box > 0.3 && m.row < 60 && m.beside, 'the message box is squeezed: ' + JSON.stringify(m));
   assert.ok(m.above.length >= 2 && m.above.every((x) => x[2]), 'notices sit above the box: ' + JSON.stringify(m)); await ctx.close();
 }
@@ -22,7 +24,7 @@ async function run(width, height, min) {
   const ctx = await b.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, extraHTTPHeaders: { 'x-forwarded-for': `198.18.7.${1 + Math.floor(Math.random() * 254)}` } });
   const p = await ctx.newPage(), errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   const shot = (n) => browserName === 'chromium' ? p.screenshot({ path: `${OUT}/${n}-${width}.png`, caret: 'initial' }) : undefined;
-  await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(U); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.getByText(/Demo mode: not private/).first().waitFor({ timeout: 30000 }); await shot('empty');
   const box = p.getByLabel('Message', { exact: true });
   await box.fill('hello'); await p.locator('.send').click();

@@ -15,8 +15,8 @@ for (const [tag, viewport] of [['desktop', { width: 1280, height: 860 }], ['mobi
   const fail = async (m) => { console.log('FAIL', tag, m, errors); await p.screenshot({ path: `${out}/${tag}-fail.png`, caret: 'initial' }).catch(() => {}); await b.close(); process.exit(1); };
   const sent = []; p.on('request', (q) => { if (q.url().includes('/api/relay')) sent.push(q.postData()?.length ?? 0); });
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 }).catch(() => {});
   const accept = await p.locator('input[type=file]').first().getAttribute('accept');

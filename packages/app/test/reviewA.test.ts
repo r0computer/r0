@@ -74,10 +74,13 @@ describe('REVIEW-A payment sentences follow the config', () => {
     expect(walletWords(false)).not.toMatch(/real USDC/);
   });
   it.runIf(main2On)('the credits sheet puts the real purchase above the test one', () => {
-    const app = fs.readFileSync(path.join(ROOT, 'packages/app/src/ui/App.tsx'), 'utf8');
-    const credits = app.slice(app.indexOf('function Credits('), app.indexOf('function CodeCredits('));
+    // APP-look screens: the credits sheet lives in Credits.tsx; the real tiles come first, test money is a row below.
+    const credits = fs.readFileSync(path.join(ROOT, 'packages/app/src/ui/Credits.tsx'), 'utf8');
+    const first = credits.slice(credits.indexOf('<h3 class="sgroup">'));
+    expect(first).toMatch(/main2On \? 'Buy with USDC on Base'/);
+    expect(first.indexOf('cr-tile')).toBeGreaterThan(0);
+    expect(first.indexOf('cr-tile')).toBeLessThan(first.indexOf("'Try it with test money'"));
     expect(credits.indexOf('<MainCredits')).toBeGreaterThan(0);
-    expect(credits.indexOf('<MainCredits')).toBeLessThan(credits.indexOf('{testWords.title}'));
   });
 });
 

@@ -22,7 +22,7 @@ p.setDefaultTimeout(20000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e))); p.on('console', (m) => { if (m.type() === 'error' && !/429/.test(m.text())) errors.push(m.text()); });
 const wasm = []; p.on('response', (r) => { if (/\.wasm/.test(r.url())) wasm.push(`${r.status()} ${new URL(r.url()).pathname}`); });
 await p.goto(url);
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 45000 });
 await p.locator('.model-btn').click();
 const opt = p.locator('.picker-opt').filter({ has: p.locator('.tag.img') }).first();

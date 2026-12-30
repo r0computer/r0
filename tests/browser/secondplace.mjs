@@ -5,7 +5,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-secondplace';
 fs.mkdirSync(out, { recursive: true });
@@ -21,13 +21,13 @@ const pc = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile:
 const P = watch(await pc.newPage(), 'phone');
 await P.goto(url);
 await P.getByText('Skip intro').click();
-await P.getByText('Device key only').click();
+await P.getByText('Start without a lock').click();
 await ready(P);
 await P.locator('textarea').fill('phone question about tomatoes');
 await P.locator('.send').click();
 await P.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 });
 await P.locator('.send:not(.stop)').waitFor({ timeout: 30000 });
-await drawer(P); await acctItem(P, 'Settings');
+await drawer(P); await settingsPage(P, 'Sync between devices'); // APP-look: Sync is a row of Settings
 await P.getByRole('button', { name: 'Turn on sync' }).click();
 const codeEl = P.getByLabel('Sync code');
 const code = (await codeEl.innerText()).trim();
@@ -47,10 +47,13 @@ const lc = await b.newContext({ viewport: { width: 1280, height: 800 }, extraHTT
 const L = watch(await lc.newPage(), 'laptop');
 await L.goto(url);
 await L.getByText('Skip intro').click();
+// APP-look: "I already use r0 on another device" is a row of the first screen's "Other ways" sheet
+await L.getByRole('button', { name: 'Other ways' }).click();
 await L.getByRole('button', { name: 'I already use r0 on another device' }).click();
 await L.getByText('Each device has its own lock: choose one above. Then r0 opens Sync').waitFor();
 await L.screenshot({ path: `${out}/02-laptop-firstrun.png` });
-await L.getByText('Device key only').click();
+await L.getByRole('dialog', { name: 'Other ways' }).getByRole('button', { name: 'Close' }).click(); // back to the lock choices
+await L.getByText('Start without a lock').click();
 await ready(L);
 // Settings opened by itself, with the code field focused and in view
 const field = L.locator('#sync-code');
@@ -79,7 +82,7 @@ const nc = await b.newContext({ viewport: { width: 1280, height: 800 }, extraHTT
 const N = watch(await nc.newPage(), 'plain');
 await N.goto(url);
 await N.getByText('Skip intro').click();
-await N.getByText('Device key only').click();
+await N.getByText('Start without a lock').click();
 await ready(N);
 await N.waitForTimeout(800);
 assert.equal(await N.locator('#sync-code').count(), 0, 'no Sync sheet without the choice');

@@ -4,7 +4,7 @@
 // usage: node tests/browser/typing.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0t';
 fs.mkdirSync(out, { recursive: true });
@@ -15,8 +15,8 @@ for (const vp of [{ width: 1280, height: 860, tag: 'desktop' }, { width: 390, he
   const p = await b.newPage({ viewport: vp, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
   const html = await p.evaluate(() => [document.documentElement.getAttribute('spellcheck'), document.documentElement.getAttribute('writingsuggestions')]);
   if (html[0] !== 'false' || html[1] !== 'false') fail('html attrs ' + html);
@@ -34,7 +34,7 @@ for (const vp of [{ width: 1280, height: 860, tag: 'desktop' }, { width: 390, he
   if (await search.count() && await search.first().isVisible()) { a = await attrs(search.first()); if (!good(a, false)) fail('search ' + JSON.stringify(a)); }
   // turn it on in Settings
   const m = p.getByLabel('Menu', { exact: true }); if (await m.isVisible() && !(await p.locator('.drawer.open').count())) await m.click();
-  await acctItem(p, 'Settings');
+  await settingsPage(p, 'Spell check'); // APP-look: a row of Settings; its page holds the checkbox
   const box = p.getByLabel(/Let the browser check spelling in r0's text fields/);
   await box.waitFor({ timeout: 10000 });
   if (await box.isChecked()) fail('on by default');

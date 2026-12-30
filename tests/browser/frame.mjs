@@ -25,7 +25,7 @@ const f = p.frames().find((x) => x !== p.mainFrame());
 if (!f) await fail('no frame');
 await f.getByText('r0 does not run inside another page').waitFor({ timeout: 20000 });
 await p.waitForTimeout(1500);
-if (await f.getByText(/Device key only|Skip intro/).count()) await fail('the vault or onboarding screen showed inside the frame');
+if (await f.getByText(/Start without a lock|Skip intro/).count()) await fail('the vault or onboarding screen showed inside the frame');
 const link = f.getByRole('link');
 if ((await link.getAttribute('href')) !== new URL(url).origin + '/' || (await link.getAttribute('target')) !== '_blank') await fail('wrong link');
 if (api.length) await fail('API requests from the frame: ' + api.join(', '));
@@ -36,7 +36,7 @@ await p.screenshot({ path: `${out}/framed.png` });
 // top level: starts as usual
 const t = await ctx.newPage();
 await t.goto(url);
-await t.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await t.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
 if (await t.getByText('r0 does not run inside another page').count()) await fail('notice at the top level');
 console.log('frame: ok (notice in the frame, no API request, no vault, no worker; top level starts)');
 await b.close();

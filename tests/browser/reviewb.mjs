@@ -38,7 +38,7 @@ for (const [w, h, touch] of sizes) {
   });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
   // (1) the rows not done stand together
@@ -57,10 +57,11 @@ for (const [w, h, touch] of sizes) {
   // (3) receipt sheet: an ordinary demo answer first
   await p.locator('textarea').fill('Hello from the REVIEW-B test');
   await p.locator('.send').click();
-  await p.locator('.meta button.link').filter({ hasText: 'Receipt' }).first().waitFor({ timeout: 40000 });
+  // APP-look: the answer's Receipt button; the receipt is a sheet, or a column beside the chat on a wide screen
+  await p.locator('.answer-row .receipt-act').filter({ hasText: 'Receipt' }).first().waitFor({ timeout: 40000 });
   asked = [];
-  await p.locator('.meta button.link').filter({ hasText: 'Receipt' }).first().click();
-  const rs = p.getByRole('dialog', { name: 'Answer receipt' });
+  await p.locator('.answer-row .receipt-act').filter({ hasText: 'Receipt' }).first().click();
+  const rs = p.locator('[role=dialog][aria-label="Answer receipt"], aside.receipt-col[aria-label="Answer receipt"]');
   const line = rs.locator('.list-state');
   await line.filter({ hasText: /^Goes on Base in about (a minute|\d+ min)/ }).waitFor();
   assert.ok(asked.some((u) => /chain=8453/.test(u)) && asked.some((u) => /chain=84532/.test(u)), `lists asked: ${asked.join(' ')}`);
@@ -81,7 +82,7 @@ for (const [w, h, touch] of sizes) {
   const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
   await row.waitFor();
   await row.click();
-  await p.locator('.sh-badge').waitFor();
+  await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
   await p.locator('textarea').fill('Sarah owes her supplier Tobenna money for the cement. Draft a polite reminder.');
   await p.locator('.send').click();
   const pv = p.locator('#shield-preview');

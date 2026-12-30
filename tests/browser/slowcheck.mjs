@@ -22,8 +22,8 @@ await p.addInitScript(() => {
 let slow = true;
 await p.route('**/*', async (route) => { if (slow && route.request().method() === 'POST') await new Promise((ok) => setTimeout(ok, 2500)); route.continue().catch(() => {}); });
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.model-btn').waitFor({ timeout: 30000 });
 await p.waitForTimeout(500);
 const badge = await p.locator('.badge').first().innerText();
@@ -32,8 +32,9 @@ if (!/Verified · rechecking|Verifying enclave|Rechecking…|Checking…/.test(b
 await p.locator('.model-btn').click();
 await p.locator('.picker-list').waitFor();
 const opt2 = p.locator('.picker-opt', { hasText: 'Demo model 2' });
-const label = await opt2.locator('.hw').innerText();
-const why = await opt2.locator('.hw').getAttribute('title');
+// APP-look: the row's chip is now a dot button (.hw-btn) with the chip's words as hidden text and its reason as the title
+const label = (await opt2.locator('.hw-btn .sr-only').textContent()).trim();
+const why = await opt2.locator('.hw-btn').getAttribute('title');
 r.pickerLabel = label + ' / ' + why;
 if (label !== 'Checking…' || !/Verified on this device 5 min ago, checking again/.test(why ?? '')) await fail('picker label while checking: ' + r.pickerLabel);
 if (!/Verified on this device 5 min ago/.test(await opt2.getAttribute('aria-label') ?? '')) await fail('spoken label lacks the earlier check');
@@ -55,8 +56,8 @@ if (!/demo mode/i.test(vs)) await fail('answer: ' + vs.slice(0, 200));
 // After checking, the browser's result (demo) replaces the remembered label; demo is not remembered as hardware.
 await p.locator('.model-btn').click();
 await p.locator('.picker-list').waitFor();
-await p.waitForFunction(() => !document.querySelector('.picker-opt .hw.prev'), null, { timeout: 60000 });
-r.afterCheck = await p.locator('.picker-opt .hw').allInnerTexts();
+await p.waitForFunction(() => !document.querySelector('.picker-opt .hw-btn .mdot.prev'), null, { timeout: 60000 }); // APP-look: the dot
+r.afterCheck = await p.locator('.picker-opt .hw-btn .sr-only').allTextContents();
 if (!r.afterCheck.every((t) => /Demo/.test(t))) await fail('after check: ' + r.afterCheck);
 await p.keyboard.press('Escape');
 if ((await p.locator('body').innerText()).includes('most likely a browser')) await fail('page watch false alarm');

@@ -10,6 +10,7 @@ const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const iphone = process.env.R0_DEVICE === 'iphone';
 const b = await chromium.launch();
 const problems = [];
+const opened = { rows: 0, pageRows: 0 };
 
 async function sideways(p) {
   return p.evaluate(() => {
@@ -39,20 +40,42 @@ for (const width of [280, 320]) {
   const check = async (where) => { for (const x of await sideways(p)) problems.push(`${width} px, ${where}: ${x}`); };
   await p.goto(url);
   await p.getByText('Skip intro').waitFor(); await check('intro');
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   const box = p.getByRole('textbox', { name: 'Message' });
   await box.waitFor(); await p.waitForTimeout(800); await check('first screen');
   await box.fill('table test'); await box.press('Control+Enter');
   await p.locator('.md table').first().waitFor(); await p.waitForTimeout(500); await check('answer with a table');
-  for (const [item, heading] of [['Settings', 'Answer ready notice'], ['Account', null], [/^Credits/, null]]) {
+  // APP-look: Settings, Account and Credits show rows; today's sections are one tap deeper, so every row's page is
+  // checked too (rows that act at once, like Delete all chats, have no page and are left alone)
+  for (const [item, heading] of [['Settings', 'Settings'], ['Account', 'Account'], [/^Credits/, 'Credits']]) {
     await acctItem(p, item);
-    await p.locator('[role=dialog]').last().waitFor();
-    if (heading) await p.getByRole('heading', { name: heading }).waitFor();
+    const d = p.locator('[role=dialog]').last();
+    await d.getByRole('heading', { name: heading, exact: true }).waitFor();
     await p.waitForTimeout(600); await check(`${item} sheet`.replace(/[/^]/g, ''));
+    const rows = d.locator('.srow-name, button.srow:has(svg)');
+    const n = await rows.count();
+    for (let i = 0; i < n; i++) {
+      const name = (await rows.nth(i).innerText()).split('\n')[0].trim();
+      await rows.nth(i).click(); await d.locator('.spage').first().waitFor();
+      opened.rows++;
+      await p.waitForTimeout(400); await check(`${item} > ${name}`.replace(/[/^]/g, ''));
+      await d.getByRole('button', { name: 'Back', exact: true }).click(); await d.getByRole('heading', { name: heading, exact: true }).waitFor();
+    }
     await p.keyboard.press('Escape'); await p.locator('[role=dialog]').waitFor({ state: 'detached' }).catch(() => {});
   }
+  // APP-look: the pages of the menu show rows; each row opens a sheet with today's words, checked one by one
   for (const page of ['Path of a message', 'How it works', 'Verify a receipt', 'Verify this app', 'Status']) {
     await acctItem(p, page); await p.waitForTimeout(1200); await check(`${page} page`);
+    const prow = p.locator('.page-rows').getByRole('button');
+    const n = await prow.count();
+    for (let i = 0; i < n; i++) {
+      const name = (await prow.nth(i).innerText()).split('\n')[0].trim();
+      await prow.nth(i).click(); await p.getByRole('dialog').last().waitFor();
+      opened.pageRows++;
+      await p.waitForTimeout(500); await check(`${page} > ${name}`);
+      await p.getByRole('dialog').last().getByRole('button', { name: 'Close' }).click();
+      await p.getByRole('dialog').waitFor({ state: 'detached' });
+    }
     await p.goto(url + '#/'); await box.waitFor();
   }
   assert.deepEqual(errors, [], `page errors at ${width} px`);
@@ -60,4 +83,6 @@ for (const width of [280, 320]) {
 }
 await b.close();
 assert.deepEqual(problems, [], 'things stick out sideways');
+assert.ok(opened.rows > 20 && opened.pageRows > 5, `too few rows opened: ${JSON.stringify(opened)}`);
+console.log(JSON.stringify(opened));
 console.log(`narrow: all passed (${browserName}${iphone ? ', iphone' : ''})`);

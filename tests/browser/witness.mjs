@@ -11,7 +11,7 @@ for (const [name, vp] of [['desktop', { width: 1280, height: 900 }], ['mobile', 
   const p = await b.newPage({ viewport: vp, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
-  await p.goto(url + '#/integrity');
+  await p.goto(url + '#/integrity/keylog'); // APP-rest: witnesses are explained in the Public key log row
   await p.getByText('Independent witnesses saw the same key log').first().waitFor({ timeout: 30000 });
   const t = await p.locator('.page').innerText();
   if (!/no independent witness yet \(soon\)/.test(t)) throw new Error('witness skip detail missing');

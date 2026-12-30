@@ -13,6 +13,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['mob
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url + '#/status');
+  await p.locator('.sline').first().click(); // APP-rest: a line opens its card in a sheet
   await p.locator('.scard').first().waitFor({ timeout: 30000 });
   const s = p.getByText(/changes? in software or Intel's verdict in the last 7 days/).first();
   await s.click();

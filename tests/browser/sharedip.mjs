@@ -15,7 +15,7 @@ const visit = async () => {
   const codes = []; p.on('response', (r) => { if (r.url().endsWith('/api/credits/free')) codes.push(r.status()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free')));
   return { ctx, p, errors, codes };
 };
@@ -38,8 +38,13 @@ await two.p.waitForTimeout(1500);
 assert.deepEqual(two.codes, [429], 'a reload does not ask again the same day');
 // The Credits screen still lets the user ask (NIGHT-1h: "Ask again", the refusal already shown); the answer names shared addresses and the local reset time.
 await two.p.getByRole('button', { name: 'Get free or test credits' }).click();
+// APP-look: the sentence about shared addresses is on the page of the line under the free-credits button ("New ones at …")
+const cr = two.p.getByRole('dialog', { name: 'Credits' });
+await cr.locator('.cr-sub').click();
 await two.p.getByText(/free credits per day per network address/).waitFor();
-await two.p.getByRole('button', { name: 'Ask again' }).click();
+await two.p.getByRole('dialog').getByRole('button', { name: 'Back', exact: true }).click();
+// APP-look: "Ask again" is the free-credits button itself (shown as "Taken today", named "Taken today. Ask again")
+await cr.getByRole('button', { name: /Ask again$/ }).click();
 await two.p.getByText(/Today's free credits are used up\. They are counted per network address, and phone networks, offices and VPNs often share one/).waitFor();
 assert.deepEqual(two.codes, [429, 429]);
 assert.deepEqual([...one.errors, ...two.errors], []);

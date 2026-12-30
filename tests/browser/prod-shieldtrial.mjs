@@ -25,7 +25,7 @@ const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 process.on('uncaughtException', async (e) => { await p.screenshot({ path: `${out}/fail.png`, caret: 'initial' }).catch(() => {}); console.error(e); process.exit(1); });
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 60000 });
 await p.waitForTimeout(3000); // the start-up claims (free credits, trial messages)
 const before = await acctCredits(p);

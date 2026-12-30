@@ -1,6 +1,7 @@
 // U2 (demo stack): every main screen at 360 px wide: no sideways overflow of the page, and the answer's status row
 // keeps each item on one line. Screenshots for review.
 // usage: node tests/browser/mobile360.mjs <app url> <out dir>   (R0_W=320 for the narrowest phones; default 360)
+import { moreAction } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { acctItem } from './_acct.mjs';
@@ -10,9 +11,9 @@ const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: Number(process.env.R0_W || 360), height: 740 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.9.${1 + Math.floor(Math.random() * 254)}` } });
 await p.goto(url);
 await p.screenshot({ path: `${out}/00-intro.png`, caret: 'initial' });
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.screenshot({ path: `${out}/01-setup.png`, caret: 'initial' });
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private/).first().waitFor({ timeout: 30000 });
 const audit = async (name) => {
   await p.waitForTimeout(400);
@@ -27,14 +28,16 @@ const audit = async (name) => {
   });
   await p.screenshot({ path: `${out}/${name}.png`, caret: 'initial' });
   if (r.over) bad.push(name + ': page scrolls sideways');
-  const meta = await p.locator('.meta > *').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height > 30).map((e) => e.textContent));
+  // APP-look: the status row is the answer's row (Receipt, copy, again, more), 44 px controls: an item wraps when it is
+  // taller than one 44 px line, or when the row breaks onto a second line
+  const meta = await p.locator('.answer-row').evaluateAll((rows) => rows.flatMap((r) => { const k = [...r.children].filter((e) => e.getClientRects().length && e.getBoundingClientRect().height > 0); const top = Math.min(...k.map((e) => e.getBoundingClientRect().top)); return k.filter((e) => e.getBoundingClientRect().height > 50 || e.getBoundingClientRect().top - top > 4).map((e) => e.textContent || e.getAttribute('aria-label')); }));
   if (meta.length) bad.push(name + ': status row item wraps: ' + meta);
 };
 await audit('10-chat-empty');
 await p.locator('textarea').fill('hello'); await p.locator('.send').click();
 await p.locator('.msg.assistant').first().getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 });
 await audit('11-chat-answer');
-await p.locator('.msg.assistant').last().locator('.share-act').click();
+await moreAction(p, /^Share/); // APP-look: Share is in the answer's More menu
 await p.locator('.sheet[aria-label="Share answer"]').waitFor(); await audit('11b-share-sheet'); await p.keyboard.press('Escape');
 await p.locator('.model-btn').click(); await audit('12-picker'); await p.keyboard.press('Escape');
 await p.locator('.badge').first().click(); await audit('13-verify-sheet'); await p.keyboard.press('Escape');

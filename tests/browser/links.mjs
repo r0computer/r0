@@ -19,7 +19,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 820 }], ['mob
   await ctx.route('https://docs.r0.computer/**', (r) => r.fulfill({ body: 'x' }));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.locator('textarea').fill('link test: my landlord Hernandez owes 48213377 and formatting please');
   await p.locator('.send').click();

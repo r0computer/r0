@@ -17,10 +17,10 @@ describe('plain verification sheet (U-panel)', () => {
     const v = { state: 'verified', checks: [c('intel', 'pass'), c('containers', 'skip')] };
     expect(plainSummary(v)).toBe('Hardware verified. 1 note: the provider can update helper software after boot.');
   });
-  it('a provider-side warning gives "Verified" instead of "Partly verified"', () => {
+  it('a provider-side warning gives "Verified, with notes" instead of "Partly verified"', () => {
     const v = { state: 'degraded', checks: [c('intel', 'warn', 'TCB status OutOfDate; advisories INTEL-SA-01234'), c('fresh', 'pass'), c('binding', 'pass'), c('gpu', 'pass')] };
     expect(onlyNotes(v)).toBe(true);
-    expect(degradedLabel(v)).toBe('Verified');
+    expect(degradedLabel(v)).toBe('Verified, with notes'); // APP-rest point 5: the status page's words
     expect(plainSummary(v)).toBe("Hardware verified. 1 note: the provider's Intel platform is missing security updates.");
   });
   it('a check r0 could not complete keeps "Partly verified" and says what is missing', () => {

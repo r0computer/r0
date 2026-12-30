@@ -13,6 +13,7 @@ for (const [name, vp] of [['desktop', { width: 1280, height: 900 }], ['mobile', 
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url + '#/status');
+  await p.locator('.sline').first().click(); // APP-rest: a line opens its card in a sheet
   await p.locator('a.ear').first().waitFor({ timeout: 30000 });
   const dl = p.waitForEvent('download');
   await p.locator('a.ear').first().click();

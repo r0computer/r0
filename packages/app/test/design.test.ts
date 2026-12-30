@@ -72,3 +72,49 @@ describe('design rules', () => {
     }
   });
 });
+
+// APP-look: the new look's rules that a file can show (docs/design.md, Rules).
+describe('APP-look rules', () => {
+  const tokens = read('src/tokens.css');
+  const look = read('src/look.css');
+  const style = read('src/style.css');
+  // forced colours and print draw their own frames on purpose: leave those blocks out
+  const noSpecial = (css: string) => { let out = css; for (;;) { const i = out.search(/@media[^{]*(forced-colors|print)[^{]*\{/); if (i < 0) return out; let d = 0, j = out.indexOf('{', i); for (; j < out.length; j++) { if (out[j] === '{') d++; else if (out[j] === '}' && --d === 0) break; } out = out.slice(0, i) + out.slice(j + 1); } };
+  const split = (sel: string) => { const out: string[] = []; let d = 0, cur = ''; for (const c of sel) { if (c === '(') d++; if (c === ')') d--; if (c === ',' && !d) { out.push(cur.trim()); cur = ''; } else cur += c; } out.push(cur.trim()); return out; };
+  const rules = (css: string) => [...noSpecial(css.replace(/\/\*[\s\S]*?\*\//g, '')).matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
+  it('--edge is transparent in the standard look', () => expect(tokens).toMatch(/--edge:\s*transparent;/));
+  it('surfaces and corners have their tokens', () => {
+    for (const [k, v] of Object.entries({ '--side': '#0b0b0b', '--box': '#111111', '--sheet': '#151515', '--own': '#181818', '--tile': '#1b1b1b', '--tile-2': '#212121', '--focus': '#dcdad2', '--mut': '#8f8f8f', '--mut-s': '#9a9a9a', '--primary': '#ffffff' }))
+      expect(tokens, k).toMatch(new RegExp(`${k}:\\s*${v}\\b`));
+    for (const [k, v] of Object.entries({ '--r-box': 28, '--r-panel': 24, '--r-own': 22, '--radius-lg': 18 })) expect(tokens, k).toMatch(new RegExp(`${k}:\\s*${v}px`));
+  });
+  it('look.css is loaded after style.css', () => {
+    const main = read('src/main.tsx');
+    expect(main.indexOf("./look.css")).toBeGreaterThan(main.indexOf("./style.css"));
+  });
+  it('focus rings are --focus, not green', () => {
+    const f = rules(look).find((r) => r.sel === ':focus-visible');
+    expect(f?.body).toMatch(/var\(--focus\)/);
+  });
+  it('green only for checks on this device: in look.css only the line, the receipt and check results use it', () => {
+    const green = rules(look).filter((r) => /var\(--(accent|ok)\)/.test(r.body)).map((r) => r.sel);
+    // (the intro's right point turns green with the light on the checked machine: the owner's intro, app-look/intro)
+    for (const sel of green) expect(sel, sel).toMatch(/receipt-act\.r-ok|k-ok|compare-result\.ok|share-verdict\.verified|i2-line \.g\.on|ck-ic\.ok|mdot\.ok|sl-word\.ok/);
+  });
+  it('no borders on the chat screens: box, own message, notices, sheets and tools are surfaces', () => {
+    // the last rule in the cascade (style.css, then look.css) that sets a border on each of them sets none
+    for (const sel of ['.box', '.user-text', '.sheet', '.tools', '.notices .chip', '.banner']) {
+      const set = [...rules(style), ...rules(look)].filter((x) => !x.sel.startsWith('@') && split(x.sel).includes(sel) && /(^|;|\s)border:/.test(x.body));
+      const last = set.at(-1);
+      // none, or the --edge that is transparent unless Increase contrast asks for one
+      if (last) expect(last.body, sel).toMatch(/(^|;|\s)border:\s*(0|none\b|var\(--bw\) solid var\(--edge\))/);
+    }
+  });
+  it('Plex 400 and 500 only: every heavier rule in style.css is brought back to 500 in look.css', () => {
+    const heavy = rules(style).filter((r) => /font(-weight)?:\s*(600|700|bold)\b/.test(r.body)).flatMap((r) => split(r.sel));
+    const five = rules(look).filter((r) => /font-weight:\s*500/.test(r.body)).flatMap((r) => split(r.sel));
+    for (const s of heavy) expect(five, s).toContain(s);
+    expect(five).toContain('b'); expect(five).toContain('strong');
+    expect(look).not.toMatch(/font(-weight)?:\s*(600|700|bold)\b/);
+  });
+});

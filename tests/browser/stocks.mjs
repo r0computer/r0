@@ -3,6 +3,7 @@
 //   R0_KELDRIN=http://127.0.0.1:18545 bash scripts/demo-stack.sh start
 // Usage: node tests/browser/stocks.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { tool, walletRow } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -33,11 +34,11 @@ try {
   p.on('request', (q) => { if (q.url().includes(':18545') || q.url().includes('keldrin') || q.url().includes('/stocks/')) direct.push(q.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-  await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+  await tool(p, 'Wallet'); // APP-look: plus > Wallet
   const sheet = p.getByRole('dialog', { name: 'Wallet' });
-  await sheet.getByRole('tab', { name: 'A tokenized stock' }).click();
+  await walletRow(sheet, 'A tokenized stock');
   const box = sheet.getByLabel('Ticker or token address');
   const toggle = sheet.getByLabel(/Use stock data \(keldrin\)/);
   await toggle.waitFor();
@@ -76,8 +77,8 @@ try {
   await p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
   assert.match(await p.locator('.msg.assistant').last().innerText(), /and an attached document/);
   // The choice is kept on this device
-  await p.getByRole('button', { name: 'Wallet', exact: true }).click();
-  await p.getByRole('dialog', { name: 'Wallet' }).getByRole('tab', { name: 'A tokenized stock' }).click();
+  await tool(p, 'Wallet'); // APP-look: plus > Wallet
+  await walletRow(p.getByRole('dialog', { name: 'Wallet' }), 'A tokenized stock');
   assert.equal(await p.getByRole('dialog', { name: 'Wallet' }).getByLabel(/Use stock data/).isChecked(), true);
   assert.deepEqual(direct, [], 'the browser called keldrin or the route directly');
   assert.deepEqual(errors, []);

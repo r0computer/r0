@@ -11,7 +11,7 @@ const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const r = {};
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.model-btn').click();
 const opt = p.locator('.picker-opt').filter({ has: p.locator('.opt-tags .tag', { hasText: /^1 credit \/ message/ }) }).filter({ has: p.locator('.hw.ok') }).first();
 await opt.waitFor({ timeout: 120000 });

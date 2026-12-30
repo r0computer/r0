@@ -16,9 +16,9 @@ const b = await chromium.launch();
 const p = await b.newPage(phone ? {} : { viewport: { width: 1280, height: 800 } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('textarea').waitFor({ timeout: 30000 });
 await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
 

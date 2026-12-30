@@ -13,7 +13,7 @@ import { createPublicClient, http, parseAbi, keccak256, encodeAbiParameters, toH
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { baseSepolia } from 'viem/chains';
-import { acctItem } from './_acct.mjs';
+import { acctItem, walletBtn } from './_acct.mjs';
 const [url = 'http://localhost:14174/', out = '/tmp/r0-basewallet', rpc = 'http://127.0.0.1:18546'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -67,8 +67,8 @@ async function windowWallet() {
   await ctx.exposeFunction('walletLog', (x) => { log.push(JSON.parse(x)); });
   await ctx.exposeFunction('walletSign', signer(acct, signed));
   const p = await start(ctx);
-  await p.getByText('Device key only').first().click(); await ready(p); await openAccount(p); await shot(p, 'a1-account');
-  const connect = p.getByRole('button', { name: 'Connect Coinbase Wallet' });
+  await p.getByText('Start without a lock').first().click(); await ready(p); await openAccount(p); await shot(p, 'a1-account');
+  const connect = (await walletBtn(p, 'Connect Coinbase Wallet'));
   mode = 'decline'; await connect.click(); await p.getByText(/You declined the request in Coinbase Wallet/).waitFor({ timeout: 15000 });
   mode = 'approve'; await connect.click(); await p.getByText('Coinbase Wallet connected.').waitFor({ timeout: 15000 });
   assert.ok((await p.locator('.wallet-card').innerText()).includes(acct.address));
@@ -123,16 +123,16 @@ async function inApp() {
   }, acct.address);
   const p = await start(ctx);
   await p.getByText(/You are in Coinbase Wallet's browser/).waitFor(); assert.equal(await wide(p), false); await shot(p, 'b1-setup');
-  await p.getByRole('button', { name: 'Other options' }).click(); await p.getByRole('button', { name: 'Use a wallet signature' }).click();
+  await p.getByRole('button', { name: 'Other ways' }).click(); await p.getByRole('button', { name: 'Use a wallet signature' }).click();
   await p.getByText(/This wallet is a smart account/).waitFor(); assert.equal(asked.filter((m) => m === 'personal_sign').length, 1);
-  await p.getByRole('button', { name: /Device key only/ }).click(); await ready(p);
+  await p.getByRole('button', { name: /Start without a lock/ }).click(); await ready(p);
   // the enclave check and the encrypted request work without a service worker or passkeys
   await p.locator('textarea').fill('hello from the wallet browser'); await p.locator('.send').click();
   await p.locator('.msg.assistant').first().getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 });
   assert.equal(await wide(p), false); await shot(p, 'b2-answer');
-  await openAccount(p); await p.getByRole('button', { name: 'Connect Coinbase Wallet' }).waitFor(); assert.equal(await p.getByRole('button', { name: 'Connect Coinbase Wallet' }).count(), 1);
+  await openAccount(p); await (await walletBtn(p, 'Connect Coinbase Wallet')).waitFor(); assert.equal(await (await walletBtn(p, 'Connect Coinbase Wallet')).count(), 1);
   await shot(p, 'b3-account');
-  await p.getByRole('button', { name: 'Connect Coinbase Wallet' }).click(); await p.getByText('Browser wallet connected.').waitFor();
+  await (await walletBtn(p, 'Connect Coinbase Wallet')).click(); await p.getByText('Browser wallet connected.').waitFor();
   await p.getByRole('button', { name: 'Buy credits' }).click(); await p.getByText(/Pays from/).waitFor();
   const before = await usdc(acct.address);
   await p.locator('.packs button').first().click();

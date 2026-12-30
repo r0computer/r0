@@ -11,7 +11,7 @@ const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = [], serverSaw = []; p.on('pageerror', (e) => errors.push(String(e)));
 ctx.on('request', (r) => { if (r.url().includes('share-target') && r.method() === 'POST') serverSaw.push(r); });
 await p.goto(url); await p.evaluate(() => localStorage.setItem('r0-sw-local', '1')); await p.reload();
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
 await p.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 30000 }).catch(async () => { await p.reload(); await p.waitForFunction(() => navigator.serviceWorker?.controller); });
 if (browserName === 'webkit') { // Safari has no Web Share Target (the system never offers r0); a stray ?share=1 only says so

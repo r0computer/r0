@@ -10,7 +10,7 @@ const origins = new Set();
 p.on('request', (q) => origins.add(new URL(q.url()).origin));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 const badge = p.locator('.badge').filter({ hasText: /Verified|Demo mode|failed|Could not/i });
 await badge.waitFor({ timeout: 120000 });
 await p.locator('.badge').filter({ hasText: /^Verified/ }).waitFor({ timeout: 120000 });

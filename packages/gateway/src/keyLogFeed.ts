@@ -22,7 +22,7 @@ export function keyLogFeed(entries: KeyLogEntry[], head: KeyLogHead | undefined,
   <title>r0 public key log</title>
   <subtitle>${esc(`Every key r0 gives a device, every app build and every inference software block, in the order logged.${headLine} This feed is a view; the app and r0 keylog check the signed head and proofs.`)}</subtitle>
   <link rel="self" type="application/atom+xml" href="${esc(o.base)}/api/keylog/feed.xml"/>
-  <link rel="alternate" type="text/html" href="${esc(o.base)}/#/integrity"/>
+  <link rel="alternate" type="text/html" href="${esc(o.base)}/#/integrity/keylog"/>
   <updated>${esc(updated)}</updated>
   <author><name>r0</name></author>
 ${items.map(({ e, i }) => `  <entry>

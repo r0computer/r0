@@ -15,7 +15,7 @@ const p = await ctx.newPage(); p.setDefaultTimeout(20000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor({ timeout: 30000 });
 await waitCredits(p, { min: 1 });
 const field = () => p.getByRole('dialog').getByLabel('Credit code');
@@ -24,7 +24,9 @@ const status = () => p.getByRole('dialog').locator('.code-credits [role=status]'
 
 // 1. a 7-credit code
 const c1 = make(7), before = await acctCredits(p);
-await acctItem(p, /^Credits/);
+// APP-look: Credits > I have a code (the menu item reads "Credits" with the balance, so not _acct's creditsPage)
+await acctItem(p, /^Credits/); await p.getByRole('dialog').locator('.credits2').waitFor();
+await p.getByRole('dialog').locator('.srow').filter({ hasText: /^\s*I have a code/ }).click();
 await p.getByRole('dialog').getByText('Have a code?').waitFor();
 await use(c1);
 await status().filter({ hasText: 'Added 7 credits from your code.' }).waitFor();
@@ -49,8 +51,12 @@ await ctx.unroute('**/relay');
 assert.equal(await acctCredits(p), mid);
 await p.keyboard.press('Escape');
 await acctItem(p, /^Credits/);
+// APP-look: the claim must be asked for again when Credits opens (its first level), as before; the words stand on
+// Credits > I have a code
+await p.getByRole('dialog').locator('.credits2').waitFor();
+await waitCredits(p, { eq: mid + 4 }, 15000);
+await p.getByRole('dialog').locator('.srow').filter({ hasText: /^\s*I have a code/ }).click();
 await status().filter({ hasText: 'Added 4 credits from your code.' }).waitFor();
-await waitCredits(p, { eq: mid + 4 });
 await p.waitForTimeout(500);
 assert.equal(await acctCredits(p), mid + 4);
 await p.getByRole('dialog').locator('.code-credits').screenshot({ path: '/tmp/r0-codes.png' });

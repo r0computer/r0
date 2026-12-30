@@ -6,7 +6,7 @@
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 let verifies = 0;
 const fac = createServer((q, s) => { let d = ''; q.on('data', (c) => (d += c)); q.on('end', () => {
@@ -19,10 +19,10 @@ const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.route('https://sepolia.base.org/**', (r) => r.abort());
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-await acctItem(p, 'Account');
-await p.getByRole('button', { name: 'Create a wallet on this device' }).click();
+await accountPage(p, 'Wallet');
+await (await walletBtn(p, 'Create a wallet on this device')).click();
 await p.locator('.wallet-card').waitFor();
 if (await p.getByRole('button', { name: 'Skip for now' }).count()) await p.getByRole('button', { name: 'Skip for now' }).click();
 await p.getByRole('button', { name: 'Buy credits' }).click();

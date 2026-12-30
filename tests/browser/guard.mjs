@@ -4,7 +4,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-guard';
 fs.mkdirSync(out, { recursive: true });
@@ -21,7 +21,7 @@ async function open(viewport, touch) {
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   // U4: the check can be done before the startup free-credit claim; wait for it so only message traffic is counted.
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
@@ -109,7 +109,7 @@ assert.equal(await p.locator('.doc-chip').count(), 0);
 assert.equal(await p.locator('.guard').count(), 0);
 r.document = 'ok';
 // settings toggle off: no warning
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Warn about personal data'); // APP-look: Settings > Warn about personal data (its page has today's box)
 const box = p.getByLabel(/Warn before sending keys/);
 assert.equal(await box.isChecked(), true);
 await p.screenshot({ path: `${out}/25-guard-settings-desktop.png` });

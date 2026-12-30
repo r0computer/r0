@@ -42,13 +42,14 @@ const check = async (p, where, sel = '.brand') => {
 const p = await ctx.newPage();
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
 if (await p.getByText('Skip intro').count()) { await check(p, 'intro'); await p.getByText('Skip intro').click(); }
-await p.getByText('Device key only').waitFor();
+await p.getByText('Start without a lock').waitFor();
 await check(p, 'setup');
-if ((await p.getByRole('heading', { level: 1, name: 'r0' }).count()) !== 1) bad.push('setup: heading "r0" not found by role');
+// APP-look screens2: the setup's one h1 is its title ("The key is yours"), the brand stands at the top as on the intro
+if ((await p.getByRole('heading', { level: 1 }).count()) !== 1 || !(await p.getByRole('heading', { level: 1, name: 'The key is yours' }).count())) bad.push('setup: its one h1 is not the title');
 await shot(p, 'u-favicon-lock');
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('textarea').waitFor({ timeout: 60000 });
 
 // side menu in a fresh page (WebKit screenshots trip the page watch once per page)

@@ -1,5 +1,6 @@
 // Item 70: a reasoning model's reasoning is shown collapsed above the answer; an answer with reasoning only says so.
 // usage: node tests/browser/reasoning.mjs <app url> <out dir>   (local demo stack: sends two messages)
+import { showChecks } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 const [url, out] = process.argv.slice(2);
 const b = await chromium.launch();
@@ -7,13 +8,13 @@ const p = await b.newPage({ viewport: { width: 1280, height: 900 }, extraHTTPHea
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const send = async (q) => {
   await p.locator('textarea').fill(q);
   await p.locator('.send').click();
-  await p.getByText('Show checks').last().waitFor({ timeout: 60000 });
+  await p.locator('.msg.assistant .answer-row').last().waitFor({ timeout: 60000 });
   await p.locator('.send:not(.stop)').waitFor({ timeout: 90000 });
 };
 await send('Think first please #reasoning');
@@ -28,7 +29,7 @@ if (!txt.startsWith('The user asks a short question.')) fail('reasoning text: ' 
 if (await p.locator('.no-answer').count()) fail('no-answer note shown although there is an answer');
 await p.screenshot({ path: `${out}/reasoning.png` });
 // Item 76: the receipt covers the reasoning shown above the answer.
-await p.getByText('Show checks').last().click();
+await showChecks(p); // APP-look: More > Show checks
 await p.getByText(/and of the reasoning shown above/).first().waitFor({ timeout: 20000 }).catch(() => fail('receipt row does not mention reasoning'));
 await p.getByText(/and of the reasoning shown above/).first().scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${out}/reasoning-receipt.png` });

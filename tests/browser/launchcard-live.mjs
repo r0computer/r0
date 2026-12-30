@@ -30,9 +30,9 @@ try {
   const p = A.p;
   await p.route('**/api/credits/free', (r) => r.abort());
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor();
   if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 120000 });
   const m = p.getByLabel('Menu', { exact: true }); if (await m.isVisible()) await m.click();
   await acctItem(p, 'Settings');

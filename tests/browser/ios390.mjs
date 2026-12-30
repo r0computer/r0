@@ -33,11 +33,11 @@ const audit = async (name) => {
   if (r.over || r.sx) bad.push(`${name}: page scrolls sideways`);
   if (r.off.length) bad.push(`${name}: outside the screen: ${r.off.join('; ')}`);
 };
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
 await audit('00-intro');
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await audit('01-setup');
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private/).first().waitFor({ timeout: 30000 });
 await audit('10-chat');
 // keyboard open: the visible area shrinks to about 508 px; focus the message box as a tap would

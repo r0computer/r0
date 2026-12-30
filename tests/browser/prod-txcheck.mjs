@@ -1,4 +1,5 @@
 // Production smoke for W2 (sends no chat message, spends no credits): decode an unlimited USDC approval to a plain
+import { walletRow } from './_look.mjs';
 // address on the live app, with the real relay, Base node and source registry.
 // Usage: node tests/browser/prod-txcheck.mjs [appUrl]
 import { chromium } from './_browser.mjs';
@@ -13,9 +14,9 @@ try {
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Start without a lock|Device key only/).first().click();
   await p.getByRole('button', { name: 'Wallet', exact: true }).click();
-  await p.getByRole('tab', { name: 'A transaction or signature' }).click();
+  await walletRow(p.getByRole('dialog', { name: 'Wallet' }), 'A transaction or signature');
   await p.getByLabel('Transaction or signature request').fill(REQ);
   await p.getByRole('button', { name: 'Check on this device' }).click();
   const t = await p.locator('.tx-result').innerText({ timeout: 45000 });

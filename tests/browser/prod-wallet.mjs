@@ -14,7 +14,7 @@ try {
   p.on('request', (q) => { if (q.url().includes('/chain/read') || q.url().includes('publicnode')) direct.push(q.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Start without a lock|Device key only/).first().click();
   await p.getByRole('button', { name: 'Wallet', exact: true }).click();
   await p.getByLabel('Address (Base and Ethereum)').fill(ADDR);
   await p.getByRole('button', { name: 'Read and attach' }).click();

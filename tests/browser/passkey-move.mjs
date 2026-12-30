@@ -6,7 +6,7 @@
 // usage: node tests/browser/passkey-move.mjs <app url on localhost> <out dir>
 import { chromium } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { accountPage, walletBtn } from './_acct.mjs';
 const [url = 'http://localhost:14173/', out = '/tmp/r0-passkey-move'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const b = await chromium.launch();
@@ -32,8 +32,8 @@ const dbState = (p) => p.evaluate(() => new Promise((res) => {
 }));
 async function setup(p) {
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 }
 async function send(p, text, n) {
@@ -42,7 +42,10 @@ async function send(p, text, n) {
   await p.locator('.msg.assistant').nth(n).getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 });
   await p.locator('.send:not(.stop)').waitFor();
 }
-const openAccount = async (p) => { const m = p.getByRole('button', { name: 'Menu', exact: true }); if (await m.isVisible()) await m.click(); await acctItem(p, 'Account'); await p.getByText(/Locked with/).first().waitFor({ timeout: 10000 }); };
+// APP-look: Account shows rows; the lock and its move are on Account > Lock, the payment wallet on Account > Wallet
+// (a wallet kept on this device under its row "For credits only")
+const openAccount = async (p) => { await accountPage(p, 'Lock'); await p.getByText(/Locked with/).first().waitFor({ timeout: 10000 }); };
+const openWallet = (p) => accountPage(p, 'Wallet');
 const r = {};
 
 // ---- 1. move ----
@@ -53,14 +56,15 @@ const r = {};
   await send(p, 'first chat R0PROBEMOVE', 0);
   await p.getByRole('button', { name: 'Menu', exact: true }).click(); await p.getByText('New chat').first().click();
   await send(p, 'second chat', 0);
-  await openAccount(p);
-  await p.getByRole('button', { name: 'Create a wallet' }).click();
+  await openWallet(p);
+  await (await walletBtn(p, 'Create a wallet on this device')).click();
   await p.locator('.wallet-card').waitFor();
-  const addr = (await p.locator('.wallet-card .mono').innerText()).trim();
+  const addr = (await p.locator('.wallet-card .mono').first().innerText()).trim();
   const before = await dbState(p);
   if (before.method !== 'device' || !before.deviceKey) await fail('start state ' + JSON.stringify(before));
   const other = await ctx.newPage(); other.on('pageerror', (e) => errors.push(String(e)));
   await other.goto(url); await other.locator('.model-btn').waitFor({ timeout: 30000 });
+  await openAccount(p);
   await p.screenshot({ path: `${out}/account-move-offer-mobile.png`, caret: 'initial' });
   await p.getByRole('button', { name: 'Lock with a passkey instead' }).click();
   await p.getByText('Done: your history is now locked with the passkey.').waitFor({ timeout: 60000 });
@@ -79,10 +83,11 @@ const r = {};
   await send(p, 'third chat after the move', 0);
   await p.reload();
   await p.getByRole('button', { name: /Unlock/i }).first().click();
-  await p.getByText('third chat after the move').first().waitFor({ timeout: 30000 });
+  await p.locator('.user-text', { hasText: 'third chat after the move' }).waitFor({ timeout: 30000 }); // APP-look: the chat itself (the menu's hidden list also holds its title)
   if (!(await p.getByText(/first chat R0PROBEMOVE/).count())) await fail('old chat not readable after the move');
-  await openAccount(p);
-  if ((await p.locator('.wallet-card .mono').innerText()).trim() !== addr) await fail('wallet lost');
+  await openWallet(p);
+  await p.locator('.wallet-card').waitFor({ timeout: 10000 });
+  if ((await p.locator('.wallet-card .mono').first().innerText()).trim() !== addr) await fail('wallet lost');
   r.unlockedWithPasskey = true;
   await ctx.close();
 }

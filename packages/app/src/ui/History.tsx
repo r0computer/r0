@@ -60,6 +60,19 @@ export function History({ modelName, list, current, onOpen, onHit, onChanged, on
     return () => { removeEventListener('pointerdown', close, true); removeEventListener('keydown', esc, true); };
   }, [menu]);
 
+  // APP-look: on a touch screen a row's "more" button shows after a long press on the row (hover and focus elsewhere)
+  const [pressed, setPressed] = useState<string>();
+  const holdT = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!pressed) return;
+    const f = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.hrow.pressed, .row-menu, .menu-backdrop')) setPressed(undefined); };
+    addEventListener('pointerdown', f, true); return () => removeEventListener('pointerdown', f, true);
+  }, [pressed]);
+  const hold = (id: string) => ({
+    onPointerDown: (e: PointerEvent) => { if (e.pointerType === 'mouse') return; clearTimeout(holdT.current); holdT.current = window.setTimeout(() => setPressed(id), 450); },
+    onPointerUp: () => clearTimeout(holdT.current), onPointerLeave: () => clearTimeout(holdT.current), onPointerCancel: () => clearTimeout(holdT.current),
+    onContextMenu: (e: Event) => { if (matchMedia('(hover: none)').matches) { e.preventDefault(); setPressed(id); } },
+  });
   const closeMenu = () => { setMenu(undefined); setMoveFor(undefined); };
   const done = async () => { setMenu(undefined); setMoveFor(undefined); setRenaming(undefined); await reloadFolders(); await onChanged(); };
   const toggle = (k: string) => setCollapsed((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
@@ -118,7 +131,7 @@ export function History({ modelName, list, current, onOpen, onHit, onChanged, on
             {!s.collapsed && s.items.map((i, n) => (
               <Fragment key={i.id}>
               {s.heads[n] && <p class="hdate small muted">{s.heads[n]}</p>}
-              <div class={`hrow ${i.id === current ? 'cur' : ''}`}>
+              <div class={`hrow ${i.id === current ? 'cur' : ''} ${pressed === i.id ? 'pressed' : ''}`} {...hold(i.id)}>
                 {renaming === i.id
                   ? <NameInput initial={i.title} label="Chat title" onDone={async (v) => { if (v) { await chats.rename(i.id, v); onRenamed(i.id, v); } await done(); }} />
                   : (
@@ -172,7 +185,7 @@ function SearchBox({ q, setQ, searchRef, onEnter }: { q: string; setQ: (s: strin
   return (
     <div class="search">
       <Icon name="search" size={14} />
-      <input ref={searchRef} type="search" dir="auto" {...tf} value={q} placeholder="Search on this device" aria-label="Search chats on this device" aria-keyshortcuts="Control+K Meta+K"
+      <input ref={searchRef} type="search" dir="auto" {...tf} value={q} placeholder="Search" aria-label="Search chats on this device" aria-keyshortcuts="Control+K Meta+K"
         onInput={(e) => setQ((e.target as HTMLInputElement).value)}
         onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } else if (e.key === 'Enter') onEnter?.(); }} />
     </div>

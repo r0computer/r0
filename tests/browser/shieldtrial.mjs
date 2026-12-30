@@ -24,7 +24,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 }); // the start-up claims are done
   const verifiedBefore = await acctCredits(p);
@@ -37,7 +37,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await shot(p, `trial-picker-${w}`);
   await auditOrThrow(p, `trial picker ${w}`);
   await row.click();
-  await p.locator('.sh-badge').waitFor();
+  await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
 
   // a message without an invite: paid with a trial token
   await p.locator('textarea').fill('My colleague Anna Keller asked for a note. Her email is anna@example.org.');

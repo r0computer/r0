@@ -4,7 +4,9 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
+// APP-look: Sync is a row of Settings ("Sync between devices"); its page holds today's sync controls
+const syncPage = (p) => settingsPage(p, 'Sync between devices');
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-twoplaces';
 const only = process.argv[4]; // tabs | sync
@@ -19,7 +21,7 @@ async function device() {
   const p = watch(await ctx.newPage());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await ready(p);
   return { ctx, p };
 }
@@ -68,7 +70,7 @@ async function tabs() {
 }
 
 async function syncNow(p) {
-  await acctItem(p, 'Settings'); await p.getByRole('heading', { name: 'Sync between your devices' }).waitFor();
+  await syncPage(p); await p.getByRole('heading', { name: 'Sync between your devices' }).waitFor();
   await p.getByRole('button', { name: 'Sync now' }).click(); await p.waitForTimeout(300);
   await p.getByRole('button', { name: 'Sync now' }).waitFor({ timeout: 30000 });
   await p.keyboard.press('Escape');
@@ -76,14 +78,14 @@ async function syncNow(p) {
 async function syncFork() {
   const A = await device();
   await ask(A.p, 'shared plan for the garden');
-  await acctItem(A.p, 'Settings');
+  await syncPage(A.p);
   await A.p.getByRole('button', { name: 'Turn on sync' }).click();
   await A.p.locator('text=/r0sync-/').first().waitFor({ timeout: 20000 });
   const code = (await A.p.locator('text=/r0sync-/').first().innerText()).match(/r0sync-[a-z2-7-]+/)[0];
   await A.p.keyboard.press('Escape');
   await syncNow(A.p);
   const B = await device();
-  await acctItem(B.p, 'Settings');
+  await syncPage(B.p);
   await B.p.getByRole('button', { name: 'I have a code from another device' }).click();
   await B.p.locator('#sync-code').fill(code);
   await B.p.getByRole('button', { name: 'Join and sync' }).click();

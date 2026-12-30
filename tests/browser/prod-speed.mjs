@@ -47,10 +47,10 @@ const result = { browser: browserName, device: process.env.R0_DEVICE || '390x844
 
 // 1. First open: intro, device key, the start model's check.
 await p.goto(url, { timeout: 120000, waitUntil: 'domcontentloaded' });
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 60000 });
+await p.getByText(/Skip intro|Start without a lock|Device key only/).first().waitFor({ timeout: 60000 });
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 const tOpen = Date.now();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await settled().catch((e) => fail('first check', e));
 result.firstCheckMs = Date.now() - tOpen;
 result.firstCheckTrace = await p.evaluate(() => globalThis.__r0trace.slice(0, 40));

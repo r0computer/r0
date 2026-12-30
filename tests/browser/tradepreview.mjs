@@ -24,7 +24,7 @@ async function device() {
 async function start(p, hash = '') {
   await p.goto(url + hash);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 }
 const chip = async (p, re) => { const box = p.getByRole('textbox', { name: 'Message' }); await box.fill(''); await box.fill('buy 100 USDC of PEPE'); await p.locator('.swap-chip').getByText(re).waitFor(); await box.fill(''); };

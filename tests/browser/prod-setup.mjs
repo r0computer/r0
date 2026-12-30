@@ -9,7 +9,7 @@ const p = await b.newPage({ viewport: { width: 390, height: 844 } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByRole('button', { name: /Device key only/ }).waitFor();
+await p.getByRole('button', { name: /Start without a lock|Device key only/ }).waitFor();
 const live = p.locator('.live-count');
 await live.waitFor({ timeout: 15000 });
 const text = await live.innerText();

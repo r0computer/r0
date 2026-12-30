@@ -9,7 +9,7 @@ const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(process.argv[2] ?? 'http://127.0.0.1:14175/');
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
 await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free')));
 const box = p.locator('.composer textarea');
@@ -20,7 +20,7 @@ await box.fill('First question'); await p.locator('.send').click();
 await p.locator('.msg.assistant').filter({ hasText: /could not be reached|connection/i }).first().waitFor();
 cut = false;
 await box.fill('Second question about zebras'); await p.locator('.send').click();
-await p.locator('.msg.assistant .meta button.link').first().waitFor();
+await p.locator('.msg.assistant .receipt-act').first().waitFor(); // APP-look: the answer's Receipt (the failed one has none)
 const text = await p.locator('.msgs').innerText();
 assert.doesNotMatch(text, /roles must alternate/);
 assert.equal(await p.locator('.user-text').count(), 2);

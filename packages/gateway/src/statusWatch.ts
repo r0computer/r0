@@ -15,7 +15,9 @@ import { statusFeed } from './statusFeed.ts';
 import { log } from './log.ts';
 import { diffLog, markOf, actionLine, type DeployLog, type LogMark } from '../../attest/src/deployLog.ts';
 
-export interface StatusPoint { t: string; state: VerificationResult['state'] | 'unreachable'; m?: string; why?: string }
+/** `notes`: degraded with provider-side notes only, the same rule the app uses (APP-rest point 5, attest/src/oneWord.ts). */
+export interface StatusPoint { t: string; state: VerificationResult['state'] | 'unreachable'; m?: string; why?: string; notes?: boolean }
+import { notesOnly } from '../../attest/src/oneWord.ts';
 /** A change in the measured software of a target, seen between two of r0's checks. */
 export interface StatusChange { t: string; what: ChangeField; from: string; to: string }
 import { identityFacts, type ChangeField } from '../../attest/src/facts.ts';
@@ -150,8 +152,9 @@ export class StatusWatch {
         if (!rep || rep.status !== 200) { delete this.ears[j.target.id]; this.record(j.target, { t, state: 'unreachable', why: `status ${rep?.status ?? 'none'}` }); continue; }
         const v = await this.verify(rep.body, nonce, j.model);
         if (this.opts.ear) { try { this.ears[j.target.id] = this.opts.ear.sign(v, Math.floor(this.now() / 1000)); } catch { delete this.ears[j.target.id]; } }
+        // notes (degraded only): true = provider-side notes only, false = a real gap; missing = a point from before this rule
         const bad = v.checks.find((c) => c.status === 'fail') ?? v.checks.find((c) => c.status === 'warn' && c.id !== 'demo');
-        this.record(j.target, { t, state: v.state, m: v.identity?.measurement?.slice(0, 16), ...(bad && v.state !== 'verified' ? { why: (bad.label ?? bad.id).slice(0, 120) } : {}) }, identityFacts(v), v.state !== 'failed' ? v.identity?.deployLog : undefined);
+        this.record(j.target, { t, state: v.state, m: v.identity?.measurement?.slice(0, 16), ...(v.state === 'degraded' ? { notes: notesOnly(v.state, v.checks) } : {}), ...(bad && v.state !== 'verified' ? { why: (bad.label ?? bad.id).slice(0, 120) } : {}) }, identityFacts(v), v.state !== 'failed' ? v.identity?.deployLog : undefined);
       } catch (e: any) {
         delete this.ears[j.target.id];
         this.record(j.target, { t, state: 'unreachable', why: String(e?.message ?? e).slice(0, 120) });

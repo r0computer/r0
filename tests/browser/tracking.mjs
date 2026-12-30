@@ -60,11 +60,12 @@ const noteTitle = async () => titles.add(await p.title());
 await p.goto(url);
 await noteTitle();
 // Onboarding, screen by screen, when it is shown.
-for (let i = 0; i < 6 && await p.getByRole('button', { name: /^Next|^Continue|^Start/ }).count(); i++) {
-  await p.getByRole('button', { name: /^Next|^Continue|^Start/ }).first().click(); await noteTitle();
+// APP-look: exact names, so the set-up screen's "Start without a lock" (clicked below) is not taken for an intro step
+for (let i = 0; i < 6 && await p.getByRole('button', { name: /^(Next|Continue|Start)$/ }).count(); i++) {
+  await p.getByRole('button', { name: /^(Next|Continue|Start)$/ }).first().click(); await noteTitle();
 }
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 60000 });
 await noteTitle();
 await p.locator('textarea').fill(prompt);

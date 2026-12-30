@@ -4,6 +4,9 @@
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import { acctItem } from './_acct.mjs';
+// APP-look: Settings shows rows; "Install r0" is a row (under App) only when installing is possible, its page holds
+// today's section
+const installRow = () => p.getByRole('dialog').last().locator('.srow').filter({ hasText: /^\s*Install r0\s*$/ });
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const iphone = process.env.R0_DEVICE === 'iphone';
 const b = await chromium.launch();
@@ -11,16 +14,19 @@ const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch
 const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
-const settings = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Settings'); await p.getByRole('heading', { name: 'Answer ready notice' }).waitFor(); };
+const settings = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Settings'); await p.getByRole('dialog').last().getByRole('heading', { name: 'Settings', exact: true }).waitFor(); };
 await settings();
 if (iphone) {
-  await p.getByRole('heading', { name: 'Install r0' }).waitFor();
+  await installRow().click();
+  await p.getByRole('heading', { name: 'Install r0' }).first().waitFor();
   await p.getByText(/In Safari, tap Share, then Add to Home Screen\./).waitFor();
 } else {
   assert.equal(await p.getByRole('heading', { name: 'Install r0' }).count(), 0, 'Install shown before the browser offered it');
+  assert.equal(await installRow().count(), 0, 'Install row shown before the browser offered it');
   await p.evaluate(() => { const e = new Event('beforeinstallprompt', { cancelable: true }); window.__prompted = 0; e.prompt = async () => { window.__prompted++; }; e.userChoice = Promise.resolve({ outcome: 'accepted' }); window.dispatchEvent(e); });
+  await installRow().click();
   const btn = p.getByRole('button', { name: 'Install r0 on this device' });
   await btn.waitFor();
   await btn.click();

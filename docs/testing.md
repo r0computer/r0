@@ -23,6 +23,29 @@ Last run: 2026-12-24, build of 2026-12-20 (cce156f) to the current one: all chec
 has nothing to do with upgrades (T73 in security.md: a message sent right after tapping another chat went into the
 chat left behind), now covered by `tests/browser/chatswitch.mjs`.
 
+## Profile check (the live app's profile in a new build, and back)
+
+`tests/browser/profile.mjs` is the full version of the upgrade check for a new look of the app: one browser profile
+and one virtual passkey go from the live build to the new one and back again. Make two worktrees (outside `chat/`),
+OLD at `main` and NEW at the branch to check, link `node_modules` into each (the root one and every
+`packages/*/node_modules`), then:
+
+    node tests/browser/profile.mjs <oldWorktree> <newWorktree> <outDir>
+
+It starts and stops the stacks itself on ports 14179/18799 (the second and third start with `R0_KEEP_DATA=1`) and
+opens `http://localhost:14179/` (localhost, for the passkey).
+
+1. OLD: intro, passkey lock, the free credits, two chats, a folder holding one of them, Spell check on, Contrast
+   Stronger, a wallet on this device, sync on and one sync.
+2. NEW: unlock with the passkey; both chats with their answers, the folder with its chat, the balance (account row
+   and the credits at the foot), lock and wallet address in Account, the Settings rows (Spell check on, Contrast
+   Stronger, Sync On) and the settings in effect on the page; a new message in an old chat, and Sync now sends it to
+   the gateway's mailbox.
+3. OLD again (the way back): unlock; the same items, the message sent on NEW, the balance NEW left, Sync now works.
+
+Every step fails on a page error, a console error or the page-watch notice; screenshots per step in `<outDir>`. A
+run takes about 40 seconds. Last run: 2026-12-29, main (d3c9e39) to app-look (b26053f) and back: all checks pass.
+
 ## Rollback drill (an older gateway on today's data)
 
 Every deploy keeps the build it replaces in `~/work/releases/<utc-time>/` (the last 10): the app, the gateway, the

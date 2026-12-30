@@ -59,8 +59,8 @@ const settings = async () => {
   await acctItem(p, 'Settings');
 };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 await p.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 30000 }).catch(async () => { await p.reload(); await p.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 30000 }); });
 await p.reload();
@@ -72,7 +72,7 @@ if (await box.isDisabled()) fail('pin setting disabled although the worker contr
 await box.check();
 await p.getByText(`build root ${mA.root.slice(0, 16)}`, { exact: false }).waitFor({ timeout: 5000 });
 await box.scrollIntoViewIfNeeded();
-await p.screenshot({ path: `${out}/pin-setting.png` });
+await p.screenshot({ path: `${out}/pin-setting.png`, caret: 'initial' });
 
 // Serve B. While pinned the page stays A; B is not offered while its root is not logged.
 root = B;
@@ -85,7 +85,7 @@ const t1 = await bar.innerText();
 if (!/waiting, and this browser keeps the current one/.test(t1) || !/not in r0's public key log/.test(t1)) fail('bar before logging: ' + t1);
 if (await bar.getByRole('button', { name: 'Use the new version' }).count()) fail('unlogged build offered');
 if (!t1.includes(mB.root.slice(0, 16))) fail('bar does not name B root');
-await p.screenshot({ path: `${out}/pin-waiting-unlogged.png` });
+await p.screenshot({ path: `${out}/pin-waiting-unlogged.png`, caret: 'initial' });
 await bar.getByRole('button', { name: 'Not now' }).click();
 
 // r0 logs B's root (the gateway re-reads its manifest every minute).
@@ -105,7 +105,7 @@ await ready.waitFor({ timeout: 60000 });
 const t2 = await ready.innerText();
 if (!/files match its manifest; its root is in r0's public key log/.test(t2)) fail('ready text: ' + t2);
 await ready.scrollIntoViewIfNeeded();
-await p.screenshot({ path: `${out}/pin-ready.png` });
+await p.screenshot({ path: `${out}/pin-ready.png`, caret: 'initial' });
 if (await isB()) fail('switched before accepting');
 await ready.getByRole('button', { name: 'Use the new version' }).click();
 // The old page is still there for a moment after the click: wait for the new one, not for "a loaded page".

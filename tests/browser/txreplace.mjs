@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { decodeFunctionData, encodeFunctionResult, parseAbi, toFunctionSelector } from 'viem';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-txreplace';
 fs.mkdirSync(out, { recursive: true });
@@ -86,11 +86,11 @@ try {
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.getByRole('button', { name: 'Menu', exact: true }).click();
-  await acctItem(p, 'Account');
-  await p.getByRole('button', { name: 'Connect browser wallet' }).click();
+  await accountPage(p, 'Wallet');
+  await (await walletBtn(p, 'Connect browser wallet')).click();
   await p.locator('.wallet-card').getByText(ME).waitFor();
   await p.keyboard.press('Escape');
 

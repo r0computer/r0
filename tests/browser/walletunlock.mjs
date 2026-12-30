@@ -33,7 +33,7 @@ async function run(viewport, touch) {
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByRole('button', { name: 'Other options' }).click();
+  await p.getByRole('button', { name: 'Other ways' }).click();
   await p.getByRole('button', { name: 'Use a wallet signature' }).click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
   const unlock = p.getByRole('button', { name: 'Unlock' });

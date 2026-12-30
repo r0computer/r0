@@ -24,7 +24,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['mob
   for (const c of CLAIMS) await p.route('**' + c, (r) => r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"test: not asked"}' }));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Start without a lock|Device key only/).first().click();
   await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 120000 });
   await p.locator('.badge').click();
   // NIGHT-1ai: since the plain check rows (U-find), each row's technical label sits in its folded 'Details'.

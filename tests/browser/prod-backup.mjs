@@ -16,7 +16,7 @@ async function device() {
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Start without a lock|Device key only/).first().click();
   await p.locator('.badge').filter({ hasText: /Verified|Demo mode/ }).waitFor({ timeout: 60000 });
   await acctItem(p, 'Settings');
   return { ctx, p };

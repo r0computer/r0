@@ -6,7 +6,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-voice';
 fs.mkdirSync(out, { recursive: true });
@@ -47,7 +47,7 @@ async function open(viewport = { width: 1280, height: 820 }, touch = false) {
   p.on('console', (m) => { if (m.type() === 'error' && !/integrity check/.test(m.text())) errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForLoadState('networkidle');
   return p;
@@ -121,7 +121,7 @@ await p.waitForTimeout(500);
 assert.equal(await p.locator('textarea').inputValue(), 'keep me');
 
 // Settings: stored; Remove; next use asks again
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Voice input'); // APP-look: a row of Settings; its page holds the voice settings
 await p.getByText('The voice model is stored on this device.').waitFor();
 await p.getByRole('button', { name: 'Remove voice model' }).click();
 await p.getByText(/not downloaded/).waitFor();

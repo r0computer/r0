@@ -5,6 +5,7 @@
 //   R0_RPC_BASE=http://127.0.0.1:18545 R0_RPC_ETHEREUM=http://127.0.0.1:18545/eth R0_SOURCE_REGISTRY=http://127.0.0.1:18545/src bash scripts/demo-stack.sh start
 // Usage: node tests/browser/approvals.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { tool, walletRow } from './_look.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -77,12 +78,12 @@ try {
     p.on('request', (q) => { if (q.url().includes(':18545') || q.url().includes('/chain/') || q.url().includes('sourcify')) direct.push(q.url()); });
     await p.goto(url);
     await p.getByText('Skip intro').click();
-    await p.getByText('Device key only').click();
+    await p.getByText('Start without a lock').click();
     await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-    await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await tool(p, 'Wallet'); // APP-look: plus > Wallet
     const sheet = p.getByRole('dialog', { name: 'Wallet' });
     await sheet.waitFor();
-    await sheet.getByRole('tab', { name: 'Approvals' }).click();
+    await walletRow(sheet, 'Approvals');
     await p.getByLabel('Address (Base and Ethereum)').fill(ME);
     await p.getByRole('button', { name: 'Check approvals' }).click();
     const result = p.locator('.tx-result');
@@ -100,7 +101,7 @@ try {
     // W-suite B1 is off unless the gateway says walletActions: no Revoke button, the "soon" line stays
     assert.equal(await p.getByRole('button', { name: /^Revoke/ }).count(), 0, 'Revoke shown while switched off');
     await p.getByText('Revoke: soon.').waitFor();
-    assert.equal(await sheet.getByRole('tab', { name: 'Send' }).count(), 0, 'Send tab shown while switched off');
+    assert.equal(await sheet.getByRole('button', { name: 'Send', exact: true }).count(), 0, 'Send tab shown while switched off');
     assert.equal(await p.getByText('Something outside r0 changed').count(), 0, 'page watch warning');
     await p.screenshot({ path: `${out}/a4-approvals-${name}.png`, caret: 'initial' });
     await auditOrThrow(p, `approvals result ${name}`, { dialog: '[role=dialog]' });

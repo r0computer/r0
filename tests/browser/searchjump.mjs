@@ -11,7 +11,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   const p = await b.newPage({ viewport: { width, height }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
   p.setDefaultTimeout(10000); const errors = []; p.on('pageerror', (x) => errors.push(String(x))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const box = p.locator('.composer textarea');
   let n = 0;

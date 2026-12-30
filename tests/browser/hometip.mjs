@@ -15,7 +15,7 @@ async function chat(ua, viewport, touch) {
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
   const send = async (q) => { const n = await p.locator('.msg.assistant .mverify').count(); await p.locator('.composer textarea').fill(q); await p.locator('.composer textarea').press('Control+Enter'); await p.waitForFunction((n) => document.querySelectorAll('.msg.assistant .mverify').length > n, n, { timeout: 60000 }); };
   return { ctx, p, errors, send };

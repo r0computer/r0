@@ -14,7 +14,7 @@ try {
   p.on('request', (q) => { if (q.url().includes('/chain/') || q.url().includes('sepolia.base.org')) direct.push(q.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Start without a lock|Device key only/).first().click();
   await p.getByRole('textbox', { name: 'Message' }).fill('buy 1 USDC of ETH');
   await p.locator('.swap-chip').getByRole('button', { name: 'Get a quote' }).click();
   const sheet = p.getByRole('dialog', { name: 'Swap (test network)' });

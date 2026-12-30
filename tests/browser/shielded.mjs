@@ -11,8 +11,10 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem, acctCredits, waitCredits } from './_acct.mjs';
+import { acctItem, acctCredits, waitCredits, accountPage } from './_acct.mjs';
 import { createServer } from 'node:http';
+// APP-look: "Shielded is on" is the line in its Shielded state (big on an empty chat, small in the bar), labelled with SHIELDED_LINE
+const SH_ON = '.bigline.k-shield, .miniline.k-shield';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shielded';
 fs.mkdirSync(out, { recursive: true });
@@ -39,7 +41,7 @@ async function open(viewport, touch) {
   p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return p;
 }
@@ -48,7 +50,7 @@ const pickShielded = async (p) => {
   await p.locator('.model-btn').click();
   await p.locator('.sh-group').first().waitFor();
   await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
-  await p.locator('.sh-badge').waitFor();
+  await p.locator(SH_ON).waitFor();
 };
 
 const p = await open({ width: 1280, height: 860 }, false);
@@ -61,7 +63,7 @@ assert.match(await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simula
 await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
 await p.getByText('Shielded demo (simulated) is invite only.').first().waitFor();
 await p.locator('.picker-pop').getByRole('button', { name: 'Close model list' }).click();
-assert.equal(await p.locator('.sh-badge').count(), 0, 'an invite-only model was picked');
+assert.equal(await p.locator(SH_ON).count(), 0, 'an invite-only model was picked');
 await acctItem(p, 'Settings');
 const inv = p.locator('.sh-invite');
 await inv.waitFor();
@@ -99,7 +101,7 @@ if (await chip.count()) {
 }
 await shot(p, 'shielded-picker-1280');
 await row.click();
-await p.locator('.sh-badge').waitFor();
+await p.locator(SH_ON).waitFor();
 assert.match(await p.locator('.model-btn').getAttribute('aria-label'), /Shielded/);
 
 // 2. the preview: placeholders, nothing sent yet, the text stays in the box
@@ -136,7 +138,7 @@ await shot(p, 'shielded-sensitive-1280');
 await pv.getByRole('button', { name: 'Use a Verified model' }).click();
 await pv.waitFor({ state: 'detached' });
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
-assert.equal(await p.locator('.sh-badge').count(), 0);
+assert.equal(await p.locator(SH_ON).count(), 0);
 
 // 5c. S1f: no Shielded credits yet. The free Verified credits are not taken: nothing is sent, the balance stays. Then a
 // Shielded pack is bought in Credits (a payment wallet made on the device, the gateway's x402 route through the relay).
@@ -155,7 +157,7 @@ await pv.getByRole('button', { name: 'Accept and send' }).click();
 assert.equal(await p.evaluate(() => localStorage.getItem('r0-shield-policy-ok')), '1');
 await p.locator('.msg.assistant').getByText(/Not enough Shielded credits/).waitFor();
 assert.equal(await acctCredits(p), verifiedBefore, 'Verified credits were spent on Shielded');
-await acctItem(p, 'Account');
+await accountPage(p, 'Wallet');
 await p.getByRole('button', { name: 'Create a wallet' }).click();
 await p.locator('.wallet-card').waitFor();
 await p.getByRole('button', { name: 'Buy credits' }).click();
@@ -184,7 +186,7 @@ await memSheet.getByText('The launch at Northwind is my secret health project').
 await p.keyboard.press('Escape');
 await p.getByRole('dialog').waitFor({ state: 'detached' });
 await p.getByRole('button', { name: 'New chat', exact: true }).click(); // notes are picked from a chat's first question
-await p.getByText("What's on your mind?").waitFor();
+await p.locator('.empty .headline').waitFor(); // APP-look: the empty chat's headline (was "What's on your mind?")
 
 // 6. back to Shielded, send as shown. The demo stack's simulated provider answers with what reached it: only
 // placeholders, no e-mail address; the device puts the values back into the answer.
@@ -204,7 +206,10 @@ assert.match(said, /Placeholders I received: \(Maria Lopez, maria@example\.com, 
 assert.match(said, /I see no e-mail address or long number\./);
 assert.match(said, /No memory notes reached me\./, 'a memory note reached the Shielded provider');
 assert.ok(!said.includes('[PERSON_1]') && !said.includes('[EMAIL_1]'), 'placeholders left in the answer');
-await p.locator('.sh-note').last().waitFor();
+// APP-look: the Shielded note of an answer is in its "No receipt" sheet (answer row)
+await ans.getByRole('button', { name: 'No receipt. Why' }).click();
+await p.getByRole('dialog').locator('.sh-note').waitFor();
+await p.keyboard.press('Escape'); await p.getByRole('dialog').waitFor({ state: 'detached' });
 assert.equal(await p.locator('#shield-preview').count(), 0);
 // everything that left the page is relay ciphertext: no value, no placeholder in clear
 for (const b of sent) for (const v of ['Maria', 'maria@example.com', 'PERSON_1', 'Northwind']) assert.ok(!b.includes(Buffer.from(v)), `"${v}" in a request body`);
@@ -225,7 +230,7 @@ await p.route('**/api/config', async (r) => {
 await p.reload();
 for (let i = 0; i < 100 && (noShielded > 0 || cfgReads < 4); i++) await p.waitForTimeout(100);
 assert.equal(noShielded, 0, `the Shielded list was not asked for again (${cfgReads} config reads)`);
-await p.locator('.sh-badge').waitFor({ timeout: 30000 });
+await p.locator(SH_ON).waitFor({ timeout: 30000 });
 assert.equal(await p.locator('.moved-chip').count(), 0, 'the Shielded chat was moved to another model');
 await p.unroute('**/api/config');
 // S1-ux: nothing new here, so the preview opens only because of the "Always show" setting

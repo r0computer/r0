@@ -2,7 +2,7 @@
 // open the receipt, check it on the proof site. Counts the taps and fails on the two faults found on 2026-12-25:
 // "Show checks" opened below the fold (the tap looked like nothing happened), and checking a receipt on the proof site
 // took download + open site + pick a file (now one link holding the shareable receipt after the #).
-// Chromium uses a virtual passkey (the recommended choice); WebKit has none, so it takes "Device key only".
+// Chromium uses a virtual passkey (the recommended choice); WebKit has none, so it takes "Start without a lock".
 // usage: node tests/browser/newuser.mjs <app url, localhost for passkeys> [out dir]
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
@@ -25,43 +25,52 @@ const shot = (n) => browserName === 'chromium' ? p.screenshot({ path: `${out}/ne
 try {
   const t0 = Date.now();
   await p.goto(url);
-  // Intro: Next, Next, Set up this device.
-  for (const name of ['Next', 'Next', 'Set up this device']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await tap(btn, name); }
+  // Intro: Next, Next, Start.
+  for (const name of ['Next', 'Next', 'Start']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await tap(btn, name); }
   await flat('setup');
-  await tap(p.getByRole('button', { name: passkey ? /Use a passkey/ : /Device key only/ }), 'lock');
+  await tap(p.getByRole('button', { name: passkey ? /Use a passkey/ : /Start without a lock/ }), 'lock');
   const box = p.locator('textarea').first();
   await box.waitFor({ timeout: 60000 }); await flat('empty chat');
   // NIGHT-1i: 'balance 0' wrapped with the 0 alone on the next line at phone widths; each phrase now stays on one line.
-  const lineCheck = () => p.evaluate(() => { const el = [...document.querySelectorAll('.empty p.small.muted')].find((e) => e.textContent.includes('balance')); if (!el) return 'no balance line';
+  // APP-look: the empty chat no longer repeats model, price and balance; the balance is at the foot of the menu
+  // ("20 credits") and the price in the model list. The same sweep runs on the balance where it now stands.
+  await p.getByRole('button', { name: 'Menu', exact: true }).click();
+  const bal = p.locator('.acct-credits'); await bal.waitFor();
+  const lineCheck = () => p.evaluate(() => { const el = document.querySelector('.acct-credits'); if (!el) return 'no balance line';
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); const parts = []; let n; while ((n = w.nextNode())) for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); parts.push({ c: n.data[i], top: b.width ? Math.round(b.top) : null }); }
     const text = parts.map((x) => x.c).join(''); const bad = [];
-    for (const m of text.matchAll(/(\d+ credits? per message|balance \S+)/g)) { const tops = new Set(parts.slice(m.index, m.index + m[0].length).map((x) => x.top).filter((t) => t !== null)); if (tops.size > 1) bad.push(m[0]); }
+    if (!/\d+ credits?/.test(text)) return 'no balance line';
+    for (const m of text.matchAll(/(\d+ credits?( per message)?|balance \S+)/g)) { const tops = new Set(parts.slice(m.index, m.index + m[0].length).map((x) => x.top).filter((t) => t !== null)); if (tops.size > 1) bad.push(m[0]); }
     return bad.join(', '); });
-  // Swept over line widths (the line sits in a fixed-width column, so the viewport alone does not move the breaks):
-  // where it breaks depends on the model name and the balance.
   const broken = [];
   // NIGHT-1ag: widths through a constructed style sheet, not a style attribute on the app's element: r0's page watch
   // rightly reports any outside change to the page, and the notice then covered the input in every later screenshot.
   await p.evaluate(() => { window.__nuSheet = new CSSStyleSheet(); document.adoptedStyleSheets = [...document.adoptedStyleSheets, window.__nuSheet]; });
-  for (let w = 160; w <= 420; w += 4) { await p.evaluate((w) => window.__nuSheet.replaceSync(`.empty p.small.muted { max-width: ${w}px !important }`), w); const bad = await lineCheck(); if (bad) broken.push(`${w}px: ${bad}`); }
+  for (let w = 60; w <= 300; w += 4) { await p.evaluate((w) => window.__nuSheet.replaceSync(`.acct-credits { max-width: ${w}px !important; min-width: 0 !important; flex: none !important }`), w); const bad = await lineCheck(); if (bad) broken.push(`${w}px: ${bad}`); }
   await p.evaluate(() => window.__nuSheet.replaceSync(''));
+  await p.keyboard.press('Escape'); await p.waitForFunction(() => !document.querySelector('.drawer.open'), null, { timeout: 5000 });
   assert.deepEqual(broken, [], 'phrase broken across lines');
   // Free credits arrive by themselves; the user types and sends.
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 120000 });
   await tap(box, 'box'); await box.fill('What is a TEE, in one sentence?');
   await tap(p.getByRole('button', { name: /^Send/ }).first(), 'send');
-  await p.getByRole('button', { name: 'Show checks' }).last().waitFor({ timeout: 60000 });
+  // APP-look: the answer is done when its row has the Receipt
+  const ans = p.locator('.msg.assistant').last();
+  await ans.locator('.receipt-act').waitFor({ timeout: 60000 });
   const firstAnswerS = (Date.now() - t0) / 1000;
   assert.equal(await p.getByText(/Something outside r0 changed this page/).count(), 0, 'page watch notice in a clean first run');
   await shot('answer'); await flat('answer');
   // Show checks: the panel is in view after the tap (it opened below the fold before).
-  await tap(p.getByRole('button', { name: 'Show checks' }).last(), 'show checks');
+  // APP-look: More > Show checks (one tap more than the old pill)
+  await tap(ans.locator('.answer-more'), 'more');
+  await tap(p.getByRole('menuitem', { name: 'Show checks' }), 'show checks');
   const panel = p.locator('section.vpanel').last();
   await panel.waitFor();
   await p.waitForFunction(() => { const r = [...document.querySelectorAll('section.vpanel')].pop().getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight * 0.6; }, null, { timeout: 5000 }).catch(async () => { throw new Error('checks panel opened out of view, top ' + (await panel.boundingBox())?.y); });
   await shot('checks'); await flat('checks');
   // Receipt, then one tap to the proof site.
-  await tap(p.locator('.meta button.link', { hasText: 'Receipt' }).last(), 'receipt');
+  await ans.locator('.receipt-act:not(.r-wait)').waitFor({ timeout: 30000 });
+  await tap(ans.locator('.receipt-act'), 'receipt');
   const sheet = p.getByRole('dialog', { name: 'Answer receipt' });
   const link = sheet.getByRole('link', { name: 'Check on proof.r0.computer' });
   await link.waitFor(); await link.scrollIntoViewIfNeeded(); await shot('receipt');

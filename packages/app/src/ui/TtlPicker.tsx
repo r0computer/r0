@@ -60,13 +60,14 @@ export function useTtlPicker({ ttl, left, disabled, onPick }: { ttl: Ttl; left?:
       <div ref={menu} id="ttl-menu" class={`ttl-menu ${phone ? 'sheet' : 'pop'}`} role="menu" aria-label="Delete this chat after" onKeyDown={onKey}
         style={!phone && pos ? { left: `${pos.left}px`, bottom: `${pos.bottom}px` } : undefined}>
         {phone && <span class="grab" aria-hidden="true" />}
-        <p class="ttl-menu-title small muted">Delete this chat after</p>
+        <p class={`ttl-menu-title ${phone ? 'ttl-head' : 'small muted'}`}>Delete this chat after</p>
         {TTL_CHOICES.map(([t, label]) => (
           <button key={String(t)} role="menuitemradio" aria-checked={ttl === t} onClick={() => pick(t)}>
             {label}{ttl === t && <Icon name="check" size={14} />}
           </button>
         ))}
-        {phone && <button role="menuitem" class="menu-cancel" onClick={() => close()}>Close</button>}
+        {/* screens2: the sheet header's close button instead of a Close bar (last for the keyboard) */}
+        {phone && <button role="menuitem" class="x acct-x" onClick={() => close()} aria-label="Close"><Icon name="close" size={22} /></button>}
       </div>
     </>
   ) : null;

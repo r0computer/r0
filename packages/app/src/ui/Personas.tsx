@@ -78,12 +78,13 @@ export function PersonasSheet({ list, current, onUse, onChanged }: { list: perso
 
   return (
     <div>
-      <p class="small muted">A persona is a set of instructions sent to the model at the start of a chat. Yours are stored on this device (and synced, encrypted, if sync is on), inside the encrypted history. A chat keeps the instructions it started with.</p>
-      <button class="btn" onClick={() => setDraft({ name: '', prompt: '' })}><Icon name="plus" size={14} />New persona</button>
-      <h3>Yours</h3>
+      {/* screens2: rows first, the long text below them, one white button */}
+      <h3 class="sgroup">Yours</h3>
       {mine.length ? <ul class="personas">{mine.map(row)}</ul> : <p class="small muted">None yet.</p>}
-      <h3>Built in</h3>
+      <button class="btn" onClick={() => setDraft({ name: '', prompt: '' })}><Icon name="plus" size={14} />New persona</button>
+      <h3 class="sgroup">Built in</h3>
       <ul class="personas">{builtins.map(row)}</ul>
+      <p class="small muted">A persona is a set of instructions sent to the model at the start of a chat. Yours are stored on this device (and synced, encrypted, if sync is on), inside the encrypted history. A chat keeps the instructions it started with.</p>
     </div>
   );
 }

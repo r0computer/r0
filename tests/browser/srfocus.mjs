@@ -15,8 +15,8 @@ if (passkey) { const cdp = await ctx.newCDPSession(p); await cdp.send('WebAuthn.
 const focused = () => p.evaluate(() => { const e = document.activeElement; return !e || e === document.body ? 'page' : `${e.tagName.toLowerCase()} ${(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 60)}`; });
 try {
   await p.goto(url);
-  for (const name of ['Next', 'Next', 'Set up this device']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }
-  await p.getByRole('button', { name: passkey ? /Use a passkey/ : /Device key only/ }).tap();
+  for (const name of ['Next', 'Next', 'Start']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }
+  await p.getByRole('button', { name: passkey ? /Use a passkey/ : /Start without a lock/ }).tap();
   const box = p.locator('textarea').first(); await box.waitFor({ timeout: 60000 });
   await p.waitForTimeout(500);
   assert.equal(await focused(), 'h1 r0 chat', 'focus after set-up');
@@ -39,14 +39,14 @@ try {
   const stop = p.getByRole('button', { name: 'Stop', exact: true });
   await stop.waitFor({ timeout: 30000 });
   await stop.focus();
-  await p.getByRole('button', { name: 'Show checks' }).last().waitFor({ timeout: 60000 });
+  await p.locator('.msg.assistant .receipt-act').last().waitFor({ timeout: 60000 }); // APP-look: the answer's row (was the Show checks pill)
   await p.waitForTimeout(500);
   assert.match(await focused(), /^h2 Answer from /, 'focus after the answer ended');
   // The box keeps the focus when it had it.
   await box.tap(); await box.fill('And in two?');
   await p.getByRole('button', { name: /^Send/ }).first().tap();
   await box.focus();
-  await p.getByRole('button', { name: 'Show checks' }).nth(1).waitFor({ timeout: 60000 });
+  await p.locator('.msg.assistant .receipt-act').nth(1).waitFor({ timeout: 60000 });
   await p.waitForTimeout(500);
   assert.equal(await p.evaluate(() => document.activeElement?.tagName), 'TEXTAREA', 'focus taken from the message box');
   assert.deepEqual(errors, []);

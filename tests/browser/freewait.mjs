@@ -14,7 +14,7 @@ async function run(kind) {
   const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   let blocked = true, claims = 0;
   await p.route('**/credits/free', (r) => { claims++; return blocked ? r.abort('internetdisconnected') : r.continue(); });
-  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   const notice = p.locator('.chip.notice', { hasText: 'have not arrived yet' });
   await notice.waitFor({ timeout: 60000 });
   assert.equal(await p.getByText('You are out of credits.', { exact: true }).count(), 0, 'out-of-credits notice while the claim waits');
@@ -30,7 +30,7 @@ async function run(kind) {
   const t0 = Date.now();
   await p.getByText(/Your 20 free credits for today are here\./).waitFor({ timeout: kind === 'offline' ? 8000 : 15000 });
   const s = (Date.now() - t0) / 1000;
-  await p.getByText(/Account · 20 credits/).first().waitFor({ timeout: 5000 });
+  await p.locator('.acct-credits[data-credits="20"]').waitFor({ state: 'attached', timeout: 5000 }); // APP-look: the balance at the foot of the menu
   assert.equal(await notice.count(), 0, 'notice stays after the credits arrived');
   assert.ok(claims > before);
   assert.deepEqual(errors, []);
@@ -44,15 +44,15 @@ async function doubt() {
   const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   let blocked = false;
   await p.route(/\/(relay|ohttp|v1)\b|\/api\/(?!credits\/free)/, (r) => blocked ? r.abort('internetdisconnected') : r.continue());
-  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
-  await p.getByText(/Account · 20 credits/).first().waitFor({ timeout: 60000 });
+  await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
+  await p.locator('.acct-credits[data-credits="20"]').waitFor({ state: 'attached', timeout: 60000 }); // APP-look: the balance at the foot of the menu
   await p.locator('.badge').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });
   blocked = true;
   const box = p.getByLabel('Message', { exact: true }); await box.fill('hello'); await p.locator('.send').click();
   await p.getByRole('button', { name: 'Try again' }).first().waitFor({ timeout: 60000 });
   const t0 = Date.now(); blocked = false;
   await p.getByText(/1 credit returned/).waitFor({ timeout: 32000 });
-  await p.getByText(/Account · 20 credits/).first().waitFor({ timeout: 5000 });
+  await p.locator('.acct-credits[data-credits="20"]').waitFor({ state: 'attached', timeout: 5000 }); // APP-look: the balance at the foot of the menu
   assert.deepEqual(errors, []); await ctx.close();
   return { kind: 'doubt', backS: (Date.now() - t0) / 1000 };
 }

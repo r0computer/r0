@@ -42,6 +42,12 @@ export function useNarrow(): boolean {
   return n;
 }
 
+/** The badge's full words (also the line's spoken label): busy states first, then stateLabel. */
+export function badgeLong(v: Verified | undefined, busy: boolean | undefined, before?: { state: string }): string {
+  const prev = busy && !v && before && (before.state === 'verified' || before.state === 'degraded');
+  return busy ? (prev ? 'Verified · rechecking…' : 'Verifying enclave…') : stateLabel(v).text;
+}
+
 export function Badge({ v, busy, onClick, before, model }: { model?: string; v?: Verified; busy?: boolean; onClick: () => void; before?: { state: string } }) {
   const s = stateLabel(v);
   // P3: while the first check runs, say that this device verified this model before (the send still waits for it).

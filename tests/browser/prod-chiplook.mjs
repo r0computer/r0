@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const out = process.argv[2] ?? '/tmp/r0look';
 const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, deviceScaleFactor: 2 }); const p = await ctx.newPage();
 p.setDefaultTimeout(15000);
-await p.goto('https://app.r0.computer/'); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.goto('https://app.r0.computer/'); await p.getByText('Skip intro').click(); await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 40000 });
 await p.locator('.model-btn').click(); await p.locator('.picker-list').waitFor();
 await p.waitForFunction(() => ![...document.querySelectorAll('.picker-opt .hw')].some((e) => /Checking/.test(e.textContent)), null, { timeout: 50000 }).catch(() => {});

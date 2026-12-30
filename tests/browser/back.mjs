@@ -1,6 +1,7 @@
 // E2E (demo stack): U-back (Back closes the open sheet on a phone), U-pagekeep (an info page does not stop an answer or
 // drop an incognito chat), U-reopen (a reload shows the same chat; never an incognito one; nothing left after a wipe).
 // Usage: node tests/browser/back.mjs <appUrl> <outDir> [--no-send]   (--no-send: production, only the Back part, no message)
+import { setTool, closeTools } from './_look.mjs';
 import { chromium, browserName } from './_browser.mjs';
 import { acctItem } from './_acct.mjs';
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ async function start(viewport, touch) {
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('dialog', (d) => d.accept());
   await p.goto('about:blank'); await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).first().waitFor({ timeout: 30000 });
   const box = p.locator('.composer textarea');
   const ask = async (t) => { await box.fill(t); await p.locator('.send').click(); await p.locator('.send.stop').waitFor(); };
@@ -35,7 +36,7 @@ async function tapAfterClose() {
     await p.locator('header .badge').click(); await p.locator('.sheet[role=dialog]').waitFor(); await settled(1);
     await p.evaluate(() => { const go = history.go.bind(history); history.go = (n) => { history.go = go; go(n); location.hash = '#/verify'; }; });
     await p.keyboard.press('Escape');
-    await p.locator('textarea.paste').waitFor({ state: 'attached', timeout: 5000 }); await p.waitForTimeout(300);
+    await p.getByRole('heading', { name: 'Verify an answer receipt' }).waitFor({ timeout: 5000 }); await p.waitForTimeout(300);
     assert.equal(await p.evaluate(() => location.hash), '#/verify');
     await p.evaluate(() => { location.hash = '#/'; }); await p.locator('header .badge').waitFor();
   }
@@ -49,7 +50,7 @@ async function phoneBack() {
   const layers = [
     ['model list', () => p.locator('.model-btn').click(), '.picker .sheet, .picker [role=grid]'],
     ['verification', () => p.locator('header .badge').click(), '.sheet[role=dialog]'],
-    ['timer', () => p.locator('.ttl-pill').click(), '#ttl-menu'],
+    ['tools', () => p.locator('.plus').click(), '.tools'], // APP-look: the timer moved behind the plus, into this sheet
     ['side menu', () => p.getByRole('button', { name: 'Menu', exact: true }).click(), '.drawer.open'],
   ];
   for (const [name, open, sel] of layers) {
@@ -67,6 +68,7 @@ async function phoneBack() {
   await p.goBack(); await p.locator('.acct-menu').waitFor({ state: 'hidden' }); assert.equal(await p.locator('.drawer.open').count(), 1);
   // a page from the menu, Back to the chat, and the chat is still there
   await p.locator('.acct-row').click(); await settled(2);
+  await p.locator('.acct-menu').getByRole('menuitem', { name: 'About r0' }).click(); // APP-look four fixes (2): a row's page in the same menu, no history step
   await p.locator('.acct-menu').getByRole('menuitem', { name: 'How it works' }).click();
   await p.locator('.page h1').waitFor(); await p.waitForTimeout(300);
   assert.match(p.url(), /#\/how/);
@@ -107,7 +109,7 @@ async function pageKeeps() {
   // incognito: kept behind a page, never remembered
   await p.locator('.hrow .hist').first().click(); await p.locator('.user-text').waitFor();
   await p.getByRole('button', { name: 'New chat', exact: true }).click();
-  await p.locator('.incog-toggle').click(); await ask('secret plan'); await idle();
+  await setTool(p, 'Incognito', true); await closeTools(p); await ask('secret plan'); // APP-look: Tools > Incognito await idle();
   assert.equal(await p.evaluate(() => sessionStorage.getItem('r0-open-chat')), null);
   await acctItem(p, 'Status'); await p.locator('.page h1').waitFor(); await p.goBack(); await p.locator('.user-text').waitFor();
   assert.deepEqual(await users(), ['secret plan']);

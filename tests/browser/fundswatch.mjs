@@ -12,7 +12,7 @@ const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, permissions: browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : [], extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
-await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor();
 await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor();
 await p.getByRole('button', { name: 'Create a wallet' }).click(); await p.locator('.wallet-card').waitFor();

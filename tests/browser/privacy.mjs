@@ -1,5 +1,6 @@
 // E2E (demo stack): incognito chats are never written to storage; panic wipe removes everything r0 keeps in the browser.
 // Inspects IndexedDB and localStorage directly. Usage: node tests/browser/privacy.mjs <appUrl> <outDir>
+import { setTool, closeTools } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,11 +30,11 @@ const storage = () => p.evaluate(async () => {
 
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
 // --- incognito ---
-await p.getByRole('button', { name: 'Incognito' }).click();
+await setTool(p, 'Incognito', true); await closeTools(p); // APP-look: Incognito is behind the plus
 await p.getByText('Incognito: this chat is not saved').waitFor();
 await p.locator('textarea').fill('incognito secret question ZQX');
 await p.keyboard.press('Control+Enter');
@@ -57,7 +58,7 @@ await p.getByText('incognito secret question ZQX').waitFor({ state: 'detached' }
 await p.getByText('Incognito: this chat is not saved').waitFor();
 r.incognito = { vaultChatKeys: 0, listed: 0, searchable: false, leavePrompt: true };
 // turning incognito off, then a normal chat is saved
-await p.getByRole('button', { name: 'Incognito' }).click();
+await setTool(p, 'Incognito', false); await closeTools(p);
 await p.locator('textarea').fill('normal saved chat');
 await p.keyboard.press('Control+Enter');
 await p.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 30000 });
@@ -99,9 +100,9 @@ m.on('dialog', (d) => d.accept());
 const overflow = () => m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
 await m.goto(url);
 await m.getByText('Skip intro').click();
-await m.getByText('Device key only').click();
+await m.getByText('Start without a lock').click();
 await m.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-await m.getByRole('button', { name: 'Incognito' }).click();
+await setTool(m, 'Incognito', true); await closeTools(m);
 await m.getByText('Incognito: this chat is not saved').waitFor();
 await m.locator('textarea').fill('mobile incognito');
 await m.keyboard.press('Control+Enter');

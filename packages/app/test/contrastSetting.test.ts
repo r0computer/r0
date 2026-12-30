@@ -42,7 +42,11 @@ describe('contrast (NIGHT-52a)', () => {
     const css = readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
     const root = vars(css.match(/:root \{([\s\S]*?)\n\}/)![1]);
     const s = vars(STRONGER);
-    for (const ground of [root['--bg'], root['--surface'], root['--surface-2']]) {
+    // APP-look: also on the new surfaces (box, sheet, tiles)
+    for (const ground of [root['--bg'], root['--surface'], root['--surface-2'], root['--box'], root['--sheet'], root['--tile'], root['--tile-2']]) {
+      expect(ground).toMatch(/^#/);
+      expect(ratio(s['--mut-s'], ground)).toBeGreaterThanOrEqual(9);
+      expect(ratio(s['--edge'], ground)).toBeGreaterThanOrEqual(3);
       expect(ratio(s['--line'], ground)).toBeGreaterThanOrEqual(3);
       expect(ratio(s['--line-strong'], ground)).toBeGreaterThanOrEqual(4.5);
       expect(ratio(s['--mut'], ground)).toBeGreaterThanOrEqual(9);

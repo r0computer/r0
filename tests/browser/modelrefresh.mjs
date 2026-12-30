@@ -19,7 +19,7 @@ await p.route('**/api/config', async (r) => {
   await r.fulfill({ response: res, json: j });
 });
 await p.goto(url);
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 await p.locator('.model-btn').click();
 await p.locator('.picker-opt', { hasText: 'Demo model 2' }).click();

@@ -2,6 +2,7 @@
 // checks the simulated enclave, sends the description sealed (E2EE v4), opens the sealed PNG on the device and shows it
 // with a Download button. Nothing is sent to the chat.
 // usage: node tests/browser/imagegen.mjs <app url> <out dir>
+import { openTools } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-imagegen'] = process.argv.slice(2);
@@ -15,12 +16,15 @@ for (const [tag, viewport] of [['desktop', { width: 1280, height: 860 }], ['mobi
   const fail = async (m) => { console.log('FAIL', tag, m, errors); await p.screenshot({ path: `${out}/${tag}-fail.png`, caret: 'initial' }).catch(() => {}); await b.close(); process.exit(1); };
   const sent = []; p.on('request', (q) => { if (q.url().includes('/api/relay')) sent.push(q.postData()?.length ?? 0); });
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 }).catch(() => {});
-  const toggle = p.locator('.image-toggle');
-  await toggle.waitFor({ timeout: 10000 }).catch(() => fail('no Image option'));
+  // APP-look: Make image is a tile behind the plus
+  const tile = p.locator('.tools .tools-tile').filter({ hasText: /^Make image/ });
+  const toggle = { click: async () => { await openTools(p); await tile.click(); } };
+  await openTools(p); await tile.waitFor({ timeout: 10000 }).catch(() => fail('no Image option'));
+  if (await tile.isDisabled()) await fail('Make image is offered but off: ' + await tile.innerText());
   await toggle.click();
   const panel = p.locator('.image-gen');
   await panel.waitFor({ timeout: 5000 }).catch(() => fail('no image panel'));

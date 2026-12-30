@@ -1,6 +1,7 @@
 // E2E (demo stack): copy, regenerate, edit last message, stop, keyboard shortcuts. Asserts, and screenshots the new states.
 // Usage: node tests/browser/actions.mjs <appUrl> <outDir>
 import { chromium, browserName } from './_browser.mjs';
+import { ownActions } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
@@ -19,7 +20,7 @@ const waitIdle = () => p.locator('.send:not(.stop)').waitFor({ timeout: 30000 })
 
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
 // send
@@ -53,6 +54,7 @@ await p.screenshot({ path: `${out}/11-editing-desktop.png` });
 await p.keyboard.press('Escape');
 assert.equal(await p.getByText('Editing your last message').count(), 0);
 // edit and send
+await ownActions(p); // APP-look: the own message's buttons show on hover
 await p.getByRole('button', { name: 'Edit your last message' }).click();
 await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA'); // the app puts the cursor at the end one frame later
 await p.locator('textarea').fill('first question, edited with four more words');
@@ -83,7 +85,7 @@ await p.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor();
 await p.screenshot({ path: `${out}/12-shortcuts-desktop.png` });
 await p.keyboard.press('Escape');
 await p.keyboard.press('Control+Shift+O');
-await p.getByText("What's on your mind?").waitFor();
+await p.locator('.bigline .headline').filter({ hasText: 'Ask anything.' }).waitFor(); // APP-look: the empty chat's headline
 // a Russian layout: Ctrl+K gives key 'л' on the physical K key; search must still open (Ctrl and Cmd both set, so the
 // test holds on either platform)
 await p.locator('.msgs').click({ position: { x: 5, y: 5 } });

@@ -5,7 +5,7 @@ import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-import'] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
 const N = 1000, T = 1750000000;
@@ -24,9 +24,10 @@ const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const errors = []; p.on('pageerror', (x) => errors.push(String(x))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await p.goto(url);
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-const settings = async () => { await acctItem(p, 'Settings'); await p.getByRole('button', { name: 'Import from ChatGPT or Claude' }).click(); };
+const settings = async () => { await settingsPage(p, 'Back up, restore, import'); // APP-look: Settings > Back up, restore, import
+  await p.getByRole('button', { name: 'Import from ChatGPT or Claude' }).click(); };
 await settings();
 // the app's own free-credit claim at start is not part of the import: wait for it before counting requests
 await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });

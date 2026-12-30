@@ -2,14 +2,15 @@
 // simulated enclave then appends one ("deploy test"), and after Re-verify the sheet lists it.
 // usage: node tests/browser/deploylog.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
+import { everyCheck } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-deploylog'] = process.argv.slice(2);
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 900 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); process.exit(1); };
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const send = async (text, n) => {
   await p.locator('textarea').fill(text);
@@ -19,13 +20,14 @@ const send = async (text, n) => {
 };
 await send('First message for the deploy log test', 0);
 await p.locator('.badge').click();
+await everyCheck(p); // APP-look: the deploy log note is on the check sheet's "Every check, one by one" page
 const note = p.locator('.since-last .deploy-log');
 await note.waitFor({ timeout: 10000 });
 if (!/^No new entries in this enclave's attested deploy log since your last chat \(\d+ entries\)\.$/.test((await note.innerText()).trim())) await fail('same: ' + await note.innerText());
 await p.keyboard.press('Escape');
 await send('deploy test please', 1);
 await p.locator('.badge').click();
-await p.getByText('Re-verify now').click();
+await everyCheck(p); await p.getByText('Re-verify now').click();
 await p.getByText('Re-verify now').waitFor({ timeout: 30000 });
 await p.waitForFunction(() => /logged 1 new deploy action in this enclave/.test(document.querySelector('.since-last .deploy-log')?.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
 const t = (await note.innerText()).replace(/\s+/g, ' ');

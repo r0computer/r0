@@ -6,9 +6,9 @@ const url = process.argv[2] ?? 'https://app.r0.computer/';
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 820 } });
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await p.getByText(/Skip intro|Start without a lock|Device key only/).first().waitFor({ timeout: 30000 });
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('textarea').waitFor({ timeout: 30000 });
 await p.locator('.badge').filter({ hasText: /Verified|Partly|Demo/ }).waitFor({ timeout: 60000 }).catch(() => {});
 for (const h of ['#/how', '#/verify', '#/status']) { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(2000); }

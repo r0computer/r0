@@ -27,8 +27,8 @@ if (browserName === 'chromium') {
 }
 await p.addInitScript((on) => { try { localStorage.setItem('r0-pace', on === 'on' ? '1' : '0'); } catch {} }, pace);
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 
 const q = (a) => { const s = [...a].sort((x, y) => x - y); return (f) => (s.length ? Math.round(s[Math.min(s.length - 1, Math.floor(f * s.length))]) : null); };

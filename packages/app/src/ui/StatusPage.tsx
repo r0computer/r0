@@ -9,9 +9,12 @@ import * as vault from '../lib/vault.ts';
 import { recheckState, recheckDue, type RecheckState } from '../lib/revocation.ts';
 import { API, publicGet, cachedConfig, loadConfig, providerName, type Config } from '../lib/api.ts';
 import { verifyModel, verifyProvider, type Verified } from '../lib/verify.ts';
-import { buckets, summary, stateWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget, type Variant } from '../lib/status.ts';
+import { buckets, summary, pointWord, changeLines, logLines, overview, cardId, type StatusData, type StatusTarget, type Variant } from '../lib/status.ts';
 import { advisoryLinks } from '../../../attest/src/intelTcb.ts';
 import { localDateTime } from '../lib/localTime.ts';
+import { shortName } from '../lib/shortName.ts';
+import { Sheet } from './Sheet.tsx';
+import { PageRows, usePageRow } from './PageParts.tsx';
 
 const ago = (iso?: string) => {
   if (!iso) return 'not yet';
@@ -51,7 +54,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
     <li class="scard" id={cardId(t.id)} tabIndex={-1}>
       <div class="prow">
         <div><b>{t.name}</b> <span class="small muted">{t.kind === 'provider' ? (t.provider === 'chutes' ? 'one model instance' : 'router attestation') + (cfg && !cfg.models.some((m) => m.provider === t.provider) ? ' (answers soon)' : '') : `via ${providerName(cfg, t.provider)}`}</span></div>
-        <span class={`spill ${last ? stateWord(last.state).cls : 'none'}`}><Icon name={last ? stateWord(last.state).icon : 'dash'} size={12} />{last ? stateWord(last.state).word : 'No data'}</span>
+        <span class={`spill ${last ? pointWord(last).cls : 'none'}`}><Icon name={last ? pointWord(last).icon : 'dash'} size={12} />{last ? pointWord(last).word : 'No data'}</span>
       </div>
       <Strip t={t} />
       <p class="small">{s.text24}. Last 7 days: {s.text7}.{last?.why ? ` Last issue: ${last.why}.` : ''}{!offered ? ' No longer offered.' : ''}</p>
@@ -83,7 +86,7 @@ function Target({ t, cfg }: { t: StatusTarget; cfg?: Config }) {
           <caption class="sr-only">Checks of {t.name}, newest first</caption>
           <thead><tr><th scope="col">Time (your clock)</th><th scope="col">Result</th><th scope="col">Measurement</th><th scope="col">Note</th></tr></thead>
           <tbody>{[...t.points].reverse().slice(0, 48).map((p) => (
-            <tr key={p.t}><td>{localDateTime(p.t)}</td><td>{stateWord(p.state).word}</td><td class="mono">{p.m ?? ''}</td><td>{p.why ?? ''}</td></tr>
+            <tr key={p.t}><td>{localDateTime(p.t)}</td><td>{pointWord(p).word}</td><td class="mono">{p.m ?? ''}</td><td>{p.why ?? ''}</td></tr>
           ))}</tbody>
         </table>
       )}
@@ -122,40 +125,85 @@ export function StatusPage() {
   // NIGHT-4c: a provider is checked here only while it answers no messages; once its models are listed the old card
   // (no check in the last day) would still say "not answering yet" for up to 7 days.
   const providers = data?.targets.filter((t) => t.kind === 'provider' && t.points.some((p) => Date.now() - Date.parse(p.t) < 24 * 3600_000)) ?? [];
+  // APP-rest point 4 (owner, 30 December): the result first (how many machines answered in the last round, and when),
+  // then one line per model (short name, provider, the last 7 days, its word); a tap opens today's card. Today's
+  // paragraphs, the legend and the overview are behind "How this page works".
+  const [open, setOpen] = usePageRow('status', ['how', 'earlier']);
+  const [card, setCard0] = useState<string>();
+  // A link can name one card (#/status/st-<id>; the status feed's entries do): it opens once the data is there.
+  const cardInHash = () => /^#\/status\/(st-[A-Za-z0-9_-]+)/.exec(location.hash)?.[1];
+  useEffect(() => {
+    // as usePageRow: once open, the address goes back to #/status, so closing (or Back on a touch screen) can't reopen it
+    const f = () => { const c = cardInHash(), t = c && data?.targets.find((x) => cardId(x.id) === c); if (t) { setCard0(t.id); history.replaceState(history.state, '', '#/status'); } };
+    f(); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f);
+  }, [data]);
+  const setCard = setCard0;
+  const all = [...models, ...providers];
+  const names = models.map((t) => t.name);
+  // lastRun is written after the round's points: a load in between has points but no lastRun, so take the newest point
+  const lastRun = data?.lastRun || all.map((t) => t.points.at(-1)?.t ?? '').sort().at(-1) || undefined;
+  const round = lastRun ? all.filter((t) => t.points.at(-1)?.t === lastRun) : [];
+  const answered = round.filter((t) => t.points.at(-1)!.state !== 'unreachable').length;
+  const groups = overview(models);
+  const cardT = card ? all.find((t) => t.id === card) : undefined;
+  const nameOf = (t: StatusTarget) => (t.kind === 'provider' ? t.name : shortName(t.name, names));
+  const line = (t: StatusTarget) => {
+    const last = t.points.at(-1), w = last ? pointWord(last) : undefined;
+    return <li key={t.id}><button class="sline" onClick={() => setCard(t.id)} aria-label={`${nameOf(t)}, ${providerName(cfg, t.provider)}: ${w?.word ?? 'No data'}. Open its card`}>
+      <span class="sl-name"><b>{nameOf(t)}</b><span class="muted">{t.kind === 'provider' ? 'Provider check' : providerName(cfg, t.provider)}</span></span>
+      <Week t={t} />
+      <span class={`sl-word ${w?.cls ?? 'none'}`}>{w?.word ?? 'No data'}</span>
+    </button></li>;
+  };
   return (
-    <div class="page">
+    <div class="page status-page">
       <a href="#/" class="back"><Icon name="back" size={14} /><Mark size={16} />r0</a>
       <h1>Status</h1>
+      {err && <p class="error" role="alert">Could not load the status: {err}</p>}
+      {!data && !err && <p role="status">Loading…</p>}
+      {data && <>
+        <p class="page-big">{round.length ? `${answered} of ${round.length} machines answered in the last round, ${ago(lastRun)}.` : 'No round has run yet.'}</p>
+        {groups.length > 0 && <p class="page-sub">{groups.map((g) => `${g.items.length} ${g.word.toLowerCase()}`).join(', ')}.{data.mode === 'demo' ? ' Demo mode: simulated enclaves.' : ''}</p>}
+        {models.length ? <ul class="slines" aria-label="Models">{models.map(line)}</ul> : <p class="small">No checks yet.</p>}
+        {providers.length > 0 && <><h2>Providers not answering yet</h2><ul class="slines">{providers.map(line)}</ul></>}
+      </>}
+      <PageRows open={open} setOpen={setOpen} pages={{
+        how: { title: 'How this page works', body: () => <>
       <p>Every 30 minutes r0 asks each enclave for a fresh attestation and checks it with the same code your device runs before every chat. This page shows those results for the last 7 days. They are r0's own observations: use <b>Check now on this device</b> to run the check yourself. Each card also lists when the provider's measured software changed (enclave measurement, container configuration, deployed code, inference engine, GPU driver and VBIOS, TDX module, AMD SEV-SNP firmware) and when Intel's verdict on the platform, or r0's verdict on an AMD platform, changed, so you can see when the code you trust was replaced, not only that it verifies.</p>
       <p class="small">Each card's latest result is also available signed, in the standard IETF attestation result format (EAR, a JWT signed with EdDSA), for other tools to read. The signing key is in r0's public key log; <span class="mono">r0 ear</span> checks them all from a computer.</p>
       <p class="small">Follow changes without visiting: <a href={`${API}/status/feed.xml`} type="application/atom+xml">status feed (Atom)</a>, with every change of a result and of the measured software. A model served by several enclaves answers from either one: moving between software seen in the last day is not listed again.</p>
-      {err && <p class="error" role="alert">Could not load the status: {err}</p>}
-      {data && <>
+          {data && <>
         <p class="small muted">Last round: {ago(data.lastRun)}. {data.mode === 'demo' ? 'Demo mode: no real provider is connected, so results are for simulated enclaves.' : ''}</p>
         <ul class="legend small" aria-label="Legend">
-          <li><span class="cell ok" aria-hidden="true" />Verified (full bar)</li>
+          <li><span class="cell ok" aria-hidden="true" />Verified, or Verified, with notes (full bar)</li>
           <li><span class="cell warn" aria-hidden="true" />Partly verified or demo (shorter bar)</li>
           <li><span class="cell bad" aria-hidden="true" />Failed or unreachable (shortest bar)</li>
           <li><span class="cell none" aria-hidden="true" />No check</li>
         </ul>
-        {models.length > 0 && <Glance models={models} cfg={cfg} />}
-        <h2>Models</h2>
-        {models.length ? <ul class="plist">{models.map((t) => <Target key={t.id} t={t} cfg={cfg} />)}</ul> : <p class="small">No checks yet.</p>}
-        {providers.length > 0 && <><h2>Providers not answering yet</h2><ul class="plist">{providers.map((t) => <Target key={t.id} t={t} cfg={cfg} />)}</ul></>}
-      </>}
-      {!data && !err && <p role="status">Loading…</p>}
-      {cfg && <PastChecks cfg={cfg} />}
+            {models.length > 0 && <Glance models={models} cfg={cfg} onOpen={(id) => { setOpen(''); setCard(id); }} />}
+          </>}
+        </> },
+        earlier: { title: 'Your earlier answers', body: () => (cfg ? <PastChecks bare cfg={cfg} /> : <p role="status">Loading…</p>) },
+      }} rows={[{ id: 'how', name: 'How this page works' }, ...(cfg && vault.isUnlocked() ? [{ id: 'earlier', name: 'Your earlier answers' }] : [])]} />
+      {cardT && <Sheet title={nameOf(cardT)} onClose={() => setCard(undefined)}><ul class="plist page-sheet"><Target t={cardT} cfg={cfg} /></ul></Sheet>}
     </div>
   );
 }
 
+/** The last 7 days of a model in one small bar (worst result of each 4 hours), as the card's strip shows the last day. */
+function Week({ t }: { t: StatusTarget }) {
+  const b = buckets(t.points, Date.now(), 42, 4 * 3600_000);
+  return <span class="strip week" aria-hidden="true">{b.map((x, i) => <span key={i} class={`cell ${x.cls}`} />)}</span>;
+}
+
 /** Every model's latest result in a few lines; a tap on a name scrolls to its card and moves focus there. */
-function Glance({ models, cfg }: { models: StatusTarget[]; cfg?: Config }) {
+function Glance({ models, cfg, onOpen }: { models: StatusTarget[]; cfg?: Config; /** APP-rest: the cards are in sheets now */ onOpen?: (id: string) => void }) {
   const groups = overview(models);
   // The same model at several providers: name the provider so each link is unambiguous.
   const twice = new Set(models.map((m) => m.name).filter((n, i, a) => a.indexOf(n) !== i));
   const via = new Map(models.map((m) => [m.id, providerName(cfg, m.provider)]));
   const jump = (id: string) => {
+    if (onOpen) { onOpen(id); return; }
     const el = document.getElementById(cardId(id));
     if (!el) return;
     el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -176,7 +224,7 @@ function Glance({ models, cfg }: { models: StatusTarget[]; cfg?: Config }) {
 }
 
 /** Revocation watch over the evidence kept on this device (lib/revocation.ts). Only shown when the vault is open. */
-function PastChecks({ cfg }: { cfg: Config }) {
+function PastChecks({ cfg, bare }: { cfg: Config; /** in its own sheet, which has the title */ bare?: boolean }) {
   const [st, setSt] = useState<RecheckState>();
   const [kept, setKept] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -190,8 +238,8 @@ function PastChecks({ cfg }: { cfg: Config }) {
   const n = (k: string) => list.filter(([, r]) => r.state === k).length;
   const revoked = list.filter(([, r]) => r.state === 'revoked');
   return (
-    <section class="pastchecks" aria-labelledby="pc-h">
-      <h2 id="pc-h">Your earlier answers</h2>
+    <section class="pastchecks" aria-labelledby={bare ? undefined : 'pc-h'}>
+      {!bare && <h2 id="pc-h">Your earlier answers</h2>}
       <p class="small">This device keeps the attestation evidence of {kept === 1 ? 'its latest check' : kept ? `its newest ${kept} checks` : 'its newest checks'}. Once a day it judges {kept === 1 ? 'it' : 'them'} again as of today, with fresh Intel data and r0's current list of blocked inference builds. If an enclave that answered you was later revoked, its answers are flagged here and in their checks.</p>
       {st?.checkedAt
         ? <p class="small" role="status">Last re-check {localDateTime(st.checkedAt)}: {n('ok')} still pass, {n('revoked')} no longer pass, {n('unchecked')} not checked.</p>

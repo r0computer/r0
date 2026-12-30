@@ -21,7 +21,7 @@ p.on('request', (q) => origins.add(new URL(q.url()).origin));
 
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 r.verified = 'enclave check through the relay';
 

@@ -4,7 +4,7 @@
 // Usage: node tests/browser/donenotice.mjs <appUrl>
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
-import { acctItem } from './_acct.mjs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(browserName === 'chromium' ? { permissions: ['notifications'] } : {}), extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
@@ -22,11 +22,12 @@ if (browserName === 'chromium') await ctx.grantPermissions(['notifications'], { 
 const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url); await p.evaluate(() => localStorage.setItem('r0-sw-local', '1')); await p.reload();
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor();
 await p.waitForFunction(() => navigator.serviceWorker?.controller).catch(async () => { await p.reload(); await p.waitForFunction(() => navigator.serviceWorker?.controller); });
-await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Settings');
-await p.getByRole('heading', { name: 'Answer ready notice' }).waitFor();
+// APP-look: Settings > Tell me when one is ready (the row's name opens its page; the page's title is the row's name)
+await p.getByRole('button', { name: 'Menu', exact: true }).click(); await settingsPage(p, 'Tell me when one is ready');
+await p.getByRole('heading', { name: 'Tell me when one is ready' }).waitFor();
 const box = p.getByLabel('Tell me when an answer is ready while r0 is in the background');
 if (browserName === 'webkit') { await p.getByText(/Tell me when an answer is ready|This browser cannot show notices/).first().waitFor(); assert.deepEqual(errors, []); await b.close(); console.log('donenotice: all passed (webkit: the setting renders; Safari outside an installed app has no notices)'); process.exit(0); }
 await box.check(); await p.getByText('On. The notice says only that an answer is ready, never what it says.').waitFor();

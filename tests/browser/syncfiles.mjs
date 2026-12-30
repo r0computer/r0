@@ -25,7 +25,7 @@ async function device(width, height) {
   p.on('pageerror', (x) => errors.push(String(x))); p.on('console', (m) => { if (m.type() === 'error' && !/40[0-9]|41[0-9]/.test(m.text())) errors.push(m.text()); });
   p.on('dialog', (d) => d.accept());
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 12000 });
   return p;
 }

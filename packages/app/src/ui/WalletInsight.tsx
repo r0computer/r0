@@ -10,27 +10,36 @@ import { Icon } from './icons.tsx';
 import type { SourceChecker } from '../lib/txExplain.ts';
 import { Select } from './Select.tsx';
 import { SendForm } from './SendForm.tsx';
+import { Rows, type SRow } from './Rows.tsx';
+import { Sheet } from './Sheet.tsx';
 import { useBrowserEth } from '../lib/browserWallet.ts';
 
 export interface WalletReport { name: string; text: string; summary: string; /** W2: which question to suggest */ kind?: 'address' | 'tx' | 'token' | 'approvals' | 'stock' }
 
-export function WalletSheet({ cfg, onAttach, reader, source, shielded }: { cfg: Config; onAttach: (r: WalletReport) => void; reader?: Reader; source?: SourceChecker; /** K1: the chat's model is a Shielded one */ shielded?: boolean }) {
-  const [mode, setMode] = useState<'address' | 'approvals' | 'tx' | 'token' | 'stock' | 'book' | 'send'>('address');
+export function WalletSheet({ cfg, onAttach, onClose, reader, source, shielded }: { cfg: Config; onAttach: (r: WalletReport) => void; onClose: () => void; reader?: Reader; source?: SourceChecker; /** K1: the chat's model is a Shielded one */ shielded?: boolean }) {
+  // screens2: the address check first (what most people open this for), the other checks as rows below it; each row
+  // opens its page in the same sheet with a back arrow. The dialog keeps the name "Wallet" on every page.
+  const [mode, setMode] = useState<'' | 'approvals' | 'tx' | 'token' | 'stock' | 'book' | 'send'>('');
   const [pre, setPre] = useState<string>();
-  const tab = (m: typeof mode, label: string) => <button role="tab" class={`seg ${mode === m ? 'on' : ''}`} aria-selected={mode === m} onClick={() => setMode(m)}>{label}</button>;
+  const NAMES = { approvals: 'Approvals', tx: 'A transaction or signature', token: 'A token', stock: 'A tokenized stock', book: 'Address book', send: 'Send' } as const;
+  const rows: SRow[] = (['approvals', 'tx', 'token', 'stock', 'book', ...(cfg.walletActions ? ['send' as const] : [])] as const).map((id) => ({ id, name: NAMES[id] }));
   return (
-    <div class="wallet-sheet">
-      <div class="seg-row" role="tablist" aria-label="What to check">
-        {tab('address', 'An address')}{tab('approvals', 'Approvals')}{tab('tx', 'A transaction or signature')}{tab('token', 'A token')}{tab('stock', 'A tokenized stock')}{tab('book', 'Address book')}{cfg.walletActions && tab('send', 'Send')}
-      </div>
-      {mode === 'address' ? <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
+    <Sheet title={mode ? NAMES[mode] : 'Wallet'} label="Wallet" onClose={onClose} onBack={mode ? () => setMode('') : undefined}>
+    <div class={`wallet-sheet${mode ? ' spage' : ''}`}>
+      {!mode ? <>
+        <h3 class="sgroup">An address</h3>
+        <AddressForm cfg={cfg} onAttach={onAttach} reader={reader} initial={pre} key={pre} />
+        <h3 class="sgroup">Other checks</h3>
+        <Rows rows={rows} open={(id) => setMode(id as typeof mode)} />
+      </>
         : mode === 'tx' ? <TxForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : mode === 'approvals' ? <ApprovalsForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
         : mode === 'stock' ? <StockForm cfg={cfg} onAttach={onAttach} shielded={shielded} />
         : mode === 'send' && cfg.walletActions ? <SendForm cfg={cfg} reader={reader} />
         : mode === 'token' ? <TokenForm cfg={cfg} onAttach={onAttach} reader={reader} source={source} />
-        : <BookTab onCheck={(a) => { setPre(a); setMode('address'); }} />}
+        : <BookTab onCheck={(a) => { setPre(a); setMode(''); }} />}
     </div>
+    </Sheet>
   );
 }
 

@@ -22,8 +22,8 @@ async function run(blockOld) {
     };
   }, blockOld);
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
   await p.locator('textarea').fill('Say something short');
   await p.locator('.send').click();

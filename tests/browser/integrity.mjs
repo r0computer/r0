@@ -5,6 +5,7 @@
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { pageRow, closeRow } from './_look.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-integrity';
 fs.mkdirSync(out, { recursive: true });
@@ -27,24 +28,30 @@ await p.getByRole('heading', { name: 'This app matches its build manifest' }).wa
 const t = await p.locator('.page').innerText();
 assert.match(t, /every file this page loaded matches the manifest \((\d+) of \1\)/i);
 assert.match(t, /Every script chunk is pinned by an integrity hash the browser enforces \((\d+) of \1\)/);
-const root = (await p.locator('.kv dd').first().innerText()).trim();
+// APP-rest: the result and one line per check at first sight; the root hash, the key log and the advisories behind rows
+assert.equal(await p.locator('.page .kv').count(), 0, 'no hash list at first sight');
+let sh = await pageRow(p, 'Root hash and source commit');
+const root = (await sh.locator('.kv dd').first().innerText()).trim();
+await closeRow(p);
+sh = await pageRow(p, 'What this page checks');
 const manifest = await (await fetch(new URL('/build-manifest.json', url))).json();
 assert.equal(root, manifest.root);
 // Item 92: the advisory table built into the app.
-const adv = await p.locator('table.advisories').innerText();
+const adv = await sh.locator('table.advisories').innerText();
 assert.match(adv, /AMD AMD-SB-3059[\s\S]*Checked: r0's floor[\s\S]*Genoa, Bergamo, Siena \(EPYC 8004, 9004\): TCB\[SNP\] 0x1E or mitigation bit 6/);
 assert.match(adv, /AMD-SB-3061[\s\S]*Not checkable/);
 assert.match(adv, /Intel INTEL-SA-\*[\s\S]*the vendor's own verdict/);
-await p.locator('#advisories').scrollIntoViewIfNeeded();
+await sh.locator('#advisories').scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${out}/advisories-desktop.png` });
 r.advisories = 'table shown';
+await closeRow(p);
 await p.screenshot({ path: `${out}/49-verify-app-desktop.png`, fullPage: true });
 assert.deepEqual(p.errors, []);
 r.clean = `root ${root.slice(0, 12)}…, ${Object.keys(manifest.files).length} files`;
 
 // every file of the build (including the voice model)
-await p.getByRole('button', { name: /Check every file in the build/ }).click();
-await p.getByText(new RegExp(`matches the manifest \\(${Object.keys(manifest.files).length} of ${Object.keys(manifest.files).length}\\)`)).waitFor({ timeout: 120000 });
+await (await pageRow(p, 'Check every file')).getByRole('button', { name: /Check every file in the build/ }).click();
+await p.getByRole('dialog').getByText(new RegExp(`matches the manifest \\(${Object.keys(manifest.files).length} of ${Object.keys(manifest.files).length}\\)`)).waitFor({ timeout: 120000 });
 r.all = 'every file matches';
 
 // 2. a tampered lazy chunk is refused by the browser (the app itself loads normally)
@@ -57,7 +64,7 @@ const q = await page();
 await q.route('**' + chunk, async (route) => { const res = await route.fetch(); const body = (await res.text()) + '\n;globalThis.__tampered=1;'; await route.fulfill({ response: res, body }); });
 await q.goto(url + (wk ? '' : '#/integrity'));
 if (!wk) await q.getByRole('heading', { name: /build manifest/ }).waitFor({ timeout: 30000 });
-else { await q.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); }
+else { await q.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); }
 if (wk) await q.waitForFunction(() => performance.getEntriesByType('resource').some((e) => /\/assets\/dcap-/.test(e.name)), null, { timeout: 30000 }).catch(() => {});
 if (wk) await q.waitForTimeout(1500);
 const loaded = wk ? (q.errors.some((e) => /integrity/i.test(e) && e.includes(chunk)) ? 'refused (by the app\'s own load)' : 'loaded')
@@ -86,7 +93,7 @@ const w = await page();
 await w.route('**/build-manifest.json', async (route) => { const res = await route.fetch(); const j = await res.json(); j.files['/index.html'] = '00'.repeat(32); await route.fulfill({ response: res, json: j }); });
 await w.goto(url + '#/integrity');
 await w.getByRole('heading', { name: 'Something does not match' }).waitFor({ timeout: 30000 });
-const wt = await w.locator('.page').innerText();
+const wt = await (await pageRow(w, 'Root hash and source commit')).innerText(); // the parts of each check, one tap deeper
 assert.match(wt, /changed: \/index.html/);
 r.badManifest = 'reported';
 

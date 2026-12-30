@@ -44,7 +44,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   const errors = []; p.on('pageerror', (x) => errors.push(String(x))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   const asked = []; let clear = false; p.on('request', (r) => { asked.push(r.url()); if (r.postDataBuffer()?.includes(Buffer.from('/9j/'))) clear = true; });
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const jpeg = Buffer.from(await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 620; c.height = 877; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 620, 877); g.fillStyle = '#111'; g.font = '28px sans-serif'; for (let i = 0; i < 20; i++) g.fillText('Scanned line number ' + i, 40, 60 + i * 38); return c.toDataURL('image/jpeg', 0.8).split(',')[1]; }), 'base64');
   const scan = { filter: 'DCTDecode', data: jpeg, w: 620, h: 877, bits: 8, rgb: true };

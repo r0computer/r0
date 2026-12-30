@@ -5,6 +5,8 @@
 // checks the real second provider's public attestation live in the browser.
 // Usage: node tests/browser/providers.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { receiptDetails } from './_acct.mjs';
+import { showChecks } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { waitCredits } from './_acct.mjs';
@@ -23,7 +25,7 @@ async function open(viewport, touch) {
   p.on('console', (m) => { if (m.type() === 'error' && !/503/.test(m.text())) errors.push(m.text()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await waitCredits(p, { min: 1 }, 30000);
   return p;
@@ -95,6 +97,7 @@ await p.screenshot({ path: `${out}/45-failover-answer-desktop.png` });
 // the receipt names provider B and the X-Wing key the message was sealed to
 await last().getByRole('button', { name: 'Receipt' }).waitFor({ timeout: 30000 });
 await last().getByRole('button', { name: 'Receipt' }).click();
+await receiptDetails(p); // APP-look: the downloads stand behind Details
 const dl = p.waitForEvent('download');
 await p.getByText('Download receipt with conversation').click();
 const receipt = JSON.parse(fs.readFileSync(await (await dl).path(), 'utf8'));
@@ -102,7 +105,7 @@ await p.keyboard.press('Escape');
 assert.equal(receipt.core.provider, 'r0-demo-b');
 assert.equal(receipt.core.e2eeKey.length, 2432, 'receipt names the X-Wing key the message was sealed to');
 r.sealed = 'failover answered at provider B, receipt names provider B and the PQ key';
-await last().getByRole('button', { name: /Show checks/ }).click();
+await showChecks(p, last()); // APP-look: More > Show checks
 assert.match(await last().locator('.vpanel').innerText(), /, with hybrid post-quantum encryption \(X25519 \+ ML-KEM-768\)/i);
 // survives reload (stored in the vault)
 await p.reload();

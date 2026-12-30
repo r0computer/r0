@@ -9,6 +9,7 @@
 // Usage: node tests/browser/phalarelay.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import { acctItem } from './_acct.mjs';
+import { showChecks, answerMore } from './_look.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -45,7 +46,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   p.on('request', (r) => { const u = new URL(r.url()); if (u.origin === RELAY) toRelay.push(`${r.method()} ${u.pathname} ${r.headers()['content-type'] ?? ''}`.trim()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
   assert.deepEqual(toRelay, [], 'nothing reaches the enclave relay before it is chosen');
 
@@ -80,7 +81,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   assert.equal(toRelay.filter((x) => x.startsWith('GET /attestation')).length, 1, 'one check before the first message: ' + toRelay.join(' | '));
   assert.ok(toRelay.some((x) => x === 'POST /api/relay message/ohttp-chunked-req'), 'the message went as OHTTP to the enclave relay: ' + toRelay.join(' | '));
   for (const x of toRelay) assert.match(x, /^(GET \/attestation|POST \/api\/relay message\/ohttp-(chunked-)?req|GET \/api\/(config|status|registry|receipts\/batches))$/, 'only OHTTP and public reads reach the relay: ' + x);
-  const btn = p.getByText('Show checks').last(); await btn.click();
+  await showChecks(p); // APP-look: More > Show checks
   const used = p.locator('.vpanel .relay-used').last();
   await used.waitFor();
   assert.equal(await used.innerText(), 'Relay: Enclave relay at Phala Cloud (r0 deploys it; its code hash is approved on Base).');
@@ -90,7 +91,10 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   assert.match(await panel.locator('.relay-waiting').innerText(), /^New relay code is waiting\. It can start on 5 January, 14:00 UTC\. Transaction Compose diff$/);
   await panel.locator('.relay-waiting').scrollIntoViewIfNeeded();
   await p.screenshot({ path: `${out}/phalarelay-panel-${w}.png`, caret: 'initial' });
-  await p.getByText('Hide checks').last().click().catch(() => {});
+  // APP-look: More > Hide checks. The row is brought into view first: a menu closes when the list scrolls under it.
+  await p.locator('.msg.assistant').last().locator('.answer-row').scrollIntoViewIfNeeded(); await p.waitForTimeout(200);
+  await (await answerMore(p)).getByRole('menuitem', { name: 'Hide checks' }).click();
+  await p.locator('.vpanel').waitFor({ state: 'detached' });
 
   // the relay goes away: nothing is sent elsewhere, plain words and the one-tap choice
   stack('relay-down');
@@ -111,7 +115,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await send('Now through r0');
   await p.getByText(/demo mode/i).last().waitFor({ timeout: 30000 });
   assert.equal(toRelay.length, n, 'after the tap nothing goes to the enclave relay');
-  await p.getByText('Show checks').last().click();
+  await showChecks(p); // APP-look: More > Show checks
   assert.equal(await p.locator('.vpanel .relay-used').last().innerText(), "Relay: r0's relay (r0 sees your IP address, not the message).");
   await ctx.close();
 }

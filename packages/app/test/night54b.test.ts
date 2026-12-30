@@ -39,7 +39,7 @@ describe('NIGHT-54b: moving credits to another device', () => {
   });
 
   it('the second device is told how credits move, and that the address book and memory notes sync', () => {
-    const app = readFileSync(new URL('../src/ui/App.tsx', import.meta.url), 'utf8');
+    const app = ['App.tsx', 'Settings.tsx'].map((f) => readFileSync(new URL('../src/ui/' + f, import.meta.url), 'utf8')).join('\n');
     expect(app).not.toContain('credits stay on the device that has them');
     expect(app).toContain('a backup that includes credits (Settings, Back up) moves them here');
     expect(app).toContain('Your chats, folders, personas, address book and memory notes, end-to-end encrypted');

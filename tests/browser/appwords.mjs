@@ -15,7 +15,10 @@ fs.mkdirSync(out, { recursive: true });
 const ip = () => `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}`;
 const b = await chromium.launch();
 const errors = [];
-const VERIFIED = /inside a verified hardware enclave.*so r0 can't read them/;
+// APP-look: the empty chat is the big line now: a headline, one line below it, "See how" (the how-do-I-know card) and
+// the examples. It follows the device's check, so on a demo stack the Verified model shows the demo words; what stays
+// provable here is that a non-Shielded model never names a reader and that the Shielded words are its own.
+const VERIFIED_NOT = /can read it|passes it on|swapped/;
 
 for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   const ctx = await b.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, extraHTTPHeaders: { 'x-forwarded-for': ip() } });
@@ -29,17 +32,18 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
-  const empty = p.locator('.empty > p.muted').first();
+  await p.getByText('Start without a lock').click();
+  const empty = p.locator('.empty .bigline');
   await empty.waitFor();
 
-  // Verified (the default model): the present text, unchanged
-  await p.locator('.badge').first().waitFor({ timeout: 30000 }); // live mode on a demo stack: the badge state does not matter here
-  assert.match(await empty.innerText(), VERIFIED, `${w}: Verified text`);
-  await p.locator('.starter', { hasText: 'Explain how you know which model answered me' }).click();
+  // Verified (the default model): no reader named, the line is not the Shielded one
+  await p.locator('.bigline:not(.k-check)').waitFor({ timeout: 30000 });
+  assert.equal(await p.locator('.bigline.k-shield').count(), 0, `${w}: not the Shielded line`);
+  assert.doesNotMatch(await empty.innerText(), VERIFIED_NOT, `${w}: Verified text`);
+  await p.locator('.bigline .see-how').click();
   assert.match(await p.locator('.howknow').innerText(), /hardware report/);
   await p.locator('.howknow .link', { hasText: 'Close' }).click();
-  await p.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes: send the draft on Friday.') });
+  await p.locator('input[type=file]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes: send the draft on Friday.') });
   assert.match(await p.locator('.doc-chip').innerText(), /encrypted message to the enclave/);
   await p.locator('.doc-chip .x').click();
   await p.screenshot({ path: `${out}/verified-${w}.png`, caret: 'initial' });
@@ -47,20 +51,20 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   // Shielded: its own text, and no enclave words anywhere on the new-chat screen
   await p.locator('.model-btn').click();
   await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
-  await p.locator('.sh-badge').waitFor();
+  await p.locator('.bigline.k-shield').waitFor();
   const t = await empty.innerText();
-  assert.match(t, /^Shielded: /, `${w}: Shielded text`);
-  for (const must of [/the provider reads your question/, /swapped for placeholders on this device first/, /some can be missed/, /r0's gateway passes the swapped text on/]) assert.match(t, must, `${w}: ${must}`);
-  assert.doesNotMatch(t, /inside a verified|can't read|cannot read|encrypted on your device/);
-  assert.doesNotMatch(t, VERIFIED);
-  // the balance on that line is what pays for the model: today's free trial messages, not Verified credits
-  await p.locator('.empty p.small', { hasText: /free trial messages left today: \d+/ }).waitFor();
-  await p.locator('.starter', { hasText: 'Explain how you know which model answered me' }).click();
+  // APP-look words (README, Shielded row): the line says r0 "passes it on" and the model "reads it"; the headline names the
+  // provider who can read it; below: details are swapped first, some can be missed
+  for (const must of [/can read it\./, /Names and other details your device finds are swapped first/, /Some can be missed/, /passes it on/]) assert.match(t, must, `${w}: ${must}`);
+  assert.doesNotMatch(t, /inside a verified|can.t read|cannot read|encrypted on your device/);
+  // the balance on that screen is what pays for the model: today's free trial messages, not Verified credits
+  await p.locator('.empty p.small', { hasText: /free trial messages left today: \d+/i }).waitFor();
+  await p.locator('.bigline .see-how').click();
   const hk = await p.locator('.howknow').innerText();
   assert.match(hk, /is a Shielded model/); assert.match(hk, /no receipt/i);
   assert.doesNotMatch(hk, /hardware report|only that enclave can read/);
   await p.locator('.howknow .link', { hasText: 'Close' }).click();
-  await p.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes: send the draft on Friday.') });
+  await p.locator('input[type=file]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes: send the draft on Friday.') });
   const chip = await p.locator('.doc-chip').innerText();
   assert.match(chip, /The provider reads it after the details we detect are swapped on this device/);
   assert.doesNotMatch(chip, /enclave/);
@@ -73,8 +77,8 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   // and back to a Verified model: the Verified text returns
   await p.locator('.model-btn').click();
   await p.locator('.picker-opt:not(.sh-opt)').first().click();
-  await p.locator('.badge').first().waitFor();
-  assert.match(await empty.innerText(), VERIFIED);
+  await p.locator('.bigline:not(.k-shield):not(.k-check)').waitFor();
+  assert.doesNotMatch(await empty.innerText(), VERIFIED_NOT);
   await ctx.close();
 }
 assert.deepEqual(errors, []);

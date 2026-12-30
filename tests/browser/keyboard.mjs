@@ -22,10 +22,10 @@ await p.locator('.intro-h').waitFor();
 // Intro: each step starts at its heading.
 for (let i = 0; i < 2; i++) { assert.match(await focus(), /^h1\.intro-h/); await tabTo(/^button\.btn\|Next/); await p.keyboard.press('Enter'); await settle(); }
 assert.match(await focus(), /^h1\.intro-h/);
-await tabTo(/Set up this device/); await p.keyboard.press('Enter'); await settle();
+await tabTo(/^Start$/); await p.keyboard.press('Enter'); await settle();
 // Setup: was <body> before SA-keyboard.
 assert.match(await focus(), /^h1/, 'setup screen: focus should start at its heading');
-await tabTo(/Device key only/); await p.keyboard.press('Enter');
+await tabTo(/Start without a lock/); await p.keyboard.press('Enter');
 await p.locator('textarea').waitFor();
 await p.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA', null, { timeout: 5000 }).catch(() => {});
 assert.match(await focus(), /^textarea/, 'chat: focus should start in the message box');
@@ -60,11 +60,12 @@ assert.match(await focus(), /^button\.model-btn/, 'focus should return to the mo
 const after = await p.locator('.model-btn').getAttribute('aria-label');
 assert.notEqual(after, before, 'Enter on another row should change the model');
 
-// Sheets: focus moves in, Escape closes and gives focus back to the opener.
-for (const [opener, name] of [[/^button\.badge/, 'Verification'], [/^button\.link\|Receipt/, 'Answer receipt']]) {
+// Sheets: focus moves in, Escape closes and gives focus back to the opener. APP-look: an answer's Receipt button opens the
+// receipt, a column beside the chat on a wide screen (aside.receipt-col, same name), a sheet otherwise.
+for (const [opener, name] of [[/^button\.badge/, 'Verification'], [/^button\.act receipt-act[^|]*\|Receipt/, 'Answer receipt']]) {
   await p.locator('textarea').focus();
   const at = await tabTo(opener, true); await p.keyboard.press('Enter'); await settle();
-  const inside = await p.evaluate((n) => { const s = [...document.querySelectorAll('[role=dialog]')].find((d) => d.getAttribute('aria-label') === n); return !!s && s.contains(document.activeElement); }, name);
+  const inside = await p.evaluate((n) => { const s = [...document.querySelectorAll('[role=dialog], aside.receipt-col')].find((d) => d.getAttribute('aria-label') === n); return !!s && s.contains(document.activeElement); }, name);
   assert.ok(inside, `${name}: focus should move into the sheet`);
   await p.keyboard.press('Escape'); await settle();
   assert.equal(await focus(), at, `${name}: Escape should return focus to its opener`);

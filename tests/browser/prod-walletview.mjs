@@ -4,7 +4,7 @@
 // --restore (X-live45): restores operator credits (tools/operator-credits.ts) and asks one short question there: ONE live
 // model request. The public free-credit claim is blocked meanwhile.
 import { chromium, browserName } from './_browser.mjs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 const args = process.argv.slice(2), ri = args.indexOf('--restore'), restore = ri < 0 ? '' : args.splice(ri, 2)[1];
 const [url = 'https://app.r0.computer/', out = '/tmp/r0-walletview'] = args; mkdirSync(out, { recursive: true });
@@ -17,11 +17,11 @@ const p = await ctx.newPage(); const errors = [], hosts = new Set(); let answer 
 if (restore) await p.route('**/api/credits/free', (r) => r.abort());
 p.on('pageerror', (e) => errors.push(String(e))); p.on('request', (r) => { if (/^http/.test(r.url())) hosts.add(new URL(r.url()).host); });
 await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText(/You are in Coinbase Wallet's browser/).waitFor();
-await p.getByRole('button', { name: /Device key only/ }).click();
+await p.getByRole('button', { name: /Start without a lock|Device key only/ }).click();
 const t = Date.now(); await p.locator('.badge').filter({ hasText: /^\s*Verified/ }).first().waitFor({ timeout: 45000 }).catch(() => errors.push('no Verified badge'));
 const badge = await p.locator('.badge').first().innerText(); await p.screenshot({ path: `${out}/chat.png` });
-await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account');
-await p.getByRole('button', { name: 'Connect Coinbase Wallet' }).click(); await p.getByText('Browser wallet connected.').waitFor({ timeout: 10000 });
+await p.getByRole('button', { name: 'Menu', exact: true }).click(); await accountPage(p, 'Wallet');
+await (await walletBtn(p, 'Connect Coinbase Wallet')).click(); await p.getByText('Browser wallet connected.').waitFor({ timeout: 10000 });
 const wide = await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
 if (restore) {
   try {

@@ -5,6 +5,7 @@
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-fulldisk';
 fs.mkdirSync(out, { recursive: true });
@@ -21,7 +22,7 @@ async function start(viewport) {
   p.on('dialog', (d) => d.accept());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 20000 });
   const box = p.locator('.composer textarea');
@@ -69,8 +70,7 @@ async function dropped() {
   assert.equal(await p.locator('.unsaved').count(), 0);
   // U-keepstorage: Settings says what the browser agreed to
   await p.keyboard.press('Escape');
-  await p.locator('.acct-row, [aria-haspopup=menu]').filter({ hasText: /Account/ }).first().click();
-  await p.getByRole('menuitem', { name: 'Settings' }).click();
+  await settingsPage(p, 'Back up, restore, import'); // APP-look: Settings > Back up, restore, import
   await p.locator('.keep-storage').scrollIntoViewIfNeeded();
   const kept = await p.locator('.keep-storage').innerText();
   assert.match(kept, /agreed not to delete|may delete it when the device runs low/);

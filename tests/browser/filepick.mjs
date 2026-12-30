@@ -1,6 +1,7 @@
 // U-filepick: every visible file field uses r0's own words, never the browser's, with the browser in Turkish and German:
 // the proof site's receipt checker, the app's verify page (two), the restore form and the message box's attach button.
 // Usage: filepick.mjs <app url> [out dir]   (R0_PROOF=<proof url> adds the proof site)
+import { openTools } from './_look.mjs';
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -46,9 +47,12 @@ async function run(locale, width, height) {
   await fields(page, ['Choose receipt file', 'Choose downloaded r0 file']); await shot('verify');
   await field(page, 'Choose receipt file', true); await flat();
   await field(page, 'Choose downloaded r0 file', false);
-  await page.goto(U); await page.reload(); await page.getByText('Skip intro').click(); await page.getByText('Device key only').click();
-  await page.locator('label.icon input[type=file]').waitFor({ state: 'attached' }); await fields(page, []); // the message box: only the icon shows
-  const attach = page.locator('label.icon'); await page.keyboard.press('Tab'); await attach.locator('input').focus();
+  await page.goto(U); await page.reload(); await page.getByText('Skip intro').click(); await page.getByText('Start without a lock').click();
+  // APP-look: the message box's file field is opened by Tools > File (a tile that is its label)
+  await page.locator('.composer input[type=file]').waitFor({ state: 'attached' }); await fields(page, []); // the message box: no native field shows
+  await openTools(page); await fields(page, []);
+  const attach = page.locator('.tools .tools-tile').filter({ hasText: /^File/ }); await attach.focus(); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+  assert.ok(await attach.evaluate((e) => e === document.activeElement), 'File is reachable by keyboard');
   assert.notEqual(await attach.evaluate((e) => getComputedStyle(e).outlineStyle), 'none', 'the attach button shows the focus');
   const [fc] = await Promise.all([page.waitForEvent('filechooser'), attach.click()]); await fc.setFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
   await page.getByText('a.txt').first().waitFor();

@@ -35,7 +35,7 @@ async function tab(ctx) {
 const ready = (p) => p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 async function setup(p) {
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await ready(p);
 }
 /** Which network the chip offers for a swap typed now: 'base' or 'test'. */
@@ -73,11 +73,11 @@ try {
   });
   await scenario('B link after intro, before setup', async (ctx) => {
     const p = await tab(ctx); await p.goto(url); await p.getByText('Skip intro').click();
-    await p.getByText('Device key only').waitFor();
+    await p.getByText('Start without a lock').waitFor();
     await p.goto(LINK); await p.waitForFunction(() => !location.hash.includes('trade-preview'));
     await p.waitForLoadState('load');
     if (await p.getByText('Skip intro').isVisible().catch(() => false)) await p.getByText('Skip intro').click();
-    await p.getByText('Device key only').click(); await ready(p);
+    await p.getByText('Start without a lock').click(); await ready(p);
     const n = await net(p); await line(p, ON); return n;
   });
   await scenario('C open app, link in same tab', async (ctx) => {

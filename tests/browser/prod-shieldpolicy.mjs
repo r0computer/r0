@@ -16,7 +16,7 @@ const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const posts = []; p.on('request', (r) => { if (r.method() === 'POST' && /relay|shielded/.test(r.url())) posts.push(r.url()); });
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.badge').filter({ hasText: /Verified|Partly/ }).waitFor({ timeout: 60000 });
 await p.locator('.model-btn').click();
 await p.getByRole('searchbox', { name: 'Find a model' }).fill(pick.name).catch(() => {});

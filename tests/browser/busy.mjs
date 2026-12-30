@@ -10,7 +10,7 @@ const p = await ctx.newPage();
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
 await p.waitForTimeout(1500); // start-up work done
 let refused = 0;

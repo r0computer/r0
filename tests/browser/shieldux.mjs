@@ -17,7 +17,7 @@ const p = await ctx.newPage(); p.setDefaultTimeout(20000);
 p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
 
@@ -31,7 +31,7 @@ assert.ok(firstInv > 0 && names.slice(0, firstInv).every((x) => x.trial) && name
 await p.locator('.sh-inv', { hasText: 'Invite only' }).waitFor();
 const inv = rows.nth(firstInv), invName = names[firstInv].n;
 await inv.scrollIntoViewIfNeeded();
-await p.screenshot({ path: `${out}/picker-invite-only.png` });
+await p.screenshot({ path: `${out}/picker-invite-only.png`, caret: 'initial' });
 await inv.click();
 await p.getByText(`${invName} is invite only.`).first().waitFor();
 assert.notEqual(await p.locator('.model-btn .model-name, .model-btn').first().innerText().then((t) => t.includes(invName)), true, 'an invite-only model was picked');
@@ -48,7 +48,7 @@ await p.keyboard.press('Escape');
 await p.locator('.model-btn').click();
 await p.getByRole('button', { name: /Show all \d+ Shielded models/ }).click();
 await rows.filter({ hasText: invName }).click();
-await p.locator('.sh-badge').first().waitFor();
+await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
 await acctItem(p, 'Settings');
 await sinv.getByRole('button', { name: 'Remove invite code' }).click();
 await sinv.getByText('Invite code removed from this device.').waitFor();
@@ -57,7 +57,7 @@ const lockedBox = p.locator('.composer textarea');
 await lockedBox.fill('keep this draft');
 const locked = p.locator('.sh-locked');
 await locked.getByText(`${invName} is invite only.`).waitFor();
-await p.screenshot({ path: `${out}/locked-switch.png` });
+await p.screenshot({ path: `${out}/locked-switch.png`, caret: 'initial' });
 await locked.getByRole('button', { name: /Switch to .* \(free trial\)/ }).click();
 await locked.waitFor({ state: 'detached' });
 assert.equal(await lockedBox.inputValue(), 'keep this draft', 'the draft was lost');
@@ -66,7 +66,7 @@ await lockedBox.fill('');
 // pick a trial model by the picker instead and check the preview rules
 await p.locator('.model-btn').click();
 await rows.filter({ hasText: 'Shielded demo (simulated)' }).click();
-await p.locator('.sh-badge').first().waitFor();
+await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
 const box = p.locator('.composer textarea');
 await box.fill('My name is Maria Lopez. Write me a haiku.');
 await p.locator('.send').click();
@@ -81,7 +81,7 @@ await line.getByText('A name hidden').waitFor(); // nothing new: sent at once, o
 assert.equal(await pv.count(), 0, 'the preview opened for a repeat');
 await line.getByRole('button', { name: 'View' }).click();
 await line.getByText(/As sent: .*\[PERSON_1\]/).waitFor();
-await p.screenshot({ path: `${out}/sent-line.png` });
+await p.screenshot({ path: `${out}/sent-line.png`, caret: 'initial' });
 await p.locator('.msg.assistant').nth(1).getByText(/Reply to/).waitFor({ timeout: 30000 });
 await box.fill('Also mail maria@example.com');
 await p.locator('.send').click();

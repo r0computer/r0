@@ -10,7 +10,7 @@ import { privateKeyToAccount, mnemonicToAccount } from 'viem/accounts';
 import { verifyTypedData } from 'viem';
 import { decodePaymentSignatureHeader } from '@x402/core/http';
 import { createServer } from 'node:http';
-import { acctItem } from './_acct.mjs';
+import { acctItem, walletBtn } from './_acct.mjs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-account'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 
@@ -41,14 +41,14 @@ const nodeCalls = [];
 const node = (await import('node:http')).createServer((q, s) => { let d = ''; q.on('data', (c) => (d += c)); q.on('end', () => { const body = JSON.parse(d); nodeCalls.push(...body.map((c) => c.method)); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(body.map((c) => ({ jsonrpc: '2.0', id: c.id, result: '0x' + (2_500_000).toString(16).padStart(64, '0') })))); }); }).listen(18545, '127.0.0.1');
 
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const r = {};
 const openAccount = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
 await openAccount();
 await p.getByText('Locked with a key kept on this device').waitFor({ timeout: 10000 });
-if (!(await p.getByRole('button', { name: 'Connect browser wallet' }).isDisabled())) await fail('connect enabled without a browser wallet');
+if (!(await (await walletBtn(p, 'Connect browser wallet')).isDisabled())) await fail('connect enabled without a browser wallet');
 await p.screenshot({ path: `${out}/account-empty-mobile.png`, caret: 'initial' });
 // P4c: the servers line links to the docs section
 const keep = p.locator('.keep-line');

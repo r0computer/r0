@@ -5,7 +5,9 @@
 // or a log that does not continue the one seen before. Built from the status file only.
 import type { StatusTarget } from './statusWatch.ts';
 
-const WORD: Record<string, string> = { verified: 'verified', degraded: 'partly verified', failed: 'failed', demo: 'demo (simulated)', unreachable: 'unreachable' };
+// APP-rest point 5: the words of the status page and the model list (attest/src/oneWord.ts), lower case
+import { resultWord } from '../../attest/src/oneWord.ts';
+const word = (p: { state: string; notes?: boolean }) => resultWord(p.state, p.notes).word.toLowerCase();
 const WHAT: Record<string, string> = { measurement: 'enclave measurement', compose: 'container configuration (compose)', deploy: 'latest deployed code', engine: 'inference software', release: 'code release', gpu: 'GPU firmware (driver, VBIOS)', tdx: 'TDX module (version, MRSEAM)', snp: 'AMD SEV-SNP firmware and TCB', intel: 'Intel verdict (TCB status, evaluation, advisories)' };
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
 
@@ -15,7 +17,11 @@ export const shortInstance = (k: string) => { const i = k.lastIndexOf(':'); retu
 
 const MAX_LOG_PER_TARGET = 20;
 
-export interface FeedEntry { id: string; t: string; title: string; summary: string }
+/** card: the target's id; the entry links to its card on the status page (#/status/st-<id>, APP-rest: the cards sit
+ *  behind lines now, so a link to the page alone would not show the card). */
+export interface FeedEntry { id: string; t: string; title: string; summary: string; card?: string }
+/** The same id as cardId() in the app's lib/status.ts. */
+export const feedCard = (id: string) => `st-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
 
 export function feedEntries(targets: StatusTarget[], max = 100): FeedEntry[] {
   const out: FeedEntry[] = [];
@@ -23,11 +29,13 @@ export function feedEntries(targets: StatusTarget[], max = 100): FeedEntry[] {
     const pts = [...x.points].sort((a, b) => a.t.localeCompare(b.t));
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i];
-      if (a.state === b.state) continue;
+      // a change of word is a change (verified, with notes -> partly verified), also within "degraded"; an old point
+      // without the notes flag next to a new one with it is not (the flag is new, the result may be the same)
+      if (a.state === b.state && (a.notes === b.notes || a.notes === undefined || b.notes === undefined)) continue;
       out.push({
         id: `tag:r0.computer,2026:status/${encodeURIComponent(x.id)}/${b.t}/state`, t: b.t,
-        title: `${x.name}: ${WORD[b.state] ?? b.state} (was ${WORD[a.state] ?? a.state})`,
-        summary: `r0's check of ${x.name} (${x.provider}) changed from ${WORD[a.state] ?? a.state} to ${WORD[b.state] ?? b.state}.${b.why ? ` Reason: ${b.why}.` : ''}${b.m ? ` Measurement ${b.m}….` : ''}`,
+        title: `${x.name}: ${word(b)} (was ${word(a)})`,
+        summary: `r0's check of ${x.name} (${x.provider}) changed from ${word(a)} to ${word(b)}.${b.why ? ` Reason: ${b.why}.` : ''}${b.m ? ` Measurement ${b.m}….` : ''}`,
       });
     }
     for (const c of x.changes ?? []) {
@@ -50,7 +58,7 @@ export function feedEntries(targets: StatusTarget[], max = 100): FeedEntry[] {
       });
     }
   }
-  return out.sort((a, b) => b.t.localeCompare(a.t)).slice(0, max);
+  return out.map((e) => ({ ...e, card: e.card ?? feedCard(decodeURIComponent(e.id.split('/')[1] ?? '')) })).sort((a, b) => b.t.localeCompare(a.t)).slice(0, max);
 }
 
 export function statusFeed(targets: StatusTarget[], o: { updated?: string; base: string; now?: string }): string {
@@ -70,7 +78,7 @@ ${entries.map((e) => `  <entry>
     <id>${esc(e.id)}</id>
     <title>${esc(e.title)}</title>
     <updated>${esc(e.t)}</updated>
-    <link rel="alternate" type="text/html" href="${esc(page)}"/>
+    <link rel="alternate" type="text/html" href="${esc(e.card ? `${page}/${e.card}` : page)}"/>
     <summary>${esc(e.summary)}</summary>
   </entry>`).join('\n')}
 </feed>

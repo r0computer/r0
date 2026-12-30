@@ -7,6 +7,7 @@
 // 3. Panic wipe leaves nothing, whatever the name: no keys, databases, caches, cookies, OPFS files, service workers,
 //    storage estimate 0 (Chromium). OPFS must be empty too: panic deletes the vault's shred file (SA-wipedisk).
 // Usage: node tests/browser/atrest.mjs <appUrl> <outDir>
+import { setTool, ownActions, tool } from './_look.mjs';
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -60,7 +61,7 @@ async function open(label) {
   p.on('dialog', (d) => d.accept());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free')), null, { timeout: 30000 });
   return p;
@@ -69,7 +70,7 @@ const idle = (p) => p.locator('.send:not(.stop)').waitFor({ timeout: 40000 });
 async function send(p, t) {
   const n = await p.getByRole('button', { name: 'Copy answer' }).count();
   await p.locator('textarea').fill(t);
-  await p.keyboard.press('Enter');
+  await p.keyboard.press('Control+Enter'); // on a phone Return is a new line
   await p.waitForFunction((n) => document.querySelectorAll('button[aria-label="Copy answer"]').length > n, n, { timeout: 40000 });
   await idle(p);
 }
@@ -123,21 +124,23 @@ const attachImage = async (p) => { await p.locator('input[type=file]').first().s
   const p = await open('incognito');
   await send(p, 'a normal chat first, so every record exists');
   await p.waitForTimeout(2500);
-  await p.getByRole('button', { name: 'Incognito' }).click();
-  await p.getByText('Incognito: this chat is not saved').waitFor();
+  await setTool(p, 'Incognito', true); // APP-look: a switch behind the plus (it opens a new, incognito chat)
+  await p.getByText('Incognito: this chat is not saved').first().waitFor();
   await p.waitForTimeout(1000);
   const before = await snapshot(p);
   await attachDoc(p); await send(p, `incognito ${MARK} about the document`);
   await p.getByRole('button', { name: 'Regenerate answer' }).last().click();
   await p.waitForTimeout(500); await idle(p);
-  await p.getByRole('button', { name: 'Edit your last message' }).click();
+  await ownActions(p); await p.getByRole('button', { name: 'Edit your last message' }).click(); // APP-look: shown on hover
   await p.locator('textarea').fill(`edited ${MARK} question`);
-  await p.keyboard.press('Enter'); await p.waitForTimeout(500); await idle(p);
+  await p.keyboard.press('Control+Enter'); await p.waitForTimeout(500); await idle(p);
   await useImageModel(p); await attachImage(p); await send(p, `image ${MARK}`);
-  await p.getByRole('button', { name: 'Compare', exact: true }).click();
+  // APP-look: Compare is behind the plus (Tools > Compare models, then a model)
+  await tool(p, 'Compare models'); await p.locator('.tools [role=menuitemradio]').nth(1).click();
+  while (await p.locator('.tools').count()) { await p.keyboard.press('Escape'); await p.waitForTimeout(150); }
   await p.locator('.cmp-col').first().waitFor({ state: 'detached', timeout: 1000 }).catch(() => {});
   await p.locator('textarea').fill(`compare ${MARK}`);
-  await p.keyboard.press('Enter');
+  await p.keyboard.press('Control+Enter');
   await p.locator('.cmp-col').nth(1).waitFor({ timeout: 40000 });
   await idle(p);
   await p.locator('textarea').fill(`incognito draft ${MARK}`);

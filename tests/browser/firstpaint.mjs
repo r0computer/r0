@@ -32,7 +32,7 @@ const step = (p) => p.locator('.step-count').innerText();
   assert.equal(await p.getByText('Skip intro').count(), 1);
   assert.ok(!got.some((u) => /\/assets\/accounts-/.test(u)), 'wallet code is not part of the start');
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.composer textarea').waitFor();
 }
 // Skip before the app is there: "Loading", then the setup screen, never the intro again. Then a returning user.
@@ -41,7 +41,7 @@ const step = (p) => p.locator('.step-count').innerText();
   await p.getByText('Skip intro').click();
   await p.locator('.start').waitFor();
   release();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.composer textarea').waitFor();
   const again = await open({ ctx });
   await again.p.locator('.start').waitFor();
@@ -66,7 +66,7 @@ const step = (p) => p.locator('.step-count').innerText();
   await p.unroute(/\/assets\/App-[^/]+\.js$/);
   await p.getByRole('button', { name: 'Try again' }).click();
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').waitFor();
+  await p.getByText('Start without a lock').waitFor();
 }
 assert.deepEqual(errors, []);
 console.log('ok', browserName);

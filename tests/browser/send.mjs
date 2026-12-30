@@ -8,6 +8,7 @@
 // Send until "I checked my wallet".
 // Usage: node tests/browser/send.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { tool, walletRow } from './_look.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import { pickOption } from './_select.mjs';
 import assert from 'node:assert/strict';
@@ -84,13 +85,13 @@ try {
     p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
     await p.goto(url);
     await p.getByText('Skip intro').click();
-    await p.getByText('Device key only').click();
+    await p.getByText('Start without a lock').click();
     await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-    await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await tool(p, 'Wallet'); // APP-look: plus > Wallet
     const sheet = p.getByRole('dialog', { name: 'Wallet' });
     await sheet.waitFor();
     // a saved entry first
-    await sheet.getByRole('tab', { name: 'Address book' }).click();
+    await walletRow(sheet, 'Address book');
     await p.getByRole('button', { name: 'Add an address' }).click();
     await p.locator('#bk-addr').fill(ADA);
     await p.locator('#bk-label').fill('Ada');
@@ -107,7 +108,7 @@ try {
     await p.getByRole('button', { name: 'Save', exact: true }).click();
     await sheet.getByText(/^Not saved: "Ada" is already the label of/).waitFor({ timeout: 15000 });
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await sheet.getByRole('tab', { name: 'Send' }).click();
+    await walletRow(sheet, 'Send');
     const sends = () => p.evaluate(() => window.__wallet.calls.filter((c) => c.method === 'eth_sendTransaction'));
 
     // 1. a look-alike of Ada, pasted: blocked
@@ -230,11 +231,11 @@ try {
     await sheet.locator('#send-save-label').fill('Bea');
     await sheet.getByRole('button', { name: 'Save', exact: true }).click();
     await sheet.getByText('Saved as "Bea" in your address book. Next time, pick it from there.').waitFor();
-    await sheet.getByRole('tab', { name: 'Address book' }).click();
+    await walletRow(sheet, 'Address book');
     await sheet.getByText('Bea', { exact: true }).waitFor();
     // NIGHT-2ad: the page is gone (reloaded) while the wallet is open; the wallet sends it anyway. Back in r0, the next
     // review card says that send may have gone through and holds Send until the user checked the wallet.
-    await sheet.getByRole('tab', { name: 'Send' }).click();
+    await walletRow(sheet, 'Send');
     await p.locator('#send-book').click();
     await p.getByRole('option', { name: /^Bea/ }).click();
     await p.locator('#send-amount').fill('5');
@@ -251,9 +252,9 @@ try {
     const unlock = p.getByRole('button', { name: 'Unlock' });
     await Promise.race([unlock.waitFor({ timeout: 30000 }).then(() => unlock.click()), p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 })]);
     await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 60000 });
-    await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await tool(p, 'Wallet'); // APP-look: plus > Wallet
     await sheet.waitFor();
-    await sheet.getByRole('tab', { name: 'Send' }).click();
+    await walletRow(sheet, 'Send');
     await p.locator('#send-book').click();
     await p.getByRole('option', { name: /^Bea/ }).click();
     await p.locator('#send-amount').fill('5');

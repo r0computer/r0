@@ -3,8 +3,8 @@ const b = await chromium.launch(); const p = await b.newPage({ viewport: { width
 const t0 = Date.now(); const reqs = [];
 p.on('requestfinished', (r) => { const t = r.timing(); reqs.push([Date.now() - t0, r.url().replace('https://app.r0.computer', '').slice(0, 50), Math.round(t.responseEnd)]); });
 await p.goto('https://app.r0.computer/');
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-const t1 = Date.now(); await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+const t1 = Date.now(); await p.getByText('Start without a lock').click();
 let last = '';
 for (let i = 0; i < 120; i++) {
   await p.waitForTimeout(500);

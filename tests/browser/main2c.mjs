@@ -6,7 +6,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn, settingsPage } from './_acct.mjs';
 import { buildSync } from 'esbuild';
 import { pathToFileURL } from 'node:url';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
@@ -45,9 +45,15 @@ async function run(viewport, touch, tag) {
   });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-  const credits = p.getByRole('dialog', { name: 'Credits' });
+  // APP-look: Credits shows amount tiles first; a tile opens its own page (titled "<n> credits") with today's section for
+  // that amount, and the test packs stand behind the row "Try it with test money". The sheet's title follows its page,
+  // so the sheet is found by what it holds.
+  const credits = p.getByRole('dialog').filter({ has: p.locator('.credits2, .spage') });
+  const goBack = () => credits.getByRole('button', { name: 'Back', exact: true }).click();
+  const tiles = credits.locator('.cr-tile');
+  const tilePage = async (i = 0) => { await tiles.nth(i).click(); await credits.locator('.spage-buy').waitFor(); };
   // a sheet closed with Escape takes its history entry back (history.go) a moment later: reload only after that,
   // else the reload is aborted by the app's own step back
   const settled = () => p.waitForFunction(() => !(history.state && history.state.r0layer));
@@ -62,39 +68,51 @@ async function run(viewport, touch, tag) {
   await acctItem(p, /^Credits/);
   await credits.getByRole('heading', { name: /Buy with USDC \(Base Sepolia/ }).waitFor();
   assert.equal(await section.count(), 0, 'mainnet section shown without main2');
+  await tilePage(); // APP-look: nor on an amount's page
+  assert.equal(await section.count(), 0, 'mainnet section shown without main2');
   await p.keyboard.press('Escape');
 
   // 2. on, with a wallet kept in this browser: why it cannot pay, buttons off
   main2 = true;
   await reload();
   await started();
-  await acctItem(p, 'Account');
-  await p.getByRole('button', { name: 'Create a wallet on this device' }).click();
+  await accountPage(p, 'Wallet');
+  await (await walletBtn(p, 'Create a wallet on this device')).click();
   const skip = p.getByRole('button', { name: 'Skip for now' });
   await skip.click();
   await p.locator('.wallet-card').waitFor();
   await p.keyboard.press('Escape');
   await acctItem(p, /^Credits/);
-  await section.waitFor();
-  await section.getByText(/wallet app you control/).waitFor();
   const btns = section.locator('.packs button');
-  assert.ok(await btns.count() >= 1);
-  for (const x of await btns.all()) assert.ok(await x.isDisabled(), 'a pack button is on with a wallet kept in this browser');
+  await tiles.first().waitFor();
+  const nTiles = await tiles.count();
+  assert.ok(nTiles >= 1);
+  for (let i = 0; i < nTiles; i++) { // APP-look: every amount's page, one pack each
+    if (i) await goBack();
+    await tilePage(i);
+    await section.waitFor();
+    await section.getByText(/wallet app you control/).waitFor();
+    assert.ok(await btns.count() >= 1);
+    for (const x of await btns.all()) assert.ok(await x.isDisabled(), 'a pack button is on with a wallet kept in this browser');
+  }
   assert.match(await section.innerText(), /free, code and test credits first/);
   await section.scrollIntoViewIfNeeded(); await section.screenshot({ path: `${out}/main2c-local-${tag}.png`, caret: 'initial' });
   await p.keyboard.press('Escape');
 
   // 3. a browser wallet: buttons on; a refused switch to Base signs nothing and says so
-  await acctItem(p, 'Account');
+  await accountPage(p, 'Wallet');
   await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
   const tick = p.getByLabel(/I understand that this wallet/); if (await tick.count()) await tick.check(); // NIGHT-2w: a wallet never backed up
   await p.locator('.btn.danger', { hasText: /^Remove$/ }).click();
-  await p.getByRole('button', { name: 'Connect browser wallet' }).click();
+  await p.locator('.wallet-card').waitFor({ state: 'detached' }); // APP-look: the Connect button is behind a row, shown once the wallet is gone
+  await (await walletBtn(p, 'Connect browser wallet')).click();
   await p.locator('.wallet-card').getByText(ME).waitFor();
   await p.keyboard.press('Escape');
   await acctItem(p, /^Credits/);
+  await tilePage();
   await section.waitFor();
   assert.equal(await section.getByText(/wallet app you control/).count(), 0, 'refusal note shown for a browser wallet');
+  await goBack(); await credits.locator('.srow').filter({ hasText: /^\s*Try it with test money/ }).click(); // APP-look: test packs behind their row
   // NIGHT-2i: test credits from a browser wallet that is on Ethereum and refuses the switch to Base Sepolia: one plain
   // sentence, nothing signed (the switch used to be swallowed and the wallet asked to sign on the wrong network)
   await p.evaluate(() => { window.__wallet.chain = '0x1'; window.__wallet.calls.length = 0; });
@@ -106,6 +124,7 @@ async function run(viewport, touch, tag) {
   assert.equal(tcalls.find((c) => c.method === 'wallet_switchEthereumChain')?.params?.[0]?.chainId, '0x14a34', 'not asked to switch to Base Sepolia');
   assert.ok(!tcalls.some((c) => c.method.startsWith('eth_sign')), 'test credits signed on the wrong network');
   await p.evaluate(() => { window.__wallet.chain = '0x14a34'; window.__wallet.calls.length = 0; });
+  await goBack(); await tilePage(); // APP-look: back to the first amount's page
   await btns.first().and(p.locator(':enabled')).waitFor();
   await btns.first().click();
   await section.locator('[role=status]').filter({ hasText: /stayed on Base Sepolia.*Nothing was sent/ }).waitFor({ timeout: 30000 });
@@ -129,8 +148,7 @@ async function run(viewport, touch, tag) {
   const inFile = `${out}/base-in-${tag}.r0backup.json`;
   fs.writeFileSync(inFile, JSON.stringify(await bk.seal({ exportedAt: '', chats: [], index: [], folders: [], personas: [], baseCredits: { issuerKey: key, tokens: ['night1aj-a', 'night1aj-b'] } }, PASS, { kdf: { N: 2 ** 14, r: 8, p: 1 } })));
   await p.keyboard.press('Escape'); await credits.waitFor({ state: 'detached' }); await settled();
-  await acctItem(p, 'Settings');
-  await p.getByRole('heading', { name: 'Your data' }).waitFor();
+  await settingsPage(p, 'Back up, restore, import'); // APP-look: Settings > Back up, restore, import
   await p.getByRole('button', { name: 'Restore from a backup' }).click();
   await p.getByLabel('Backup file').setInputFiles(inFile);
   await p.locator('#bk-open').fill(PASS);
@@ -138,11 +156,12 @@ async function run(viewport, touch, tag) {
   await p.getByText(/Restored: 0 chats added, 2 credits paid with USDC on Base\./).waitFor({ timeout: 60000 });
   await p.keyboard.press('Escape'); await settled();
   await acctItem(p, /^Credits/);
+  await tilePage();
   await section.getByText(/You have 2 credits bought this way/).waitFor();
   await section.getByText(/kept only in this browser.s storage.*closing a private window, deletes them/).waitFor();
   await section.scrollIntoViewIfNeeded(); await section.screenshot({ path: `${out}/main2c-kept-${tag}.png`, caret: 'initial' });
   await p.keyboard.press('Escape'); await credits.waitFor({ state: 'detached' }); await settled();
-  await acctItem(p, 'Settings');
+  await settingsPage(p, 'Back up, restore, import'); // APP-look: Settings > Back up, restore, import
   await p.getByRole('button', { name: 'Back up (encrypted file)' }).click();
   await p.locator('#bk-pass').fill(PASS);
   const inc = p.getByLabel(/Include my .*2 credits paid with USDC on Base\./);

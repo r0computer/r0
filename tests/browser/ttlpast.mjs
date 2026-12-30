@@ -5,7 +5,13 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { setTtl, ttlText } from './_ttl.mjs';
+import { tool } from './_look.mjs';
+// APP-look: the disappearing timer is behind the plus (Tools > Disappearing, a sub page with the four choices); the
+// row shows the timer ("Off", "1 week"), and a chat with a timer shows a "Gone in 1 week" chip in the box.
+const TTL_LABEL = { null: 'Off', '1h': '1 hour', '1d': '1 day', '1w': '1 week' };
+async function closeTools(p) { const t = p.locator('.tools'); for (let i = 0; i < 3 && (await t.count()); i++) { await t.locator('button').first().focus().catch(() => {}); await p.keyboard.press('Escape'); await p.waitForTimeout(100); } await t.waitFor({ state: 'detached' }); }
+async function setTtl(p, ttl) { await tool(p, 'Disappearing'); await p.locator('.tools [role=menuitemradio]').filter({ hasText: new RegExp(`^${TTL_LABEL[String(ttl)]}`) }).click(); await closeTools(p); }
+async function ttlText(p) { await p.locator('.plus').click(); const v = await p.locator('.tools .tools-row').filter({ hasText: /^Disappearing/ }).locator('.tools-value').innerText(); await closeTools(p); return v; }
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-ttlpast';
 fs.mkdirSync(out, { recursive: true });
@@ -23,7 +29,7 @@ try {
   await p.clock.install();
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.locator('.composer textarea').fill('the harbour map');
   await p.locator('.send').click();
@@ -34,14 +40,14 @@ try {
   // a timer that ends later: no question
   await setTtl(p, '1w');
   assert.deepEqual(asked, []);
-  assert.match(await ttlText(p), /1w/);
+  assert.match(await ttlText(p), /^1 week$/);
   await setTtl(p, null);
 
   await p.clock.setSystemTime(Date.now() + 2 * 3600_000); // the chat is two hours old now
   await setTtl(p, '1h');
   assert.equal(asked.length, 1, 'no question before a timer that has already ended');
   assert.match(asked[0], /started 2 hours ago.*1 hour.*whole chat will be deleted/);
-  assert.match(await ttlText(p), /off/, 'cancel must keep the timer off');
+  assert.match(await ttlText(p), /^Off$/, 'cancel must keep the timer off');
   assert.equal(await p.locator('.user-text').filter({ hasText: 'harbour map' }).count(), 1);
   assert.equal(await listed(), 1);
 

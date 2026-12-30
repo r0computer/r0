@@ -4,6 +4,7 @@
 // receipt records. A model that does not read images refuses the attachment.
 // usage: node tests/browser/images.mjs <app url> <out dir>
 import { chromium } from './_browser.mjs';
+import { receiptDetails } from './_acct.mjs';
 import { deflateSync } from 'node:zlib';
 import { readFileSync, mkdirSync } from 'node:fs';
 const [url = 'http://127.0.0.1:14173/', out = '/tmp/r0-images'] = process.argv.slice(2);
@@ -26,8 +27,8 @@ const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); pro
 let relayed = 0, sawProbe = false;
 p.on('request', (r) => { const d = r.postDataBuffer(); if (!d) return; relayed += d.length; if (d.includes(Buffer.from('R0PROBEGPS')) || d.includes(Buffer.from('data:image'))) sawProbe = true; });
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 
 // 1. The first model does not read images: the attachment is refused with a pointer to the tag.
@@ -74,13 +75,15 @@ if (h !== got[2]) await fail(`hash mismatch app ${h} enclave ${got[2]}`);
 await p.screenshot({ path: `${out}/image-answer-desktop.png`, caret: 'initial' });
 
 // 4. Receipt records the reference, not the pixels.
-await p.locator('.meta button.link').first().click();
+await p.locator('.msg.assistant .receipt-act').first().click(); // APP-look: Receipt in the answer's row
+await receiptDetails(p); // APP-look: the downloads stand behind Details
 const dl = p.waitForEvent('download');
 await p.getByText('Download receipt with conversation').click();
 const rec = JSON.parse(readFileSync(await (await dl).path(), 'utf8'));
 const um = rec.content.messages.find((m) => m.role === 'user');
 if (typeof um.content !== 'string' || !um.content.includes(`sha256 ${h}`) || um.content.includes('base64')) await fail('receipt content: ' + JSON.stringify(um).slice(0, 300));
-await p.keyboard.press('Escape');
+// APP-look: at this width the receipt is a column beside the chat that stays open while reading; close it with its cross
+if (await p.locator('.receipt-col').count()) await p.getByRole('button', { name: 'Close receipt' }).click(); else await p.keyboard.press('Escape');
 
 // 5. Mobile layout.
 await p.setViewportSize({ width: 390, height: 844 });

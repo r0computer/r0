@@ -27,7 +27,7 @@ await p.screenshot({ path: `${out}/68-key-rotation.png`, fullPage: true });
 await p.waitForTimeout(wait); // the key this tab holds is now deleted on the gateway
 await p.goto(url + '#/');
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor({ timeout: 60000 });
 const badge = await p.locator('.badge').innerText();
 assert.doesNotMatch(badge, /blocked/);
@@ -35,7 +35,7 @@ assert.doesNotMatch(badge, /blocked/);
 // this the test passed no request through the relay after the wait and checked nothing).
 await p.locator('textarea').fill('Short test after a key rotation');
 await p.locator('.send').click();
-await p.locator('.meta button.link').first().waitFor({ timeout: 40000 }).catch(async (e) => { await p.screenshot({ path: `${out}/keyrotate-fail.png` }); console.log('PAGE', (await p.locator('body').innerText()).slice(0, 1500)); throw e; });
+await p.locator('.msg.assistant .receipt-act').first().waitFor( /* APP-look: the answer's Receipt (a failed answer has none) */ { timeout: 40000 }).catch(async (e) => { await p.screenshot({ path: `${out}/keyrotate-fail.png` }); console.log('PAGE', (await p.locator('body').innerText()).slice(0, 1500)); throw e; });
 // Since item 85a the app sees from the stated lifetime that its key expired and reloads the configuration before
 // sending, so the gateway usually never has to reject it; either path must end with a reloaded configuration.
 console.log(JSON.stringify({ rejected, configs }));

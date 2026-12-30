@@ -10,14 +10,14 @@ const fail = (m) => { console.log('FAIL', m, errors); process.exit(1); };
 let sizes = [];
 p.on('request', (r) => { if (r.url().endsWith('/api/relay') && r.method() === 'POST') sizes.push(r.postDataBuffer()?.length ?? -1); });
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const send = async (text, n) => {
   sizes = [];
   await p.locator('textarea').fill(text);
   await p.locator('.send').click();
-  await p.waitForFunction((k) => document.querySelectorAll('.meta button.link').length >= k, n, { timeout: 40000 });
+  await p.waitForFunction((k) => document.querySelectorAll('.receipt-act:not(.r-wait)').length >= k /* APP-look: the answer's Receipt */, n, { timeout: 40000 });
   await new Promise((r) => setTimeout(r, 1500));
   return Math.max(...sizes);
 };

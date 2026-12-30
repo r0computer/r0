@@ -10,8 +10,8 @@ async function run(phone) {
   const p = await ctx.newPage(); p.setDefaultTimeout(30000);
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
   const box = p.locator('textarea[aria-label="Message"]');
   const users = () => p.locator('.msg.user').count();

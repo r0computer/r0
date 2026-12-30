@@ -27,13 +27,39 @@
 
   /* colour */
   --bg: #000000;
-  --surface: #0a0a0a;      /* cards, inputs, sheets */
-  --surface-2: #121212;    /* hover, selected rows */
+  --surface: #151515;      /* cards, inputs, sheets (APP-look: the sheet surface) */
+  --surface-2: #1b1b1b;    /* hover, selected rows; buttons and tiles on a surface */
+  /* APP-look surfaces (README rule 2): space makes the groups, these make the layers */
+  --side: #0b0b0b;         /* side column (desktop) */
+  --box: #111111;          /* the message box, the phone menu */
+  --sheet: #151515;        /* sheets, notices */
+  --own: #181818;          /* the user's own message */
+  --tile: #1b1b1b;         /* buttons and tiles on a surface */
+  --tile-2: #212121;       /* the same, raised or current */
+  --send-off: #2b2b2b;     /* Send with nothing to send */
+  --rule: #dcdad2;         /* the big line, focus rings */
+  --focus: #dcdad2;
+  --edge: transparent;     /* borderless controls; a 3:1 edge under Increase contrast */
+  --icon: #a8a8a8;         /* quiet icons */
+  --mut-s: #9a9a9a;        /* grey text on a surface (4.5:1 on --tile-2) */
+  --primary: #ffffff;      /* the one thing to press (rule 8) */
+  --primary-fg: #000000;
+  --dot-off: #7a7a7a;      /* hollow dot, the small line */
+  --underline: #5a5a5a;    /* link underlines on the page */
+  /* APP-look intro (app-look/intro): the line under the film, its hollow point, the text greys, the dots */
+  --intro-line: #cfcfcf;
+  --intro-hollow: #2a2a2a;
+  --intro-text: #c9c9c9;   /* the sentence */
+  --intro-note: #b8b8b8;   /* the notes, the pair of the page */
+  --intro-dot: #444444;    /* the dots of the other pages */
+  --sw-knob: #b9b9b9;
+  --halves: #0c0c0c;       /* behind the two halves of the model list */
+  --half-on: #262626;      /* the half that is open */      /* the knob of a switch that is off (app-look/screens2) */
   --line: #232323;         /* default 1px border */
   --line-strong: #3a3a3a;  /* focus-adjacent, emphasised borders */
-  --fg: #e6e6e6;           /* body text */
+  --fg: #e9e9e9;           /* body text */
   --fg-strong: #ffffff;    /* headings */
-  --mut: #8c8c8c;          /* secondary text (4.5:1+ on black) */
+  --mut: #8f8f8f;          /* secondary text (4.5:1+ on black and --sheet) */
   --accent: #2fae6a;       /* verified, primary actions */
   --accent-fg: #000000;    /* text on accent */
   --accent-dim: #12301f;   /* subtle accent fill (selected chips) */
@@ -66,8 +92,11 @@
 
   /* shape and space */
   --bw: 1px;
-  --radius: 6px;
-  --radius-lg: 10px;
+  --radius: 12px;          /* rows, notices, fields */
+  --radius-lg: 18px;       /* tiles, cards */
+  --r-own: 22px;           /* own message */
+  --r-panel: 24px;         /* side panel, receipt column */
+  --r-box: 28px;           /* box and sheets */
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -84,7 +113,7 @@
    (lib/contrast.ts holds the same values for the setting; a unit test keeps them equal). The thin borders of the
    standard look are about 1.3:1 to 1.9:1 on black; here every border is at least 3:1, grey text at least 9:1. */
 @media (prefers-contrast: more) {
-  :root { --line: #6b6b6b; --line-strong: #9a9a9a; --mut: #b8b8b8; --fg: #f2f2f2; --code-com: #b0b0b0; }
+  :root { --line: #6b6b6b; --line-strong: #9a9a9a; --mut: #c4c4c4; --mut-s: #c4c4c4; --edge: #6b6b6b; --icon: #d0d0d0; --dot-off: #b0b0b0; --fg: #f2f2f2; --code-com: #b0b0b0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -96,7 +125,7 @@
   :root {
     color-scheme: light;
     --bg: #fff; --surface: #fff; --surface-2: #f2f2f2; --line: #c4c4c4; --line-strong: #8a8a8a;
-    --fg: #111; --fg-strong: #000; --mut: #555; --accent: #17703f; --accent-dim: #e3f1e8; --accent-fg: #fff;
+    --fg: #111; --fg-strong: #000; --mut: #555; --mut-s: #555; --own: #f2f2f2; --box: #fff; --sheet: #fff; --side: #fff; --tile: #f2f2f2; --tile-2: #e6e6e6; --accent: #17703f; --accent-dim: #e3f1e8; --accent-fg: #fff;
     --warn: #765a00; --bad: #b3261e; --shield: #1f5fbf;
     --code-kw: #17703f; --code-fn: #111; --code-str: #6b4f00; --code-num: #1f4e8c; --code-com: #5c5c5c;
   }

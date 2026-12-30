@@ -64,6 +64,27 @@ export const STEPS: Step[] = [
   },
 ];
 
+/** APP-look intro (owner, 29 December, app-look/intro/README.md): the short words of each page, with a film of the
+ *  robot. Today's longer STEPS above stay behind "More about this step", word for word. */
+export interface IntroNote { yes: boolean; text: string }
+export interface IntroPage { title: string; line: string; notes: [IntroNote, IntroNote]; film: 's1' | 's2' | 's3' }
+export const INTRO: IntroPage[] = [
+  { title: 'It starts on your device', line: 'Nothing leaves before the machine has proved itself.', film: 's1',
+    notes: [{ yes: true, text: 'Your words and your history stay with you' }, { yes: true, text: 'Your history is locked with your own key' }] },
+  { title: 'r0 carries it and can\u2019t read it', line: 'To us your message is a closed envelope.', film: 's2',
+    notes: [{ yes: true, text: 'We see its size, the time, the model and your IP address' }, { yes: false, text: 'We don\u2019t see your words or the answer' }] },
+  { title: 'Only the checked machine opens it', line: 'It reads, answers and closes the envelope again.', film: 's3',
+    notes: [{ yes: true, text: 'It showed what software it runs before you sent anything' }, { yes: true, text: 'Every text answer comes with a receipt' }] },
+];
+/** The three pairs under the line; the pair of the page is white. */
+export const INTRO_PAIRS: [string, string][] = [['you', 'read it'], ['r0', 'can\u2019t'], ['the machine', 'reads it']];
+/** Page 3: the right point turns green when the light on the machine does. */
+export const INTRO_GREEN_MS = 2300;
+/** No film with reduced motion or data saving: the last picture stands there. */
+export const introStill = () => {
+  try { return matchMedia('(prefers-reduced-motion: reduce)').matches || !!(navigator as any).connection?.saveData; } catch { return false; }
+};
+
 export const ONBOARDED_KEY = 'r0-onboarded-v1';
 export const isOnboarded = () => { try { return localStorage.getItem(ONBOARDED_KEY) === '1'; } catch { return false; } };
 /** Addresses that open the chat (and so, on a first visit, the intro); the other pages open directly. */

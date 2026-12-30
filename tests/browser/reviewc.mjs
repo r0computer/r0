@@ -29,13 +29,13 @@ for (const [w, h, touch] of sizes) {
   p.on('request', (r) => { if (r.method() === 'POST' && /\/api\//.test(r.url())) sent.push(r.postData() ?? ''); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.locator('.model-btn').click();
   const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
   await row.waitFor();
   await row.click();
-  await p.locator('.sh-badge').waitFor();
+  await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
   const send = async (text) => { await p.locator('textarea').fill(text); if (touch) await p.locator('.send').click(); else await p.locator('textarea').press('Enter'); };
 
   // (1) small letters

@@ -4,8 +4,14 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
-import { pickOption, optionLabels } from './_select.mjs';
+import { settingsPage } from './_acct.mjs';
+import { tool } from './_look.mjs';
+// close Tools from anywhere: in a sub page (Persona) Escape first goes back, so press it until the panel is gone
+const closeTools = async (p) => { const t = p.locator('.tools'); if (!(await t.count())) return; for (let i = 0; i < 3 && (await t.count()); i++) { await t.locator('button').first().focus(); await p.keyboard.press('Escape'); await p.waitForTimeout(100); } /* a sub page: Escape goes back first */ await t.waitFor({ state: 'detached' }); };
+// APP-look: the persona picker and "Manage personas" are behind the plus (Tools > Persona)
+const managePersonas = async (p) => { const inSheet = p.getByRole('dialog').getByRole('button', { name: 'Manage personas' }); if (await inSheet.count()) return inSheet.click(); /* Settings has its own */ await tool(p, 'Persona'); await p.locator('.tools').getByRole('menuitem', { name: 'Manage personas' }).click(); };
+const personaLabels = async (p) => { await tool(p, 'Persona'); const l = await p.locator('.tools [role=menuitemradio] .tools-label').evaluateAll((es) => es.map((e) => e.firstChild?.textContent?.trim() ?? '')); await closeTools(p); return l; };
+const pickPersona = async (p, name) => { await tool(p, 'Persona'); await p.locator('.tools [role=menuitemradio]').filter({ hasText: new RegExp(`^${name}`) }).first().click(); await closeTools(p); };
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-personas';
 fs.mkdirSync(out, { recursive: true });
@@ -24,7 +30,7 @@ async function open(viewport, touch) {
   p.on('dialog', (d) => d.accept());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return p;
 }
@@ -36,7 +42,7 @@ const vaultRaw = (p) => p.evaluate(() => new Promise((res) => {
 }));
 
 const p = await open({ width: 1280, height: 820 }, false);
-await p.getByRole('button', { name: 'Manage personas' }).click();
+await managePersonas(p);
 await p.getByRole('dialog', { name: 'Personas' }).waitFor();
 await p.screenshot({ path: `${out}/31-personas-sheet-desktop.png` });
 await p.getByRole('button', { name: 'New persona' }).click();
@@ -51,18 +57,18 @@ await p.getByLabel('Instructions for the model').fill(PROMPT);
 await p.keyboard.press('Escape');
 await p.getByRole('dialog', { name: 'Personas' }).waitFor({ state: 'detached' });
 assert.ok(!(await plainStorage(p)).includes(MARK), 'unfinished persona in plain local storage');
-await p.getByRole('button', { name: 'Manage personas' }).click();
+await managePersonas(p);
 await p.getByText('This is the text you had not saved yet.').waitFor();
 assert.equal(await p.getByLabel('Name').inputValue(), 'Pirate');
 assert.equal(await p.getByLabel('Instructions for the model').inputValue(), PROMPT);
 await p.getByRole('button', { name: 'Save persona' }).click();
 await p.keyboard.press('Escape');
 await p.getByRole('dialog', { name: 'Personas' }).waitFor({ state: 'detached' });
-await p.getByRole('button', { name: 'Manage personas' }).click();
+await managePersonas(p);
 assert.equal(await p.getByText('This is the text you had not saved yet.').count(), 0, 'a saved persona came back as unsaved');
 await p.getByRole('button', { name: 'Use Pirate in a new chat' }).click();
 await p.getByRole('dialog').waitFor({ state: 'detached' });
-assert.equal((await p.locator('#persona-sel').getAttribute('data-value')).startsWith('p-'), true);
+await p.locator('.tool-chip').filter({ hasText: 'Persona: Pirate' }).waitFor(); // the new chat has the saved persona
 await p.getByText(PROMPT).waitFor(); // preview under the picker
 assert.ok(!(await plainStorage(p)).includes(MARK), 'persona in plain local storage');
 assert.ok(!(await vaultRaw(p)).includes(MARK), 'persona stored unencrypted in IndexedDB');
@@ -77,8 +83,8 @@ await p.screenshot({ path: `${out}/33-persona-chat-desktop.png` });
 r.sent = 'enclave got the persona';
 
 // edit the persona: the existing chat keeps its copy
-await acctItem(p, 'Settings');
-await p.getByRole('button', { name: 'Manage personas' }).click();
+await settingsPage(p, 'Personas'); // APP-look: Settings > Personas holds its Manage personas
+await managePersonas(p);
 await p.getByRole('button', { name: 'Edit Pirate' }).click();
 await p.getByLabel('Instructions for the model').fill('Be a parrot.');
 await p.getByRole('button', { name: 'Save persona' }).click();
@@ -92,17 +98,17 @@ await p.reload();
 await p.locator('.history .hist').first().click();
 await p.locator('.persona-chip').getByText('Pirate', { exact: true }).waitFor();
 await p.getByRole('button', { name: 'New chat' }).click();
-assert.equal((await optionLabels(p, '#persona-sel')).filter((t) => t === 'Pirate').length, 1);
+assert.equal((await personaLabels(p)).filter((t) => t === 'Pirate').length, 1);
 await p.getByText('Be a parrot.').waitFor(); // new chat keeps the persona choice, with its current text
 // built-in persona
-await pickOption(p, '#persona-sel', 'Concise');
+await pickPersona(p, 'Concise');
 await p.locator('textarea').fill('hi');
 await p.keyboard.press('Enter');
 await idle(p);
 assert.match(await p.locator('.msg.assistant').last().innerText(), /persona instructions/);
 // none
 await p.getByRole('button', { name: 'New chat' }).click();
-await pickOption(p, '#persona-sel', 'None');
+await pickPersona(p, 'None');
 await p.locator('textarea').fill('plain');
 await p.keyboard.press('Enter');
 await idle(p);
@@ -110,8 +116,8 @@ assert.doesNotMatch(await p.locator('.msg.assistant').last().innerText(), /perso
 assert.equal(await p.locator('.persona-chip').count(), 0);
 r.builtinAndNone = 'ok';
 // delete
-await acctItem(p, 'Settings');
-await p.getByRole('button', { name: 'Manage personas' }).click();
+await settingsPage(p, 'Personas'); // APP-look: Settings > Personas holds its Manage personas
+await managePersonas(p);
 await p.getByRole('button', { name: 'Delete Pirate' }).click();
 await p.getByText('None yet.').waitFor();
 r.delete = 'ok';
@@ -119,9 +125,9 @@ await p.keyboard.press('Escape');
 
 // mobile
 const m = await open({ width: 360, height: 640 }, true);
-await m.getByLabel('Persona').waitFor();
+await m.locator('.plus').waitFor();
 assert.equal(await m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, 'mobile overflow');
-await m.getByRole('button', { name: 'Manage personas' }).click();
+await managePersonas(m);
 await m.screenshot({ path: `${out}/34-personas-sheet-mobile.png` });
 assert.equal(await m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, 'mobile sheet overflow');
 r.mobile = 'ok';

@@ -554,7 +554,7 @@ mark { background: var(--accent-dim); color: var(--fg-strong); border-radius: 2p
 .head-compare label { display: block; margin-top: 12px; }
 .compare-result { border: var(--bw) solid var(--line-strong); border-radius: var(--radius); padding: 8px 12px; font-size: var(--fs-sm); }
 .compare-result.ok { border-color: var(--ok); } .compare-result.warn { border-color: var(--warn); } .compare-result.bad { border-color: var(--bad); }
-.vrows .doclink { display: inline-block; margin-top: 2px; color: var(--mut); }
+.vrows .doclink { display: inline-block; margin-top: 2px; color: var(--mut); min-height: 24px; line-height: 24px; } /* a11y: 24 px target next to Check on Base */
 /* Item 70: the model's reasoning, collapsed above the answer; plain text. */
 p.waiting { margin: 0; }
 details.reasoning { margin: 0 0 var(--sp-3); }

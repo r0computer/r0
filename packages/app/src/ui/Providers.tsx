@@ -18,7 +18,7 @@ const ABOUT: Record<string, string> = {
   tinfoil: 'Requests go to an inference router in an AMD SEV-SNP or Intel TDX confidential VM whose code release is signed and logged publicly. Bodies are encrypted with hybrid post-quantum encryption (X25519 + ML-KEM-768) to a key that VM attests; it forwards to the model enclaves behind it.',
 };
 
-export function Providers() {
+export function Providers({ bare }: { /** in a sheet titled Providers: no own heading */ bare?: boolean } = {}) {
   const [cfg, setCfg] = useState<Config | undefined>(cachedConfig());
   const [res, setRes] = useState<Record<string, Verified | 'busy' | undefined>>({});
   useEffect(() => { loadConfig().then(setCfg).catch(() => {}); }, []);
@@ -30,8 +30,8 @@ export function Providers() {
     setRes((r) => ({ ...r, [id]: v }));
   };
   return (
-    <section class="providers" aria-labelledby="prov-h">
-      <h2 id="prov-h">Providers</h2>
+    <section class="providers" aria-labelledby={bare ? undefined : "prov-h"}>
+      {!bare && <h2 id="prov-h">Providers</h2>}
       <p class="small muted">If a provider cannot answer, r0 tries the same open model at another provider, after checking that provider's enclave too. The answer says which provider gave it.</p>
       <ul class="plist">
         {list.map((p) => {

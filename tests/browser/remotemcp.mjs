@@ -46,7 +46,7 @@ let landed = '';
 await ctx.route('https://assistant.example.com/**', (r) => { landed = r.request().url(); return r.fulfill({ status: 200, contentType: 'text/html', body: '<p>back at the assistant</p>' }); });
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
 

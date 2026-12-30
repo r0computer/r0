@@ -11,6 +11,7 @@
 // --no-send skips (a) (for production: it sends a message).
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
+import { showChecks } from './_look.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 const noSend = process.argv.includes('--no-send');
@@ -52,15 +53,15 @@ try {
   if (!noSend) {
     const { ctx, p, errors } = await page([SAFARI16]);
     await p.goto(url);
-    for (const name of ['Next', 'Next', 'Set up this device']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }
-    await p.getByRole('button', { name: /Device key only/ }).tap();
+    for (const name of ['Next', 'Next', 'Start']) { const btn = p.getByRole('button', { name, exact: true }); await btn.waitFor({ timeout: 60000 }); await btn.tap(); }
+    await p.getByRole('button', { name: /Start without a lock/ }).tap();
     const box = p.locator('textarea').first(); await box.waitFor({ timeout: 60000 });
     await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 120000 });
     await box.fill('What is a TEE, in one sentence?');
     await p.getByRole('button', { name: /^Send/ }).first().tap();
-    await p.getByRole('button', { name: 'Show checks' }).last().waitFor({ timeout: 60000 });
-    await p.getByRole('button', { name: 'Show checks' }).last().tap();
-    const panel = p.locator('section.vpanel').last(); await panel.waitFor();
+    // APP-look: the answer's row, then More > Show checks
+    await p.locator('.msg.assistant .receipt-act').last().waitFor({ timeout: 60000 });
+    const panel = await showChecks(p);
     await p.getByText(/r0 signed a receipt for this answer/).last().waitFor({ timeout: 30000 });
     assert.equal(await p.getByText(TOO_OLD).count(), 0, 'Safari 16 profile turned away');
     assert.deepEqual(errors, [], 'page errors on the Safari 16 profile');

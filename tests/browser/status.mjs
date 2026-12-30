@@ -17,64 +17,100 @@ for (let i = 0; i < 60; i++) {
   await new Promise((res) => setTimeout(res, 2000));
 }
 
-async function open(viewport, touch) {
+async function open(viewport, touch, hash = '#/status') {
   const ctx = await b.newContext({ viewport, hasTouch: touch });
   const p = await ctx.newPage();
   p.errors = [];
   p.on('pageerror', (e) => p.errors.push(String(e)));
   p.on('console', (m) => { if (m.type() === 'error') p.errors.push(m.text()); });
-  await p.goto(url + '#/status');
+  await p.goto(url + hash);
   await p.getByRole('heading', { name: 'Status', exact: true }).waitFor();
-  await p.locator('.scard').first().waitFor({ timeout: 30000 });
+  await p.locator('.sline').first().waitFor({ timeout: 30000 });
   return p;
 }
+/** APP-rest: one line per model; a tap opens today's card in a sheet. Returns the card. */
+async function card(p, name) {
+  await p.locator('.sline').filter({ hasText: name }).first().click();
+  const c = p.getByRole('dialog').locator('.scard');
+  await c.waitFor();
+  return c;
+}
+const shut = async (p) => { await p.getByRole('dialog').getByRole('button', { name: 'Close' }).click(); await p.getByRole('dialog').waitFor({ state: 'detached' }); };
 
 const p = await open({ width: 1280, height: 900 }, false);
-const cards = p.locator('.scard');
-const demo = cards.filter({ hasText: 'Demo model (simulated)' }).first();
+// APP-rest point 4: the result first (machines that answered in the last round, and when), one line per model with its
+// word and the last 7 days; today's paragraphs only behind "How this page works"
+const first = await p.locator('.page').innerText();
+assert.match(first, /\d+ of \d+ machines answered in the last round, (just now|\d+ min ago)/);
+assert.doesNotMatch(first, /Every 30 minutes r0 asks each enclave/);
+const lines = p.locator('.sline');
+for (let i = 0; i < await lines.count(); i++) {
+  assert.match(await lines.nth(i).locator('.sl-word').innerText(), /\S/, 'each line has its word');
+  assert.equal(await lines.nth(i).locator('.week .cell').count(), 42, 'each line has the last 7 days');
+}
+const how = await p.locator('.page-rows').getByRole('button', { name: 'How this page works' });
+await how.click();
+assert.match(await p.getByRole('dialog').innerText(), /Every 30 minutes r0 asks each enclave[\s\S]*status feed \(Atom\)/);
+await shut(p);
+r.first = `${await lines.count()} lines`;
+let demo = await card(p, 'Demo model (simulated)');
 assert.match(await demo.innerText(), /Demo \(simulated\)[\s\S]*Demo \(simulated\) in all \d+ checks? in the last 24 hours/);
 assert.equal(await demo.locator('.strip .cell').count(), 48);
 assert.ok(await demo.locator('.strip .cell.warn').count() >= 1);
 assert.match(await demo.locator('.strip').getAttribute('aria-label'), /^Last 24 hours: /);
-const tin = cards.filter({ hasText: 'Tinfoil' });
-assert.match(await tin.innerText(), /router attestation \(answers soon\)[\s\S]*Verified/);
-r.cards = await cards.count();
-
 // table view
 await demo.getByRole('button', { name: 'Show as table' }).click();
 assert.ok(await demo.locator('table tbody tr').count() >= 1);
 assert.match(await demo.locator('table').innerText(), /Time \(your clock\)\s+Result\s+Measurement/);
 r.table = 'ok';
-
+await demo.getByRole('button', { name: 'Check now on this device' }).click();
+await demo.locator('.hw').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });
+await shut(p);
+const tin = await card(p, 'Tinfoil');
+assert.match(await tin.innerText(), /router attestation \(answers soon\)[\s\S]*Verified/);
 // own check in this browser
 await tin.getByRole('button', { name: 'Check now on this device' }).click();
 await tin.locator('.hw').waitFor({ timeout: 60000 });
 assert.match(await tin.innerText(), /(Verified|Partly verified)[\s\S]*Sigstore[\s\S]*(AMD-SB-3059|Intel TDX)/);
-await demo.getByRole('button', { name: 'Check now on this device' }).click();
-await demo.locator('.hw').filter({ hasText: /Demo/ }).waitFor({ timeout: 30000 });
 r.ownCheck = 'Tinfoil verified in hardware; demo labelled demo';
 await p.screenshot({ path: `${out}/53-status-desktop.png`, fullPage: true });
+await shut(p);
 assert.deepEqual(p.errors, []);
+
+// the status feed links each entry to its card (#/status/st-<id>): that address opens the card, closing it goes back
+{
+  const q = await open({ width: 1280, height: 900 }, false, '#/status/st-demo-llama-sim');
+  const c = q.getByRole('dialog').locator('.scard');
+  await c.waitFor({ timeout: 30000 });
+  assert.match(await c.innerText(), /^Demo model \(simulated\)/);
+  await shut(q);
+  assert.equal(await q.evaluate(() => location.hash), '#/status');
+  await q.context().close();
+  r.cardLink = 'opens the card';
+}
 
 const m = await open({ width: 390, height: 844 }, true);
 assert.ok(await m.evaluate(() => document.documentElement.scrollWidth) <= 390, 'no horizontal scroll');
-// At a glance (2026-12-23): every model's latest result above the cards; a tap on a name lands on its card
+// At a glance (2026-12-23), now in "How this page works": every model's latest result; a tap on a name opens its card
 {
-  const gl = m.locator('section.glance');
-  const nCards = await m.locator('.plist').first().locator('.scard').count();
+  await m.locator('.page-rows').getByRole('button', { name: 'How this page works' }).click();
+  const gl = m.getByRole('dialog').locator('section.glance');
+  const nCards = await m.locator('.slines').first().locator('.sline').count();
   const names = gl.locator('.glance-list button');
-  assert.equal(await names.count(), nCards, 'one name per model card');
+  assert.equal(await names.count(), nCards, 'one name per model line');
   assert.match(await gl.innerText(), new RegExp(`Latest check of (all ${nCards} models|the 1 model): \\d+ `));
+  const texts = await names.allInnerTexts();
+  assert.equal(new Set(texts).size, texts.length, 'each name is unambiguous (provider added when a model is at several)');
   const last = names.last();
   const name = await last.innerText();
   await last.click();
-  await m.waitForFunction((n) => { const a = document.activeElement; return a?.classList.contains('scard') && a.innerText.startsWith(n) && Math.abs(a.getBoundingClientRect().top) < 40; }, name, { timeout: 5000 });
+  const c = m.getByRole('dialog').locator('.scard');
+  await c.waitFor({ timeout: 5000 });
+  assert.ok((await c.innerText()).startsWith(name.replace(/ \(.*$/, '')), 'the card of that name');
   assert.equal(await m.evaluate(() => location.hash), '#/status', 'route kept');
   await m.screenshot({ path: `${out}/54b-status-glance.png`, caret: 'initial' });
-  const texts = await names.allInnerTexts();
-  assert.equal(new Set(texts).size, texts.length, 'each name is unambiguous (provider added when a model is at several)');
-  r.glance = `${nCards} names, jump to ${name}`;
-  await m.evaluate(() => scrollTo(0, 0));
+  r.glance = `${nCards} names, opens ${name}`;
+  await shut(m);
 }
 await m.screenshot({ path: `${out}/54-status-mobile.png`, fullPage: true });
 assert.deepEqual(m.errors, []);
@@ -84,7 +120,7 @@ r.mobile = 'ok';
 {
   const q = await open({ width: 1280, height: 900 }, false);
   await q.route('**/api/relay', (rt) => rt.abort('internetdisconnected'));
-  const d = q.locator('.scard').filter({ hasText: 'Demo model (simulated)' }).first();
+  const d = await card(q, 'Demo model (simulated)');
   await d.getByRole('button', { name: 'Check now on this device' }).click();
   await d.locator('.hw').waitFor({ timeout: 60000 });
   const t = await d.innerText();
@@ -100,7 +136,7 @@ for (const [how, want] of [['abort', /^r0 could not be reached\. Check your conn
   const q = await ctx.newPage();
   await q.route('**/api/config', (rt) => how === 'abort' ? rt.abort('internetdisconnected') : rt.fulfill({ status: 503, body: 'busy' }));
   await q.goto(url);
-  await q.getByRole('button', { name: /Device key only/ }).click(); // setup needs no connection; the chat does
+  await q.getByRole('button', { name: /Start without a lock/ }).click(); // setup needs no connection; the chat does
   const st = q.getByRole('status').filter({ hasText: /r0/ }).first();
   await st.waitFor({ timeout: 30000 });
   assert.match(await st.innerText(), want);

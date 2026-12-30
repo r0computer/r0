@@ -1,10 +1,27 @@
 // E2E (demo stack): credit meter and local usage history. Free credits, single and compare answers are logged
 // with their models; numbers add up with the balance; the low-balance notice appears; clearing history keeps credits;
 // the history is never in plain storage. Usage: node tests/browser/usage.mjs <appUrl> <outDir>
+import { tool } from './_look.mjs';
+// APP-look: Compare is behind the plus (Tools > Compare models, a sub page): the first model offered turns it on, and the
+// box then shows a "Compare: <model>" chip
+async function compareOn(p) {
+  await tool(p, 'Compare models');
+  await p.locator('.tools [role=menuitemradio]').filter({ hasNotText: /^Off/ }).first().click();
+  const t = p.locator('.tools'); for (let i = 0; i < 3 && (await t.count()); i++) { await t.locator('button').first().focus().catch(() => {}); await p.keyboard.press('Escape'); await p.waitForTimeout(100); }
+  await p.locator('.tool-chip').filter({ hasText: /^Compare/ }).waitFor();
+}
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { acctItem, waitCredits } from './_acct.mjs';
+// APP-look: the meter and history are on Credits > Activity. (Local: the menu item is "Credits <n>", which
+// _acct.mjs creditsPage's exact 'Credits' does not match.)
+async function creditsPage(p, row) {
+  await acctItem(p, /^Credits/);
+  const d = p.getByRole('dialog', { name: 'Credits' }); await d.waitFor();
+  await d.locator('.srow').filter({ hasText: new RegExp('^\\s*' + row) }).first().click();
+  await p.getByRole('dialog', { name: row }).locator('.spage').waitFor();
+}
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-usage';
 fs.mkdirSync(out, { recursive: true });
@@ -20,7 +37,7 @@ async function open(viewport, touch) {
   p.on('dialog', (d) => d.accept());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await waitCredits(p, { min: 1 }, 30000);
   return p;
@@ -31,15 +48,15 @@ const stat = async (p, l) => Number(await p.locator('.stat', { hasText: l }).loc
 
 const p = await open({ width: 1280, height: 820 }, false);
 await ask(p, 'one'); await ask(p, 'two');                     // 2 x 1 credit
-await p.getByRole('button', { name: 'Compare', exact: true }).click();
+await compareOn(p);
 await ask(p, 'three');                                         // 1 + 2 credits
 assert.equal(await p.locator('.chip.notice.low').count(), 0);
 await ask(p, 'four'); await ask(p, 'five'); await ask(p, 'six'); // 20 - 2 - 12 = 6 left, below 3 x 3
 await p.locator('.chip.notice.low').waitFor();
 assert.match(await p.locator('.chip.notice.low').innerText(), /^6 credits left/);
 r.low = 'shown at 6';
-await waitCredits(p, { eq: 6 }); await acctItem(p, /^Credits/);
-await p.getByRole('dialog', { name: 'Credits' }).waitFor();
+await waitCredits(p, { eq: 6 }); await creditsPage(p, 'Activity'); // APP-look: the meter and history are on Credits > Activity
+await p.getByRole('dialog', { name: 'Activity' }).waitFor();
 assert.equal(await stat(p, 'left'), 6);
 assert.equal(await stat(p, 'used today'), 14);
 assert.equal(await stat(p, 'last 7 days'), 14);
@@ -69,7 +86,7 @@ await p.keyboard.press('Escape');
 const m = await open({ width: 360, height: 640 }, true);
 await ask(m, 'hello');
 await m.getByLabel('Menu', { exact: true }).click();
-await waitCredits(m, { eq: 19 }); await acctItem(m, /^Credits/);
+await waitCredits(m, { eq: 19 }); await creditsPage(m, 'Activity'); // APP-look: Credits > Activity
 await m.locator('.uchart').waitFor();
 assert.equal(await m.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, 'mobile overflow');
 await m.screenshot({ path: `${out}/42-credits-usage-mobile.png` });

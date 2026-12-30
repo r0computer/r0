@@ -41,7 +41,7 @@ describe('NIGHT-53a: a backup passphrase as a phone may have written it', () => 
   it('the passphrase and code fields turn off the keyboard changes and take Return', () => {
     const read = (f: string) => readFileSync(new URL('../src/ui/' + f, import.meta.url), 'utf8');
     const line = (src: string, id: string) => src.split('\n').find((l) => l.includes(`id="${id}"`)) ?? '';
-    for (const [f, id] of [['Backup.tsx', 'bk-pass'], ['Backup.tsx', 'bk-open'], ['App.tsx', 'credit-code'], ['App.tsx', 'sync-code'], ['Account.tsx', 'import-key'], ['ShieldPanel.tsx', 'sh-inv-code']] as const) {
+    for (const [f, id] of [['Backup.tsx', 'bk-pass'], ['Backup.tsx', 'bk-open'], ['Credits.tsx', 'credit-code'], ['Settings.tsx', 'sync-code'], ['Account.tsx', 'import-key'], ['ShieldPanel.tsx', 'sh-inv-code']] as const) {
       const l = line(read(f), id);
       expect(l, id).toContain('{...CODE_FIELD}');
       expect(l, id).toMatch(/enterkeyhint=/);

@@ -46,7 +46,7 @@ try {
   p.on('request', (q) => { if (q.url().includes(':18545') || q.url().includes('keldrin') || q.url().includes('/stocks/')) direct.push(q.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const box = p.locator('textarea').first(), chip = p.locator('.stock-chip');
   const checks = () => asked.filter((a) => a.url.endsWith('/check'));

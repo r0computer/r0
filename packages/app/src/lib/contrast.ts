@@ -5,7 +5,7 @@
 const KEY = 'r0-contrast';
 export const CONTRASTS = [{ value: 'auto', label: 'Standard (follows your device)' }, { value: 'more', label: 'Stronger' }];
 /** Same values as the prefers-contrast: more block in tokens.css (contrast.test.ts compares them). */
-export const STRONGER = '--line: #6b6b6b; --line-strong: #9a9a9a; --mut: #b8b8b8; --fg: #f2f2f2; --code-com: #b0b0b0;';
+export const STRONGER = '--line: #6b6b6b; --line-strong: #9a9a9a; --mut: #c4c4c4; --mut-s: #c4c4c4; --edge: #6b6b6b; --icon: #d0d0d0; --dot-off: #b0b0b0; --fg: #f2f2f2; --code-com: #b0b0b0;';
 const valid = (v: string | null | undefined) => (v === 'more' ? 'more' : 'auto');
 
 export function contrast(): string { try { return valid(localStorage.getItem(KEY)); } catch { return 'auto'; } }

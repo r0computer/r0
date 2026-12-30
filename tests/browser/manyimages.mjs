@@ -2,6 +2,7 @@
 // made small enough to fit together, reach the simulated enclave in order with the hashes the app shows, a fifth is
 // named as not attached, one can be taken out, and they come back in an edit.
 // usage: node tests/browser/manyimages.mjs <app url> <out dir>
+import { ownActions } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,7 +22,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   const errors = []; p.on('pageerror', (x) => errors.push(String(x))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   let largest = 0; p.on('request', (r) => { largest = Math.max(largest, r.postDataBuffer()?.length ?? 0); });
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.locator('.model-btn').click(); await p.locator('.picker-opt', { hasText: 'Demo model 2' }).click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
@@ -46,6 +47,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   assert.ok(shown.reduce((n, s) => n + s.length, 0) <= 640_000, 'too large together');
   assert.ok(largest < 1_500_000, `request of ${largest} bytes`);
   await p.screenshot({ path: `${out}/manyimages-chat-${size}.png`, caret: 'initial' });
+  await ownActions(p); // APP-look: the own message's buttons show on hover or focus
   await p.getByRole('button', { name: 'Edit your last message' }).click();
   await p.locator('.img-row li').nth(3).waitFor();
   await p.getByRole('button', { name: 'Remove image page2.png' }).click();

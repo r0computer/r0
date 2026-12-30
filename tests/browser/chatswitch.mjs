@@ -11,7 +11,7 @@ const p = await ctx.newPage();
 const errors = [];
 p.on('pageerror', (e) => errors.push(String(e)));
 p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 const r = { kept: 0 };
 const NAMES = ['alpha topic', 'beta topic', 'gamma topic'];

@@ -31,7 +31,7 @@ const WORDS = ['orchard plan', 'bicycle repair'];
 if (phase === 'create') {
   const { ctx, p } = await open(prof);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   for (const w of WORDS) {
     await p.keyboard.press('Control+Shift+O');
@@ -67,7 +67,7 @@ if (phase === 'create') {
   await p.waitForTimeout(5000);
   await p.screenshot({ path: `${out}/new-first.png`, caret: 'initial' });
   const body = await p.locator('body').innerText();
-  assert.ok(!/Device key only/.test(body), 'current build asked to set up a new vault: the old vault was not found');
+  assert.ok(!/Start without a lock|Device key only/.test(body), 'current build asked to set up a new vault: the old vault was not found');
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await drawer(p);
   const t = await titles(p);
@@ -104,7 +104,7 @@ if (phase === 'create') {
     const fresh = await open(`${prof}-fresh`);
     const q = fresh.p;
     await q.getByText('Skip intro').click();
-    await q.getByText('Device key only').click();
+    await q.getByText('Start without a lock').click();
     await q.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
     await drawer(q);
     await acctItem(q, 'Settings');

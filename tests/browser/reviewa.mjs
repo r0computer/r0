@@ -5,9 +5,10 @@
 // (3) The onboarding cards' labels for screen readers ("What your device sees", not "What the your device sees").
 // Phone 390 px. Usage: node tests/browser/reviewa.mjs <appUrl> <outDir>; WebKit iPhone: R0_BROWSER=webkit R0_DEVICE=iphone.
 import { chromium, browserName } from './_browser.mjs';
+import { receiptDetails } from './_acct.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-reviewa';
 const engine = browserName + (process.env.R0_DEVICE === 'iphone' ? '-iphone' : '');
@@ -31,8 +32,12 @@ const DENY = /switched off|no real money|stay on Base Sepolia|still on Base Sepo
 await p.goto(url);
 const labels = new Set();
 for (let i = 0; i < 4; i++) {
+  // APP-look: each intro page's cards stand in its "More about this step" sheet
+  await p.getByRole('button', { name: 'More about this step' }).click();
   await p.locator('.sees-card').first().waitFor();
   for (const s of await p.locator('.sees-card').all()) labels.add(await s.getAttribute('aria-label'));
+  await p.locator('.intro-sheet').getByRole('button', { name: 'Close' }).click();
+  await p.locator('.intro-sheet').waitFor({ state: 'detached' });
   const next = p.getByRole('button', { name: /^(Next|Continue)/ });
   if (!(await next.count())) break;
   await next.first().click();
@@ -41,15 +46,21 @@ for (const l of labels) assert.doesNotMatch(l, /\b(the|a|an) (your|the|a|an)\b/i
 assert.ok(labels.has('What your device sees'), [...labels].join(' | '));
 assert.ok(labels.has('What the relay sees') && labels.has('What the gateway sees'), [...labels].join(' | '));
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
 // 1a. real sales off: only the test words
-const credits = p.getByRole('dialog', { name: 'Credits' });
+// APP-look: Credits shows amount tiles first, a tile opens its page (today's purchase section for that amount); the test
+// packs stand behind the row "Try it with test money" when real sales are on. The sheet's title follows its page.
+const credits = p.getByRole('dialog').filter({ has: p.locator('.credits2, .spage') });
+const creditsBack = () => credits.getByRole('button', { name: 'Back', exact: true }).click();
 await acctItem(p, /^Credits/);
 await credits.getByRole('heading', { name: 'Buy with USDC (Base Sepolia testnet)' }).waitFor();
+assert.equal(await credits.getByRole('region', { name: 'Buy with real USDC on Base' }).count(), 0);
+assert.doesNotMatch(await credits.innerText(), /real USDC|switched off/i);
+await credits.locator('.cr-tile').first().click(); await credits.locator('.spage-buy').waitFor(); // APP-look: and an amount's page
 assert.equal(await credits.getByRole('region', { name: 'Buy with real USDC on Base' }).count(), 0);
 assert.doesNotMatch(await credits.innerText(), /real USDC|switched off/i);
 await p.keyboard.press('Escape');
@@ -57,9 +68,10 @@ await p.keyboard.press('Escape');
 // 2. receipt sheet (one demo answer)
 await p.locator('textarea').fill('Hello from the review test');
 await p.locator('.send').click();
-await p.locator('.meta button.link').first().waitFor({ timeout: 40000 });
-await p.locator('.meta button.link').first().click();
+await p.locator('.receipt-act:not(.r-wait)').first().waitFor({ timeout: 40000 });
+await p.locator('.receipt-act:not(.r-wait)').first().click();
 const rs = p.getByRole('dialog', { name: 'Answer receipt' });
+await receiptDetails(p); // APP-look: today's receipt words stand behind Details
 await rs.getByText(/r0 and the enclave's key signed this/).waitFor();
 await p.screenshot({ path: `${out}/review-receipt-top-${engine}.png`, caret: 'initial' });
 const rt = await rs.innerText();
@@ -95,22 +107,32 @@ main2 = true;
 await p.reload();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Blocked/ }).first().waitFor({ timeout: 30000 });
 await acctItem(p, /^Credits/);
+// APP-look: on the first level the real purchase (its group and tiles) stands above the row of the test one
+const realGroup = credits.getByRole('heading', { name: 'Buy with USDC on Base', exact: true });
+const testRow = credits.locator('.srow').filter({ hasText: /^\s*Try it with test money/ });
+await realGroup.waitFor(); await testRow.waitFor();
+assert.ok((await realGroup.boundingBox()).y < (await testRow.boundingBox()).y, 'test purchase above the real one');
+assert.doesNotMatch(await credits.innerText(), DENY);
+await p.screenshot({ path: `${out}/review-credits-sheet-${engine}.png`, caret: 'initial' });
+// an amount's page: the real purchase, nothing that denies it
+await credits.locator('.cr-tile').first().click();
 const real = credits.getByRole('heading', { name: 'Buy with real USDC on Base' });
+await real.waitFor();
+assert.doesNotMatch(await credits.innerText(), DENY);
+await real.scrollIntoViewIfNeeded();
+await p.screenshot({ path: `${out}/review-credits-real-${engine}.png`, caret: 'initial' });
+// the test one: titled Test, its pack labelled test USDC
+await creditsBack(); await testRow.click();
 const test = credits.getByRole('heading', { name: /^Test: buy with test USDC/ });
-await real.waitFor(); await test.waitFor();
-assert.ok((await real.boundingBox()).y < (await test.boundingBox()).y, 'test purchase above the real one');
+await test.waitFor({ state: 'attached' }); // a heading for screen readers (the sheet's title says it on screen)
 assert.doesNotMatch(await credits.innerText(), DENY);
 assert.ok(await credits.getByRole('button', { name: /^100 credits · 0\.10 test USDC$/ }).count() === 1, 'test pack not labelled test USDC');
-await real.scrollIntoViewIfNeeded();
-await p.screenshot({ path: `${out}/review-credits-sheet-${engine}.png`, caret: 'initial' });
-await test.scrollIntoViewIfNeeded();
 await p.screenshot({ path: `${out}/review-credits-test-${engine}.png`, caret: 'initial' });
 await p.keyboard.press('Escape');
 await p.waitForFunction(() => !(history.state && history.state.r0layer));
 
 // Account's wallet line follows the switch too
-await acctItem(p, 'Account');
-const acct = p.getByRole('dialog', { name: 'Account' });
+const acct = await accountPage(p, 'Wallet'); // APP-look: the wallet line is on Account > Wallet
 await acct.getByText(/real USDC on Base \(since 26 December 2026\)/).waitFor();
 assert.doesNotMatch(await acct.innerText(), /test network only, no real money/i);
 

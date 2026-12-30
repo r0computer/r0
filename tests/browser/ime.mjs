@@ -28,7 +28,7 @@ const ime = (key, composing = true) => p.evaluate(([key, composing]) => {
 
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
 const press = (l) => (phone ? l.tap() : l.click());
 
@@ -87,7 +87,7 @@ ok('edit: plain Escape still cancels');
 
 // 3. Chat search: Enter while composing does not open the first hit.
 await p.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+O' : 'Control+Shift+O');
-await p.getByText("What's on your mind?").waitFor();
+await p.locator('.bigline .headline') /* APP-look: the empty chat's headline */.waitFor();
 const search = p.getByRole('searchbox', { name: 'Search chats on this device' });
 if (!(await search.isVisible())) await press(p.getByRole('button', { name: /menu/i }).first());
 await search.focus();
@@ -96,12 +96,12 @@ await p.locator('.hist.hit').first().waitFor();
 await ime('Enter');
 await ime('Enter', false);
 await p.waitForTimeout(300);
-assert.equal(await p.getByText("What's on your mind?").count(), 1, 'Enter while composing opened the first search hit');
+assert.equal(await p.locator('.bigline .headline') /* APP-look: the empty chat's headline */.count(), 1, 'Enter while composing opened the first search hit');
 await ime('Escape');
 assert.equal(await search.inputValue(), 'moon', 'Escape while composing cleared the chat search');
 ok('chat search: Enter and Escape while composing do nothing');
 await search.press('Enter');
-await p.getByText("What's on your mind?").waitFor({ state: 'detached' });
+await p.locator('.bigline .headline') /* APP-look: the empty chat's headline */.waitFor({ state: 'detached' });
 ok('chat search: plain Enter still opens the first hit');
 
 assert.deepEqual(errors, []);

@@ -10,7 +10,7 @@ const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const errors = []; p.on('pageerror', (x) => errors.push(String(x))); p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await p.goto(url);
-await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 const menu = async () => { if (!(await p.locator('.drawer.open').count())) await p.getByRole('button', { name: 'Menu', exact: true }).click(); };
 const send = async (t) => { await p.locator('textarea').fill(t); await p.locator('.send').click(); await p.locator('.send:not(.stop)').waitFor({ timeout: 30000 }); return p.locator('.msg.assistant').last().innerText(); };

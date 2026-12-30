@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import { createPublicClient, createWalletClient, http, parseAbi, encodeFunctionData, keccak256, encodeAbiParameters, formatUnits, parseEther, toHex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-swapphone';
@@ -121,7 +121,7 @@ async function openApp(first) {
   await p.goto(url);
   if (first) {
     await p.getByText('Skip intro').click();
-    await p.getByRole('button', { name: 'Other options' }).click();
+    await p.getByRole('button', { name: 'Other ways' }).click();
     // 1. Sign in with a wallet signature: declined once in the wallet, then signed.
     W.faults.sign = 1;
     await p.getByRole('button', { name: 'Use a wallet signature' }).click();
@@ -154,8 +154,8 @@ try {
   step('sign-in with a wallet signature');
   // 2. Connect the wallet in Account.
   await p.getByRole('button', { name: 'Menu', exact: true }).click();
-  await acctItem(p, 'Account');
-  await p.getByRole('button', { name: 'Connect browser wallet' }).click();
+  await accountPage(p, 'Wallet');
+  await (await walletBtn(p, 'Connect browser wallet')).click();
   await p.locator('.wallet-card').getByText(ME).waitFor({ timeout: 30000 });
   await p.keyboard.press('Escape');
   step('wallet connected');

@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import { privateKeyToAccount } from 'viem/accounts';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-signedby';
 fs.mkdirSync(out, { recursive: true });
@@ -46,15 +46,19 @@ try {
   await p.route('https://sepolia.base.org/**', (r) => r.abort());
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-  await acctItem(p, 'Account');
-  await p.getByRole('button', { name: 'Connect browser wallet' }).click();
+  await accountPage(p, 'Wallet');
+  await (await walletBtn(p, 'Connect browser wallet')).click();
   await p.locator('.wallet-card').getByText(me.address).waitFor();
   await p.keyboard.press('Escape');
   await acctItem(p, /^Credits/);
-  const credits = p.getByRole('dialog', { name: 'Credits' });
-  const pack = credits.getByRole('button', { name: /test USDC$/ }).first();
+  // APP-look: a pack is a tile on Credits that opens its own page (the sheet's name becomes "N credits"); the buy button
+  // ("N credits · X test USDC") and the answer stand on that page
+  await p.getByRole('dialog', { name: 'Credits' }).locator('.cr-tile').first().click();
+  const credits = p.getByRole('dialog').last();
+  await credits.locator('.spage-buy').waitFor();
+  const pack = credits.locator('.spage-buy').getByRole('button', { name: /test USDC$/ }).first();
 
   // 1. the wallet signs with another account: stopped here, nothing sent to the payment service
   await pack.click();

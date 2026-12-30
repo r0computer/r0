@@ -42,7 +42,7 @@ try {
   p.on('request', (q) => { if (q.url().includes(':18546') || q.url().includes('svagbot') || q.url().includes('/svag/')) direct.push(q.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const box = p.locator('textarea').first(), chip = p.locator('.svag-chip');
   // without the hidden entry: no chip, no list request
@@ -106,7 +106,7 @@ try {
     const c2 = await b.newContext({ viewport: { width: 390, height: 844 }, extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.12` } });
     const q = await c2.newPage(); q.setDefaultTimeout(15000);
     const s = await c2.newCDPSession(q); await s.send('Page.enable'); await s.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 13 } });
-    await q.goto(url); await q.getByText('Skip intro').click(); await q.getByText('Device key only').click();
+    await q.goto(url); await q.getByText('Skip intro').click(); await q.getByText('Start without a lock').click();
     await q.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
     await q.goto(url + '#/svag'); await q.locator('.starter').first().waitFor();
     await q.screenshot({ path: `${out}/svag-start-390-text200.png`, caret: 'initial' });

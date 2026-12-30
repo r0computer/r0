@@ -106,7 +106,6 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
   const S = rev?.to;
   return (
     <form class="tx-form send-form" onSubmit={review}>
-      <p class="small">Send ETH or USDC on Base from your own wallet. You type or pick the recipient and the amount; r0 checks them, your wallet asks you, and r0 never signs.</p>
       {book.length > 0 && <Select id="send-book" label="From your address book" disabled={busy} value={pick} onChange={(v) => { setPick(v); if (v) setTo(''); changed(); }}
         options={[{ value: '', label: 'None: type below' }, ...book.map((b) => ({ value: b.address, label: `${b.label} (${b.address.slice(0, 6)}\u2026${b.address.slice(-4)})` }))]} />}
       {!pick && <>
@@ -147,6 +146,8 @@ export function SendForm({ cfg, reader }: { cfg: Config; reader?: Reader }) {
         </div>
       )}
       {err && <p id="send-err" class="error" role="alert">{err}</p>}
+      {/* screens2: the choices first, today's explanation below them in small grey */}
+      <p class="small muted">Send ETH or USDC on Base from your own wallet. You type or pick the recipient and the amount; r0 checks them, your wallet asks you, and r0 never signs.</p>
       <ul class="small muted plain-list">
         <li>A name is read on chain through r0's relay (Basenames on Base, ENS on Ethereum); names served from a website are not followed. An address that looks like one in your address book but is another is not sent to.</li>
         <li>The relay sees your IP but not the address; the node sees r0's server, not you. The transaction itself goes from your wallet to the network your wallet uses.</li>

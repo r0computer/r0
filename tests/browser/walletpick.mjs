@@ -4,7 +4,7 @@
 // wallet the screen is unchanged. Usage: node tests/browser/walletpick.mjs <appUrl>
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const MM = '0x1111111111111111111111111111111111111111', RB = '0x2222222222222222222222222222222222222222';
 const b = await chromium.launch();
@@ -21,16 +21,16 @@ async function run(two) {
   const p = await ctx.newPage(); p.setDefaultTimeout(30000);
   const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
-  await p.getByText(/Skip intro|Device key only/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText(/Skip intro|Start without a lock/).first().waitFor(); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
-  await acctItem(p, 'Account');
+  await accountPage(p, 'Wallet');
   if (!two) {
-    await p.getByRole('button', { name: 'Connect MetaMask' }).or(p.getByRole('button', { name: 'Connect browser wallet' })).first().waitFor();
+    await p.getByRole('button', { name: 'Connect MetaMask' }).or((await walletBtn(p, 'Connect browser wallet'))).first().waitFor();
     assert.equal(await p.getByRole('button', { name: 'Connect Rabby' }).count(), 0);
     await ctx.close(); return 'one wallet: single button as before';
   }
-  await p.getByRole('button', { name: 'Connect MetaMask' }).waitFor();
+  await (await walletBtn(p, 'Connect MetaMask')).waitFor(); // APP-look: the Connect buttons are on "I already have a wallet"
   await p.getByRole('button', { name: 'Connect Rabby' }).click();
   await p.locator('.wallet-card').getByText(RB).waitFor();
   assert.ok(!(await p.evaluate(() => window.__asked)).some((x) => x.startsWith('MetaMask:eth_requestAccounts')), 'MetaMask was asked');
@@ -38,7 +38,9 @@ async function run(two) {
   await p.reload();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified|Partly/ }).waitFor();
   await acctItem(p, /^Credits/);
-  const credits = p.getByRole('dialog', { name: 'Credits' });
+  // APP-look: a pack is a tile on Credits that opens its page; the buy button is in that page's .packs
+  await p.getByRole('dialog', { name: 'Credits' }).locator('.cr-tile').first().click();
+  const credits = p.getByRole('dialog').last();
   await credits.locator('.packs').first().locator('button').first().click();
   await p.waitForFunction(() => window.__asked.length > 0);
   await p.waitForTimeout(800);

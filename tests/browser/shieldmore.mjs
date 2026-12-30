@@ -16,7 +16,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   p.on('pageerror', (e) => errors.push(String(e)));
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.locator('.model-btn').click();
   const sh = p.locator('.sh-opt');

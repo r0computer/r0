@@ -5,6 +5,7 @@
 //   R0_RPC_BASE=http://127.0.0.1:18545 R0_RPC_ETHEREUM=http://127.0.0.1:18545/eth bash scripts/demo-stack.sh start
 // Usage: node tests/browser/wallet.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { tool } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -60,10 +61,10 @@ try {
     p.on('request', (q) => { if (q.url().includes(':18545') || q.url().includes('/chain/read') || q.url().includes('publicnode')) direct.push(q.url()); });
     await p.goto(url);
     await p.getByText('Skip intro').click();
-    await p.getByText('Device key only').click();
+    await p.getByText('Start without a lock').click();
     await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
-    await p.getByRole('button', { name: 'Wallet', exact: true }).click();
+    await tool(p, 'Wallet'); // APP-look: plus > Wallet
     const sheet = p.getByRole('dialog', { name: 'Wallet' });
     await sheet.waitFor();
     await p.getByLabel('Address (Base and Ethereum)').fill(OWNER.replace('d8dA', 'd8DA'));

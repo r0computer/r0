@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { decodeFunctionData, encodeFunctionResult, parseAbi, toFunctionSelector } from 'viem';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-swap';
 fs.mkdirSync(out, { recursive: true });
@@ -71,12 +71,12 @@ try {
   p.on('request', (q) => { if (q.url().includes(':18545') || q.url().includes('/chain/') || q.url().includes('sepolia.base.org')) direct.push(q.url()); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   // Connect the (fake) browser wallet in Account.
   await p.getByRole('button', { name: 'Menu', exact: true }).click();
-  await acctItem(p, 'Account');
-  await p.getByRole('button', { name: 'Connect browser wallet' }).click();
+  await accountPage(p, 'Wallet');
+  await (await walletBtn(p, 'Connect browser wallet')).click();
   await p.locator('.wallet-card').getByText(ME).waitFor();
   await p.keyboard.press('Escape');
   // W-trade-easy (5): the per-trade limit is in Settings (default 250 USDC); set it to 50 here.

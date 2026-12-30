@@ -51,15 +51,9 @@ export function plainTitle(c: C): string {
   return TITLE[c.id] ?? c.label ?? c.id;
 }
 
-const TCB = /\bTCB\b|out ?of ?date|security update|advisor/i;
-
-/** Warnings that are about the provider's own setup (r0 checked, and is telling you something), as opposed to a check
- *  r0 could not complete. Only these may show as "Verified, N notes". */
-function providerSide(c: C): boolean {
-  if (c.status !== 'warn') return false;
-  if (c.id === 'intel' || c.id === 'amd') return TCB.test(c.detail ?? '');
-  return c.id === 'compose' || c.id === 'code' || c.id === 'containers' || c.id === 'workload' || c.id === 'weights';
-}
+// APP-rest point 5: the rule behind "Verified, with notes" lives in one place, shared with the gateway's status rounds.
+import { TCB, providerSide, notesOnly, WITH_NOTES } from '../../../attest/src/oneWord.ts';
+export { TCB };
 
 /** One plain clause for a check that is not a clean pass (lower case, no full stop), or undefined for a pass. */
 export function plainNote(c: C): string | undefined {
@@ -109,21 +103,17 @@ function gaps(v: V): string[] {
 
 /** True when a "degraded" result has only provider-side notes, so the label can say "Verified, N notes". */
 export function onlyNotes(v: V): boolean {
-  const cs = v.checks ?? [];
-  // The core of the promise (fresh report, your messages encrypted to the enclave's key) must have passed, not been
-  // skipped: a provider r0 cannot send to yet is never "Verified, N notes".
-  const core = cs.filter((c) => c.id === 'fresh' || c.id === 'binding');
-  return v.state === 'degraded' && !!cs.length && !cs.some((c) => c.status === 'fail') && gaps(v).length === 0 && core.length > 0 && core.every((c) => c.status === 'pass');
+  return notesOnly(v.state, v.checks);
 }
 
 const count = (n: number) => `${n} note${n === 1 ? '' : 's'}`;
 /** Sentence case, but never "R0": r0 is always written lower case. */
 export const cap = (s: string) => (/^r0\b/.test(s) ? s : s.replace(/^./, (x) => x.toUpperCase()));
 
-/** Label for "degraded": "Verified" when only provider-side notes remain, else "Partly verified". REVIEW-B: the
- *  chip no longer carries a count (it left the not-done rows out); the sheet's heading gives every number. */
+/** Label for "degraded": "Verified, with notes" when only provider-side notes remain, else "Partly verified" (the same
+ *  words as the status page, APP-rest point 5). REVIEW-B: no count in the label; the sheet's heading gives every number. */
 export function degradedLabel(v: V): string {
-  return onlyNotes(v) ? 'Verified' : 'Partly verified';
+  return onlyNotes(v) ? WITH_NOTES : 'Partly verified';
 }
 
 /** REVIEW-B: every row of the sheet counted once: passed, passed with a note (warn), not done (skip), failed. */

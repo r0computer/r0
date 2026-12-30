@@ -5,6 +5,7 @@
 // Usage: node tests/browser/pqdown.mjs <appUrl>
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
+import { everyCheck } from './_acct.mjs';
 const url = process.argv[2] ?? 'https://app.r0.computer/';
 const b = await chromium.launch();
 const out = {};
@@ -22,14 +23,16 @@ for (const mode of ['missing', 'damaged']) {
   });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
-  const badge = p.locator('.badge').filter({ hasText: /blocked|Verified|Partly|Not checked/i }).first();
+  await p.getByText('Start without a lock').click();
+  // APP-look: a live configuration shows the line (big on the empty chat, small in the bar), its spoken label is the state
+  const badge = p.getByRole('button', { name: /^Verification details for .*: .*(blocked|Verified|Partly|Not checked)/i }).first();
   await badge.waitFor({ timeout: 30000 });
   if (!live) { console.log('skip: not a live configuration'); await b.close(); process.exit(0); }
   await p.waitForTimeout(2000);
   assert.equal(relay.length, 0, `${mode}: ${relay.length} relay requests were sent with a downgraded key list`);
   assert.equal(await p.getByText('Not checked: r0 could not be reached').count(), 0, `${mode}: shown as a lost connection`);
-  await p.locator('.badge').filter({ hasText: /blocked/i }).first().click();
+  await p.getByRole('button', { name: /^Verification details for .*blocked/i }).first().click();
+  await everyCheck(p); // APP-look: the reason stands in the check sheet's "Every check, one by one"
   await p.getByText(/post-quantum relay key/).first().waitFor();
   out[mode] = { relayRequests: relay.length, blocked: true, reasonShown: true };
   await p.context().close();

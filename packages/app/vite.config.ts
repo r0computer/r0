@@ -203,6 +203,8 @@ function apiCsp() {
 }
 
 export default defineConfig({
+  // APP-look preview: a second build under a path of its own (R0_PREVIEW_BASE=/_x/); the normal build is at /
+  base: process.env.R0_PREVIEW_BASE || '/',
   plugins: [preact(), licences(), swManifest(), apiCsp(), voiceAssets(), trackAssets(), buildManifest(), previewAssetCache()],
   build: {
     target: 'es2022', sourcemap: false, chunkSizeWarningLimit: 2000, outDir: process.env.R0_OUT_DIR || 'dist', emptyOutDir: true,

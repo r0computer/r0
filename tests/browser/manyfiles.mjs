@@ -2,6 +2,7 @@
 // rest named), Send waits while a file is read and reading can be stopped, the guard names the files, hidden text is
 // told per file, all of them reach the model once, and they are still there after a reload and in an edit. No file's
 // text leaves the page in the clear. usage: node tests/browser/manyfiles.mjs <app url> <out dir>
+import { ownActions } from './_look.mjs';
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,7 +17,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   // a file named slow* takes until window.__go() to read
   await p.addInitScript(() => { const real = Blob.prototype.arrayBuffer; const gate = new Promise((ok) => { window.__go = ok; }); File.prototype.arrayBuffer = async function () { if (this.name.startsWith('slow')) await gate; return real.call(this); }; });
   await p.goto(url);
-  await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+  await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const pick = (files) => p.locator('.composer input[type=file]').setInputFiles(files);
   const names = () => p.locator('.doc-chip b').allInnerTexts();
@@ -73,7 +74,7 @@ await Promise.all([['mobile', 390, 844], ['desktop', 1280, 820]].map(async ([siz
   await p.locator('.msg.user .doc').first().waitFor({ timeout: 30000 });
   assert.deepEqual(await shown(), ['plan.md', 'prices.csv', 'last.txt'], 'after a reload');
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
-  await p.getByRole('button', { name: 'Edit your last message' }).click();
+  await ownActions(p); await p.getByRole('button', { name: 'Edit your last message' }).click(); // APP-look: shown on hover
   await p.locator('.doc-chip', { hasText: 'last.txt' }).waitFor();
   assert.deepEqual(await names(), ['plan.md', 'prices.csv', 'last.txt'], 'in the edit');
   await p.getByRole('button', { name: 'Remove document prices.csv' }).click();

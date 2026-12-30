@@ -3,6 +3,9 @@
 // turn it off. It is first in the Built in list, is not carried to the next new chat, and an ordinary first message or
 // a chosen persona is left alone. 390 px phone.
 // Usage: node tests/browser/r0guide.mjs <appUrl> <outDir>
+import { tool } from './_look.mjs';
+// APP-look: the persona picker and "Manage personas" are behind the plus (Tools > Persona)
+const managePersonas = async (p) => { await tool(p, 'Persona'); await p.locator('.tools').getByRole('menuitem', { name: 'Manage personas' }).click(); };
 import { chromium } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
@@ -21,7 +24,7 @@ try {
   await p.addInitScript(() => { const enc = TextEncoder.prototype.encode; window.__sys = []; TextEncoder.prototype.encode = function (s) { if (typeof s === 'string' && s.includes('"messages"')) { try { const j = JSON.parse(s); for (const m of Array.isArray(j.messages) ? j.messages : []) if (m?.role === 'system' && typeof m.content === 'string') window.__sys.push(m.content); } catch { /* not JSON */ } } return enc.call(this, s); }; });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   const box = p.locator('textarea').first(), row = p.locator('.persona-row');
   const idle = () => p.locator('.send:not(.stop)').waitFor({ timeout: 60000 });
@@ -29,7 +32,7 @@ try {
   const fresh = async () => { const m = p.getByLabel('Menu', { exact: true }); if (await m.isVisible()) await m.click(); await p.getByRole('button', { name: 'New chat' }).first().click(); await box.waitFor(); };
 
   // the Built in list starts with the guide
-  await p.getByRole('button', { name: 'Manage personas' }).click();
+  await managePersonas(p);
   const sheet = p.getByRole('dialog', { name: 'Personas' });
   await sheet.waitFor();
   const builtIn = await sheet.locator('h3:has-text("Built in") + ul.personas > li b').allInnerTexts();
@@ -72,8 +75,9 @@ try {
   await send('How are receipts anchored?');
   assert.equal(await row.count(), 0, 'the guide was carried to a new chat');
   await fresh();
-  await p.locator('#persona-sel').click();
-  await p.getByRole('option', { name: 'Concise' }).click();
+  await tool(p, 'Persona');
+  await p.locator('.tools [role=menuitemradio]').filter({ hasText: /^Concise/ }).click();
+  for (let i = 0; i < 3 && (await p.locator('.tools').count()); i++) { await p.locator('.tools button').first().focus(); await p.keyboard.press('Escape'); await p.waitForTimeout(100); }
   await send('is there an r0 token?');
   await row.waitFor();
   assert.match(await row.innerText(), /Persona: Concise/);

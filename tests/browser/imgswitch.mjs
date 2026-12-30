@@ -21,9 +21,9 @@ const photo = { name: 'IMG_0001.png', mimeType: 'image/png', buffer: png };
 const b = await chromium.launch();
 const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: browserName === 'chromium', extraHTTPHeaders: { 'x-forwarded-for': `198.18.${Math.floor(Math.random() * 256)}.${1 + Math.floor(Math.random() * 254)}` } });
 const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
-await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Device key only').click();
+await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.locator('.badge').filter({ hasText: /Demo/ }).waitFor({ timeout: 60000 });
-await p.getByText(/Account · 20 credits/).first().waitFor({ timeout: 60000 });
+await p.locator('.acct-credits[data-credits="20"]').waitFor({ state: 'attached', timeout: 60000 }); // APP-look: the balance at the foot of the menu
 const input = p.locator('input[type=file][multiple]').first();
 // 1. The attach button offers photos even though this model does not read them.
 assert.match(await input.getAttribute('accept'), /image\/jpeg/, 'attach button offers no images');
@@ -51,9 +51,9 @@ await ans.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 40000 
 assert.match(await ans.innerText(), /Images received: \d+ bytes/);
 if (browserName === 'chromium') await p.screenshot({ path: `${out}/imgswitch-answer-390.png`, caret: 'initial' });
 // 4. New chat on the first model: "Not now" drops the photo; the next photo asks again.
-await p.locator('.model-btn').click(); await p.locator('.picker-opt', { hasText: 'Demo model' }).first().click();
+await p.locator('.model-btn').click(); await p.locator('.picker-opt', { hasText: 'Demo model (simulated)' }).click(); // APP-look: the list shows the current model first, so pick the first model by its name
 assert.doesNotMatch(await p.locator('.model-btn').innerText(), /Demo model 2/);
-await p.getByRole('button', { name: 'Menu', exact: true }).click(); await p.getByRole('button', { name: 'New chat', exact: true }).click(); await p.waitForTimeout(400);
+await p.getByRole('button', { name: 'Menu', exact: true }).click(); await p.locator('.drawer .new-row').click(); await p.waitForTimeout(400); // APP-look: New chat is a row in the menu (and an icon in the bar)
 await input.setInputFiles(photo);
 await notice.waitFor({ timeout: 10000 });
 await notice.getByRole('button', { name: 'Not now' }).click();

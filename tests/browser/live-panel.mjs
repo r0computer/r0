@@ -10,7 +10,7 @@ p.on('pageerror', (e) => errors.push(String(e)));
 p.on('console', (m) => { if (m.type() === 'error' && !/429/.test(m.text())) errors.push(m.text()); });
 await p.goto(url);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 // smallest model: the picker option that costs 1 credit per message (wait until it has been checked)
 await p.locator('.model-btn').click();
 const opt = p.locator('.picker-opt').filter({ has: p.locator('.opt-tags .tag', { hasText: /^1 credit \/ message/ }) }).filter({ has: p.locator('.hw.ok') }).first();

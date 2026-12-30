@@ -24,7 +24,7 @@ await p.locator('.sees-card').first().waitFor();
 r.labels = await p.locator('.sees-card').evaluateAll((s) => s.map((x) => x.getAttribute('aria-label')));
 if (!r.labels.includes('What your device sees') || r.labels.some((l) => /the your/i.test(l))) await fail('labels ' + r.labels);
 await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText(/Start without a lock|Device key only/).first().click();
 await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 120000 });
 
 // Credits as production serves it

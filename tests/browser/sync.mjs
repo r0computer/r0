@@ -23,7 +23,7 @@ async function device(width = 1280) {
   p.on('dialog', async (d) => { if (d.type() === 'prompt') await d.accept('Work'); else await d.accept(); });
   await p.goto(url);
   await p.getByText('Skip intro').click();
-  await p.getByText('Device key only').click();
+  await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   return { ctx, p };
 }

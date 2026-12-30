@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { chromium, browserName } from './_browser.mjs';
+import { everyCheck } from './_acct.mjs';
 import { acctItem } from './_acct.mjs';
 
 const args = process.argv.slice(2);
@@ -36,9 +37,9 @@ const fail = async (what, e) => {
 };
 const t0 = Date.now();
 await p.goto(url);
-await p.getByText(/Skip intro|Device key only/).first().waitFor({ timeout: 30000 });
+await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 });
 if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
-await p.getByText('Device key only').click();
+await p.getByText('Start without a lock').click();
 
 const pick = async () => {
   await p.locator('.badge:not(.busy)').waitFor({ timeout: 120000 }).catch((e) => fail('first model check', e));
@@ -56,7 +57,7 @@ catch (e) { await fail('model check did not finish', e); }
 const badge = await p.evaluate(() => document.querySelector('.badge')?.textContent?.trim() ?? '');
 console.log(`[${tag}] badge after ${((Date.now() - t0) / 1000).toFixed(1)} s: ${badge}`);
 await p.locator('.badge').first().click();
-await p.getByText('Re-verify now').waitFor({ timeout: 20000 });
+await everyCheck(p); await p.getByText('Re-verify now').waitFor({ timeout: 20000 });
 const panel = await p.locator('[role="dialog"]').first().innerText().catch(() => '');
 // before any screenshot (with R0_WEBKIT_SHOTS=1, Playwright's WebKit screenshots add a <style> the page watch reports)
 if ((await p.locator('body').innerText()).includes('most likely a browser')) await fail('page watch notice on a clean page');
@@ -90,7 +91,7 @@ if (!noSend) {
   await p.locator('.send').click();
   try {
     await p.getByRole('button', { name: 'Copy answer' }).waitFor({ timeout: 120000 });
-    await p.locator('.meta button.link').first().waitFor({ timeout: 60000 });
+    await p.locator('.receipt-act:not(.r-wait)').first().waitFor({ timeout: 60000 });
   } catch (e) { await fail('message did not complete', e); }
   const answer = (await p.locator('.msg.assistant').last().innerText()).trim();
   assert.ok(answer.length > 0, 'empty answer');
