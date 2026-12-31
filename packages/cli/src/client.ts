@@ -272,3 +272,6 @@ export async function* chunks(body: ReadableStream<Uint8Array>, stop: AbortContr
     if (!done) { stop.abort(); reader.cancel().catch(() => {}); }
   }
 }
+
+/** r0 mail (MAIL LOCKED): the hardware check of the mail machine, used by the mail kit before the first byte */
+export { verifyMailMachine, MAIL_APP } from './sdk.ts';

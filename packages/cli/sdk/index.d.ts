@@ -94,3 +94,8 @@ export interface SharedAnswerCheck {
   mode: 'answer' | 'qa'; model: string; provider: string; answeredAt: string;
   opened?: { question?: string; answer: string; hidden: { system: number; user: number; assistant: number; tool: number }; uses: string[] };
 }
+
+/** r0 mail: the hardware check of the mail machine (Intel TDX quote, no debug, report data, boot log, measured code hash, app contract on Base). */
+export interface MailMachineCheck { ok: boolean; why?: string; steps: { what: string; ok: boolean; detail?: string }[] }
+export declare const MAIL_APP: { contract: string; chainId: number; rpc: string };
+export declare function verifyMailMachine(doc: unknown, nonce: string, expectedReportData: string, o?: { app?: { contract: string; rpc: string }; now?: number }): Promise<MailMachineCheck>;

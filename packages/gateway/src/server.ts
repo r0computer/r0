@@ -175,6 +175,7 @@ async function main() {
   // U-count: own test requests are known by the operator grant's token ids (same data directory as its tools).
   const ownTests = new OwnTests(path.join(DATA, OPERATOR_TOKENS_FILE));
   receipts.ownTests = ownTests;
+  receipts.mailToken = process.env.R0_MAIL_BATCH_TOKEN; // MAIL-batch: unset = POST /receipts/mail answers 404
   // Public key log: every key and app build served is logged before use (see keyLog.ts).
   const keylog = new KeyLog(path.join(DATA, 'keylog.json'), { address: receipts.signer, sign: (m) => receipts.signText(m) });
   // Relay keys rotate daily with 1 hour of grace (keyRing.ts, item 88); each new key is logged before it is offered.

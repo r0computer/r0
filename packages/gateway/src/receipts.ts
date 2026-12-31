@@ -1,6 +1,6 @@
 // Receipt signing + Merkle batching. Stores only receipt hashes (no content, no IPs, no timestamps beyond batch).
 import fs from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Hex } from 'viem';
 import { json, type Handler } from './types.ts';
@@ -13,7 +13,7 @@ import { log } from './log.ts';
 import type { SeenSignatures } from './sigSeen.ts';
 import type { OwnTests } from './ownTests.ts';
 
-export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** PHALA-shield: Shielded records in it (not receipts; not counted on the chain) */ shielded?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number; /** REVIEW-B: unix s when r0 saw the transaction mined (absent before 2026-12-28) */ at?: number } }
+export interface Batch { batch: number; root: string; leaves: string[]; createdAt: string; /** U-count: receipts of r0's own tests in it (absent on batches closed before the count began) */ own?: number; /** X402-notary: notary entries in it (leaves that are not receipts; not counted on the chain) */ notary?: number; /** PHALA-shield: Shielded records in it (not receipts; not counted on the chain) */ shielded?: number; /** MAIL-batch: r0 mail leaves in it (book heads and proof marks; not receipts, not counted on the chain) */ mail?: number; /** transaction sent, result not seen yet */ sent?: string; /** ANCHOR-1min: every transaction sent for this root (a replacement keeps the number) */ sentAll?: string[]; sentAt?: number; sentWith?: { nonce: number; maxFee: string; tip: string }; /** unix ms the batch was closed (absent before ANCHOR-1min) */ closedAt?: number; anchored?: { network: string; txHash: string; chainId: number; contract: string; block?: number; batch?: number; /** REVIEW-B: unix s when r0 saw the transaction mined (absent before 2026-12-28) */ at?: number } }
 
 export { buildTree };
 
@@ -26,6 +26,7 @@ export class ReceiptBook {
   private pendingOwn = new Set<string>(); // U-count: pending leaves of r0's own tests
   private pendingNotary = new Set<string>(); // X402-notary: pending leaves that are notary entries, not receipts
   private pendingShielded = new Set<string>(); // PHALA-shield: pending leaves that are Shielded records
+  private pendingMail = new Set<string>(); // MAIL-batch: pending leaves from r0 mail
   private known = new Set<string>(); // every leaf, pending or in a batch
   private batches: Batch[] = [];
   /** Per public network: every receipt signed up to then is anchored (on that network or an earlier one). */
@@ -40,6 +41,8 @@ export class ReceiptBook {
   seenSignatures?: SeenSignatures;
   /** U-count: tells receipts of r0's own test requests apart (ownTests.ts). */
   ownTests?: OwnTests;
+  /** MAIL-batch: the r0 mail engine's token for POST /receipts/mail; the route answers 404 while it is unset */
+  mailToken?: string;
   private account;
   private pq: { publicKey: Uint8Array; secretKey: Uint8Array };
   /** pqSeedHex: 32-byte seed of the ML-DSA-65 receipt key (random if omitted, e.g. in tests). */
@@ -49,7 +52,7 @@ export class ReceiptBook {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const p = `${dir}/receipts.json`;
     if (fs.existsSync(p)) {
-      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []); this.pendingNotary = new Set(j.pendingNotary ?? []); this.pendingShielded = new Set(j.pendingShielded ?? []);
+      const j = JSON.parse(fs.readFileSync(p, 'utf8')); this.pending = j.pending ?? []; this.batches = j.batches ?? []; this.pendingOwn = new Set(j.pendingOwn ?? []); this.pendingNotary = new Set(j.pendingNotary ?? []); this.pendingShielded = new Set(j.pendingShielded ?? []); this.pendingMail = new Set(j.pendingMail ?? []);
       // Files from before MAIN1 hold one number: the Base Sepolia one.
       this.upTo = j.upToBy ?? (typeof j.upTo === 'number' ? { 'base-sepolia': j.upTo } : {});
     }
@@ -60,7 +63,7 @@ export class ReceiptBook {
   signText(message: string): Promise<string> { return this.account.signMessage({ message }); }
   get pqKeyId() { return pqKeyId(this.pq.publicKey); }
   /** Replaced in one step: a stop in the middle of writing must not leave half a file. */
-  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], pendingNotary: [...this.pendingNotary], pendingShielded: [...this.pendingShielded], batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
+  private save() { const p = `${this.dir}/receipts.json`; fs.writeFileSync(p + '.new', JSON.stringify({ pending: this.pending, pendingOwn: [...this.pendingOwn], pendingNotary: [...this.pendingNotary], pendingShielded: [...this.pendingShielded], ...(this.pendingMail.size ? { pendingMail: [...this.pendingMail] } : {}), batches: this.batches, upToBy: this.upTo }), { mode: 0o600 }); fs.renameSync(p + '.new', p); }
 
   async sign(core: ReceiptCore, own = false) {
     const rh = receiptHash(core) as Hex;
@@ -89,6 +92,16 @@ export class ReceiptBook {
     return 'added';
   }
 
+  /** MAIL-batch: adds r0 mail leaves (book heads, proof marks) to the next batch, counted apart. Bad leaves throw
+   *  before anything is added; leaves already known are skipped. Returns how many were new. */
+  addMail(leaves: string[]): number {
+    const ls = leaves.map((l) => String(l).toLowerCase());
+    if (ls.some((l) => !/^0x[0-9a-f]{64}$/.test(l))) throw new Error('bad leaf');
+    let n = 0;
+    for (const l of ls) if (!this.known.has(l)) { this.known.add(l); this.pending.push(l); this.pendingMail.add(l); n++; }
+    if (n) this.save();
+    return n;
+  }
   /** Set by the server: called right after a batch is on the chain (ANCHOR-1min (4): the public list files at once). */
   onAnchored?: () => void;
   /** ANCHOR-1min (2): a sent transaction that is still not in a block after this long is replaced. */
@@ -103,10 +116,10 @@ export class ReceiptBook {
     let changed = false;
     if (this.pending.length && !open()) {
       const { root } = buildTree(this.pending);
-      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), closedAt: Date.now(), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length, ...(this.pending.some((l) => this.pendingShielded.has(l)) ? { shielded: this.pending.filter((l) => this.pendingShielded.has(l)).length } : {}) });
+      this.batches.push({ batch: this.batches.length, root, leaves: [...this.pending].sort(), createdAt: new Date().toISOString().slice(0, 13), closedAt: Date.now(), own: this.pending.filter((l) => this.pendingOwn.has(l)).length, notary: this.pending.filter((l) => this.pendingNotary.has(l)).length, ...(this.pending.some((l) => this.pendingShielded.has(l)) ? { shielded: this.pending.filter((l) => this.pendingShielded.has(l)).length } : {}), ...(this.pending.some((l) => this.pendingMail.has(l)) ? { mail: this.pending.filter((l) => this.pendingMail.has(l)).length } : {}) });
       this.pending = [];
       this.pendingOwn.clear();
-      this.pendingNotary.clear(); this.pendingShielded.clear();
+      this.pendingNotary.clear(); this.pendingShielded.clear(); this.pendingMail.clear();
       this.save();
       changed = true;
     }
@@ -142,7 +155,7 @@ export class ReceiptBook {
       b.sent = h; b.sentAll = [...new Set([...(b.sentAll ?? (b.sent && b.sent !== h ? [b.sent] : [])), h])]; b.sentAt = Date.now(); if (w) b.sentWith = w; this.save();
     };
     // X402-notary: the count on the chain is receipts only, so notary entries never add to receipt totals
-    const count = b.leaves.length - (b.notary ?? 0) - (b.shielded ?? 0); // PHALA-shield: records are not receipts either
+    const count = b.leaves.length - (b.notary ?? 0) - (b.shielded ?? 0) - (b.mail ?? 0); // PHALA-shield, MAIL-batch: records and mail leaves are not receipts either
     const hashes = b.sentAll ?? (b.sent ? [b.sent] : []);
     if (!hashes.length) return c.anchorRoot(b.root as Hex, count, note);
     if (typeof (c as any).txStatus !== 'function') {  // a chain without status reads (old tests): the earlier rule
@@ -186,7 +199,7 @@ export class ReceiptBook {
     const network = networkOf(chainId) ?? 'base-sepolia';
     const upTo = network === 'base' ? Math.max(this.upTo.base ?? 0, this.upTo['base-sepolia'] ?? 0) : this.upTo[network] ?? 0;
     return { v: 1, chainId: PUBLIC_NETWORKS[network], contract: ANCHOR_CHAINS[PUBLIC_NETWORKS[network]].contract, upTo, nextAt: this.dueAt(), every: this.every(),
-      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}), ...(b.shielded ? { shielded: b.shielded } : {}), ...(b.anchored!.at ? { at: b.anchored!.at } : {}) })) };
+      batches: this.batches.filter((b) => b.anchored?.network === network).map((b) => ({ leaves: b.leaves, tx: b.anchored!.txHash, ...(b.anchored!.block !== undefined ? { block: b.anchored!.block, batch: b.anchored!.batch } : {}), ...(b.own !== undefined ? { own: b.own } : {}), ...(b.notary ? { notary: b.notary } : {}), ...(b.shielded ? { shielded: b.shielded } : {}), ...(b.mail ? { mail: b.mail } : {}), ...(b.anchored!.at ? { at: b.anchored!.at } : {}) })) };
   }
 
   proof(leaf: string) {
@@ -222,6 +235,18 @@ export class ReceiptBook {
         const h = { 'cache-control': 'no-cache', etag: tag, 'access-control-allow-origin': '*', 'access-control-expose-headers': 'etag' };
         if (r.headers?.['if-none-match'] === tag) return { status: 304, headers: h };
         return { status: 200, body: new TextEncoder().encode(body), headers: { 'content-type': 'application/json', ...h } };
+      },
+      // MAIL-batch: the r0 mail engine hands in its leaves (book heads, proof marks); nobody else may.
+      'POST /receipts/mail': async (r) => {
+        const want = this.mailToken;
+        if (!want || want.length < 32) return json(404, { error: 'not found' });
+        const got = Buffer.from(String(r.headers?.['x-r0-mail-token'] ?? '')), w = Buffer.from(want);
+        if (got.length !== w.length || !timingSafeEqual(got, w)) return json(404, { error: 'not found' });
+        if (r.body.length > 200_000) return json(413, { error: 'too large' });
+        let leaves: unknown;
+        try { leaves = JSON.parse(new TextDecoder().decode(r.body))?.leaves; } catch { return json(400, { error: 'bad json' }); }
+        if (!Array.isArray(leaves) || leaves.length > 2000) return json(400, { error: 'leaves must be a list of at most 2000' });
+        try { return json(200, { added: this.addMail(leaves as string[]) }); } catch { return json(400, { error: 'bad leaf' }); }
       },
       // For copies of r0.mjs from before X2.
       'GET /receipts/proof': async (r) => {

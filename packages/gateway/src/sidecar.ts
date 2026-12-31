@@ -3,10 +3,11 @@
 // limited to 32 KB and an answer to 20 s unless the entry says otherwise ("/api/x=127.0.0.1:8097;body=3m;wait=30s",
 // at most 8 MB and 60 s), the caller's address goes along in x-r0-caller (for that process's own rate limits), the
 // caller's own x-r0-* headers go along as they are (signatures, keys), and when the process does not answer the gateway
-// says 503 at once; nothing else of r0 notices.
+// says 503 at once; nothing else of r0 notices. ";key=<hex>" puts that value in x-r0-key of every request it hands on
+// (a process that still asks for a preview key is opened to everybody without changing it; r0 mail's locked machine).
 import http from 'node:http';
 
-export interface Sidecar { prefix: string; host: string; port: number; /** bytes, when not the default */ body?: number; /** ms, when not the default */ wait?: number }
+export interface Sidecar { prefix: string; host: string; port: number; /** bytes, when not the default */ body?: number; /** ms, when not the default */ wait?: number; /** set as x-r0-key on every request handed on */ key?: string }
 export const SIDECAR_MAX_BODY = 32 * 1024;
 export const SIDECAR_TIMEOUT_MS = 20_000;
 
@@ -19,16 +20,17 @@ export function parseSidecars(s: string | undefined): Sidecar[] {
     if (!m) continue;
     const port = Number(m[3]);
     if (port < 1024 || port > 65535) continue;
-    let body: number | undefined, wait: number | undefined, bad = false;
+    let body: number | undefined, wait: number | undefined, key: string | undefined, bad = false;
     for (const o of opts) {
-      const b = /^body=(\d{1,7})(k|m)?$/i.exec(o), w = /^wait=(\d{1,2})s$/i.exec(o);
+      const b = /^body=(\d{1,7})(k|m)?$/i.exec(o), w = /^wait=(\d{1,2})s$/i.exec(o), k = /^key=([0-9a-f]{16,128})$/i.exec(o);
       if (b) body = Number(b[1]) * (b[2]?.toLowerCase() === 'm' ? 1024 * 1024 : b[2] ? 1024 : 1);
       else if (w) wait = Number(w[1]) * 1000;
+      else if (k) key = k[1];
       else bad = true;
     }
     if (bad || (body !== undefined && (body < 1 || body > 8 * 1024 * 1024)) || (wait !== undefined && (wait < 1000 || wait > 60_000))) continue;
     // the gateway sees paths without the /api nginx puts in front
-    out.push({ prefix: m[1].replace(/^\/api(?=\/)/, ''), host: '127.0.0.1', port, ...(body ? { body } : {}), ...(wait ? { wait } : {}) });
+    out.push({ prefix: m[1].replace(/^\/api(?=\/)/, ''), host: '127.0.0.1', port, ...(body ? { body } : {}), ...(wait ? { wait } : {}), ...(key ? { key } : {}) });
   }
   return out;
 }
@@ -47,6 +49,7 @@ export function proxySidecar(req: http.IncomingMessage, res: http.ServerResponse
   for (const k of ['content-type', 'accept', 'origin', 'last-event-id', 'x-rooms-key', 'user-agent']) { const v = req.headers[k]; if (typeof v === 'string') headers[k] = v; }
   for (const [k, v] of Object.entries(req.headers)) if (k.startsWith('x-r0-') && typeof v === 'string' && v.length <= 1024) headers[k] = v;
   headers['x-r0-caller'] = caller; // set here, never taken from the caller
+  if (s.key) headers['x-r0-key'] = s.key;
   const stream = /text\/event-stream/.test(String(req.headers.accept ?? '')) || /\/live(\?|$)/.test(path);
   const up = http.request({ host: s.host, port: s.port, method: req.method, path, headers, timeout: s.wait ?? 3000 }, (r) => { // a long poll answers only at its end: an entry with wait= may be silent that long
     const out: Record<string, string | string[]> = {};

@@ -56,8 +56,8 @@ async function open(b, c, o = {}) {
   });
   // U-count: r0's batch list (same origin) says how many receipts per batch are own tests; no list: no split
   // X402-notary: and how many leaves are notary entries (never receipts)
-  await page.route((u) => u.origin === UO && /\/batches(-8453)?\.json$/.test(u.pathname), (r) => c.own || c.notary
-    ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ v: 1, upTo: 0, nextAt: 0, batches: [...new Set([...Object.keys(c.own ?? {}), ...Object.keys(c.notary ?? {})])].map((i) => ({ leaves: [], tx: w(900 + Number(i)), ...(c.own?.[i] !== undefined ? { own: c.own[i] } : {}), ...(c.notary?.[i] ? { notary: c.notary[i] } : {}) })) }) })
+  await page.route((u) => u.origin === UO && /\/batches(-8453)?\.json$/.test(u.pathname), (r) => c.own || c.notary || c.mail
+    ? r.fulfill({ contentType: 'application/json', body: JSON.stringify({ v: 1, upTo: 0, nextAt: 0, batches: [...new Set([...Object.keys(c.own ?? {}), ...Object.keys(c.notary ?? {}), ...Object.keys(c.mail ?? {})])].map((i) => ({ leaves: [], tx: w(900 + Number(i)), ...(c.own?.[i] !== undefined ? { own: c.own[i] } : {}), ...(c.notary?.[i] ? { notary: c.notary[i] } : {}), ...(c.mail?.[i] ? { mail: c.mail[i] } : {}) })) }) })
     : r.fulfill({ status: 404, body: '' }));
   await page.clock.install(); // the page's minute can be skipped
   await page.goto(U);
@@ -208,6 +208,19 @@ try {
     assert.match(await text(page, '#picked'), /Notary entries1 \(hashes of other people's work/);
     assert.match(await text(page, '#status'), /\(0 of them key log heads, 1 with notary entries only\)/);
     if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-notary.png`, fullPage: true, caret: 'initial' });
+    assert.deepEqual(errors, []); await ctx.close();
+  }
+  { // MAIL-batch: batch 3 holds only r0 mail entries (0 on the chain: not a key log head), batch 5 two beside 2 receipts
+    const c = chain(); c.mail = { 3: 4, 5: 2 };
+    const { ctx, page, errors } = await open(b, c); await status(page, /^Complete/);
+    await page.waitForFunction(() => /1 with r0 mail entries only/.test(document.querySelector('#status').textContent), null, { timeout: 15000 });
+    assert.equal(await text(page, '#s-receipts'), '51', 'mail entries never add to receipts');
+    assert.equal(await text(page, '#s-batches'), '5', 'a mail-only batch is not a receipt batch');
+    await openDays(page);
+    assert.match(await page.locator('#batches').innerText(), /Batch 5\s+2 receipts, 2 r0 mail entries/);
+    assert.match(await text(page, '#picked'), /r0 mail entries2 \(heads of the r0 mail name book/);
+    assert.match(await text(page, '#status'), /\(0 of them key log heads, 1 with r0 mail entries only\)/);
+    if (browserName === 'chromium') await page.screenshot({ path: `${OUT}/proof-390-${NET}-mail.png`, fullPage: true, caret: 'initial' });
     assert.deepEqual(errors, []); await ctx.close();
   }
   console.log('proof: ok', browserName, NET);

@@ -27,6 +27,8 @@ import { witnessCheck, cosign, stdCosign, TRUSTED_WITNESSES, KEYLOG_ORIGIN, type
 import type { KeyLogEntry, KeyLogHead } from '../../attest/src/tlog.ts';
 import { compareHeads, encodeHead } from '../../attest/src/headCompare.ts';
 export { encodeHead };
+/** r0 mail (MAIL LOCKED): the hardware check of the mail machine, for the mail kit and other readers */
+export { verifyMailMachine, MAIL_APP, type TeeCheck as MailMachineCheck, type TeeOpts as MailMachineOpts } from '../../attest/src/mailMachine.ts';
 import { serializeKeyConfig, parseKeyConfigList } from '../../attest/src/ohttp.ts';
 import { parseExtKeyConfigList, lifetimeProblem, lifetimeTooLong, EXT_KEYS_TYPE, type ExtKey } from '../../attest/src/ohttpExt.ts';
 import { tlsCertCheck, judgeIssuances, cannotJudge, type CertInfo, type Issuance } from '../../attest/src/tlsCert.ts';
