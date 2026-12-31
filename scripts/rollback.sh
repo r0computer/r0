@@ -9,7 +9,9 @@ REL="${1:?usage: rollback.sh <release dir>}"
 test -f "$REL/app/index.html"
 [ -f "$REL/contents" ] && cat "$REL/contents" || echo "(older snapshot: its app commit is in app/build-manifest.json; its 'prev-commit' file names the build deployed after it, not this one)"
 ROOT=$(node -e "console.log(require('$(realpath "$REL")/app/build-manifest.json').root)")
-rsync -a --delete "$REL/app/" /var/www/r0-app/
+# /_*/ (the rooms pages, the owner's folders such as _rooms/made.json) are not part of the app build: deploy.sh leaves
+# them alone, so a rollback does too (it once would have put back their state from the day of the snapshot)
+rsync -a --delete --filter='P /_*/' --exclude='/_*/' "$REL/app/" /var/www/r0-app/
 if test -f "$REL/gateway/server.mjs"; then cp -p "$REL/gateway/server.mjs" dist/gateway/server.mjs; cp -p dist/gateway/server.mjs dist/gateway/server.mjs.deployed
   sed -n 's/^gateway //p' "$REL/contents" 2>/dev/null > dist/gateway/server.mjs.deployed.commit || true; fi
 if [ -d "$REL/pages" ]; then
