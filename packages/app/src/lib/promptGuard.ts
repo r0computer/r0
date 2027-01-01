@@ -346,11 +346,14 @@ const NID_FORMS: { re: RegExp; ok: (m: string) => boolean; name: string }[] = [
 ];
 // a cue names the number: anything number-like after it is taken (passports, IDs without a check digit, a BSN)
 const NID_CUE = /\b(?:national (?:id|identity|insurance)(?: (?:number|no\.?|card))?|id (?:number|no\.?|card(?: number)?)|identity (?:number|card)|passport(?: (?:number|no\.?))?|social security(?: number)?|tax (?:id|number)|driver'?s? licen[cs]e(?: (?:number|no\.?))?|licen[cs]e (?:number|no\.?)|nhs(?: number| no\.?)?|mrn|medical record (?:number|no\.?)|patient (?:id|number|no\.?)|member (?:id|number|no\.?)|policy (?:number|no\.?)|insurance (?:number|id|no\.?)|employee (?:id|number|no\.?)|student (?:id|number|no\.?)|(?:bank )?account (?:number|no\.?)|acct (?:number|no\.?)|sort code|routing (?:number|no\.?)|vin|tc kimlik(?: no| numara(?:m|s[i\u0131]))?|t\.c\.? kimlik(?: no)?|kimlik (?:no|numara(?:m|s[i\u0131]))|tckn|pasaport(?: no| numara(?:m|s[i\u0131]))?|vergi (?:no|numara(?:m|s[i\u0131]))|personalausweis(?:nummer)?|ausweisnummer|steuer-?id|reisepass(?:nummer)?|dni|nie|nif|codice fiscale|carte d'identit[e\u00e9]|num[e\u00e9]ro de s[e\u00e9]curit[e\u00e9] sociale|bsn|burgerservicenummer|cpf|pesel|personnummer|aadhaar|ssn|sin|nino)\b\s*(?:is|:|#|=|-|ist|est|es|e|\u00e8|\u00e9|olarak)?\s*(?:is\s*:?\s*)?/gi;
+// LANG-10: the same cues in Spanish, Portuguese, French, German, Italian, Indonesian, Vietnamese, Russian, Hindi and
+// Japanese (a Unicode boundary: \b above does not see Cyrillic, Devanagari or Japanese letters)
+const NID_CUE_L10 = /(?<![\p{L}\p{M}])(?:n[uú]mero de (?:identidad|documento|pasaporte|seguro social|identifica[cç][aã]o|passaporte)|documento de identidad|c[eé]dula(?: de identidad)?|carteira de identidade|passaporte|cnh|num[eé]ro de passeport|passeport|carte vitale|num[eé]ro fiscal|steuernummer|sozialversicherungsnummer|ausweis|passaporto|carta d['’]identit[aà]|numero di passaporto|nomor (?:ktp|induk kependudukan|paspor|npwp)|nik|ktp|npwp|paspor|s[oố] (?:cccd|cmnd|h[oộ] chi[eế]u|c[aă]n c[uư][oớ]c)|cccd|cmnd|c[aă]n c[uư][oớ]c(?: c[oô]ng d[aâ]n)?|h[oộ] chi[eế]u|номер паспорта|паспорт(?:а)?|снилс|инн|पैन(?: कार्ड)?|पासपोर्ट|आधार|pan (?:card|number)|マイナンバー|個人番号|パスポート番号|旅券番号|免許証番号)(?:\s+(?:saya|aku|c[uủ]a t[oô]i))?(?:\s*(?:nr\.?|n[º°]|nummer|numero|número|nomor|số|номер|नंबर|संख्या))?\s*(?:es|é|est|ist|è|adalah|là|है|は|:|：|#|=|-|—)?\s*/giu;
 const NID_TOKEN = /^(?:[A-Z]{1,3}[ -]?)?\d[\dA-Z-]*(?: \d[\dA-Z-]*)*/i; // groups that start with a digit: AB 123456, 12 345 678
 function nids(text: string): Finding[] {
   const out: Finding[] = [];
   for (const f of NID_FORMS) for (const m of text.matchAll(f.re)) if (f.ok(m[0])) out.push({ kind: 'nid', start: m.index, end: m.index + m[0].length, hint: `${f.name} ending ${m[0].slice(-2)}` });
-  for (const m of text.matchAll(NID_CUE)) {
+  for (const m of [...text.matchAll(NID_CUE), ...text.matchAll(NID_CUE_L10)]) {
     const at = m.index + m[0].length, t = NID_TOKEN.exec(text.slice(at, at + 30));
     if (!t) continue;
     const v = t[0].replace(/-+$/, '');
@@ -374,6 +377,25 @@ function plates(text: string): Finding[] {
 // leaves out. Only after an explicit "my/the/our ... is" or a Turkish "sifrem", and not a word that describes it.
 const SHORT_SECRET = /\b(?:(?:my|the|our)\s+(?:(?:wi-?fi|email|bank|account|login|computer|phone|laptop)\s+)?(?:password|passcode|passphrase|pin(?: code)?)\s+is\s*:?\s*|(?:\u015fifrem|sifrem|parolam)\s*:?\s*(?:de\s+)?)["'`]?([^\s"'`,;]{4,64})/gi;
 const NOT_SECRET = new Set('wrong expired invalid incorrect not too the same correct required weak strong saved stored reset changed locked long short case also still being now very a an in on at for missing gone lost blank empty there here what this that please different simple easy hard secure safe ok okay fine yanlis'.split(' '));
+// LANG-10: "mi contraseña es ...", "minha senha é ...", "mon mot de passe est ...", "mein Passwort ist ...", "la mia
+// password è ...", "password saya ...", "mật khẩu của tôi là ...", "мой пароль ...", "मेरा पासवर्ड ... है", "パスワードは...".
+// The value is the ASCII run after the cue: with a digit or sign it is taken; letters alone only after "my ... is"
+// and when nothing follows; a PIN only as 4 to 8 digits.
+const SECRET_L10 = /(?<![\p{L}\p{M}])((?:mi|tu|minha|a minha|meu|o meu|mon|ma|mein|meine|la mia|il mio|мой|मेरा|私の)\s*)?(?:(?:wi-?fi|email|e-mail|correo|banco|banca|bank|компьютера|телефона)\s+)?(contrase[nñ]a|clave|senha|mot de passe|mdp|passwort|kennwort|(?<=(?:la mia|il mio)\s+)password|parola d['’]ordine|kata sandi|sandi|password(?=\s+(?:saya|aku))|m[aậ]t kh[aẩ]u|пароль|пин(?:-код)?|पासवर्ड|पिन|パスワード|暗証番号|(?<=(?:mi|meu|o meu|mon|mein|meine|il mio)\s+)pin|code pin|codice pin|pin(?=\s+(?:saya|aku))|m[aã] pin)(?:\s+(?:saya|aku|c[uủ]a t[oô]i|от [^\s:]+))?\s*(es|é|e|est|ist|è|adalah|là|है|は|:|：|—|-|=)?\s*(?:[:：]\s*)?["'`「]?((?:(?!["'`,;])[!-~]){4,64})/giu;
+const NOT_SECRET_L10 = new Set('incorrecta incorrecto equivocada equivocado correcta correcto segura seguro debil fuerte nueva vieja errada errado incorreta incorreto forte fraca correta nova faux fausse incorrect correct nouveau nouvelle trop expire falsch richtig abgelaufen sicher schwach stark neu sbagliata sbagliato scaduta corretta nuova salah benar lemah kuat baru sai dung'.split(' '));
+function shortSecretsL10(text: string): Finding[] {
+  const out: Finding[] = [];
+  for (const m of text.matchAll(SECRET_L10)) {
+    const v = m[4].replace(/[.!?:]+$/, ''), start = m.index + m[0].length - m[4].length, after = text.slice(start + m[4].length);
+    if (v.length < 4) continue;
+    const pin = /pin|пин|पिन|暗証番号/i.test(m[2]);
+    const ok = pin ? /^\d{4,8}$/.test(v)
+      : /\d/.test(v) || /[^A-Za-z]/.test(v) ? !/^(?:process|os|env|import|config|self|this|https?:)\b/i.test(v)
+      : !!m[1] && !!m[3] && !NOT_SECRET.has(v.toLowerCase()) && !NOT_SECRET_L10.has(v.toLowerCase()) && /^(?:$|[.,;!?\n]|\s*(?:है|です))/.test(m[4].slice(v.length) + after);
+    if (ok) out.push({ kind: 'password', start, end: start + v.length, hint: `${v.length} characters` });
+  }
+  return out;
+}
 function shortSecrets(text: string): Finding[] {
   const out: Finding[] = [];
   for (const m of text.matchAll(SHORT_SECRET)) {
@@ -387,9 +409,11 @@ function shortSecrets(text: string): Finding[] {
 }
 // S1-ids: a phone number without a leading 0 or country code, when a cue says it is one ("my phone is 532 000 00 00")
 const PHONE_CUE = /\b(?:phone|tel|telephone|mobile|cell|gsm|whatsapp|telefon(?:um)?|cep(?: telefonu?m?)?|call me (?:at|on)|text me (?:at|on)|reach me (?:at|on)|handy(?:nummer)?|portable|m[o\u00f3]vil|celular|cellulare)\b(?: (?:number|no\.?|numaram|numaras[i\u0131]|nummer))?\s*(?:is|:|#|=|-|ist|est|es|e)?\s*/gi;
+// LANG-10: phone cues in the ten languages
+const PHONE_CUE_L10 = /(?<![\p{L}\p{M}])(?:(?:mi|meu|mon|mein|il mio|мой|मेरा)\s+)?(?:tel[eé]fono|telefone|t[eé]l[eé]phone|num[eé]ro de (?:t[eé]l[eé]phone|portable|telefone|celular|tel[eé]fono)|telefonnummer|nomor (?:hp|telepon|wa|whatsapp)|no\.? hp|s[oố] đi[eệ]n tho[aạ]i|sđt|телефон(?:а)?|номер телефона|мобильный|फ़ोन|फोन|मोबाइल|電話番号|携帯(?:番号)?)(?:\s*(?:number|nummer|numero|número|nomor|номер|नंबर))?\s*(?:es|é|est|ist|è|adalah|là|है|は|:|：|#|=|-|—)?\s*/giu;
 function cuedPhones(text: string): Finding[] {
   const out: Finding[] = [];
-  for (const m of text.matchAll(PHONE_CUE)) {
+  for (const m of [...text.matchAll(PHONE_CUE), ...text.matchAll(PHONE_CUE_L10)]) {
     const at = m.index + m[0].length, t = /^\(?\d[\d .()-]{6,16}\d(?![\d])/.exec(text.slice(at, at + 24));
     if (!t) continue;
     const digits = t[0].replace(/\D/g, '');
@@ -441,7 +465,7 @@ function scanView(text: string): Finding[] {
   const found: Finding[] = [...seeds(text)];
   for (const p of KEY_PATTERNS) for (const m of text.matchAll(p.re)) found.push({ kind: p.kind, start: m.index, end: m.index + m[0].length, hint: p.hint(m[0]) });
   for (const m of text.matchAll(WIF)) if (wifValid(m[0])) found.push({ kind: 'privateKey', start: m.index, end: m.index + m[0].length, hint: 'wallet import format' });
-  found.push(...named(text), ...ibans(text), ...nids(text), ...cuedPhones(text), ...plates(text), ...shortSecrets(text)); // before cards: on the same span an ID wins over a chance Luhn match
+  found.push(...named(text), ...ibans(text), ...nids(text), ...cuedPhones(text), ...plates(text), ...shortSecrets(text), ...shortSecretsL10(text)); // before cards: on the same span an ID wins over a chance Luhn match
   for (const m of text.matchAll(EMAIL)) found.push({ kind: 'email', start: m.index, end: m.index + m[0].length, hint: m[0].replace(/^(.).*@/, '$1…@') });
   for (const m of text.matchAll(CARD)) {
     const digits = m[0].replace(/[ -]/g, '');

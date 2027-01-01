@@ -11,6 +11,8 @@ module.exports = {
       R0_MAIN2: '1', R0_MAIN2_PAYTO: '0xCD5fe0B274E99241eE4b42BCD99d8B20B10054B5',
       // R0_SIDECAR (sidecar.ts): paths handed on to other processes on this machine, read from .data/sidecar (not in
       // the repository); empty when the file is missing.
+      // MAIL-batch: r0 mail's leaves and book heads in the hourly batch, only with this token (read from .secrets/mail.env, never here)
+      R0_MAIL_BATCH_TOKEN: (() => { try { return (/^R0_MAIL_BATCH_TOKEN=(\S+)/m.exec(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '.secrets', 'mail.env'), 'utf8')) || [])[1] ?? ''; } catch { return ''; } })(),
       R0_SIDECAR: (() => { try { return require('node:fs').readFileSync(require('node:path').join(__dirname, '.data', 'sidecar'), 'utf8').trim(); } catch { return ''; } })() },
     max_memory_restart: '1500M',
     time: false,

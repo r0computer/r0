@@ -57,12 +57,15 @@ describe('relay words', () => {
     expect(ENCLAVE_RELAY_WORDS).toContain("Our relay " + STRONGEST);
     expect(ENCLAVE_RELAY_WORDS).toMatch(/Opening the app and free credits reach r0 directly/);
     expect(ENCLAVE_RELAY_WORDS).toMatch(/r0 could match requests to them by time/);
+    expect(ENCLAVE_RELAY_WORDS).toContain("A model's check goes through the relay in use.");
+    expect(ENCLAVE_RELAY_WORDS).toContain('The public Base node mainnet.base.org sees your IP address whenever your device checks the relay');
   });
 
   it('REVIEW-D: the line where people pick the relay, and the check on a clock', async () => {
-    const { ENCLAVE_RELAY_LINE } = await import('../src/lib/relayChoice.ts');
+    const { ENCLAVE_RELAY_LINE, RELAY_CLOCK_MS } = await import('../src/lib/relayChoice.ts');
     expect(ENCLAVE_RELAY_LINE).toBe('Phala sees your IP address and not your message; r0 does not see your IP address with your chats. Only the SDK and the command line can check that the connection ends inside the enclave.');
-    expect(ENCLAVE_RELAY_WORDS).toMatch(/when the app opens and then on a fixed clock while it is open, never because of a message\.$/);
+    expect(ENCLAVE_RELAY_WORDS).toMatch(/when the app opens, every 9 minutes while it is open and when the page comes back after that, never because of a message\.$/);
+    expect(RELAY_CLOCK_MS).toBe(9 * 60_000); // REVIEW-E: the words say every 9 minutes
     expect(readFileSync(join(REPO, 'packages/app/src/ui/Settings.tsx'), 'utf8')).toContain('{ENCLAVE_RELAY_LINE}');
   });
 
@@ -74,6 +77,9 @@ describe('relay words', () => {
       expect(t, p).toContain(STRONGEST);
       expect(t, p).toMatch(/(free credits)[^.]*reach r0 directly/);
       expect(t, p).toMatch(/r0 could match requests to people by their time/);
+      // REVIEW-E: the public Base node sees the IP address at each relay check; a model's check goes through the relay in use
+      expect(t, p).toContain('The public Base node mainnet.base.org sees your IP address whenever your device checks the relay');
+      expect(t, p).toContain("A model's check goes through the relay in use.");
     }
   });
 });

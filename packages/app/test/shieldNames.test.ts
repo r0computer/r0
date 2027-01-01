@@ -71,9 +71,9 @@ describe('REVIEW-B: maybe a name', () => {
     for (const t of ['We flew from Lagos to Nairobi in June.', 'She works for Safaricom and speaks Swahili.', 'Read the Terms of Service first.', 'My Corolla needs new tyres.', 'Kubernetes runs fine on Ubuntu.', 'The Nigerian team won the World Cup qualifier.'])
       expect(found(t), t).toEqual([]);
   });
-  it('not in German, not in text written all in capitals, not in code, not for names in small letters', () => {
+  it('not in German, not in code; in capitals and in small letters as maybe a name', () => {
     expect(found('Ich habe gestern mit dem Vermieter \u00fcber die Heizung gesprochen, und Tunde war auch da.')).toEqual([]);
-    expect(found('PLEASE SEND THE INVOICE TO TUNDE BEFORE FRIDAY')).toEqual([]);
+    expect(found('PLEASE SEND THE INVOICE TO TUNDE BEFORE FRIDAY')).toEqual(['name:TUNDE?']); // REVIEW-E: capitals are read like small letters
     expect(found('```ts\nconst client = new HttpClient(Config.load());\nexport class Tunde {}\n```')).toEqual([]);
     // REVIEW-C: a name in small letters that is on the lists and no English word is hidden as maybe a name
     expect(found('owes her supplier tunde money')).toEqual(['name:tunde?']);

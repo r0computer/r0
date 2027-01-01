@@ -4,7 +4,7 @@ import { CODE_FIELD } from '../lib/typing.ts';
 // in this chat or always (the "always hide" list in the vault). A message that looks sensitive gets a plain offer to
 // use a Verified model instead.
 import { useEffect, useState } from 'preact/hooks';
-import { findPersonal, shield, looksSensitive, summary, KIND_WORD, writtenInSmall, SMALL_LETTERS_LINE, type Span } from '../lib/shield.ts';
+import { findPersonal, shield, looksSensitive, summary, KIND_WORD, writtenInSmall, writtenInCapitals, SMALL_LETTERS_LINE, CAPITALS_LINE, type Span } from '../lib/shield.ts';
 import { MISSES_LINE, SHIELDED_LINE, MAX_HIDE, cleanTerm, hideList, setHideList, alwaysPreview, setAlwaysPreview, type ChatShield } from '../lib/shieldTurn.ts';
 import { Icon } from './icons.tsx';
 import { invite, setInvite, removeInvite, looksLikeCode, ticketCount } from '../lib/shieldTickets.ts';
@@ -39,7 +39,7 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
   const inDocs = docText ? preview(docText, map, always).on.length : 0;
   const [word, setWord] = useState('');
   const [keep, setKeep] = useState(false);
-  const small = writtenInSmall(text);
+  const capitals = writtenInCapitals(text), small = capitals || writtenInSmall(text);
   const [saySmall] = useState(() => small && !smallSeen()); // decided when the preview opens, so it stays while open
   useEffect(() => { if (saySmall) try { localStorage.setItem(SMALL_SEEN, '1'); } catch { /* private mode: said again next time */ } }, [saySmall]);
   const shownSet = new Set((map.show ?? []).map(norm));
@@ -57,11 +57,13 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
     hideWord(w);
     setWord('');
   };
-  // REVIEW-C: in a message written in small letters every word is a button that hides it (in this chat)
-  const plain = (t: string, key: number) => !small ? <span key={key}>{t}</span>
+  // REVIEW-C, REVIEW-E: every word is a button that hides it (in this chat), underlined where a name is easier to miss.
+  // A long text stays plain: thousands of buttons slow a phone down, and "Hide another word" below does the same.
+  const tappable = text.length <= 6000;
+  const plain = (t: string, key: number) => !tappable ? <span key={key}>{t}</span>
     : <span key={key}>{t.split(/(\p{L}[\p{L}\p{N}'’-]*)/u).map((piece, j) => j % 2 === 0 ? piece
         : piece.length < 2 ? piece
-        : <button key={j} type="button" class="sh-word" aria-label={`Hide "${piece}"`} title="Tap to hide this word" onClick={() => hideWord(piece)}>{piece}</button>)}</span>;
+        : <button key={j} type="button" class={small ? 'sh-word' : 'sh-word calm'} aria-label={`Hide "${piece}"`} title="Tap to hide this word" onClick={() => hideWord(piece)}>{piece}</button>)}</span>;
   // the draft with each found item as a button
   const parts: (string | Span)[] = [];
   let at = 0;
@@ -70,8 +72,8 @@ export function ShieldPanel({ text, model, docText, persona, map, always, modelN
   return (
     <div class="shield-panel" role="region" aria-labelledby="sh-h" id="shield-preview">
       <p class="guard-h" id="sh-h"><Icon name="incognito" size={14} />What {modelName} will see</p>
-      <p class="small muted">{SHIELDED_LINE} Tap an item to show it or hide it again. Hidden items go as placeholders and come back into the answer on this device.</p>
-      {saySmall && <p class="small sh-small" role="note">{SMALL_LETTERS_LINE}</p>}
+      <p class="small muted">{SHIELDED_LINE} Tap a hidden item to show it{tappable ? ', or any word to hide it' : ''}. Hidden items go as placeholders and come back into the answer on this device.</p>
+      {saySmall && <p class="small sh-small" role="note">{capitals ? CAPITALS_LINE : SMALL_LETTERS_LINE}</p>}
       {p.sensitive && (
         <div class="sh-sensitive" role="alert">
           <p>This looks sensitive. The provider of a Shielded model reads the text. A Verified model runs in verified hardware, where neither r0 nor the provider can read it.</p>

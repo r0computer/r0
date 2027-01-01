@@ -44,6 +44,7 @@ roth ira 401k heathrow gatwick stansted luton schiphol jfk lax laguardia o'hare 
 // REVIEW-C: words people type in chat that are no names, though some are on the big name lists: slang and
 // abbreviations, common typos, sounds, and everyday words from other languages. Written for r0. Lower case, folded.
 export const CASUAL = `
+dey abeg wetin sef wahala comot pikin sabi waka jare shey shebi japa naija oyinbo kain dere wey pesin dem ehen
 lol lmao lmfao rofl haha hahaha hehe hihi xd omg omfg wtf wth idk idc ikr imo imho tbh tbf ngl fr frfr rn tmrw tmr tmrow tomoz tonite
 brb bbl gtg g2g ttyl ttys hbu wbu wyd hmu irl afaik btw fyi asap eta np nw ty tysm thx thnx tx pls plz plox sry srry sorr soz k kk ok okk okay okie okey
 ya yah yea yeah yep yup nope nah naw meh ugh ugh argh hmm hm mhm uh um umm uhh oops welp whoa woah wow yay yikes ew eww oof sheesh bruh bro bra brah sis fam
@@ -63,4 +64,5 @@ per via plus minus vs versus etc eg ie aka re
 hola gracias adios amigo amiga vale claro bueno buenas merci bonjour bonsoir salut oui ciao grazie prego allora danke bitte tschuss hallo ja nein genau
 habari asante sana karibu jambo pole sawa poa inshallah wallah wallahi yalla habibi habibti mashallah alhamdulillah salam shukran tamam abi abla hocam
 evet hayir lutfen tesekkurler sagol merhaba selam namaste arigato konnichiwa kawaii sensei senpai annyeong saranghae oppa unnie obrigado obrigada tchau
+toi la ten cua khong duoc ola oi valeu beleza salut coucou bisous tschuss servus moin grazie buongiorno buonasera terima kasih makasih selamat pagi siang malam sampai jumpa cam xin chao spasibo privet poka dhanyavad shukriya sayonara ohayo
 `;

@@ -7,6 +7,7 @@
 import { parseUnits } from 'viem';
 import { latinDigits } from './digits.ts';
 import { NETS, thousands, type Intent, type Net } from './swap.ts';
+import { toEnglish, hindiTail, japaneseTail, isQuestion, type Tail } from './orderWords.ts';
 
 export type Side = 'buy' | 'sell' | 'swap';
 /** A part of the wallet's balance of the paying token, read on the device when the quote is made. */
@@ -23,7 +24,7 @@ export type Order =
   | { kind: 'stock'; stock: StockRef; text: string }
   | { kind: 'refuse'; text: string };
 
-/** Words that start a question, in English and Turkish: such a message is never an order. */
+/** Words that start a question, in English and Turkish (the ten other languages: orderWords.ts): such a message is never an order. */
 const QUESTION = /^(should|shall|how|what|whats|what's|why|when|where|which|who|whom|is|are|am|do|does|did|can|could|would|will|may|might|must|if|whether|nasil|nasıl|ne|neden|niye|niçin|hangi|kaç|kac)\b/i;
 /** Turkish question particle as its own word ("eth alayim mi", "eth al mi"). */
 const TR_Q = /(?:^|\s)m[ıiuü](?:y?[ıiuü]m|s[ıiuü]n|y[ıiuü]z|s[ıiuü]n[ıiuü]z|d[ıiuü]r)?(?=\s|$)/iu;
@@ -157,14 +158,37 @@ function shape(t: string): Shape {
   return undefined;
 }
 
+/** LANG-10: a verb-first message in one of eight more languages, read as English; Hindi and Japanese by their own shapes. */
+function otherShape(t: string): Shape {
+  const en = toEnglish(t);
+  if (en) return shape(en);
+  return tailShape(hindiTail(t) ?? japaneseTail(t));
+}
+function tailShape(x: Tail | undefined): Shape {
+  if (!x) return undefined;
+  const one = new RegExp(String.raw`^${TOKW}$`, 'iu');
+  const p = x.pay !== undefined ? src(x.pay) : undefined;
+  if (x.pay !== undefined && !p) return undefined;
+  if (x.side === 'buy') {
+    if (!x.receive) return undefined;
+    if (p) return one.test(x.receive) && (p.amount || p.part || p.tok) ? { side: 'buy', pay: p, receive: x.receive } : undefined;
+    const r = src(x.receive);
+    if (!r?.tok || r.part || r.usd) return undefined;
+    return r.amount ? { side: 'buy', receive: r.tok, outAmount: r.amount } : { side: 'buy', receive: r.tok };
+  }
+  if (!p || (!p.tok && !p.usd)) return undefined;
+  if (x.receive === undefined) return { side: x.side, pay: p };
+  return one.test(x.receive) ? { side: x.side, pay: p, receive: x.receive } : undefined;
+}
+
 /** Reads an order from the user's own typed words. Undefined when the text is not an order at all (most messages). */
 export function parseOrder(text: string, n: Net = 'base-sepolia', stock?: (w: string) => StockRef | undefined): Order | undefined {
   let t = latinDigits(text).trim().replace(/\s+/g, ' ');
-  if (!t || t.length > 120 || /\?\s*$/.test(t) || t.includes('\n')) return undefined;
+  if (!t || t.length > 120 || /[?\uff1f]\s*$/.test(t) || t.startsWith('\u00bf') || t.includes('\n')) return undefined;
   t = t.replace(/[.!]+$/, '');
   for (let i = 0; i < 3; i++) t = t.replace(POLITE, '').replace(POLITE_END, '');
-  if (QUESTION.test(t) || TR_Q.test(t)) return undefined;
-  const sh = shape(t);
+  if (QUESTION.test(t) || TR_Q.test(t) || isQuestion(t)) return undefined;
+  const sh = shape(t) ?? otherShape(t);
   if (!sh) return undefined;
   const d: Draft = { side: sh.side, net: n };
   const label = NETS[n].name;

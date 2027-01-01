@@ -68,12 +68,18 @@ const NAME_CUES: RegExp[] = [
 const MONTH = String.raw`(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|Ocak|Subat|Mart|Nisan|Mayis|Haziran|Temmuz|Agustos|Eylul|Ekim|Kasim|Aralik)\.?`;
 const DATE = String.raw`(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH},?(?:\s+\d{4})?|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|(?:19|20)\d\d)`;
 const BIRTH = new RegExp(String.raw`\b(?:date of birth|birth ?date|d\.?o\.?b\.?|born(?: on| in)?|birthday(?: is)?|geburtsdatum|geboren(?: am)?|date de naissance|n[ée]e? le|fecha de nacimiento|dogum tarihi(?:m)?|dogum gunu(?:m)?)\s*(?:is|:|=|-|olarak)?\s*(${DATE})(?![\d\p{L}])`, 'giu');
+// LANG-10: dates of birth in Spanish, Portuguese, French, German, Italian, Indonesian, Vietnamese, Russian, Hindi and
+// Japanese, with their month names ("12 de marzo de 1990", "3. März 1985", "12 марта 1990", "1990年3月12日")
+const MONTH_L10 = String.raw`(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|janeiro|fevereiro|mar[cç]o|maio|junho|julho|setembro|outubro|novembro|dezembro|janvier|f[eé]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[eé]cembre|januar|februar|m[aä]rz|juni|juli|oktober|dezember|gennaio|febbraio|aprile|maggio|giugno|luglio|settembre|ottobre|dicembre|januari|februari|maret|mei|agustus|desember|th[aá]ng\s\d{1,2}|января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर)`;
+const DATE_L10 = String.raw`(?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}\.?\s(?:de\s)?${MONTH_L10}(?:,?\s(?:de\s|del\s|năm\s)?\d{4}(?:\s?г\.?)?)?|${MONTH_L10}\s\d{1,2},?\s\d{4}|\d{4}年\d{1,2}月\d{1,2}日|(?:19|20)\d\d)`;
+const BIRTH_L10 = new RegExp(String.raw`(?<![\p{L}\p{M}])(?:fecha de nacimiento|naci[oó]? el|nacid[oa] el|mi cumplea[nñ]os es|data de nascimento|nasci em|nascid[oa] em|meu anivers[aá]rio [eé]|n[ée]e? le|je suis n[ée]e? le|geburtsdatum|geboren am|ich bin am|mein geburtstag ist|data di nascita|nat[oa] il|sono nat[oa] il|il mio compleanno [eè]|tanggal lahir|tgl\.? lahir|lahir pada|lahir tanggal|ng[aà]y sinh|sinh ng[aà]y|дата рождения|родил(?:ся|ась)|мой день рождения|जन्म ?तिथि|जन्म दिनांक|जन्मदिन|生年月日|誕生日)\s*(?:es|é|est|ist|è|adalah|là|है|は|:|：|=|-)?\s*(?:am\s|le\s|il\s|el\s|em\s)?(${DATE_L10})(?![\d\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Devanagari}])`, 'giu');
 // U-shieldcues: account names. A profile link, an @name (not an email, not code: not at the start of a line, not
 // "@types/node" or "@media"), or a value after "username is".
 const PROFILE = /\b(?:https?:\/\/)?(?:www\.|m\.)?(?:linkedin\.com\/in|(?:x|twitter|instagram|facebook|fb|threads|tiktok|youtube|reddit\.com\/u(?:ser)?|t\.me|telegram\.me|medium|substack|github|gitlab|bsky\.app\/profile)(?:\.com|\.net|\.app)?)\/@?[A-Za-z0-9_.-]{2,60}(?:\/[^\s)]*)?/gi;
 const AT_HANDLE = /(?<=[^\S\n]|^[^\n@]*[(,:;"'][^\S\n]?)@[A-Za-z0-9_](?:[A-Za-z0-9_.]{0,38}[A-Za-z0-9_])?(?![A-Za-z0-9_@\/(.-]|\.[A-Za-z])/gm;
 const CODE_AT = new Set('param params return returns type typedef property throws example see link deprecated author since version media import keyframes font-face supports charset tailwind apply layer override inject component injectable input output viewchild ngmodule pytest app router property staticmethod classmethod dataclass decorator interface end implementation protocol synchronized objc selector everyone here channel'.split(' '));
 const USERNAME = /\b(?:(?:my|his|her|their|our)\s+)?(?:user ?name|login|handle|gamertag|discord|telegram|instagram|twitter|tiktok|snapchat|skype|kullanici adi(?:m)?)\s*(?:is|:|=|-)\s*@?([A-Za-z0-9_.#-]{3,40})/gi;
+const USERNAME_L10 = /(?<![\p{L}\p{M}])(?:(?:mi|meu|mon|mein|il mio|мой|मेरा)\s+)?(?:nombre de usuario|usuario|nome de usu[aá]rio|usu[aá]rio|nom d['’]utilisateur|identifiant|pseudo|benutzername|nome utente|nama pengguna|username saya|t[eê]n đ[aă]ng nh[aậ]p|t[eê]n ng[uư][oờ]i d[uù]ng|логин|имя пользователя|यूज़रनेम|यूजरनेम|ユーザー名|ユーザーネーム)\s*(?:es|é|est|ist|è|adalah|là|है|は|:|：|=|-)?\s*@?((?:(?![.#-]*\s)[A-Za-z0-9_.#-]){3,40})/giu;
 const AT_W = String.raw`(?:\s*[\[({]\s*at\s*[\])}]\s*|\s+at\s+)`, DOT_W = String.raw`(?:\s*[\[({]\s*dot\s*[\])}]\s*|\s+dot\s+|\.)`;
 const SPELLED_EMAIL = new RegExp(String.raw`(?<![\w.-])[A-Za-z0-9_-]+(?:${DOT_W}[A-Za-z0-9_-]+)*${AT_W}[A-Za-z0-9-]+(?:${DOT_W}[A-Za-z0-9-]+)*${DOT_W.replace('|\\.', '')}(?:com|net|org|io|co|uk|de|fr|nl|it|es|tr|edu|gov|me|app|dev|ai|info|biz|ch|at|be|se|no|dk|pl|ru|in|jp|cn|br|ca|au|us|eu|xyz)\b`, 'gi');
 function handles(text: string): Span[] {
@@ -86,7 +92,7 @@ function handles(text: string): Span[] {
     out.push({ kind: 'handle', start: m.index, end: m.index + v.length, text: v });
   }
   for (const m of text.matchAll(AT_HANDLE)) if (!CODE_AT.has(m[0].slice(1).toLowerCase())) out.push({ kind: 'handle', start: m.index, end: m.index + m[0].length, text: m[0] });
-  for (const m of text.matchAll(USERNAME)) {
+  for (const m of [...text.matchAll(USERNAME), ...text.matchAll(USERNAME_L10)]) {
     const v = m[1].replace(/[.]+$/, ''), at = m.index + m[0].length - m[1].length;
     if (STOP.has(v.toLowerCase()) || /^(?:required|taken|wrong|incorrect|invalid|correct|same|different|available|not)$/i.test(v)) continue;
     out.push({ kind: 'handle', start: at, end: at + v.length, text: v });
@@ -100,11 +106,15 @@ const FOLD: Record<string, string> = { '\u0131': 'i', '\u0130': 'I', '\u015f': '
 export function foldText(t: string): string { return t.replace(/[\u0131\u0130\u015f\u015e\u011f\u011e\u00e7\u00c7\u00f6\u00d6\u00fc\u00dc\u00e2\u00ee\u00fb]/g, (c) => FOLD[c]); }
 const ANY = String.raw`\p{L}[\p{L}'’-]{0,29}\p{L}`; // S1-dev: never ends in a quote or dash
 const ANY_NAME = String.raw`${ANY}(?:[ ]${ANY}){0,3}`;
+const ANY_L10 = String.raw`\p{L}[\p{L}\p{M}'’-]{0,29}[\p{L}\p{M}]`;
 // cues after which a name may be written in lower case (the words after the name are cut at the first common word)
 const ANYCASE_CUES: RegExp[] = [
   new RegExp(String.raw`\b(?:my name is|my name's|call me|name\s*:|je m'appelle|me llamo|mi nombre es|ich heisse|ich hei\u00dfe|mein name ist|mi chiamo|mijn naam is|ik heet|me chamo|meu nome e|(?:benim )?adim(?: soyadim)?|ismim|(?:benim )?ismim)\s+(?=(${ANY_NAME}))`, 'giu'),
   new RegExp(String.raw`\b(?:my|our|his|her|their)\s+(?:wife|husband|partner|son|daughter|mother|mom|mum|father|dad|brother|sister|friend|boss|manager|colleague|client|patient|doctor|lawyer|landlord|landlady|tenant|neighbou?r|teacher|girlfriend|boyfriend|fianc\u00e9e?|fiancee?|cousin|uncle|aunt|grandmother|grandfather)(?:,)?\s+(?=(${ANY_NAME}))`, 'giu'),
   new RegExp(String.raw`\b(?:ev sahibim|ev sahibimiz|patronum|mudurum|annem|babam|esim|kocam|karim|oglum|kizim|kardesim|abim|ablam|arkadasim|komsum|doktorum|avukatim|musterim|hocam|ogretmenim|sevgilim|nisanlim|kiracim|sayin|sevgili)\s+(?=(${ANY_NAME}))`, 'giu'),
+  // LANG-10: "my name is" and family and work words in the ten languages (Devanagari names carry vowel signs)
+  new RegExp(String.raw`(?<![\p{L}\p{M}])(?:me llamo|mi nombre es|me chamo|meu nome [eé]|je m['’]appelle|mon nom est|ich hei(?:ss|ß)e|mein name ist|mi chiamo|il mio nome [eè]|nama saya(?: adalah)?|panggil saya|t[eê]n t[oô]i l[aà]|t[oô]i t[eê]n l[aà]|меня зовут|мо[её] имя|मेरा नाम|mera naam|私の名前は)\s*(?=(${ANY_L10}(?:[ ]${ANY_L10}){0,3}))`, 'giu'),
+  new RegExp(String.raw`(?<![\p{L}\p{M}])(?:mi (?:esposa|esposo|marido|mujer|hijo|hija|madre|padre|mam[aá]|pap[aá]|hermano|hermana|amigo|amiga|jefe|jefa|novio|novia|vecino|vecina|abogado|abogada|m[eé]dico|m[eé]dica|casero|casera)|(?:minha|a minha) (?:esposa|mulher|filha|m[aã]e|irm[aã]|amiga|chefe|namorada|vizinha|advogada|m[eé]dica)|(?:meu|o meu) (?:marido|filho|pai|irm[aã]o|amigo|chefe|namorado|vizinho|advogado|m[eé]dico|senhorio)|ma (?:femme|fille|m[eè]re|s[oœ]eur|copine|patronne|voisine|m[eé]decin)|mon (?:mari|fils|p[eè]re|fr[eè]re|ami|amie|copain|patron|voisin|avocat|m[eé]decin|propri[eé]taire)|meine (?:frau|tochter|mutter|schwester|freundin|chefin|nachbarin|[aä]rztin|anw[aä]ltin|vermieterin)|mein (?:mann|sohn|vater|bruder|freund|chef|nachbar|arzt|anwalt|vermieter)|(?:mia|la mia) (?:moglie|figlia|madre|sorella|amica|ragazza|vicina)|(?:mio|il mio) (?:marito|figlio|padre|fratello|amico|capo|ragazzo|vicino|avvocato|medico)|моя (?:жена|дочь|мама|мать|сестра|подруга|девушка|соседка|начальница)|мой (?:муж|сын|папа|отец|брат|друг|парень|сосед|начальник|юрист|врач)|मेरी (?:पत्नी|बेटी|माँ|मां|बहन|दोस्त)|मेरे (?:पति|पिता|बॉस|दोस्त)|मेरा (?:बेटा|भाई|दोस्त)|v[oợ] t[oô]i|ch[oồ]ng t[oô]i|con trai t[oô]i|con g[aá]i t[oô]i|m[eẹ] t[oô]i|b[oố] t[oô]i|b[aạ]n t[oô]i|s[eế]p t[oô]i|(?:istri|suami|anak|ibu|ayah|kakak|adik|teman|bos|tetangga) saya)[,:]?\s+(?=(${ANY_L10}(?:[ ]${ANY_L10}){0,3}))`, 'giu'),
 ];
 const ANY_NAME_CAP = String.raw`\p{Lu}[\p{Ll}'’-]{0,29}\p{Ll}`;
 // "Ahmet Bey", "Ayse Hanim": the name before a Turkish title
@@ -115,7 +125,12 @@ const STOP = new Set(('about and or but nor to for with from is was are were be 
   'again if when so then i me you he she they we it him them us write send tell call message email text letter really just always never still already ' +
   'sent wrote called lives works is about regarding re asking saying bey hanim hoca ' +
   'et je tu il elle nous vous ou und oder ich du er sie wir ihr y yo el ella e ed io ik jij en of eu ele ela mais pero aber ma maar mas ' +
-  've ile icin bir bu su o da de ki mi mu mi ama cunku hakkinda ben sen biz siz onlar bana sana ona lutfen simdi yarin bugun dun mesaj yaz gonder hem ya veya').split(' '));
+  've ile icin bir bu su o da de ki mi mu mi ama cunku hakkinda ben sen biz siz onlar bana sana ona lutfen simdi yarin bugun dun mesaj yaz gonder hem ya veya ' +
+  // LANG-10: words that end a name in the ten languages (no word that is also a name)
+  'que para soy es está esta tiene vive trabaja pero sí también hoy mañana ayer sou é não tem mora trabalha também hoje amanhã ontem suis est pas mais avec pour dans aujourd demain hier ' +
+  'ist nicht mit für heute morgen gestern sono è non che con oggi domani ieri yang untuk dengan adalah dari ini itu tidak akan sudah besok kemarin ' +
+  'và là của không ở với cho hôm nay и в на я не что с это а но из у по он она живёт живет работает сегодня завтра вчера ' +
+  'और है हूँ हूं में का की के से को मैं नहीं ने भी आज कल').split(' '));
 // common first names and surnames, folded and in lower case. A name here is hidden without a cue; in lower case only
 // when it is not also a common word (LOWER_NO), and alone only when it is not a sentence word (ALONE_NO).
 const FIRST = new Set(('mehmet ahmet mustafa ali huseyin hasan ibrahim ismail yusuf osman murat omer ramazan halil suleyman abdullah mahmut recep ' +
@@ -154,7 +169,9 @@ const SURNAMES = new Set(('yilmaz kaya demir sahin celik yildiz yildirim ozturk 
   'watson brooks bennett gray james hughes price sanders myers long ross foster mueller muller schmidt schneider fischer weber meyer wagner becker').split(' '));
 // words that start a sentence before a name ("Ask Yilmaz"), and surnames that are also common words (taken alone only
 // after a first name)
-const BEFORE_NAME = new Set('ask meet thank thanks hi hello hey dear cc mr mrs ms dr prof sayin merhaba selam sor tesekkurler'.split(' '));
+const BEFORE_NAME = new Set(('ask meet thank thanks hi hello hey dear cc mr mrs ms dr prof sayin merhaba selam sor tesekkurler ' +
+  'hola querido querida estimado estimada señor señora sr sra olá oi caro cara prezado prezada bonjour salut cher chère monsieur madame hallo liebe lieber herr frau ciao gentile signor signora ' +
+  'halo hai bapak ibu pak bu kepada chào anh chị ông bà привет здравствуйте уважаемый уважаемая дорогой дорогая नमस्ते प्रिय श्री श्रीमती').split(' '));
 const SURNAME_WORDS = new Set('white young long green king wood cook price gray hill baker ward reed brooks long james martin lee kelly scott'.split(' '));
 const WORD = /\p{L}(?:[\p{L}'’-]*\p{L})?/gu; // S1-dev: a word never ends in a quote or dash
 /** "Demir'e" -> "Demir" (a Turkish case ending after an apostrophe); "O'Brien" stays. */
@@ -189,6 +206,8 @@ function moreNames(text: string, folded: string): Span[] {
     if (v.length >= 2) out.push({ kind: 'name', start: at, end: at + v.length, text: text.slice(at, at + v.length) });
   };
   for (const re of ANYCASE_CUES) for (const m of folded.matchAll(re)) {
+    if (/^(?:any|some|every|each|no|which|what|how|when|where|why|who)$/i.test(m[1].split(' ')[0])) continue; // REVIEW-E: "for my teacher, any ideas?"
+    if (/\bcall me\s*$/i.test(m[0]) && DAY.has(m[1].split(' ')[0].toLowerCase())) continue; // REVIEW-E: "can you call me sunday"
     push(m.index + m[0].length, cutAtStop(m[1].split(' '))); // the name is in a lookahead: the next cue may sit inside it
   }
   for (const m of folded.matchAll(TITLE_AFTER)) push(m.index, m[1].split(' ').filter((w) => !NOT_NAMES.has(w)));
@@ -228,9 +247,11 @@ function moreNames(text: string, folded: string): Span[] {
 let W: import('./shieldWords.ts').ShieldWords | undefined;
 let loading: Promise<boolean> | undefined;
 /** Loads the word lists (once). Until they are loaded only the cues and the short lists above are used. */
+/** REVIEW-E: wordNames' tables, loaded together with W (set before W, so W implies E). */
+let E: typeof import('./shieldWordsE.ts') | undefined;
 export function loadShieldWords(): Promise<boolean> {
   if (W) return Promise.resolve(true);
-  return (loading ??= import('./shieldWords.ts').then((m) => { W = m.build(); return true; }, () => { loading = undefined; return false; }));
+  return (loading ??= Promise.all([import('./shieldWords.ts'), import('./shieldWordsE.ts')]).then(([m, e]) => { E = e; W = m.build(); return true; }, () => { loading = undefined; return false; }));
 }
 export function shieldWordsReady(): boolean { return !!W; }
 
@@ -278,7 +299,7 @@ const BEFORE_ONE = new Set(['to', 'from', 'for', 'by', 'with', 'and', 'or', 'tel
 const GERMAN = /\b(?:der|die|das|und|ist|nicht|ich|sie|wir|mit|f\u00fcr|fuer|auf|ein|eine|einen|zu|von|dem|den|des|im|sich|auch|wird|werden|bitte|wurde|haben|hat)\b/gi;
 type Cls = 'N' | 'U' | 'D' | 'DN' | 'K' | 'KN';
 const TITLES = new Set(['mr', 'mrs', 'ms', 'mx', 'dr', 'prof', 'st', 'jr', 'sr', 'sra', 'herr', 'frau', 'mme', 'mlle', 'sir', 'dame', 'lord', 'lady', 'rev', 'hon', 'gen', 'col', 'capt', 'lt', 'sgt', 'bey', 'hanim', 'hoca']);
-const GREETING = new Set(['dear', 'hi', 'hello', 'hey', 'thanks', 'cheers', 'regards', 'best', 'sincerely', 'yours', 'love', 'please', 'ok', 'okay', 'yes', 'no', 'merhaba', 'selam', 'hola', 'bonjour', 'hallo', 'ciao']);
+const GREETING = new Set(['dear', 'hi', 'hello', 'hey', 'thanks', 'cheers', 'regards', 'best', 'sincerely', 'yours', 'love', 'please', 'ok', 'okay', 'yes', 'no', 'merhaba', 'selam', 'hola', 'bonjour', 'hallo', 'ciao', 'olá', 'oi', 'salut', 'halo', 'hai', 'chào', 'привет', 'здравствуйте', 'नमस्ते', 'gracias', 'obrigado', 'obrigada', 'merci', 'danke', 'grazie', 'terima', 'спасибо', 'धन्यवाद']);
 const VERB_AFTER = /^(?:is|was|has|had|will|would|can|could|should|may|might|must|did|does|paid|pays|sent|sends|said|says|told|tells|asked|asks|called|calls|wants|wanted|needs|needed|owes|owed|got|gets|lives|lived|works|worked|moved|bought|sold|signed|confirmed|agreed|replied|wrote|writes|emailed|texted|came|comes|went|goes|left|took|takes|gave|gives|made|makes|just|also|still|never|already|and|thinks|thought|knows|knew|likes|liked|loves|loved|lost|found|won|joined|started|finished|missed|forgot|promised|refused|sent|brought|keeps|kept|holds|held)$/;
 
 /** Parts of the text the heuristic does not read: code blocks, inline code, links, @names and #tags. */
@@ -392,6 +413,26 @@ const CLAUSE = new Set(['and', 'but', 'so', 'then', 'because', 'cos', 'cuz', 'co
 /** "timestamp", "workspace": two English words of 3+ letters joined, not a name. */
 function compound(x: string): boolean { for (let i = 3; i <= x.length - 3; i++) if (ordinary(x.slice(0, i)) && ordinary(x.slice(i))) return true; return false; }
 const NAME_SHAPE = /^(?=.*[aeiouy])(?!.*[bcdfghjklmnpqrstvwxz]{3}$)[a-z'-]+$/;
+/** Small letters of the same length (the small form of "\u0130" is two characters long). */
+const small = (t: string) => t.replace(/\p{Lu}/gu, (c) => { const l = c.toLowerCase(); return l.length === c.length ? l : c === '\u0130' ? 'i' : c; });
+/** REVIEW-E (the outside reviewer, 1 January: "TUNDE OWES ME MONEY" hid nothing): the same text with every sentence
+ *  written all in capitals in small letters, and so each word in capitals that is no English word ("i told TUNDE").
+ *  Same length, so a place in it is the same place in the message. Short ones ("API", "CEO") stay as they are. */
+function asSmall(text: string): string {
+  if (!W || !/\p{Lu}{3}/u.test(text)) return text;
+  const skip = codeRanges(text), free = (at: number, end: number) => !skip.some(([a, b]) => at < b && end > a);
+  const loud = (t: string) => { const letters = t.replace(/[^\p{L}]/gu, ''); return letters.length >= 8 && !/\p{Ll}/u.test(letters) && (t.match(/\p{L}{2,}/gu)?.length ?? 0) >= 2; };
+  if (!skip.length && loud(text)) return small(text);
+  return text.replace(/[^\n.!?]+/g, (part: string, at: number) => {
+    if (loud(part) && free(at, at + part.length)) return small(part);
+    return part.replace(/(?<![\p{L}\p{N}_-])\p{Lu}{4,}(?![\p{L}\p{N}_-])/gu, (w: string, i: number) => { const k = key(w); return !isWord(k) && onTopList(k) && free(at + i, at + i + w.length) ? small(w) : w; });
+  });
+}
+/** REVIEW-E: written all in capitals (at least 12 letters): said in the preview like small letters. */
+export function writtenInCapitals(text: string): boolean {
+  const letters = text.replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/\S+/g, '').replace(/[^\p{L}]/gu, '');
+  return letters.length >= 12 && !/\p{Ll}/u.test(letters) && /\p{Lu}/u.test(letters);
+}
 function lowerNames(text: string): Span[] {
   if (!W || looksLikeCode(text) || !english(text)) return [];
   const skip = codeRanges(text);
@@ -427,9 +468,14 @@ function lowerNames(text: string): Span[] {
     const form = /s$/.test(x) && ordinary(x.slice(0, -1));
     const take = list && !word && onTopList(x) ? !LOWER_NO.has(x) || place
       : list && !word ? place || PERSON_VERB.test(next) || unknownNext
-      : list ? givenName(x) && !form && !det && ((PERSON_BEFORE_B.has(prev) && !OWNER.has(k(i - 2))) || (PERSON_VERB.test(next) && clause))
+      : list ? givenName(x) && !form && !det && ((PERSON_BEFORE_B.has(prev) && !OWNER.has(k(i - 2))) || (PERSON_VERB.test(next) && clause && !(next === 'paid' && x === 'bill' && !linked(i + 1)))) // REVIEW-E: "bill paid, thanks"
       : !word && !det && x.length >= 3 && NAME_SHAPE.test(x) && !compound(x) && (place || PERSON_VERB.test(next) || unknownNext);
-    if (!take) continue;
+    // REVIEW-E: at the start of a sentence, before a comma, colon, dash, question mark or 's ("akosua, can you send it",
+    // "otieno's rent"): a name on any list; a word on no list only when it is called or has something of a person
+    const mark = !take && !word && !det && /(?:^|[.!?\n]\s*)$/.test(text.slice(0, words[i].index!)) && (w !== baseWord(w) || /^(?:\s*[,:;?!]|\s+[-\u2013\u2014]\s)/u.test(text.slice(words[i].index! + w.length)));
+    const called = mark && (list ? !LOWER_NO.has(x) : x.length >= 3 && NAME_SHAPE.test(x) && !compound(x)
+      && (/^,\s+(?:can|could|would|will|did|do|are|have)\s+(?:you|u|we|i)\b/i.test(text.slice(words[i].index! + w.length)) || (w !== baseWord(w) && (E!.THING_OF.has(next) || E!.THING_OF_MORE.has(next)))));
+    if (!take && !called) continue;
     // a family name right after it: a word that is no English word ("tunde bakare", "amaka okafor")
     let j = i;
     while (linked(j) && baseWord(words[j][0]) === words[j][0] && !/\p{Lu}/u.test(words[j + 1][0])) {
@@ -446,6 +492,18 @@ function lowerNames(text: string): Span[] {
     i = j;
   }
   return out;
+}
+
+// ---- REVIEW-E: first names that are also words or days ("Blessing", "Sunday", "Grace", "Hope") ----
+// The word alone says nothing, so the sentence decides, in any letters: it does what only a person does ("Sunday will
+// pay", "Blessing said", "grace hasnt replied"), somebody does to it what is done to people ("told Sunday", "remind
+// hope"), it is greeted, called or signs ("Hi Grace,", "Grace, can you", "Thanks,\nHope"), or it stands beside a name
+// ("Blessing and Precious said"). Days and months ask for more than the others, and never after a word about time
+// ("on Sunday", "next May", "pay Friday").
+const DAY = new Set('sunday monday tuesday wednesday thursday friday saturday january february march april may june july august september october november december'.split(' '));
+function wordNames(text: string, found: Span[]): Span[] {
+  if (!W || !E) return [];
+  return E.wordNames(text, found, { W, CLAUSE, DAY, GREETING, OWNER, PERSON_VERB, ROLE, STOP, TITLES, WORD, baseWord, codeRanges, english, givenName, isWord, key, looksLikeCode, ordinary }); // REVIEW-E: the rule lives with its word tables (loaded later)
 }
 
 const SUFFIX = String.raw`(?:Inc|Ltd|LLC|LLP|PLC|GmbH|AG|SA|SAS|SARL|BV|NV|Oy|AB|AS|ApS|Srl|SpA|SL|KK|Pty|Corp|Corporation|Co|Company|Holdings|Group|Labs|Technologies)\b\.?`;
@@ -465,6 +523,12 @@ const ADDRESS = [
   /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\s\d{5}(?:-\d{4})?\b/g,
   new RegExp(String.raw`(?<![\d.,-])(?!(?:19|20)\d\d\b)\d{4,5}\s${CAP}(?![\d])`, 'gu'), // not a year: "in 2024 Paris"
   // S1-open: Turkish addresses (matched on folded text): Ataturk Mahallesi, Gul Sokak No: 5/3, Istiklal Caddesi 12
+  // LANG-10: Jalan Sudirman No. 5, số 12 đường Lê Lợi, улица Ленина, д. 5, मकान नंबर 12, 東京都新宿区西新宿2丁目8番1号
+  new RegExp(String.raw`(?<![\p{L}])(?:Jalan|Jl\.|Gang|Gg\.)\s?${CAP}(?:\s(?!No\b|Nomor\b)${CAP}){0,3}(?:,?\s(?:No\.?|Nomor)\s?\d{1,5}[A-Za-z]?)?`, 'gu'),
+  new RegExp(String.raw`(?<![\p{L}])(?:(?:[Ss]ố\s)?\d{1,5}[A-Za-z]?(?:\/\d{1,4})?\s)?(?:đường|Đường|phố|Phố)\s${CAP}(?:\s${CAP}){0,3}`, 'gu'),
+  new RegExp(String.raw`(?<![\p{L}])(?:улица|ул\.|проспект|пр-т|переулок|пер\.|бульвар|шоссе)\s?\p{Lu}\p{Ll}+(?:\s\p{Lu}\p{Ll}+)?(?:,?\s(?:д\.|дом)?\s?\d{1,5}[а-я]?)?(?:,?\s(?:кв\.|квартира)\s?\d{1,5})?`, 'gu'),
+  new RegExp(String.raw`(?<![\p{L}\p{M}])(?:मकान (?:नंबर|नं\.?)|फ्लैट (?:नंबर|नं\.?)|house no\.?|flat no\.?)\s?\d{1,5}[A-Za-z]?(?:,\s?[\p{L}\p{M}]+(?:\s[\p{L}\p{M}]+)?\s(?:मार्ग|रोड|नगर|कॉलोनी|Marg|Road|Nagar|Colony))?`, 'giu'),
+  new RegExp(String.raw`(?:東京都|北海道|京都府|大阪府|\p{Script=Han}{2,3}県)?\p{Script=Han}{1,4}[市区町村]\p{Script=Han}{0,6}\d{1,4}丁目\d{1,4}(?:番地?|-)\d{1,4}号?`, 'gu'),
   new RegExp(String.raw`(?:(?!(?:Adresim|Adresimiz|Adres|Address|My|Our)\b)${CAP}\s){1,3}(?:Mahallesi|Mah\.|Sokak|Sokagi|Sk\.|Sok\.|Caddesi|Cad\.|Cd\.|Bulvari|Blv\.)(?:,?\s(?:No\s?:?\s?)?\d{1,5}(?:\/\d{1,4})?)?`, 'gu'),
 ];
 
@@ -502,7 +566,11 @@ export interface FindOptions {
 export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
   const found: Span[] = scan(text).map((f) => ({ kind: f.kind, start: f.start, end: f.end, text: text.slice(f.start, f.end) }));
   const folded = foldText(text);
-  found.push(...cueSpans(text, folded, NAME_CUES, 'name'), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH], 'birthdate'), ...handles(text), ...moreNames(text, folded), ...capNames(text), ...lowerNames(text));
+  // REVIEW-E: every name rule reads what is written in capitals like small letters (same places in the text)
+  const read = asSmall(text), readFolded = read === text ? folded : foldText(read), own = (l: Span[]) => read === text ? l : l.map((f) => ({ ...f, text: text.slice(f.start, f.end) }));
+  found.push(...own(cueSpans(read, readFolded, NAME_CUES, 'name')), ...cueSpans(text, folded, COMPANY, 'company'), ...cueSpans(text, folded, ADDRESS, 'address'), ...cueSpans(text, folded, [BIRTH, BIRTH_L10], 'birthdate'), ...handles(text), ...own(moreNames(read, readFolded)), ...own(capNames(read)));
+  found.push(...own(lowerNames(read)));
+  found.push(...own(wordNames(read, found))); // REVIEW-E: names that are also words or days, next to the names found so far
   const literal = (list: { kind: ShieldKind; value: string; maybe?: true }[]) => {
     for (const { kind, value: term, maybe } of list) {
       const t = term.trim();
@@ -535,6 +603,8 @@ export function findPersonal(text: string, opts: FindOptions = {}): Span[] {
     }
     out.push(f);
   }
+  // REVIEW-E: "New Year's Eve" is a day
+  for (let i = out.length - 1; i >= 0; i--) if (/^eve$/i.test(out[i].text) && /(?:year['\u2019]?s?|christmas|halloween|wedding)\s$/i.test(text.slice(0, out[i].start))) out.splice(i, 1);
   // REVIEW-B: a "maybe a name" right after an address is the rest of the address ("Gul Sokak No: 5/3, Kadikoy")
   for (let i = 1; i < out.length; i++) {
     const s = out[i], p = out[i - 1];
@@ -549,6 +619,7 @@ export function writtenInSmall(text: string): boolean {
   return letters.length >= 12 && !/\p{Lu}/u.test(letters) && /\p{Ll}/u.test(letters);
 }
 export const SMALL_LETTERS_LINE = 'You write in small letters, so a name is easier to miss. Tap any word to hide it.';
+export const CAPITALS_LINE = 'You write in capitals, so a name is easier to miss. Tap any word to hide it.';
 
 /** Placeholder <-> value for one chat. Kept on the device (in the vault with the chat), never sent. */
 export interface ShieldMap { entries: { token: string; kind: ShieldKind; value: string }[] }

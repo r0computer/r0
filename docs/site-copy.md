@@ -27,7 +27,7 @@ Small print under the button: _Open models only (Qwen, GLM, DeepSeek). Pay per m
 | AI provider outside the enclave | ✘ (encrypted) | ✘ |
 | Model inside the enclave | ✔ | ✘ |
 
-_Today the relay and gateway are both run by r0. Soon: a relay in an enclave at Phala Cloud. Our relay can't log your IP address with your chats. Phala's gateway opens this connection, so Phala's network sees your IP address. A web page cannot see which certificate it got. The SDK and the command line can, and they check it. Opening the app and free credits reach r0 directly, and while few people use it, r0 could match requests to people by their time. Later: a relay run by someone outside r0._
+_Today the relay and gateway are both run by r0. Soon: a relay in an enclave at Phala Cloud. Our relay can't log your IP address with your chats. Phala's gateway opens this connection, so Phala's network sees your IP address. A web page cannot see which certificate it got. The SDK and the command line can, and they check it. Opening the app and free credits reach r0 directly, and while few people use it, r0 could match requests to people by their time. A model's check goes through the relay in use. The public Base node mainnet.base.org sees your IP address whenever your device checks the relay: when the app opens, every 9 minutes while it is open and when the page comes back after that. Later: a relay run by someone outside r0._
 
 ## FAQ
 

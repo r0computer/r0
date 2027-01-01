@@ -32,6 +32,7 @@ for (const [w, h, touch] of sizes) {
   await p.getByText('Start without a lock').click();
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.locator('.model-btn').click();
+  await p.getByRole('tab', { name: 'Shielded' }).click(); // APP-look: the list has a Verified and a Shielded half
   const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
   await row.waitFor();
   await row.click();
@@ -75,7 +76,8 @@ for (const [w, h, touch] of sizes) {
   await send('Tobenna, can you send it before Friday?');
   await pv.waitFor();
   await pv.getByRole('button', { name: /"Tobenna" is hidden as \[PERSON_\d\]/ }).waitFor();
-  assert.equal(await pv.getByRole('button', { name: /^Hide "/ }).count(), 0, 'word buttons in a message written with capitals');
+  // REVIEW-E: every word can be tapped in every message now, also in one written with capitals (was: none there)
+  await pv.getByRole('button', { name: 'Hide "send"' }).waitFor();
   await p.screenshot({ path: `${out}/reviewc-start-${tag}.png`, caret: 'initial' });
   await ctx.close();
 }

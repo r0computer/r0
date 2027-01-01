@@ -39,21 +39,21 @@ const underlying = (sym: string) => (/[A-Z0-9]c$/.test(sym) ? sym.slice(0, -1) :
 const WORDC = new Set(['disc', 'func', 'runc', 'mirc', 'sync', 'spec', 'epic', 'zinc', 'arc', 'doc', 'mac', 'sec', 'etc', 'pic', 'tic', 'soc', 'cc']);
 /** Words around a name that say the user means a share ("amd hissesi", "nvidia stock price", "aktie", "株価"), in the
  *  languages people write to r0 in most. A lower-case ticker or name counts only next to one of them. */
-const STOCKWORD = String.raw`(?:stocks?|shares?|share price|price|prices|ticker|equity|token|tokens|hisse\p{L}*|fiyat\p{L}*|borsa\p{L}*|aktie\p{L}*|kurs\p{L}*|preis|acci[oó]n(?:es)?|cotizaci[oó]n|actions?|cours|prix|azion\p{L}*|prezzo|a[cç][aã]o|a[cç][oõ]es|pre[cç]o|aandeel|aandelen|akcj\p{L}*|cena|акци\p{L}*|цен\p{L}*|株\p{L}*|股\p{L}*|주식|주가)`;
+const STOCKWORD = String.raw`(?:stocks?|shares?|share price|price|prices|ticker|equity|token|tokens|hisse\p{L}*|fiyat\p{L}*|borsa\p{L}*|aktie\p{L}*|kurs\p{L}*|preis|acci[oó]n(?:es)?|cotizaci[oó]n|actions?|cours|prix|azion\p{L}*|prezzo|a[cç][aã]o|a[cç][oõ]es|pre[cç]o|aandeel|aandelen|akcj\p{L}*|cena|акци\p{L}*|цен\p{L}*|株\p{L}*|股\p{L}*|주식|주가|saham|harga|cổ phiếu|giá|शेयर|कीमत|भाव|दाम|価格|値段)`;
 const AFTER = new RegExp(String.raw`^(?:['’ʼ]\p{L}{0,4})?\s*${STOCKWORD}(?![\p{Script=Latin}\p{N}])`, 'iu');
 /** K1-wen: a bare lower-case ticker needs a word that means the share itself: not "token" or "price", which people
  *  write about coins ("wen token", "sol price"). */
-const SHAREWORD = String.raw`(?:stocks?|shares?|equity|hisse\p{L}*|borsa\p{L}*|aktie\p{L}*|acci[oó]n(?:es)?|azion\p{L}*|a[cç][aã]o|a[cç][oõ]es|aandeel|aandelen|akcj\p{L}*|акци\p{L}*|株\p{L}*|股\p{L}*|주식|주가)`;
+const SHAREWORD = String.raw`(?:stocks?|shares?|equity|hisse\p{L}*|borsa\p{L}*|aktie\p{L}*|acci[oó]n(?:es)?|azion\p{L}*|a[cç][aã]o|a[cç][oõ]es|aandeel|aandelen|akcj\p{L}*|акци\p{L}*|株\p{L}*|股\p{L}*|주식|주가|saham|cổ phiếu|शेयर)`;
 const AFTER_SHARE = new RegExp(String.raw`^(?:['’ʼ]\p{L}{0,4})?\s*${SHAREWORD}(?![\p{Script=Latin}\p{N}])`, 'iu');
 /** KELD-fix: words that say the message is about the token, not the share ("tokenized TSLA on Base", "who issues
  *  NVDAc", "the contract of Tesla on Base"), in the same languages as STOCKWORD. A ticker or name in such a message
  *  counts as the token, so the app asks before sending. "price" and "stock" are not here: "tesla stock price" stays
  *  the share. */
-const TOKENCTX = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:tokeni[sz]\p{L}*|tokens?|on-?chain|on\s+base|coinbase|contracts?|issuer\p{L}*|issu(?:es|ed|ing)|mint\p{L}*|jetons?|tokenis\p{L}*|tokeniz\p{L}*|tokenizz\p{L}*|kontrat\p{L}*|zincir\s*üst\p{L}*|ihra[cç]\p{L}*|vertr[aä]g\p{L}*|emittent\p{L}*|contrat\p{L}*|contrato\p{L}*|contratt\p{L}*|emisor\p{L}*|emisi\p{L}*|emittente|[ée]metteur|токен\p{L}*|контракт\p{L}*|эмитент\p{L}*|トークン|コントラクト|発行|代币|合约|發行|发行|토큰|컨트랙트|발행)(?![\p{Script=Latin}\p{N}])`, 'iu');
+const TOKENCTX = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:tokeni[sz]\p{L}*|tokens?|on-?chain|on\s+base|coinbase|contracts?|issuer\p{L}*|issu(?:es|ed|ing)|mint\p{L}*|jetons?|tokenis\p{L}*|tokeniz\p{L}*|tokenizz\p{L}*|kontrat\p{L}*|zincir\s*üst\p{L}*|ihra[cç]\p{L}*|vertr[aä]g\p{L}*|emittent\p{L}*|contrat\p{L}*|contrato\p{L}*|contratt\p{L}*|emisor\p{L}*|emisi\p{L}*|emittente|[ée]metteur|kontrak\p{L}*|penerbit|hợp đồng|टोकन|कॉन्ट्रैक्ट|токен\p{L}*|контракт\p{L}*|эмитент\p{L}*|トークン|コントラクト|発行|代币|合约|發行|发行|토큰|컨트랙트|발행)(?![\p{Script=Latin}\p{N}])`, 'iu');
 /** KELD-fix: the message speaks of a tokenized stock at all ("is tokenized SpaceX on base real?"), named or not. */
 const TOKENIZED = /(?<![\p{L}\p{N}])(?:tokeni[sz]\p{L}*|tokenizz\p{L}*|токенизир\p{L}*|トークン化|代币化|代幣化|토큰화|(?:stock|share|equity)\s+tokens?|xstocks?)(?![\p{Script=Latin}\p{N}])/iu;
 export const speaksOfTokenizedStock = (text: string) => TOKENIZED.test(text);
-const BEFORE = new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:stock|stocks|shares? of|hisse|aktie|action|acci[oó]n|azioni)\s+$`, 'iu');
+const BEFORE = new RegExp(String.raw`(?:^|[^\p{L}\p{N}])(?:stock|stocks|shares? of|hisse|aktie|action|acci[oó]n|azioni|a[cç][oõ]es|saham|cổ phiếu|акци[ия])\s+$`, 'iu');
 /** Turkish case endings written onto a name without the apostrophe ("amdcnin", "amdcye"); with it they need nothing. */
 const TR_END = /^(?:n[iıuü]n|[iıuü]n|y?[eaiıuü]|[dt][ea]n?|l[ea]r|s[iı])(?![\p{L}\p{N}])/u;
 /** Letters and digits of Latin script: a match must not sit inside a longer Latin word ("disco"), but may touch

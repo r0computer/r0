@@ -10,6 +10,7 @@ import type { KeyLogEntry, KeyLogHead } from '../../../attest/src/tlog.ts';
 import type { Check } from '../../../attest/src/types.ts';
 import { witnessCheck, TRUSTED_WITNESSES, KEYLOG_ORIGIN } from '../../../attest/src/witness.ts';
 import { type Config, ohttp } from './api.ts';
+import { activeRelay } from './relayChoice.ts';
 import { devicesCheck } from './deviceHeads.ts';
 import { isUnlocked } from './vault.ts';
 import { storeImportant } from './composeCache.ts';
@@ -26,9 +27,18 @@ let devicesLater: Promise<void> | undefined;
 
 export function lastKeyLog() { return cache; }
 
-async function appRoot(): Promise<string | undefined> {
-  try { const m = await fetch('/build-manifest.json', { cache: 'no-store', credentials: 'omit' }).then((r) => r.json()); return typeof m.root === 'string' ? m.root : undefined; } catch { return undefined; }
+let rootP: Promise<string | undefined> | undefined, rootFailed = false;
+/** REVIEW-E (the outside reviewer, 1 January): the file list of the build this page runs does not change while the page
+ *  is open, so it is read once. Read again with every check it went straight to r0's server, not through the relay in
+ *  use: with the enclave relay r0 saw the IP address whenever a check was renewed, and after a pause that is the first
+ *  touch or key press. A read that failed is tried again only when `again` says it gives nothing away. */
+export function appRoot(again = true): Promise<string | undefined> {
+  if (rootFailed && again) { rootP = undefined; rootFailed = false; }
+  return (rootP ??= fetch('/build-manifest.json', { cache: 'no-store', credentials: 'omit' }).then((r) => r.json())
+    .then((m) => (typeof m.root === 'string' ? m.root as string : undefined)).catch(() => { rootFailed = true; return undefined; }));
 }
+/** Tests only. */
+export function forgetAppRoot() { rootP = undefined; rootFailed = false; }
 
 /** U-keytag: the keys that keep users apart must be the newest of their kind. Relay keys rotate daily and an open tab
  *  may hold the previous one until its next message reloads it, so an old relay key is a warning after the gateway's
@@ -131,7 +141,7 @@ async function run(c: Config, retry = true, useCache = true, viaR0 = false): Pro
   let previous: SeenHead | undefined;
   try { previous = JSON.parse(localStorage.getItem(SEEN) ?? 'null') ?? undefined; } catch { previous = undefined; }
   const res = await traced('keylog check ' + entries.length + ' entries', checkKeyLog({
-    head, entries, expectSigner: c.receiptSigner, uses: usesFor(c, await appRoot()), previous,
+    head, entries, expectSigner: c.receiptSigner, uses: usesFor(c, await appRoot(viaR0 || activeRelay(c) !== 'enclave')), previous,
     verifySig: async (message, signature, address) => verifyEthMessage(address, message, signature), // NIGHT-1ah: not all of viem
   }));
   if (!res.ok && fromCopy) { // maybe the kept entries (decided per run: another check may have removed the copy already)
