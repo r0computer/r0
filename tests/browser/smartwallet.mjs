@@ -11,7 +11,7 @@ import { chromium } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { toFunctionSelector } from 'viem';
 import http from 'node:http';
-import { acctItem, walletBtn } from './_acct.mjs';
+import { accountPage, walletBtn } from './_acct.mjs';
 const [url = 'http://localhost:14173/', out = '/tmp/r0-smartwallet'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const FACTORY = '0xba5ed110efdba3d005bfc882d75358acbbb85842';
@@ -45,13 +45,17 @@ await p.goto(url);
 await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.getByText(/Start without a lock|Start with a device key/).first().click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
-const openAccount = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); await m.waitFor(); /* APP-look: phone size; the bar comes after the demo line */ if (await m.isVisible()) await m.click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
+const openAccount = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); await m.waitFor(); /* APP-look: phone size; the bar comes after the demo line */ if (await m.isVisible()) await m.click(); await accountPage(p, 'Wallet'); /* APP-look screens2: Account > Wallet is a page */ };
 await openAccount();
 await (await walletBtn(p, 'Create with a passkey')).click();
 await p.getByText(/Passkey account created/).waitFor({ timeout: 20000 });
 const card = await p.locator('.wallet-card').innerText();
 if (!card.toLowerCase().includes(SMART.slice(2))) await fail('address not shown: ' + card);
-if (!/owned by a passkey/.test(card) || !/Your passkey confirms each payment/.test(card)) await fail('card text');
+// APP-look screens2: what the wallet is stands one tap deeper (Wallet > About this wallet)
+await p.getByRole('dialog').last().locator('.srow').filter({ hasText: /^\s*About this wallet/ }).click();
+const about = await p.getByRole('dialog').last().innerText();
+if (!/owned by a passkey/.test(about) || !/Your passkey confirms each payment/.test(about)) await fail('about text: ' + about.slice(0, 300));
+await p.getByRole('dialog').last().getByRole('button', { name: 'Back', exact: true }).click();
 const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
 if (credentials.length !== 1) await fail('credentials ' + credentials.length);
 const call = calls.find((c) => c.method === 'eth_call');
@@ -67,6 +71,7 @@ await p.locator('.wallet-card').waitFor();
 if (!(await p.locator('.wallet-card').innerText()).toLowerCase().includes(SMART.slice(2))) await fail('not kept after reload');
 // Buying refuses before anything is sent.
 await p.getByRole('button', { name: 'Buy credits' }).click();
+await p.locator('.cr-tile').first().click(); // APP-look: a pack's tile opens its page (Pays from, the pack button)
 await p.getByText(/Pays from/).waitFor();
 if (!(await p.getByText(/\(passkey account\)/).count())) await fail('credits does not name the passkey account');
 await p.locator('.packs button').first().click();
@@ -77,6 +82,7 @@ await p.keyboard.press('Escape');
 await openAccount();
 await p.getByRole('button', { name: 'Remove passkey account from this device' }).click();
 await p.getByRole('button', { name: 'Remove', exact: true }).click();
+await p.getByRole('dialog').last().locator('.srow').filter({ hasText: /^\s*For credits only/ }).waitFor(); // the page without a wallet
 await (await walletBtn(p, 'Create with a passkey')).waitFor();
 if (errors.length) await fail('page errors');
 if (direct.length) await fail('the browser called a node or the chain route directly: ' + direct);

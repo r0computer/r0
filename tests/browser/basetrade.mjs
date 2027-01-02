@@ -146,10 +146,14 @@ try {
   const card = p.locator('.wallet-card');
   await card.getByText(ME).waitFor();
   await card.getByRole('button', { name: 'Copy wallet address' }).waitFor();
-  assert.equal(await card.locator('a', { hasText: "Circle's test faucet" }).getAttribute('href'), 'https://faucet.circle.com/');
-  assert.match(await card.innerText(), /(Face ID|A passkey) opens a Base Account\.\nCoinbase runs it, r0 never has the key\./); // K1-wen
-  await card.locator('details.wallet-how summary').click();
-  await card.getByText(/r0 cannot restore it, because r0 never has the key/).waitFor();
+  // APP-look screens2: Add funds and the two lines are one tap deeper (Wallet > Add funds)
+  await p.getByRole('dialog').last().locator('.srow').filter({ hasText: /^\s*Add funds/ }).click();
+  const funds = p.locator('.add-funds');
+  await funds.getByText(ME).waitFor();
+  assert.equal(await funds.locator('a', { hasText: "Circle's test faucet" }).getAttribute('href'), 'https://faucet.circle.com/');
+  assert.match(await funds.innerText(), /(Face ID|A passkey) opens a Base Account\.\nCoinbase runs it, r0 never has the key\./); // K1-wen
+  await funds.locator('details.wallet-how summary').click();
+  await funds.getByText(/r0 cannot restore it, because r0 never has the key/).waitFor();
   assert.equal(await p.evaluate((a) => JSON.stringify({ ...localStorage, ...sessionStorage }).toLowerCase().includes(a), ME.toLowerCase()), false);
   await p.screenshot({ path: `${out}/basetrade-account-390.png`, fullPage: true, caret: 'initial' });
   // 7. a second device: Account > Create wallet signs in to the same Base Account

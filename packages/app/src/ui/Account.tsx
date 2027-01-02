@@ -143,6 +143,8 @@ export function Account({ onCredits, main2On = false, onClose }: { onCredits: ()
   const lock = lockText(meta);
 
   const LOCK_VALUE: Record<string, string> = { device: 'Device key', passkey: 'Passkey', wallet: 'Wallet signature' };
+  // the shown private key: on Advanced, and on the Wallet page where Remove offers "Show its private key first"
+  const keyBox = shown ? <div class="key-box"><code class="mono">{shown}</code><button class="link" onClick={async () => { if (await copyText(shown)) setMsg('Key copied. It is cleared from the clipboard if that setting is on.'); }}>Copy</button> <button class="link" onClick={() => setShown(undefined)}>Hide</button></div> : null;
   const TITLE = { lock: 'Lock', wallet: 'Wallet', advanced: 'Advanced', have: 'I already have a wallet', conly: 'For credits only', about: 'About this wallet', funds: 'Add funds' } as const;
   const UP: Record<string, typeof page> = { have: 'wallet', conly: 'wallet', about: 'wallet', funds: 'wallet' };
   return (
@@ -207,13 +209,14 @@ export function Account({ onCredits, main2On = false, onClose }: { onCredits: ()
           <Rows open={(id) => setPage(id as 'about')} rows={[...(w.kind === 'browser' && w.via === 'base' ? [{ id: 'funds', name: 'Add funds', value: 'Test network' }] : []), { id: 'about', name: 'About this wallet' }]} />
           {arrived && <p class="small" role="status"><b>{arrived}</b></p>}
           {bal !== undefined && <p class="small">Balance: <b>{bal} test USDC</b>. <span class="muted">Read through r0's relay: the public node sees r0's server, not your IP; the relay sees your IP, not the address.</span></p>}
+          {w.kind === 'local' && keyBox}
           {!confirmForget
             ? <button class="link danger" onClick={() => { setConfirmForget(true); if (w.kind === 'local' && !w.exportedAt && !w.imported && bal === undefined) wallet.usdcBalance(w.address).then(setBal).catch(() => {}); }}>{w.kind === 'browser' ? 'Disconnect' : w.kind === 'smart' ? 'Remove passkey account from this device' : 'Remove wallet from this device'}</button>
             : <div class="small">{w.kind === 'local' && !w.exportedAt && !w.imported ? <>
                 {/* NIGHT-2w: a wallet never backed up went with one more tap; now its balance is read and said, the key can be
                     saved first, and Remove waits for a tick that says what is lost */}
                 <p>This wallet was never backed up{bal !== undefined && Number(bal) > 0 ? <> and holds <b>{bal} test USDC</b></> : ''}. Removing it loses it and anything in it for good: nobody, r0 included, can bring it back.</p>
-                <p><button class="btn ghost" onClick={async () => { setShown(w.key); setW({ ...w, exportedAt: new Date().toISOString(), backup: w.backup ?? 'key' }); await wallet.markExported('key'); setConfirmForget(false); setMsg('Save the private key below before removing the wallet.'); }}>Show its private key first</button></p>
+                <p><button class="btn ghost" onClick={async () => { setShown(w.key); setW({ ...w, exportedAt: new Date().toISOString(), backup: w.backup ?? 'key' }); await wallet.markExported('key'); setConfirmForget(false); setMsg('Save the private key shown above before removing the wallet.'); }}>Show its private key first</button></p>
                 <label class="check"><input type="checkbox" checked={lossOk} onChange={(e) => setLossOk((e.target as HTMLInputElement).checked)} /> I understand that this wallet{bal !== undefined && Number(bal) > 0 ? ` and its ${bal} test USDC` : ''} will be lost</label>
               </> : null}
                 <p><button class="btn danger" disabled={w.kind === 'local' && !w.exportedAt && !w.imported && !lossOk} onClick={() => act(async () => { await wallet.forgetWallet(); setW(undefined); setShown(undefined); setConfirmForget(false); setLossOk(false); }, 'Removed.')}>Remove</button>{' '}
@@ -263,7 +266,7 @@ export function Account({ onCredits, main2On = false, onClose }: { onCredits: ()
           <p class="small muted">Anyone with this key controls the wallet. Store it somewhere only you can read. It is shown for one minute.</p>
           {!shown
             ? <button class="btn ghost" onClick={async () => { setShown(w.key); setW({ ...w, exportedAt: new Date().toISOString(), backup: w.backup ?? 'key' }); await wallet.markExported('key'); }}>Show private key</button>
-            : <div class="key-box"><code class="mono">{shown}</code><button class="link" onClick={async () => { if (await copyText(shown)) setMsg('Key copied. It is cleared from the clipboard if that setting is on.'); }}>Copy</button> <button class="link" onClick={() => setShown(undefined)}>Hide</button></div>}
+            : keyBox}
         </>)}
         <h4>Import a wallet</h4>
         <p class="small muted">For test money only. Never paste a key or phrase that holds real funds: a wallet imported here pays with Base Sepolia test USDC. {w ? 'This replaces the current payment wallet on this device.' : ''} A recovery phrase uses its first account (m/44'/60'/0'/0/0), like the wallets created here.</p>

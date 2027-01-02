@@ -1,5 +1,6 @@
 // U-panel: the verification sheet leads with one plain sentence; each check is a short title with a status word, and
 // the technical text is folded under "Details" (and the identity block under "Technical details") but still there.
+// APP-look: Every check, one by one is a page (.ck-every), not a sheet.
 // usage: node tests/browser/vsheet.mjs <app url> <out dir> [--no-send]   (works on production: it sends nothing)
 import { chromium } from './_browser.mjs';
 import { everyCheck } from './_acct.mjs';
@@ -15,9 +16,9 @@ await p.getByText('Start without a lock').click();
 await p.locator('.badge:not(.busy)').first().waitFor({ timeout: 60000 });
 await p.locator('.badge').click();
 await everyCheck(p); await p.getByText('Re-verify now').waitFor();
-const summary = (await p.locator('.sheet .plain-summary').textContent())?.trim() ?? '';
+const summary = (await p.locator('.ck-every .plain-summary').textContent())?.trim() ?? '';
 if (!/^(Hardware verified|Not verified|Demo mode|Not checked yet)/.test(summary)) await fail('no plain summary: ' + summary);
-const rows = p.locator('.sheet ul.checks.plain > li');
+const rows = p.locator('.ck-every ul.checks.plain > li');
 const n = await rows.count();
 if (!n) await fail('no check rows');
 for (let i = 0; i < n; i++) {
@@ -27,14 +28,14 @@ for (let i = 0; i < n; i++) {
   if (!(await r.locator('.pc-more .doclink').count())) await fail(`row ${i}: technical details missing`);
 }
 // failed rows show their reason without opening anything
-const failed = p.locator('.sheet ul.checks.plain > li.fail');
+const failed = p.locator('.ck-every ul.checks.plain > li.fail');
 for (let i = 0; i < await failed.count(); i++) if (!(await failed.nth(i).locator('.fail-why').isVisible())) await fail('failed row hides its reason');
 await p.screenshot({ path: `${out}/vsheet${phone ? '-phone' : ''}.png`, fullPage: false });
-await p.locator('.sheet .pc-more > summary').first().click();
-if (!(await p.locator('.sheet .pc-more').first().locator('.doclink').isVisible())) await fail('details do not open');
-if (await p.locator('.sheet details.tech').count()) {
-  await p.locator('.sheet details.tech > summary').click();
-  await p.locator('.sheet details.tech dl.kv').waitFor();
+await p.locator('.ck-every .pc-more > summary').first().click();
+if (!(await p.locator('.ck-every .pc-more').first().locator('.doclink').isVisible())) await fail('details do not open');
+if (await p.locator('.ck-every details.tech').count()) {
+  await p.locator('.ck-every details.tech > summary').click();
+  await p.locator('.ck-every details.tech dl.kv').waitFor();
 }
 await p.screenshot({ path: `${out}/vsheet-open${phone ? '-phone' : ''}.png`, fullPage: false });
 if (errors.length) await fail('page errors');

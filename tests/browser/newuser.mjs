@@ -72,7 +72,8 @@ try {
   await ans.locator('.receipt-act:not(.r-wait)').waitFor({ timeout: 30000 });
   await tap(ans.locator('.receipt-act'), 'receipt');
   const sheet = p.getByRole('dialog', { name: 'Answer receipt' });
-  const link = sheet.getByRole('link', { name: 'Check on proof.r0.computer' });
+  // APP-look: the receipt's first-level button "Check it yourself" opens the proof site (same link as under Details)
+  const link = sheet.getByRole('link', { name: 'Check it yourself' });
   await link.waitFor(); await link.scrollIntoViewIfNeeded(); await shot('receipt');
   const href = await link.getAttribute('href');
   assert.match(href, /^https:\/\/proof\.r0\.computer\/check\/#r=[A-Za-z0-9_-]+$/);

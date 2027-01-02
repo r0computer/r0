@@ -13,7 +13,7 @@ import { chromium } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { createPublicClient, http, parseAbi, keccak256, encodeAbiParameters, toHex } from 'viem';
 import { baseSepolia } from 'viem/chains';
-import { acctItem, walletBtn } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const [url = 'http://localhost:14174/', out = '/tmp/r0-passkeypay', rpc = 'http://127.0.0.1:18546'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -37,7 +37,7 @@ await p.goto(url);
 await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 30000 }); if (await p.getByText('Skip intro').count()) await p.getByText('Skip intro').click();
 await p.getByText(/Start without a lock|Start with a device key/).first().click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
-const openAccount = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); await m.waitFor(); /* APP-look: phone size; the bar comes after the demo line */ if (await m.isVisible()) await m.click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
+const openAccount = async () => { const m = p.getByRole('button', { name: 'Menu', exact: true }); await m.waitFor(); /* APP-look: phone size; the bar comes after the demo line */ if (await m.isVisible()) await m.click(); await accountPage(p, 'Wallet'); /* APP-look screens2: Account > Wallet is a page */ };
 await openAccount();
 await (await walletBtn(p, 'Create with a passkey')).click();
 await p.getByText(/Passkey account created/).waitFor({ timeout: 30000 });
@@ -45,7 +45,11 @@ const card = await p.locator('.wallet-card').innerText();
 const address = card.match(/0x[0-9a-fA-F]{40}/)?.[0];
 if (!address) await fail('no address on the card: ' + card);
 if (await pub.getCode({ address })) await fail('account exists before paying');
-if (!/Your passkey confirms each payment/.test(card)) await fail('card text: ' + card);
+// APP-look screens2: what the wallet is stands one tap deeper (Wallet > About this wallet)
+await p.getByRole('dialog').last().locator('.srow').filter({ hasText: /^\s*About this wallet/ }).click();
+const about = await p.getByRole('dialog').last().innerText();
+if (!/Your passkey confirms each payment/.test(about)) await fail('about text: ' + about.slice(0, 300));
+await p.getByRole('dialog').last().getByRole('button', { name: 'Back', exact: true }).click();
 
 // 1 test USDC for the account, on the fork only (find FiatToken's balance mapping slot)
 let slot = -1;
@@ -62,7 +66,7 @@ for (const round of ['first (deploys the account)', 'second (deployed account)']
   const before = { user: await usdc(address), r0: await usdc(PAYTO) };
   const credsBefore = (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials[0]?.signCount ?? 0;
   await openAccount();
-  await p.getByRole('button', { name: 'Buy credits' }).click();
+  await p.getByRole('button', { name: 'Buy credits' }).click(); await p.locator('.cr-tile').first().click(); /* APP-look: a pack's tile opens its page */
   await p.getByText(/Pays from/).waitFor();
   if (!(await p.getByText(/\(passkey account\)/).count())) await fail('credits does not name the passkey account');
   await p.locator('.packs button').first().click();

@@ -10,6 +10,7 @@ import { chromium, browserName } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { everyCheck } from './_acct.mjs';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
@@ -42,8 +43,8 @@ for (const [w, h, touch] of sizes) {
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
 
   // (1) the rows not done stand together
-  await p.locator('.badge').first().click();
-  const vs = p.getByRole('dialog').first();
+  await p.locator('.badge').first().click(); await everyCheck(p); // APP-look: the rows are on See how > Every check, one by one
+  const vs = p.locator('.ck-every').last();
   await vs.locator('.not-done-title').waitFor();
   const nd = await vs.locator('.not-done-title').innerText();
   const n = Number(/Not done \((\d+)\)/.exec(nd)?.[1]);
@@ -62,6 +63,8 @@ for (const [w, h, touch] of sizes) {
   asked = [];
   await p.locator('.answer-row .receipt-act').filter({ hasText: 'Receipt' }).first().click();
   const rs = p.locator('[role=dialog][aria-label="Answer receipt"], aside.receipt-col[aria-label="Answer receipt"]');
+  // APP-look: the list line, the receipt hash and Check on Base stand under the receipt's Details
+  if ((await rs.locator('.rcpt-more').getAttribute('aria-expanded')) !== 'true') await rs.locator('.rcpt-more').click();
   const line = rs.locator('.list-state');
   await line.filter({ hasText: /^Goes on Base in about (a minute|\d+ min)/ }).waitFor();
   assert.ok(asked.some((u) => /chain=8453/.test(u)) && asked.some((u) => /chain=84532/.test(u)), `lists asked: ${asked.join(' ')}`);
@@ -79,6 +82,7 @@ for (const [w, h, touch] of sizes) {
 
   // (2) Shielded: "maybe a name"
   await p.locator('.model-btn').click();
+  await p.getByRole('tab', { name: 'Shielded' }).click(); // APP-look: the list has a Verified and a Shielded half
   const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
   await row.waitFor();
   await row.click();

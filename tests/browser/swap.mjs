@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import { decodeFunctionData, encodeFunctionResult, parseAbi, toFunctionSelector } from 'viem';
-import { acctItem, accountPage, walletBtn } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn, settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-swap';
 fs.mkdirSync(out, { recursive: true });
@@ -80,7 +80,7 @@ try {
   await p.locator('.wallet-card').getByText(ME).waitFor();
   await p.keyboard.press('Escape');
   // W-trade-easy (5): the per-trade limit is in Settings (default 250 USDC); set it to 50 here.
-  await acctItem(p, 'Settings');
+  await settingsPage(p, 'Limit for one trade'); // APP-look: Settings > Trades > Limit for one trade
   await p.getByText(/Now: 250 USDC \(default\)/).waitFor();
   await p.locator('#trade-cap').fill('50');
   await p.getByRole('button', { name: 'Save', exact: true }).click();

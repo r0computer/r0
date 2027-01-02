@@ -127,7 +127,9 @@ async function openApp(first) {
     await p.getByRole('button', { name: 'Use a wallet signature' }).click();
     await p.getByText(/You declined in the wallet\. Nothing was signed or sent\./).waitFor({ timeout: 30000 });
     step('sign-in declined: plain message, nothing signed');
-    await p.getByRole('button', { name: 'Use a wallet signature' }).click();
+    const again = p.getByRole('button', { name: 'Use a wallet signature' });
+    if (!(await again.isVisible())) await p.getByRole('button', { name: 'Other ways' }).click(); // APP-look: the sheet closes with the message
+    await again.click();
   } else {
     await p.getByRole('button', { name: 'Unlock' }).click();
   }

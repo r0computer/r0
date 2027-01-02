@@ -5,7 +5,8 @@
 // checks the real second provider's public attestation live in the browser.
 // Usage: node tests/browser/providers.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
-import { receiptDetails } from './_acct.mjs';
+import { receiptDetails, everyCheck } from './_acct.mjs';
+import { pageRow } from './_look.mjs';
 import { showChecks } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -41,8 +42,8 @@ const pick = async (p, name) => {
 const phone = (async () => {
 const m = await open({ width: 390, height: 844 }, true);
 await m.goto(url + '#/how');
-await m.getByRole('heading', { name: 'Providers' }).waitFor();
-const mt = m.locator('.pcard').filter({ hasText: 'Tinfoil' });
+const mhow = await pageRow(m, 'Providers');
+const mt = mhow.locator('.pcard').filter({ hasText: 'Tinfoil' });
 await mt.getByRole('button', { name: /Check attestation now/ }).click();
 await mt.locator('.hw').waitFor({ timeout: 60000 });
 await mt.scrollIntoViewIfNeeded();
@@ -62,12 +63,13 @@ await p.waitForTimeout(500);
 const opts = await p.locator('.picker-opt').allInnerTexts();
 assert.equal(opts.filter((t) => /^Demo model \(simulated/.test(t)).length, 1, 'one row for the shared model: ' + opts.join(' | '));
 assert.ok(!opts.some((t) => /provider B|via |demo-b\/|r0-demo/.test(t)), opts.join(' | '));
-for (const t of await p.locator('.picker-opt .hw').allInnerTexts()) assert.ok(t.length <= 24, 'short chip: ' + t);
+for (const t of await p.locator('.picker-opt .hw-btn .sr-only').allTextContents()) assert.ok(t.length <= 24, 'short chip: ' + t);
 await p.screenshot({ path: `${out}/44-picker-one-row-desktop.png` });
 await p.keyboard.press('Escape');
 // the verification sheet names the hardware operator and says why it was picked
-await p.locator('.badge').click();
-const sheet = p.getByRole('dialog');
+// APP-look: the operator line stands on See how > Every check, one by one (a page)
+await p.locator('.badge').click(); await everyCheck(p);
+const sheet = p.locator('.ck-every').last();
 await sheet.locator('.operator').waitFor({ timeout: 30000 });
 assert.match(await sheet.locator('.operator').innerText().catch(() => ''), /Hardware operator:.*Demo provider[\s\S]*Several providers run this model/);
 await p.keyboard.press('Escape');
@@ -115,8 +117,8 @@ r.failover = 'labelled, refunded, checks shown';
 
 // 4. How page: providers, live check of the real second provider's public attestation
 await p.goto(url + '#/how');
-await p.getByRole('heading', { name: 'Providers' }).waitFor();
-const cards = p.locator('.pcard');
+const how = await pageRow(p, 'Providers'); // APP-rest: How it works shows rows; Providers opens its sheet
+const cards = how.locator('.pcard');
 assert.equal(await cards.count(), 4);
 // P6b: the third real provider's public evidence, checked live in the browser (no key, no message)
 const chu = cards.filter({ hasText: 'Chutes' });

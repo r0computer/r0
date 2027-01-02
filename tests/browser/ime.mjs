@@ -39,6 +39,8 @@ await press(p.locator('.model-btn'));
 await p.locator('.picker-list').waitFor();
 await p.waitForFunction(() => document.querySelectorAll('.picker-opt').length === 8, null, { timeout: 60000 });
 const find = p.getByRole('searchbox', { name: 'Find a model' });
+// APP-look: the field sits behind the Search button of the list's header
+if (!(await find.count())) await press(p.locator('.picker-head').getByRole('button', { name: 'Search' }));
 await find.focus();
 await find.fill('beta');
 const hiBefore = await p.locator('.picker-list').getAttribute('aria-activedescendant');

@@ -4,10 +4,11 @@
 // shows how many free messages are left. No credits are bought or spent.
 // Usage: node tests/browser/shieldtrial.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { pickerHalf } from './_look.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem, acctCredits } from './_acct.mjs';
+import { acctItem, acctCredits, settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shieldtrial';
 fs.mkdirSync(out, { recursive: true });
@@ -31,6 +32,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
 
   // picker: the trial tag on the Shielded model
   await p.locator('.model-btn').click();
+  await pickerHalf(p, 'Shielded'); // APP-look: the list's Shielded half
   const row = p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' });
   await row.waitFor();
   await row.locator('.sh-trial', { hasText: 'Free trial' }).waitFor();
@@ -68,7 +70,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   assert.match(await rs.locator('.reasoning-text').innerText(), /I am thinking about Anna Keller for a moment\./);
 
   // Settings: how many are left
-  await acctItem(p, 'Settings');
+  await settingsPage(p, 'Invite code'); // APP-look: Settings > Shielded > Invite code
   const inv = p.locator('.sh-invite');
   await inv.waitFor();
   await inv.locator('.sh-trial-n', { hasText: /Free trial: 3 free Shielded messages left on this device today/ }).waitFor();

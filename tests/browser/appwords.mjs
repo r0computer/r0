@@ -9,6 +9,8 @@ import { chromium } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { everyCheck } from './_acct.mjs';
+import { pickerHalf } from './_look.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-appwords';
 fs.mkdirSync(out, { recursive: true });
@@ -40,16 +42,16 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   await p.locator('.bigline:not(.k-check)').waitFor({ timeout: 30000 });
   assert.equal(await p.locator('.bigline.k-shield').count(), 0, `${w}: not the Shielded line`);
   assert.doesNotMatch(await empty.innerText(), VERIFIED_NOT, `${w}: Verified text`);
-  await p.locator('.bigline .see-how').click();
+  await p.locator('.bigline .see-how').click(); await everyCheck(p); // APP-look: See how > Every check, one by one holds this card
   assert.match(await p.locator('.howknow').innerText(), /hardware report/);
-  await p.locator('.howknow .link', { hasText: 'Close' }).click();
+  await p.locator('.howknow .link', { hasText: 'Close' }).click(); await p.keyboard.press('Escape'); // back to See how, then closed
   await p.locator('input[type=file]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes: send the draft on Friday.') });
   assert.match(await p.locator('.doc-chip').innerText(), /encrypted message to the enclave/);
   await p.locator('.doc-chip .x').click();
   await p.screenshot({ path: `${out}/verified-${w}.png`, caret: 'initial' });
 
   // Shielded: its own text, and no enclave words anywhere on the new-chat screen
-  await p.locator('.model-btn').click();
+  await p.locator('.model-btn').click(); await pickerHalf(p, 'Shielded'); // APP-look: the list's Shielded half
   await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
   await p.locator('.bigline.k-shield').waitFor();
   const t = await empty.innerText();
@@ -59,11 +61,11 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
   assert.doesNotMatch(t, /inside a verified|can.t read|cannot read|encrypted on your device/);
   // the balance on that screen is what pays for the model: today's free trial messages, not Verified credits
   await p.locator('.empty p.small', { hasText: /free trial messages left today: \d+/i }).waitFor();
-  await p.locator('.bigline .see-how').click();
+  await p.locator('.bigline .see-how').click(); await everyCheck(p); // APP-look: See how > Every check, one by one holds this card
   const hk = await p.locator('.howknow').innerText();
   assert.match(hk, /is a Shielded model/); assert.match(hk, /no receipt/i);
   assert.doesNotMatch(hk, /hardware report|only that enclave can read/);
-  await p.locator('.howknow .link', { hasText: 'Close' }).click();
+  await p.locator('.howknow .link', { hasText: 'Close' }).click(); await p.keyboard.press('Escape'); // back to See how, then closed
   await p.locator('input[type=file]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Meeting notes: send the draft on Friday.') });
   const chip = await p.locator('.doc-chip').innerText();
   assert.match(chip, /The provider reads it after the details we detect are swapped on this device/);
@@ -76,6 +78,7 @@ for (const [w, h, touch] of [[1280, 860, false], [390, 844, true]]) {
 
   // and back to a Verified model: the Verified text returns
   await p.locator('.model-btn').click();
+  await p.getByRole('tab', { name: 'Verified' }).click(); // APP-look: the list opens on the half of the current model
   await p.locator('.picker-opt:not(.sh-opt)').first().click();
   await p.locator('.bigline:not(.k-shield):not(.k-check)').waitFor();
   assert.doesNotMatch(await empty.innerText(), VERIFIED_NOT);

@@ -32,7 +32,7 @@ async function run(withDate) {
   await (await walletBtn(p, 'Create a wallet on this device')).click();
   await p.locator('.wallet-card').waitFor();
   if (await p.getByRole('button', { name: 'Skip for now' }).count()) await p.getByRole('button', { name: 'Skip for now' }).click();
-  await p.getByRole('button', { name: 'Buy credits' }).click();
+  await p.getByRole('button', { name: 'Buy credits' }).click(); await p.locator('.cr-tile').first().click(); /* APP-look: a pack's tile opens its page */
   await p.getByText(/Pays from/).waitFor();
   await p.locator('.packs button').first().click();
   const said = withDate

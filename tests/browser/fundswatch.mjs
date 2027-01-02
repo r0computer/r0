@@ -4,7 +4,7 @@
 import { chromium, browserName } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { acctItem } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 let units = 2_500_000, reads = 0;
 const node = createServer((q, s) => { let d = ''; q.on('data', (c) => (d += c)); q.on('end', () => { const body = JSON.parse(d); reads += body.filter((c) => c.method === 'eth_call').length; s.setHeader('content-type', 'application/json'); s.end(JSON.stringify(body.map((c) => ({ jsonrpc: '2.0', id: c.id, result: '0x' + units.toString(16).padStart(64, '0') })))); }); }).listen(18545, '127.0.0.1');
@@ -14,8 +14,8 @@ const p = await ctx.newPage(); p.setDefaultTimeout(30000);
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 await p.goto(url); await p.getByText('Skip intro').click(); await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor();
-await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor();
-await p.getByRole('button', { name: 'Create a wallet' }).click(); await p.locator('.wallet-card').waitFor();
+await p.getByRole('button', { name: 'Menu', exact: true }).click(); await accountPage(p, 'Wallet'); // APP-look screens2: Account > Wallet is a page
+await (await walletBtn(p, 'Create a wallet on this device')).click(); await p.locator('.wallet-card').waitFor();
 await p.getByRole('button', { name: 'Check test USDC balance' }).click(); await p.getByText(/Balance: 2\.50 test USDC/).waitFor();
 // copy the address, "leave" for the faucet, the USDC arrives meanwhile, come back
 await p.getByRole('button', { name: 'Copy wallet address' }).click();

@@ -29,6 +29,7 @@ async function start(w, h, touch) {
   await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ timeout: 30000 });
   await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
   await p.locator('.model-btn').click();
+  await p.getByRole('tab', { name: 'Shielded' }).click(); // APP-look: the list has a Verified and a Shielded half
   await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
   await p.locator('.bigline.k-shield, .miniline.k-shield').waitFor(); // APP-look: the line in its Shielded state (was the Shielded badge)
   return { ctx, p };

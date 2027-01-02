@@ -4,9 +4,10 @@
 // full preview opens for the first message and for something new; a repeat goes at once with one line and a View.
 // Usage: node tests/browser/shieldux.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
+import { pickerHalf } from './_look.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, settingsPage } from './_acct.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14173/';
 const out = process.argv[3] ?? '/tmp/r0-shieldux';
 fs.mkdirSync(out, { recursive: true });
@@ -22,10 +23,10 @@ await p.locator('.badge').filter({ hasText: /Demo mode|Verified/ }).waitFor({ ti
 await p.waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('r0-free-')), null, { timeout: 30000 });
 
 // 1. picker: trial first, the expensive one is invite only and cannot be picked
-await p.locator('.model-btn').click();
+await p.locator('.model-btn').click(); await pickerHalf(p, 'Shielded'); // APP-look: the list's Shielded half
 await p.getByRole('button', { name: /Show all \d+ Shielded models/ }).click();
 const rows = p.locator('.sh-opt');
-const names = await rows.evaluateAll((ls) => ls.map((l) => ({ n: l.querySelector('.opt-name').textContent, inv: !!l.querySelector('.sh-invonly'), trial: !!l.querySelector('.sh-trial') })));
+const names = await rows.evaluateAll((ls) => ls.map((l) => ({ n: (l.querySelector('.opt-name b') ?? l.querySelector('.opt-name')).textContent /* APP-look: the name is the row's <b>, tags follow */, inv: !!l.querySelector('.sh-invonly'), trial: !!l.querySelector('.sh-trial') })));
 const firstInv = names.findIndex((x) => x.inv);
 assert.ok(firstInv > 0 && names.slice(0, firstInv).every((x) => x.trial) && names.slice(firstInv).every((x) => x.inv), JSON.stringify(names));
 await p.locator('.sh-inv', { hasText: 'Invite only' }).waitFor();
@@ -39,17 +40,17 @@ assert.notEqual(await p.locator('.model-btn .model-name, .model-btn').first().in
 // 2. a chat already on that model (as after an invite was removed): one tap to the closest trial model, text stays
 await p.keyboard.press('Escape');
 await p.locator('.picker-pop').waitFor({ state: 'detached' });
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Invite code'); // APP-look: Settings > Shielded > Invite code
 const sinv = p.locator('.sh-invite');
 await sinv.locator('#sh-inv-code').fill('r0i-demo-demo-demo-demo-demo-demo-de');
 await sinv.getByRole('button', { name: 'Save' }).click();
 await sinv.locator('.sh-inv-n').waitFor({ timeout: 20000 });
 await p.keyboard.press('Escape');
-await p.locator('.model-btn').click();
+await p.locator('.model-btn').click(); await pickerHalf(p, 'Shielded'); // APP-look: the list's Shielded half
 await p.getByRole('button', { name: /Show all \d+ Shielded models/ }).click();
 await rows.filter({ hasText: invName }).click();
 await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Invite code');
 await sinv.getByRole('button', { name: 'Remove invite code' }).click();
 await sinv.getByText('Invite code removed from this device.').waitFor();
 await p.keyboard.press('Escape');

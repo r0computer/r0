@@ -80,7 +80,7 @@ if (phone) {
   const top = (await p.locator('.picker-pop').boundingBox()).y;
   if (!target || target.y >= top - 4) target = { x: 195, y: Math.max(20, top / 2) };
   if (!(await p.locator('.picker-scrim').count())) bad.push('picker: no scrim on phone');
-} else if (!target) target = { x: 900, y: 400 };
+} else if (!target) { const r = await p.locator('.picker-pop').boundingBox(); target = { x: r.x + r.width / 2, y: Math.min(r.y + r.height + 60, 780) }; } // below the list (APP-look: the list is taller; 900,400 fell inside it)
 await tapAt(target.x, target.y); await expectClosed('picker: tap outside', pickerOpen, s0);
 if (phone) {
   // a long list leaves only the header strip free: a tap there, right over the model button, must close and not reopen

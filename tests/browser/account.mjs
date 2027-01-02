@@ -30,7 +30,7 @@ const p = await b.newPage({ viewport: { width: Number(process.env.R0_W || 390), 
 const errors = []; p.on('pageerror', (e) => errors.push(String(e)));
 const fail = async (m) => { console.log('FAIL', m, errors); await b.close(); process.exit(1); };
 const outside = [];
-p.on('request', (r) => { const u = new URL(r.url()); if (u.hostname !== '127.0.0.1') outside.push(u.origin); });
+p.on('request', (r) => { const u = new URL(r.url()); if (u.hostname !== '127.0.0.1' && u.host !== new URL(url).host) outside.push(u.origin); }); // the app's own origin (127.0.0.1 or localhost) is not outside
 const directBuys = []; p.on('request', (r) => { if (r.url().includes('/credits/buy')) directBuys.push(r.url()); });
 const PAY_TO = (await (await fetch(new URL('/api/config', url))).json()).payTo;
 // The public RPC is never needed to sign; block it so the test stays offline (and notice if it is called).
@@ -45,20 +45,30 @@ await p.getByText(/Skip intro|Start without a lock/).first().waitFor({ timeout: 
 await p.getByText('Start without a lock').click();
 await p.getByText(/Demo mode: not private|Verified|Partly/).first().waitFor({ timeout: 30000 });
 const r = {};
-const openAccount = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
+// APP-look screens2: Account shows rows (Lock, Wallet, Advanced); each opens its page in the same sheet with Back.
+const dlg = () => p.getByRole('dialog').last();
+const toRoot = async () => { for (let i = 0; i < 4; i++) { const back = dlg().getByRole('button', { name: 'Back', exact: true }); if (!(await back.count())) return; await back.click(); await p.waitForTimeout(150); } };
+const row = async (name) => { await dlg().locator('.srow').filter({ hasText: new RegExp('^\\s*' + name) }).first().click(); await dlg().getByRole('heading', { name, exact: true }).waitFor(); };
+const walletPage = async () => { await toRoot(); await row('Wallet'); };
+const advanced = async () => { await toRoot(); await row('Advanced'); };
+const createLocal = async () => { await walletPage(); await (await walletBtn(p, 'Create a wallet on this device')).click(); await p.locator('.wallet-card').waitFor(); };
+const noWallet = () => dlg().locator('.srow').filter({ hasText: /^\s*For credits only/ }).waitFor();
+// type into Import and wait until its button takes it (a fill just as the page renders can be lost, seen once in WebKit)
+const typeImport = async (t) => { const btn = p.getByRole('button', { name: 'Import' }); for (let i = 0; i < 4; i++) { await p.locator('#import-key').fill(t); if (await btn.isEnabled()) return; await p.waitForTimeout(250); } };
+const openAccount = async () => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); };
 await openAccount();
-await p.getByText('Locked with a key kept on this device').waitFor({ timeout: 10000 });
-if (!(await (await walletBtn(p, 'Connect browser wallet')).isDisabled())) await fail('connect enabled without a browser wallet');
+await row('Lock'); await p.getByText('Locked with a key kept on this device').waitFor({ timeout: 10000 }); await toRoot();
 await p.screenshot({ path: `${out}/account-empty-mobile.png`, caret: 'initial' });
 // P4c: the servers line links to the docs section
 const keep = p.locator('.keep-line');
 if (!/What r0's servers keep about you: nothing/.test(await keep.innerText())) await fail('no servers line');
 if ((await keep.locator('a').getAttribute('href')) !== 'https://docs.r0.computer/how-it-works.html#what-r0-s-servers-keep-about-you') await fail('servers line link');
+await walletPage();
+if (!(await (await walletBtn(p, 'Connect browser wallet')).isDisabled())) await fail('connect enabled without a browser wallet');
 const readPhrase = async () => { await p.locator('ol.phrase li').first().waitFor({ timeout: 10000 }); return (await p.locator('ol.phrase li').allInnerTexts()).map((x) => x.trim()); };
 
 // 1. Create
-await p.getByRole('button', { name: 'Create a wallet' }).click();
-await p.locator('.wallet-card').waitFor();
+await createLocal();
 const created = (await p.locator('.wallet-card .mono').first().innerText()).trim();
 if (!/^0x[0-9a-fA-F]{40}$/.test(created)) await fail('address ' + created);
 // P4c: the recovery phrase is shown once and derives the created address
@@ -97,22 +107,23 @@ await p.screenshot({ path: `${out}/account-created-mobile.png`, caret: 'initial'
   if (await p.locator('.wallet-qr').count()) await fail('QR still shown after Hide');
 }
 // 2. Advanced: show key, it belongs to the address; warning goes away
-await p.locator('details.advanced summary').click();
+await advanced();
 await p.getByRole('button', { name: 'Show private key' }).click();
 const key = (await p.locator('.key-box code').innerText()).trim();
 if (privateKeyToAccount(key).address !== created) await fail('shown key does not match the address');
-if (/Not backed up/.test(await p.locator('.wallet-card').innerText())) await fail('backup warning stays after export');
 await p.screenshot({ path: `${out}/account-key-shown-mobile.png`, caret: 'initial' });
 await p.getByRole('button', { name: 'Hide' }).click();
+await walletPage();
+if (/Not backed up/.test(await p.locator('.wallet-card').innerText())) await fail('backup warning stays after export');
 // The key must not be readable from storage outside the vault.
 const plainHit = await p.evaluate((k) => JSON.stringify({ ...localStorage }).includes(k.slice(2)), key);
 if (plainHit) await fail('key in localStorage');
 // 3. Remove (with confirmation), then import a key
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
 await p.getByRole('button', { name: 'Remove', exact: true }).click();
-await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
+await noWallet();
 // P4c: create again and pass the backup check (a wrong word first)
-await p.getByRole('button', { name: 'Create a wallet' }).click();
+await createLocal();
 const words2 = await readPhrase();
 await p.getByRole('button', { name: 'I wrote them down' }).click();
 const labels = p.locator('.phrase-check');
@@ -132,9 +143,9 @@ if (await p.locator('.phrase-box').count()) await fail('phrase box after check')
 r.phraseChecked = pos;
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
 await p.getByRole('button', { name: 'Remove', exact: true }).click();
-await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
+await noWallet();
 // NIGHT-2w: a wallet never backed up: Remove says so and waits for the tick; "Show its private key first" saves it
-await p.getByRole('button', { name: 'Create a wallet' }).click();
+await createLocal();
 await p.getByRole('button', { name: 'Skip for now' }).click();
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
 await p.getByText(/This wallet was never backed up.*Removing it loses it and anything in it for good/).waitFor();
@@ -146,38 +157,42 @@ await p.getByRole('button', { name: 'Hide' }).click();
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
 if (await p.getByText(/never backed up/).count()) await fail('still "never backed up" after the key was shown');
 await rm.click();
-await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
-await p.getByRole('button', { name: 'Create a wallet' }).click();
+await noWallet();
+await createLocal();
 await p.getByRole('button', { name: 'Skip for now' }).click();
 await p.getByRole('button', { name: 'Remove wallet from this device' }).click();
 await p.getByLabel(/I understand that this wallet/).check();
 await rm.click();
-await p.getByRole('button', { name: 'Create a wallet' }).waitFor();
+await noWallet();
 // P4c: import a recovery phrase (the well-known public test phrase)
-await p.locator('#import-key').fill('test test test test test test test test test test test test');
+await advanced();
+await typeImport('test test test test test test test test test test test test');
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/together they do not form a valid phrase/).waitFor();
-await p.locator('#import-key').fill('test test test test test test test test test test test junk');
+await typeImport('test test test test test test test test test test test junk');
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/Wallet imported/).waitFor();
+await walletPage();
 if ((await p.locator('.wallet-card .mono').first().innerText()).trim() !== '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266') await fail('phrase import address');
+await advanced();
 const IMPORT = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'; // a well-known public test key
 const IMPORT_ADDR = privateKeyToAccount(IMPORT).address;
-await p.locator('#import-key').fill('not a key');
+await typeImport('not a key');
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/64 hexadecimal characters/).waitFor();
 // NIGHT-2q: an address is named as one; the key pasted from a password manager (quoted, labelled) imports
-await p.locator('#import-key').fill(IMPORT_ADDR);
+await typeImport(IMPORT_ADDR);
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/This is a wallet address \(40 characters after 0x\), not its private key/).waitFor();
-await p.locator('#import-key').fill(`Private key: "${IMPORT}"`);
+await typeImport(`Private key: "${IMPORT}"`);
 await p.getByRole('button', { name: 'Import' }).click();
 await p.getByText(/Wallet imported/).waitFor();
+await walletPage();
 await p.waitForFunction((a) => document.querySelector('.wallet-card .mono')?.textContent?.trim() === a, IMPORT_ADDR, { timeout: 5000 }).catch(() => {});
 if ((await p.locator('.wallet-card .mono').first().innerText()).trim() !== IMPORT_ADDR) await fail('imported address');
 r.imported = IMPORT_ADDR;
 // 4. Credits: pays from the wallet, signs without any wallet extension
-await p.getByRole('button', { name: 'Buy credits' }).click();
+await p.getByRole('button', { name: 'Buy credits' }).click(); await p.locator('.cr-tile').first().click(); /* APP-look: a pack's tile opens its page */
 await p.getByText(/Pays from/).waitFor();
 if (!(await p.getByText(`${IMPORT_ADDR.slice(0, 6)}…${IMPORT_ADDR.slice(-4)}`).count())) await fail('credits does not name the wallet');
 await p.screenshot({ path: `${out}/credits-pays-from-mobile.png`, caret: 'initial' });

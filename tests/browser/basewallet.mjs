@@ -13,7 +13,7 @@ import { createPublicClient, http, parseAbi, keccak256, encodeAbiParameters, toH
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { toCoinbaseSmartAccount } from 'viem/account-abstraction';
 import { baseSepolia } from 'viem/chains';
-import { acctItem, walletBtn } from './_acct.mjs';
+import { acctItem, accountPage, walletBtn } from './_acct.mjs';
 const [url = 'http://localhost:14174/', out = '/tmp/r0-basewallet', rpc = 'http://127.0.0.1:18546'] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
 const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e';
@@ -52,7 +52,7 @@ async function start(ctx) {
   await p.goto(url); await p.getByText('Skip intro').click(); return p;
 }
 const ready = (p) => p.getByText(/Demo mode: not private/).first().waitFor({ timeout: 40000 });
-const openAccount = async (p) => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await acctItem(p, 'Account'); await p.getByRole('heading', { name: 'Wallet', exact: true }).waitFor(); };
+const openAccount = async (p) => { await p.getByRole('button', { name: 'Menu', exact: true }).click(); await accountPage(p, 'Wallet'); /* APP-look screens2: Account > Wallet is a page */ };
 const wide = (p) => p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
 const shot = (p, n) => p.screenshot({ path: `${out}/${n}.png`, caret: 'initial' });
 const result = async (p) => {
@@ -81,7 +81,7 @@ async function windowWallet() {
   await p.reload(); await ready(p); await openAccount(p);
   for (const round of [1, 2]) {
     if (round === 2) { await p.keyboard.press('Escape'); await openAccount(p); }
-    await p.getByRole('button', { name: 'Buy credits' }).click(); await p.getByText(/\(Coinbase Wallet\)/).waitFor();
+    await p.getByRole('button', { name: 'Buy credits' }).click(); await p.locator('.cr-tile').first().click(); /* APP-look: a pack's tile opens its page */ await p.getByText(/\(Coinbase Wallet\)/).waitFor();
     await p.locator('.packs button').first().click();
     const ask = p.locator('dialog.wallet-ask'); await ask.waitFor({ timeout: 60000 });
     assert.equal(signed.length, round === 1 ? 0 : 1, 'signed before the user confirmed');
@@ -133,7 +133,7 @@ async function inApp() {
   await openAccount(p); await (await walletBtn(p, 'Connect Coinbase Wallet')).waitFor(); assert.equal(await (await walletBtn(p, 'Connect Coinbase Wallet')).count(), 1);
   await shot(p, 'b3-account');
   await (await walletBtn(p, 'Connect Coinbase Wallet')).click(); await p.getByText('Browser wallet connected.').waitFor();
-  await p.getByRole('button', { name: 'Buy credits' }).click(); await p.getByText(/Pays from/).waitFor();
+  await p.getByRole('button', { name: 'Buy credits' }).click(); await p.locator('.cr-tile').first().click(); /* APP-look: a pack's tile opens its page */ await p.getByText(/Pays from/).waitFor();
   const before = await usdc(acct.address);
   await p.locator('.packs button').first().click();
   assert.match(await result(p), /Added 100 credits/); assert.equal(before - (await usdc(acct.address)), 100_000n); assert.equal(signed.length, 1);

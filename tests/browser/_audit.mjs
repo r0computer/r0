@@ -55,7 +55,7 @@ export async function audit(p, where, problems) {
       if (el.scrollWidth > el.clientWidth + 1) out.push(`sideways overflow inside <${el.tagName.toLowerCase()} class="${el.className}"> ${el.scrollWidth} > ${el.clientWidth}`);
     }
     // NIGHT-1p: WCAG 2.2 target size (2.5.8). Every control on screen is at least 24 x 24 px, or a 24 px circle on its
-    // centre touches no other control (a thumb cannot hit the neighbour). Links inside running text are exempt, as are
+    // centre touches no other control (a thumb cannot hit the neighbour). Links and tappable words inside running text are exempt, as are
     // check boxes and radio buttons inside a label that is big enough itself.
     {
       const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert],[aria-hidden="true"]'); };
@@ -68,6 +68,8 @@ export async function audit(p, where, problems) {
       for (const { el, r } of rs) {
         if (r.width >= 23.5 && r.height >= 23.5) continue;
         if (el.tagName === 'A' && getComputedStyle(el).display === 'inline' && (el.parentElement?.textContent.trim().length ?? 0) > el.textContent.trim().length + 20) continue;
+        // REVIEW-E: a tappable word of the Shielded preview's sentence (.sh-word) is a target in a sentence (WCAG 2.5.8 'inline')
+        if (el.classList.contains('sh-word') && (el.parentElement?.textContent.trim().length ?? 0) > el.textContent.trim().length + 20) continue;
         const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
         const near = rs.find(({ el: o, r: q }) => o !== el && !o.contains(el) && !el.contains(o) && Math.hypot(Math.max(q.left - cx, 0, cx - q.right), Math.max(q.top - cy, 0, cy - q.bottom)) < 12);
         if (near) out.push(`control smaller than 24 px and too close to another (${Math.round(r.width)}x${Math.round(r.height)}): <${el.tagName.toLowerCase()} class="${el.className}"> ${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 40)} / ${(near.el.getAttribute('aria-label') || near.el.textContent || '').trim().slice(0, 30)}`);

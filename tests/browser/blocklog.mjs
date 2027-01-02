@@ -1,7 +1,8 @@
 // Item 41: r0's engine block list is in its public key log. Writes a block into the gateway's block file, waits for
 // the gateway to log it, and checks that the "Verify this app" page lists the logged block (engine-block entry).
-// usage: node tests/browser/blocklog.mjs <app url> <gateway url> <gateway data dir> <out dir>
+// usage: node tests/browser/blocklog.mjs <app url> <gateway url, no / at the end> <gateway data dir> <out dir>
 import { chromium } from './_browser.mjs';
+import { pageRow } from './_look.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 const [url, gw, data, out] = process.argv.slice(2);
@@ -19,6 +20,7 @@ if (!found) fail('block not logged');
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
 await p.goto(url + '#/integrity');
+await pageRow(p, 'All entries'); // APP-rest: the key log's entries stand behind the row "All entries"
 const li = p.locator('li').filter({ hasText: 'engine-block (blocked inference build)' });
 await li.first().waitFor({ state: 'attached', timeout: 60000 });
 await li.first().evaluate((el) => { for (let d = el.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; });

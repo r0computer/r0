@@ -6,6 +6,7 @@
 // (3) a name at the start of a sentence before a comma ("Tobenna, can you send it?") is hidden.
 // Usage: node tests/browser/reviewc.mjs <appUrl> <outDir>; WebKit iPhone: R0_BROWSER=webkit R0_DEVICE=iphone.
 import { chromium, browserName } from './_browser.mjs';
+import { pickerHalf } from './_look.mjs';
 import { auditOrThrow } from './_audit.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

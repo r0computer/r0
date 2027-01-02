@@ -90,3 +90,9 @@ export async function closeRow(p) {
   await p.getByRole('dialog').last().getByRole('button', { name: 'Close' }).click();
   await p.getByRole('dialog').last().waitFor({ state: 'detached' }).catch(() => {});
 }
+/** APP-look screens2: the model list has two halves, Verified and Shielded (tabs at its top; it opens on the half of the
+ *  model in use). Switches the open list to `label`. */
+export async function pickerHalf(p, label) {
+  await p.locator('.mp-halves').getByRole('tab', { name: label, exact: true }).click();
+  await p.locator('.mp-half.on', { hasText: label }).waitFor();
+}

@@ -16,14 +16,15 @@ await p.waitForTimeout(1500); // start-up work done
 let refused = 0;
 await p.route('**/api/relay', (r) => { refused++; return r.fulfill({ status: 429, contentType: 'application/json', body: '{"error":"slow down"}' }); });
 await p.locator('.model-btn').click();
-const chip = (t) => p.locator('.picker-opt .hw', { hasText: t }).count();
-await p.waitForFunction(() => [...document.querySelectorAll('.picker-opt .hw')].filter((e) => e.textContent.includes('Not checked yet')).length === 7, null, { timeout: 45000 });
+// APP-look: the status word of a row is the dot's spoken text in .hw-btn
+const chip = (t) => p.locator('.picker-opt .hw-btn', { hasText: t }).count();
+await p.waitForFunction(() => [...document.querySelectorAll('.picker-opt .hw-btn')].filter((e) => e.textContent.includes('Not checked yet')).length === 7, null, { timeout: 45000 });
 assert.equal(await p.locator('.picker-opt').count(), 8, 'every model stays listed');
 await p.locator('.picker-foot summary').click();
 const foot = await p.locator('.picker-foot p').innerText();
 assert.match(foot, /could not run just now/); assert.doesNotMatch(foot, /did not verify/);
 await p.unroute('**/api/relay');
-await p.waitForFunction(() => ![...document.querySelectorAll('.picker-opt .hw')].some((e) => /Not checked yet|Checking/.test(e.textContent)), null, { timeout: 50000 });
+await p.waitForFunction(() => ![...document.querySelectorAll('.picker-opt .hw-btn')].some((e) => /Not checked yet|Checking/.test(e.textContent)), null, { timeout: 50000 });
 assert.equal(await chip('Demo: not in hardware'), 8);
 console.log(JSON.stringify({ ok: true, refused, errors }));
 await b.close();

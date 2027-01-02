@@ -45,6 +45,7 @@ for (let i = 0; ; i++) { // a second Verified model passed its check
 // Compare on in a Verified chat, then the Shielded model is picked
 await cmpOn();
 await p.locator('.model-btn').click();
+await p.getByRole('tab', { name: 'Shielded' }).click(); // APP-look: the list has a Verified and a Shielded half
 await p.locator('.sh-opt').filter({ hasText: 'Shielded demo (simulated)' }).click();
 await p.locator('.bigline.k-shield, .miniline.k-shield').first().waitFor(); // APP-look: the line says Shielded (was the badge)
 { const r = await cmpRow(); assert.ok(await r.isDisabled(), 'Compare is offered in a Shielded chat'); assert.match(await r.innerText(), /Compare is for two Verified models/); }
@@ -75,7 +76,8 @@ await p.locator('.msg.assistant').last().getByText(/I see no e-mail address/).wa
 // back to a Verified chat: Compare is offered again and both models answer
 await p.getByRole('button', { name: 'New chat', exact: true }).click();
 await p.locator('.model-btn').click();
-await p.locator('.picker-opt .opt-name', { hasText: /^Demo model \(simulated\)$/ }).click();
+await p.getByRole('tab', { name: 'Verified' }).click(); // APP-look: the list opens on the half of the current model
+await p.locator('.picker-opt .opt-name', { hasText: /^Demo model \(simulated\)/ } /* APP-look: the name row also holds context and price */).click();
 if (!(await cmpChip.count())) await cmpOn();
 await p.locator('textarea').fill('Which is bigger, 2 or 3?');
 await p.keyboard.press('Enter');

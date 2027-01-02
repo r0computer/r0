@@ -9,7 +9,7 @@
 import { chromium } from './_browser.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { waitCredits, acctItem } from './_acct.mjs';
+import { waitCredits, settingsPage } from './_acct.mjs';
 import { openTools, closeTools, tool, answerMore } from './_look.mjs';
 const url = process.argv[2] ?? 'http://127.0.0.1:14175/', out = process.argv[3] ?? '/tmp/r0-warm';
 fs.mkdirSync(out, { recursive: true });
@@ -115,7 +115,7 @@ await p.getByRole('button', { name: 'Menu', exact: true }).click();
 await p.locator('.drawer').getByRole('button', { name: 'New chat', exact: true }).click(); // APP-look: New chat is a row of the menu (the bar has one too)
 await p.waitForFunction(() => !document.querySelector('.user-text'));
 assert.equal(await longer.state(), 'false', 'Think longer does not follow into another chat');
-await acctItem(p, 'Settings');
+await settingsPage(p, 'Short thinking'); // APP-look: Settings > Answers > Short thinking
 const def = p.getByLabel(/Ask for short thinking by default/);
 assert.equal(await def.isChecked(), true, 'on by default');
 assert.match(await p.getByText(/Ask for short thinking by default/).innerText(), /Demo model \(simulated, provider B\) today/);

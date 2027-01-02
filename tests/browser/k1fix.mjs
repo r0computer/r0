@@ -7,7 +7,7 @@
 // Usage: node tests/browser/k1fix.mjs <appUrl> <outDir>
 import { chromium } from './_browser.mjs';
 import { auditOrThrow } from './_audit.mjs';
-import { acctItem } from './_acct.mjs';
+import { acctItem, settingsPage } from './_acct.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -119,7 +119,7 @@ try {
   assert.match(await lastAnswer(), /r0's stock rule for: NVDAc\./);
   await again.waitFor();
   // 6. Settings: Always checks before sending
-  await acctItem(p, 'Settings');
+  await settingsPage(p, 'Stock tokens'); // APP-look: Settings > Stock tokens
   await p.getByRole('radio', { name: /Always check with keldrin before sending/ }).check();
   await p.keyboard.press('Escape');
   await box.fill('is nvdac real?');
