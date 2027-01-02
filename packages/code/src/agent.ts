@@ -71,6 +71,13 @@ export class Agent {
       if (r.proof) this.lastCheck = { ...r.proof, n: this.calls, model: this.model };
       on({ type: 'status', verification: this.verification, credits: this.spent, calls: this.calls });
       const calls = (r.tool_calls ?? []).filter((c) => c?.function?.name);
+      // NIGHT-68c: a reply cut at the limit with no text and no call (the model thought the whole limit through) was told
+      // 'Say "go on" for the rest' although nothing had come; it is said as it is and left out of the history
+      if (r.cut && !calls.length && !r.content?.trim()) {
+        on({ type: 'note', text: `The model used its whole output limit${lim ? ` (${lim.maxOutput} tokens)` : ''} thinking and wrote no answer.${step === 0 ? ' Nothing was changed; a narrower question may help.' : ''}` });
+        if (step === 0) drop(); else this.lastEnd = 'partial'; // then the usual line: type it again, or "go on"
+        return;
+      }
       this.messages.push({ role: 'assistant', content: r.content ?? null, ...(calls.length ? { tool_calls: calls } : {}) });
       if (r.content) on({ type: 'text', text: r.content });
       // NIGHT-3an: an answer that stopped at the output limit ended as if it were whole

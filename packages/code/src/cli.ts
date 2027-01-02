@@ -121,9 +121,10 @@ export function creditsNote(message: string, kind: 'free' | 'code' | 'saved' | u
     'More: https://docs.r0.computer/code.html#credits'].join('\n');
 }
 /** NIGHT-3e: after a turn that ended without an answer, what happened to the message and what to do next. */
-export function endNote(end: 'dropped' | 'partial', changed: boolean): string {
+export function endNote(end: 'dropped' | 'partial', changed: boolean, noCredits = false): string {
   return end === 'dropped' ? 'Your message is not kept in the conversation, so it is not sent later with the next one. Type it again to try again.'
-    : `The steps above were done${changed ? ' (/undo puts back the last file change)' : ''}. Say "go on" to continue, or ask something else.`;
+    // NIGHT-68c: out of credits, "go on" cannot work (the note above says how to get credits), so it is not offered
+    : `The steps above were done${changed ? ' (/undo puts back the last file change)' : ''}.${noCredits ? '' : ' Say "go on" to continue, or ask something else.'}`;
 }
 /** NIGHT-3g: an answer to Allow?: y/yes allows, n/no/Enter refuses, other words refuse and go to the model as the
  *  user's reason ("no, use tabs"). */
@@ -395,7 +396,7 @@ export async function runCli(o: CliOptions): Promise<void> {
         continue;
       }
       if (!(await consent())) continue;
-      ctrl = new AbortController();
+      ctrl = new AbortController(); let noCredits = false;
       ws.signal = ctrl.signal;
       try {
         await agent.turn(t, (e) => {
@@ -406,9 +407,11 @@ export async function runCli(o: CliOptions): Promise<void> {
           else if (e.type === 'note') say(yellow(e.text));
         }, ctrl.signal);
       } catch (e) {
+        const msg = String((e as Error)?.message ?? '');
+        noCredits = !ctrl.signal.aborted && ((o.credits?.kind === 'free' && isFreeUsedUp(e)) || !!creditsNote(msg, o.credits?.kind));
         say(ctrl.signal.aborted ? red('Stopped.') : isContextError(e) ? red(contextErrorText(agent.model)) : o.credits?.kind === 'free' && isFreeUsedUp(e) ? yellow(FREE_USED_UP(new Date(), /for everyone/.test(String((e as Error)?.message)))) : creditsNote(String((e as Error)?.message ?? ''), o.credits?.kind) ? yellow(creditsNote(String((e as Error).message), o.credits?.kind)!) : red(`${agent.lastEnd === 'dropped' ? 'Not answered' : 'Broke off'}: ${shown(String((e as Error).message)).replace(/\.?$/, '.')}`));
       } finally { ctrl = undefined; ws.signal = undefined; }
-      if (agent.lastEnd !== 'done') say(endNote(agent.lastEnd, ws.history.length > 0));
+      if (agent.lastEnd !== 'done') say(endNote(agent.lastEnd, ws.history.length > 0, noCredits));
       say(dim(status()));
       const l = freeLeft();
       if (l !== undefined && l <= 3 && !warnedLow) { warnedLow = true; say(yellow(l === 0 ? `No free credits left today. They come back at 00:00 UTC (in ${untilReset()}).` : `Only ${l} free credit${l === 1 ? '' : 's'} left today (each step costs about 1).`)); }
